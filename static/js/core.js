@@ -89,6 +89,74 @@ export function fmtDateTime(v) {
   return d.toLocaleString(lang === "fr" ? "fr-CA" : "en-CA", { dateStyle: "short", timeStyle: "short" });
 }
 
+// Date filters (<input type="date">): Chrome fires "change" each time the segments form a valid date, so typing
+// the year 2026 digit by digit gives 0002, 0020, 0202, 2026, and retyping the month 12 gives 01 then 12.
+// dateComplete is true only for a full ISO date whose year is 1000 or later. onDateFilter calls fn(value, how) for
+// such a date or when the field is cleared, once the input has had no "change" for `delay` ms (sooner on blur or
+// Enter); a value that is not eligible (a year still being typed, a date half typed) just cancels the pending call.
+// how.fromTimer is true when the call came from the pause while the user may still be in the field: the screen
+// then puts the focus back on the input it re-renders. Nothing is sent once the input has left the page.
+export const dateComplete = (v) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v == null ? "" : v));
+  return !!m && Number(m[1]) >= 1000 && Number(m[2]) >= 1 && Number(m[2]) <= 12 && Number(m[3]) >= 1 && Number(m[3]) <= 31;
+};
+export function onDateFilter(el, fn, delay = 500) {
+  let timer = null;
+  let pending = ""; // always the last eligible value: the one a pending call sends
+  let sent = el.defaultValue || ""; // the value the screen filters on: the one it rendered, then the last one sent
+  const send = (v, fromTimer) => {
+    if (!el.isConnected) return; // the user left the screen (or it re-rendered): don't render it again
+    sent = v;
+    fn(v, { fromTimer });
+  };
+  const flush = (fromTimer) => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+      send(pending, fromTimer);
+    } else if (!fromTimer && el.value === "" && sent !== "") {
+      // cleared from the keyboard: the first Backspace gives "" with badInput (ignored) and the next ones fire no
+      // "change", so leaving the emptied field (or Enter) is what clears the filter
+      send("", false);
+    }
+  };
+  el.addEventListener("change", (e) => {
+    clearTimeout(timer);
+    timer = null;
+    const v = e.target.value;
+    // an empty value with badInput is a date half typed (some segments blank), not a cleared field
+    if (v === "" ? !(e.target.validity && e.target.validity.badInput) : dateComplete(v)) {
+      pending = v;
+      timer = setTimeout(() => flush(true), delay);
+    }
+  });
+  el.addEventListener("blur", () => flush(false));
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter") flush(false); });
+}
+
+// A screen's reload: load(), then render() unless load() says its answer is stale (false). focusId is the date input
+// a pause-fired filter came from: it gets the focus back after the render only if it had it when the reload started
+// and the user did not move elsewhere during the wait (the focus is still on it, or on the page body).
+export async function reloadKeepingFocus(focusId, load, render) {
+  const el = focusId ? $(focusId) : null;
+  const had = !!el && document.activeElement === el;
+  if (!(await load())) return false;
+  const keep = had && (document.activeElement === el || document.activeElement === document.body);
+  render();
+  if (keep && $(focusId)) $(focusId).focus();
+  return true;
+}
+
+// render() rebuilds the screen: the control that had the focus (found by its id) gets it back, unless it is skipId
+// (e.g. the date input a filter came from). Used when a screen re-renders without the user asking for it.
+export function renderKeepingFocus(render, skipId) {
+  const a = document.activeElement;
+  const id = a && a !== document.body && a.id && "#" + a.id !== skipId ? a.id : "";
+  render();
+  const el = id ? document.getElementById(id) : null;
+  if (el) el.focus();
+}
+
 export function setLangValue(l) { lang = l; }
 
 // what api() does on a 401: login.js sets it to showLogin (a callback, so core.js imports no screen)

@@ -1,6 +1,6 @@
 /* PowerERP: Inventory > Stock on hand > stock card. The movements of one stock line (product, warehouse, location,
    lot, serial): what came in, what went out, the balance after each one, and the document behind each movement. */
-import { $, api, enc, esc, money, num, t } from "../core.js";
+import { $, api, enc, esc, money, num, onDateFilter, reloadKeepingFocus, t } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { MOVE_TYPES, STOCK_NONE, dl, productLink, qtyFmt } from "../resources/inventory.js";
 import { canOpen } from "../router.js";
@@ -39,9 +39,20 @@ export function stockCardView(product, warehouse, location, lot, serial) {
   const key = { product, warehouse, location: unpart(location), lot: unpart(lot), serial: unpart(serial) };
   const st = { from: "", to: "", type: "" };
   let data = null;
+  let seq = 0; // the latest load: an older answer that arrives later is dropped
   const query = () => Object.entries({ ...key, ...st }).filter(([, v]) => v).map(([k, v]) => `${k}=${enc(v)}`).join("&");
   return {
-    async load() { data = await api("inventory/stock/card?" + query()); },
+    async load() {
+      const n = ++seq;
+      let r;
+      try { r = await api("inventory/stock/card?" + query()); } catch (e) {
+        if (n !== seq) return false; // a stale failure: a newer load is on its way
+        throw e;
+      }
+      if (n !== seq) return false;
+      data = r;
+      return true;
+    },
     render() {
       const d = data;
       const u = d.cUOM || "";
@@ -90,9 +101,10 @@ export function stockCardView(product, warehouse, location, lot, serial) {
             <span class="count">${esc(t("stc.count", { n: d.items.length }))}</span>
           </div>${table}</div>`;
       decorateScreen(SCREEN);
-      const reload = async () => { await this.load(); this.render(); };
-      $("#scFrom").addEventListener("change", (e) => { st.from = e.target.value; reload(); });
-      $("#scTo").addEventListener("change", (e) => { st.to = e.target.value; reload(); });
+      // focus: the id of a date input to focus again after the render (the filter fired while the user was in it)
+      const reload = (focus) => reloadKeepingFocus(focus, () => this.load(), () => this.render());
+      onDateFilter($("#scFrom"), (v, how) => { st.from = v; reload(how.fromTimer && "#scFrom"); });
+      onDateFilter($("#scTo"), (v, how) => { st.to = v; reload(how.fromTimer && "#scTo"); });
       $("#scType").addEventListener("change", (e) => { st.type = e.target.value; reload(); });
       if ($("#scAll")) $("#scAll").addEventListener("click", () => { st.from = ""; st.to = ""; reload(); });
     },

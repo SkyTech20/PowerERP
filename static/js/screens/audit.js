@@ -1,5 +1,5 @@
 /* PowerERP: Administration > Audit log. Who did what and when: logins, lockouts, refusals, and every change. */
-import { $, $$, api, enc, esc, fmtInt, lang, t } from "../core.js";
+import { $, $$, api, enc, esc, fmtInt, lang, onDateFilter, reloadKeepingFocus, t } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { pageHead } from "../views.js";
 
@@ -18,10 +18,19 @@ export function auditView() {
   let data = null;
   let lists = { users: [], events: { security: [], change: [] } };
   let open = null;
+  let seq = 0; // the latest load: an older answer that arrives later is dropped
   const query = (extra) => Object.entries({ ...st, size: 50, ...extra }).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${k}=${enc(v)}`).join("&");
   return {
     async load() {
-      [data, lists] = await Promise.all([api("audit?" + query()), api("audit/filters")]);
+      const n = ++seq;
+      let r;
+      try { r = await Promise.all([api("audit?" + query()), api("audit/filters")]); } catch (e) {
+        if (n !== seq) return false; // a stale failure: a newer load is on its way
+        throw e;
+      }
+      if (n !== seq) return false;
+      [data, lists] = r;
+      return true;
     },
     render() {
       const pages = Math.max(1, Math.ceil(data.total / data.size));
@@ -56,15 +65,22 @@ export function auditView() {
             <button class="btn small" id="auNext" ${data.page >= pages ? "disabled" : ""}>${esc(t("common.next"))} ›</button></div></div>
         <p class="help">${esc(t("au.note"))}</p>`;
       decorateScreen(SCREEN);
-      const reload = async (keepPage) => { if (!keepPage) st.page = 1; open = null; await this.load(); this.render(); };
+      // focus: the id of a date input to focus again after the render (the filter fired while the user was in it)
+      const reload = async (keepPage, focus) => {
+        if (!keepPage) st.page = 1;
+        open = null;
+        return reloadKeepingFocus(focus, () => this.load(), () => this.render());
+      };
       const on = (id, f, ev = "change") => $(id).addEventListener(ev, async (e) => { st[f] = e.target.value; if (f === "kind") st.event = ""; await reload(); });
-      on("#auFrom", "from"); on("#auTo", "to"); on("#auUser", "user"); on("#auKind", "kind"); on("#auEvent", "event");
+      onDateFilter($("#auFrom"), async (v, how) => { st.from = v; await reload(false, how.fromTimer && "#auFrom"); });
+      onDateFilter($("#auTo"), async (v, how) => { st.to = v; await reload(false, how.fromTimer && "#auTo"); });
+      on("#auUser", "user"); on("#auKind", "kind"); on("#auEvent", "event");
       let timer = null;
       $("#auQ").addEventListener("input", (e) => {
         clearTimeout(timer);
         timer = setTimeout(async () => {
           st.q = e.target.value;
-          await reload();
+          if (!(await reload())) return;
           const q = $("#auQ"); q.focus(); q.setSelectionRange(q.value.length, q.value.length);
         }, 350);
       });
