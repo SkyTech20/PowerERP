@@ -145,7 +145,84 @@ def test_stock_card_of_a_line(svc):
     assert (part["dOpening"], [m["dBalance"] for m in part["items"]], part["dClosing"]) == ("11", ["8"], "8")
     empty = svc.statement("P1", "W1", "A-1", "L1", date_from="2026-12-01")
     assert (empty["items"], empty["dOpening"], empty["dClosing"]) == ([], "7", "7")
+    assert card["cTypes"] == []
 
     with pytest.raises(AppError) as e:
         svc.statement("NOPE", "W1")
     assert e.value.status == 404
+
+
+@pytest.fixture
+def card_line(svc):
+    """One stock line: in 10, out 3, adjustment +2, out 4, reservation 1, in 5 (after the period of the tests)."""
+    move(svc, dQty="10", dDate="2026-10-01")
+    move(svc, cType="OUT", dQty="3", dDate="2026-10-05")
+    move(svc, cType="ADJ", dQty="2", dDate="2026-10-08")
+    move(svc, cType="OUT", dQty="4", dDate="2026-10-12")
+    move(svc, cType="RSV", dQty="1", dDate="2026-10-15")
+    move(svc, dQty="5", dDate="2026-10-20")
+    return svc
+
+
+def rows(card):
+    return [(m["dDate"], m["cType"], m["dBalance"]) for m in card["items"]]
+
+
+def test_stock_card_type_filter_keeps_the_real_balance(card_line):
+    full = card_line.statement("P1", "W1", "A-1")
+    card = card_line.statement("P1", "W1", "A-1", types=["OUT"])
+    assert rows(card) == [("2026-10-05", "OUT", "7"), ("2026-10-12", "OUT", "5")]
+    assert card["cTypes"] == ["OUT"]
+    for f in ("dOpening", "dOpeningReserved", "dClosing", "dQtyOnHand", "dQtyReserved", "dQtyAvailable"):
+        assert card[f] == full[f], f
+    assert (card["dClosing"], card["dQtyOnHand"], card["dQtyAvailable"]) == ("10", "10", "9")
+
+
+def test_stock_card_closing_when_the_last_movement_is_hidden(card_line):
+    card = card_line.statement("P1", "W1", "A-1", date_to="2026-10-14", types=["IN"])
+    assert rows(card) == [("2026-10-01", "IN", "10")]
+    assert card["dClosing"] == "5"  # after the hidden out of 2026-10-12, not the 10 of the last row shown
+    none = card_line.statement("P1", "W1", "A-1", date_to="2026-10-14", types=["TRF"])
+    assert (none["items"], none["dOpening"], none["dClosing"]) == ([], "0", "5")
+
+
+def test_stock_card_type_filter_with_a_period(card_line):
+    card = card_line.statement("P1", "W1", "A-1", date_from="2026-10-06", date_to="2026-10-16", types=["OUT"])
+    assert rows(card) == [("2026-10-12", "OUT", "5")]
+    assert (card["dOpening"], card["dOpeningReserved"], card["dClosing"]) == ("7", "0", "5")
+    assert (card["dFrom"], card["dTo"], card["cTypes"]) == ("2026-10-06", "2026-10-16", ["OUT"])
+
+
+def test_stock_card_several_types_normalized(card_line):
+    card = card_line.statement("P1", "W1", "A-1", types=[" adj", "", "RSV "])
+    assert card["cTypes"] == ["ADJ", "RSV"]
+    assert rows(card) == [("2026-10-08", "ADJ", "9"), ("2026-10-15", "RSV", "5")]
+    assert card["items"][1]["dQtyReserved"] == "1"
+
+
+def test_stock_card_hidden_movement_on_the_period_bounds(card_line):
+    # the out of 2026-10-12 is on the date_to day: in the period, so in the closing balance, even hidden
+    card = card_line.statement("P1", "W1", "A-1", date_to="2026-10-12", types=["IN"])
+    assert (rows(card), card["dClosing"]) == ([("2026-10-01", "IN", "10")], "5")
+    # the out of 2026-10-05 is on the date_from day: in the period, so not in the opening
+    card = card_line.statement("P1", "W1", "A-1", date_from="2026-10-05", date_to="2026-10-10", types=["ADJ"])
+    assert rows(card) == [("2026-10-08", "ADJ", "9")]
+    assert (card["dOpening"], card["dClosing"]) == ("10", "9")
+
+
+def test_stock_card_type_with_from_after_to(card_line):
+    card = card_line.statement("P1", "W1", "A-1", date_from="2026-10-13", date_to="2026-10-06", types=["OUT"])
+    assert card["items"] == []
+    assert card["dOpening"] == card["dClosing"] == "5"
+
+
+def test_stock_card_duplicate_types(card_line):
+    card = card_line.statement("P1", "W1", "A-1", types=["IN", "in", " IN"])
+    assert card["cTypes"] == ["IN"]
+    assert rows(card) == [("2026-10-01", "IN", "10"), ("2026-10-20", "IN", "10")]
+
+
+def test_stock_card_invalid_type(card_line):
+    with pytest.raises(AppError) as e:
+        card_line.statement("P1", "W1", "A-1", types=["OUT", "XX"])
+    assert (e.value.code, e.value.field, e.value.status) == ("invalid_choice", "type", 400)

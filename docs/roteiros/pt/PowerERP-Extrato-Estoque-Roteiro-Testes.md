@@ -43,7 +43,21 @@ Roteiro para testar o extrato de uma linha de **Inventory > Stock on hand**: ao 
 | *From* = 2026-12-01, *To* vazio | "No movement between these dates."; abertura e saldo final 236. |
 | **All dates** | Volta aos 4 movimentos. |
 
-## 4. Um barril de matéria-prima (recepção e consumo)
+## 4. Tipo de movimento
+
+O tipo só esconde linhas: o saldo de cada linha continua contando todos os movimentos do lote, inclusive os escondidos.
+
+| Passo | Esperado |
+|---|---|
+| Lista *Type* | Ao lado de *To*: *All types* (selecionado), depois *Receipt*, *Issue*, *Transfer*, *Adjustment*, *Count*, *Reservation*. |
+| *Type* = *Issue* | Só as faturas 6, 8 e 9, com saldos 636 / 436 / 236 (sem recomeçar do zero); última linha *Balance today* 236; contador "3 movement(s)". Os números continuam *On hand* 236, *Reserved* 0, *Available* 236. |
+| *Type* = *Receipt* | Só a ordem 8, saldo 1,000; última linha *Balance today* continua 236 (as faturas depois dela estão escondidas, mas entram no saldo); contador "1 movement(s)". |
+| *Type* = *Issue*, *From* = 2026-11-10 | Primeira linha *Opening balance (movements before this date)* 636, depois as faturas 8 e 9 (436 / 236); última linha 236. |
+| **All dates** | As datas são apagadas, o tipo continua *Issue*: de novo as faturas 6, 8 e 9. |
+| *Type* = *Transfer* | "No movement of this type in this period."; a tabela continua, última linha *Balance today* 236. |
+| *Type* = *All types* | Volta aos 4 movimentos. |
+
+## 5. Um barril de matéria-prima (recepção e consumo)
 
 Na lista, clicar na linha **SYRUP-BULK-AMB / BAR-04 / lote 900102-4**.
 
@@ -53,7 +67,7 @@ Na lista, clicar na linha **SYRUP-BULK-AMB / BAR-04 / lote 900102-4**.
 | Clicar em **Reception 900102** | Abre a recepção 900102. |
 | Números | *On hand* 95 KG. |
 
-## 5. Movimentos novos aparecem no extrato
+## 6. Movimentos novos aparecem no extrato
 
 | Passo | Esperado |
 |---|---|
@@ -61,15 +75,15 @@ Na lista, clicar na linha **SYRUP-BULK-AMB / BAR-04 / lote 900102-4**.
 | Abrir o extrato de MO8 de novo | Nova linha *Reservation (Manual)*: saldo continua 236 e embaixo dele aparece "reserved 10". *Reserved* 10 UN, *Available* 226 UN. |
 | Novo movimento *Transfer* de 6 UN de MAPLE-SYRUP-540 lote MO8, de PLANT / FG-06 para uma location vazia de produtos acabados | Gravado. No extrato de FG-06: *Transfer to PLANT / …* saída −6, saldo 230. Na lista, a nova linha da location destino abre um extrato com *Transfer from PLANT / FG-06* entrada 6. |
 
-## 6. Ajuda e francês
+## 7. Ajuda e francês
 
 | Passo | Esperado |
 |---|---|
-| **?** no extrato | Abre a ajuda de *Stock on hand*, com a seção **Stock card** (colunas, From, To). Os ícones ⓘ ao lado de *From* e *To* abrem o texto de cada campo. |
+| **?** no extrato | Abre a ajuda de *Stock on hand*, com a seção **Stock card** (colunas, From, To, Type). Os ícones ⓘ ao lado de *From*, *To* e *Type* abrem o texto de cada campo. |
 | Botão **FR** | Título "Fiche de stock…", colunas *Date, Quoi, Document, Client / fournisseur / note, Entrée, Sortie, Solde, Coût unitaire, Valeur, Utilisateur*; tipos *Fabriqué par un ordre de production*, *Facture*... |
 | Celular (tela estreita) | Os três números ficam lado a lado; a tabela rola na horizontal. |
 
-## 7. Acesso
+## 8. Acesso
 
 | Passo | Esperado |
 |---|---|

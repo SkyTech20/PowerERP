@@ -46,6 +46,10 @@ N'affiche que les mouvements à partir de cette date. Les mouvements d'avant son
 
 N'affiche que les mouvements jusqu'à cette date. La dernière ligne est alors le solde à la fin de la période. **Toutes les dates** efface les deux dates.
 
+### Type {#inv.stock.card.type}
+
+N'affiche que les mouvements de ce type (*Entrée*, *Sortie*, *Transfert*...). La colonne du solde compte toujours tous les mouvements, même ceux qui sont cachés : le solde de chaque ligne, le solde d'ouverture et la dernière ligne restent les vrais. **Tous les types** les affiche tous de nouveau.
+
 ## D'où vient le stock {#inv.stock.sources}
 
 - Les **réceptions** des bons de commande, et les entrées (*Entrée*) saisies dans **Mouvements de stock**, font entrer du stock.

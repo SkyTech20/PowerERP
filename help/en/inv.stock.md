@@ -46,6 +46,10 @@ Shows only the movements from this date on. The movements before it are added up
 
 Shows only the movements up to this date. The last line is then the balance at the end of the period. **All dates** clears both dates.
 
+### Type {#inv.stock.card.type}
+
+Shows only the movements of this type (*Receipt*, *Issue*, *Transfer*...). The balance column still counts every movement, the hidden ones too, so the balance of each line, the opening balance and the last line stay the real ones. **All types** shows them all again.
+
 ## Where the stock comes from {#inv.stock.sources}
 
 - **Receptions** of purchase orders, and receipts (*Receipt*) typed in **Stock movements**, bring stock in.
