@@ -2,7 +2,7 @@
    lot, serial): what came in, what went out, the balance after each one, and the document behind each movement. */
 import { $, api, enc, esc, money, num, t } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
-import { STOCK_NONE, dl, productLink, qtyFmt } from "../resources/inventory.js";
+import { MOVE_TYPES, STOCK_NONE, dl, productLink, qtyFmt } from "../resources/inventory.js";
 import { canOpen } from "../router.js";
 import { pageHead } from "../views.js";
 
@@ -37,7 +37,7 @@ export function docOf(m) {
 
 export function stockCardView(product, warehouse, location, lot, serial) {
   const key = { product, warehouse, location: unpart(location), lot: unpart(lot), serial: unpart(serial) };
-  const st = { from: "", to: "" };
+  const st = { from: "", to: "", type: "" };
   let data = null;
   const query = () => Object.entries({ ...key, ...st }).filter(([, v]) => v).map(([k, v]) => `${k}=${enc(v)}`).join("&");
   return {
@@ -69,10 +69,11 @@ export function stockCardView(product, warehouse, location, lot, serial) {
       const opening = d.dFrom ? `<tr class="total-row"><td>${esc(d.dFrom)}</td><td colspan="5">${esc(t("stc.opening"))}</td><td class="num"><b>${q(d.dOpening)}</b></td><td colspan="3"></td></tr>` : "";
       const closing = `<tr class="total-row"><td>${esc(d.dTo || "")}</td><td colspan="5">${esc(t(d.dTo ? "stc.closingAt" : "stc.closing"))}</td><td class="num"><b>${q(d.dClosing)}</b> ${esc(u)}</td><td colspan="3"></td></tr>`;
       const head = ["stc.c.date", "stc.c.what", "stc.c.doc", "stc.c.reason", "stc.c.in", "stc.c.out", "stc.c.balance", "stc.c.unitCost", "stc.c.value", "stc.c.user"];
+      const typeOpts = ["", ...MOVE_TYPES].map((c) => `<option value="${esc(c)}"${c === st.type ? " selected" : ""}>${esc(t(c ? "o.mv." + c : "stc.allTypes"))}</option>`).join("");
       const numCols = new Set(["stc.c.in", "stc.c.out", "stc.c.balance", "stc.c.unitCost", "stc.c.value"]);
-      const table = rows.length || d.dFrom
+      const table = rows.length || d.dFrom || st.type
         ? `<div class="table-wrap"><table class="grid sc-grid"><thead><tr>${head.map((h) => `<th class="${numCols.has(h) ? "num" : ""}">${esc(t(h))}</th>`).join("")}</tr></thead>
-            <tbody>${opening}${rows.join("") || `<tr><td colspan="10" class="muted">${esc(t("stc.noneInPeriod"))}</td></tr>`}${closing}</tbody></table></div>`
+            <tbody>${opening}${rows.join("") || `<tr><td colspan="10" class="muted">${esc(t(st.type ? "stc.noneFiltered" : "stc.noneInPeriod"))}</td></tr>`}${closing}</tbody></table></div>`
         : `<div class="empty">${esc(t("stc.none"))}</div>`;
       $("#view").innerHTML = pageHead(`${d.cProduct} — ${dl(d, "cDesc")}`, t("stc.subtitle"), actions, crumbs) + `
         <div class="card"><div class="card-body sc-facts">
@@ -84,6 +85,7 @@ export function stockCardView(product, warehouse, location, lot, serial) {
           <div class="toolbar">
             <label for="scFrom">${esc(t("stc.from"))}</label><input type="date" id="scFrom" data-help-f="card.from" value="${esc(st.from)}" style="width:auto">
             <label for="scTo">${esc(t("stc.to"))}</label><input type="date" id="scTo" data-help-f="card.to" value="${esc(st.to)}" style="width:auto">
+            <label for="scType">${esc(t("stc.type"))}</label><select id="scType" data-help-f="card.type" style="width:auto">${typeOpts}</select>
             ${st.from || st.to ? `<button type="button" class="btn small" id="scAll">${esc(t("stc.allDates"))}</button>` : ""}
             <span class="count">${esc(t("stc.count", { n: d.items.length }))}</span>
           </div>${table}</div>`;
@@ -91,6 +93,7 @@ export function stockCardView(product, warehouse, location, lot, serial) {
       const reload = async () => { await this.load(); this.render(); };
       $("#scFrom").addEventListener("change", (e) => { st.from = e.target.value; reload(); });
       $("#scTo").addEventListener("change", (e) => { st.to = e.target.value; reload(); });
+      $("#scType").addEventListener("change", (e) => { st.type = e.target.value; reload(); });
       if ($("#scAll")) $("#scAll").addEventListener("click", () => { st.from = ""; st.to = ""; reload(); });
     },
   };

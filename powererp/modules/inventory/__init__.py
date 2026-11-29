@@ -83,6 +83,11 @@ def prepare_demo(seed: dict, refs: dict) -> dict:
     return {**{k: r.rows for k, r in repos.items()}, "movements": ledger.movements}
 
 
+def _codes(value: str | None) -> list[str]:
+    """A list parameter sent as codes separated by commas (`type=IN,ADJ`), empty items left out (the service checks them)."""
+    return [p for p in text(value).split(",") if p.strip()]
+
+
 def _blueprint(s: dict, counts: CountService, replenishment: ReplenishmentService) -> Blueprint:
     bp = Blueprint("inventory", __name__)
     stock: StockService = s["stock"]
@@ -154,6 +159,7 @@ def _blueprint(s: dict, counts: CountService, replenishment: ReplenishmentServic
                 text(a.get("serial")),
                 text(a.get("from")),
                 text(a.get("to")),
+                _codes(a.get("type")),
             )
         )
 

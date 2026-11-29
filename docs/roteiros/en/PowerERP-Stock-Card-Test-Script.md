@@ -43,7 +43,21 @@ Script to test the stock card of a line of **Inventory > Stock on hand**: a clic
 | *From* = 2026-12-01, *To* empty | "No movement between these dates."; opening and closing balance 236. |
 | **All dates** | Back to the 4 movements. |
 
-## 4. A barrel of raw material (reception and consumption)
+## 4. Movement type
+
+The type only hides lines: the balance of each line still counts every movement of the lot, the hidden ones too.
+
+| Step | Expected |
+|---|---|
+| *Type* list | Next to *To*: *All types* (selected), then *Receipt*, *Issue*, *Transfer*, *Adjustment*, *Count*, *Reservation*. |
+| *Type* = *Issue* | Only invoices 6, 8 and 9, with balances 636 / 436 / 236 (not restarted from zero); last line *Balance today* 236; "3 movement(s)". The figures stay *On hand* 236, *Reserved* 0, *Available* 236. |
+| *Type* = *Receipt* | Only order 8, balance 1,000; last line *Balance today* still 236 (the invoices after it are hidden, not left out of the balance); "1 movement(s)". |
+| *Type* = *Issue*, *From* = 2026-11-10 | First line *Opening balance (movements before this date)* 636, then invoices 8 and 9 (436 / 236); last line 236. |
+| **All dates** | The dates are cleared, the type stays *Issue*: invoices 6, 8 and 9 again. |
+| *Type* = *Transfer* | "No movement of this type in this period."; the table stays, last line *Balance today* 236. |
+| *Type* = *All types* | Back to the 4 movements. |
+
+## 5. A barrel of raw material (reception and consumption)
 
 In the list, click the line **SYRUP-BULK-AMB / BAR-04 / lot 900102-4**.
 
@@ -53,7 +67,7 @@ In the list, click the line **SYRUP-BULK-AMB / BAR-04 / lot 900102-4**.
 | Click **Reception 900102** | Opens reception 900102. |
 | Figures | *On hand* 95 KG. |
 
-## 5. New movements show on the card
+## 6. New movements show on the card
 
 | Step | Expected |
 |---|---|
@@ -61,15 +75,15 @@ In the list, click the line **SYRUP-BULK-AMB / BAR-04 / lot 900102-4**.
 | Open the stock card of MO8 again | New line *Reservation (Manual)*: the balance stays 236 with "reserved 10" under it. *Reserved* 10 UN, *Available* 226 UN. |
 | A new *Transfer* movement of 6 UN of MAPLE-SYRUP-540 lot MO8, from PLANT / FG-06 to an empty finished goods location | Saved. On the FG-06 card: *Transfer to PLANT / …* out −6, balance 230. In the list, the new line of the destination opens a card with *Transfer from PLANT / FG-06* in 6. |
 
-## 6. Help and French
+## 7. Help and French
 
 | Step | Expected |
 |---|---|
-| **?** on the card | Opens the help of *Stock on hand*, with the **Stock card** section (columns, From, To). The ⓘ icons next to *From* and *To* open the text of each field. |
+| **?** on the card | Opens the help of *Stock on hand*, with the **Stock card** section (columns, From, To, Type). The ⓘ icons next to *From*, *To* and *Type* open the text of each field. |
 | **FR** button | Title "Fiche de stock…", columns *Date, Quoi, Document, Client / fournisseur / note, Entrée, Sortie, Solde, Coût unitaire, Valeur, Utilisateur*; kinds *Fabriqué par un ordre de production*, *Facture*... |
 | Phone (narrow screen) | The three figures sit side by side; the table scrolls sideways. |
 
-## 7. Access
+## 8. Access
 
 | Step | Expected |
 |---|---|

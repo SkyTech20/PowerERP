@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -299,10 +299,15 @@ class StockService:
         serial: str = "",
         date_from: str = "",
         date_to: str = "",
+        types: Sequence[str] = (),
     ) -> Row:
         """The stock card of one stock line (product + warehouse + location + lot + serial): every movement that
         changed it, in date order, with what came in, what went out and the balance after each one. Movements
-        before `date_from` make the opening balance; reservations change the reserved quantity, not the balance."""
+        before `date_from` make the opening balance; reservations change the reserved quantity, not the balance.
+        `types` (movement codes) only hides rows: the balances always count every movement (decision 0001)."""
+        wanted = list(dict.fromkeys(c for c in (text(t).upper() for t in types) if c))
+        if any(c not in S.MOVE_TYPES for c in wanted):
+            raise AppError("invalid_choice", "type")
         prod = self.products_repo.get(product) if text(product) else None
         if prod is None:
             raise AppError("not_found", status=404)
@@ -319,16 +324,19 @@ class StockService:
                     hits.append((m, dq, dr))
         hits.sort(key=lambda h: (text(h[0].get("dDate")), int(h[0].get("iNo") or 0)))
         ids = {t: fn() for t, fn in self.document_ids.items() if any(h[0].get("cDocType") == t for h in hits)}
-        balance = reserved = opening = opening_res = 0.0
+        balance = reserved = opening = opening_res = closing = 0.0
         rows: list[Row] = []
         for m, dq, dr in hits:
             balance = round(balance + dq, 6)
             reserved = round(reserved + dr, 6)
             day = text(m.get("dDate"))
             if date_from and day < date_from:
-                opening, opening_res = balance, reserved
+                opening, opening_res, closing = balance, reserved, balance
                 continue
             if date_to and day > date_to:
+                continue
+            closing = balance  # the real balance after the last movement of the period, shown or not
+            if wanted and m["cType"] not in wanted:
                 continue
             doc_id = ids.get(text(m.get("cDocType")), {}).get(text(m.get("cDocNo")))
             unit = number(m.get("dUnitCost"))
@@ -377,12 +385,13 @@ class StockService:
             "lLotControl": bool(prod.get("lLotControl")),
             "dFrom": date_from,
             "dTo": date_to,
+            "cTypes": wanted,
             "dOpening": quantity(opening),
             "dOpeningReserved": quantity(opening_res),
             "dQtyOnHand": quantity(b["qty"]),
             "dQtyReserved": quantity(b["reserved"]),
             "dQtyAvailable": quantity(b["qty"] - b["reserved"]),
-            "dClosing": quantity(rows[-1]["dBalance"]) if rows else quantity(opening),
+            "dClosing": quantity(closing),
             "items": rows,
         }
 
