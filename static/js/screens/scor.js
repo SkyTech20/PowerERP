@@ -1,7 +1,7 @@
 /* PowerERP: Reports > Supply chain indicators (step 7 of the SCOR / ISO plan). The figures of a period, grouped by
    the SCOR performance attributes (reliability, responsiveness, cost, assets), then the lots, the stock by product,
    the nonconformances and the deviations behind them. Read only. */
-import { $, $$, api, enc, esc, fmtDateTime, fmtInt, lang, money, t } from "../core.js";
+import { $, $$, api, enc, esc, fmtDateTime, fmtInt, lang, money, onDateFilter, reloadKeepingFocus, renderKeepingFocus, t } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { dl, qtyFmt } from "../resources/inventory.js";
 import { lotBadge } from "../resources/quality.js";
@@ -59,13 +59,22 @@ export function scorView() {
   const st = { preset: "90", from: daysAgo(90), to: iso(new Date()), horizon: "30" };
   let data = null;
   let error = "";
+  let seq = 0; // the latest load: an older answer that arrives later is dropped
   const query = () => `from=${enc(st.from)}&to=${enc(st.to)}&horizon=${enc(st.horizon)}`;
   return {
     async load() {
-      try { data = await api("kpi/scor?" + query()); error = ""; } catch (e) {
+      const n = ++seq;
+      try {
+        const r = await api("kpi/scor?" + query());
+        if (n !== seq) return false;
+        data = r;
+        error = "";
+      } catch (e) {
+        if (n !== seq) return false;
         error = t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic");
         if (!data) throw e;
       }
+      return true;
     },
     render() {
       const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
@@ -96,7 +105,8 @@ export function scorView() {
       this.bind();
     },
     bind() {
-      const reload = async () => { await this.load(); this.render(); };
+      // focus: the id of a date input to focus again after the render (the filter fired while the user was in it)
+      const reload = (focus) => reloadKeepingFocus(focus, () => this.load(), () => this.render());
       $("#scPreset").addEventListener("change", async (e) => {
         st.preset = e.target.value;
         const today = iso(new Date());
@@ -104,11 +114,17 @@ export function scorView() {
         else if (st.preset !== "custom") Object.assign(st, { from: daysAgo(Number(st.preset)), to: today });
         if (st.preset !== "custom") await reload(); else this.render();
       });
-      const date = (id, f) => $(id).addEventListener("change", async (e) => {
-        if (!e.target.value) return;
-        st[f] = e.target.value;
+      const date = (id, f) => onDateFilter($(id), async (v, how) => {
+        // SCOR always has both dates: show the applied one again, leaving the focus where the user moved it.
+        // Deferred: from a blur, the control the user moves to only gets the focus after this handler returns.
+        if (!v) {
+          const input = $(id);
+          setTimeout(() => { if (input && input.isConnected) renderKeepingFocus(() => this.render(), id); }, 0);
+          return;
+        }
+        st[f] = v;
         st.preset = "custom";
-        await reload();
+        await reload(how.fromTimer && id);
       });
       date("#scFrom", "from"); date("#scTo", "to");
       $("#scHorizon").addEventListener("change", async (e) => { st.horizon = e.target.value; await reload(); });
