@@ -392,7 +392,7 @@ As taxas vêm do *Purchase tax group* de cada produto (decisão 0023): morango, 
 |---|---|
 | Linha da recepção: *CC1* 999 | "Unknown or inactive cost center on a line". O campo só lista centros ativos; *CC2* só lista os do departamento escolhido. Depois deixe vazio. |
 | **Check** da 700001 | Sem problemas: lotes 700001-1 e 700001-2, validade hoje + 365 dias, 4,20 $/KG. |
-| **Post** das três | Entram no estoque. |
+| **Put in stock** das três | Entram no estoque. |
 | **Inventory > Stock on hand** | Cada lote na sua location: FRAISE-IQF 200 em R-A-01-1 e 200 em R-A-01-2, SUCRE 500, PECTINE 10, potes, tampas e etiquetas 1200, sachets 600. |
 | **Inventory > Products**, FRAISE-IQF | Custo médio **4,20 $** (as duas linhas do mesmo produto na mesma recepção mantêm a média). |
 | **Inventory > Inventory valuation** | 3 094,00 $ (1 680 + 730 + 684). |
