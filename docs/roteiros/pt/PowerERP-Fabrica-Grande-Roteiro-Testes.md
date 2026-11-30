@@ -317,13 +317,50 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 **Production > Manufactured items**: os 3 produtos fabricados já foram feitos na aba *Manufacturing* (seção 8).
 
-**Production > Recipes**, revisão A, *Batch*, depois **Submit** e **Approve**:
+**Production > Recipes > + New**: uma receita de cada vez, seguindo as abas da esquerda para a direita. Na lista de produtos de cada tabela, faça só a linha da receita que está cadastrando. Depois do **Save** a receita fica aberta: **Submit for review** e depois **Approve**.
 
-| Receita | Base | Materiais (operação 10) | Passos |
+**1. General**: *Revision* A, *Process type* **Batch** (vem *Discrete*: trocar), *Reason for this version* "Première version", *Yield %* 100. *Description*, *Valid from/until*, *Minimum/Maximum batch* vazios, *Issue lot-controlled materials before reporting* desmarcado.
+
+| Product | Base quantity | Unit | Notes |
 |---|---|---|---|
-| PUREE-FRAISE | 100 KG | FRAISE-IQF 105 KG, manual, do MP. Nota: "100 kg de purée : 105 kg de fraises (5 % d'évaporation)." | 10 *Material add* "Verser les fraises (lire le lot)"; 20 *Measure* "Température de cuisson (85 °C ou plus)", TEMP_CUISSON °C, alvo 90, mín. 85, máx. 98, obrigatório, **crítico**, fora do limite **segura o lote** |
-| CONF-FRAISE-250 | 100 UN | PUREE-FRAISE 15 KG (do **INT**), SUCRE 12 KG, PECTINE **300 G** (manual, do MP); POT-250, COUV-63, ETIQ-CONF 100 UN cada em *backflush* | 10 *Measure* "Brix de la confiture (61 à 65)", BRIX, alvo 63, crítico, **bloqueia**; 20 *Check* "Pots bien scellés", crítico, bloqueia |
-| PATE-FRUIT-200 | 100 UN | PUREE-FRAISE 10 KG (INT), SUCRE 11 KG, PECTINE 600 G; SACHET-200 100 UN em *backflush* | — |
+| PUREE-FRAISE | 100 | KG | 100 kg de purée : 105 kg de fraises (5 % d'évaporation). |
+| CONF-FRAISE-250 | 100 | UN | 100 pots de 250 ml. |
+| PATE-FRUIT-200 | 100 | UN | 100 sachets de 200 g. |
+
+**2. Operations**: **+ Add line**, só *Op.* e *Operation*; o resto fica vazio e o **Save** copia da operação padrão (work center, setup, *min / lot*, run time, crew).
+
+| Product | Op. | Operation |
+|---|---|---|
+| PUREE-FRAISE | 10 | CUIRE |
+| CONF-FRAISE-250 | 10 | REMPLIR |
+| PATE-FRUIT-200 | 10 | MOULER |
+
+**3. Materials**: **+ Add line** para cada componente. Todos na *Op.* 10, *Scrap %* vazio, *Fixed* desmarcado. A ordem de produção tira cada material do depósito padrão do produto (MP; a purée do INT).
+
+| Product | Seq. | Component | Quantity | Unit | Issue |
+|---|---|---|---|---|---|
+| PUREE-FRAISE | 10 | FRAISE-IQF | 105 | KG | Manual |
+| CONF-FRAISE-250 | 10 | PUREE-FRAISE | 15 | KG | Manual |
+| | 20 | SUCRE | 12 | KG | Manual |
+| | 30 | PECTINE | **300** | **G** | Manual |
+| | 40 | POT-250 | 100 | UN | Backflush |
+| | 50 | COUV-63 | 100 | UN | Backflush |
+| | 60 | ETIQ-CONF | 100 | UN | Backflush |
+| PATE-FRUIT-200 | 10 | PUREE-FRAISE | 10 | KG | Manual |
+| | 20 | SUCRE | 11 | KG | Manual |
+| | 30 | PECTINE | **600** | **G** | Manual |
+| | 40 | SACHET-200 | 100 | UN | Backflush |
+
+**4. Steps**: **+ Add step**, *Operation* 10. *Instruction*, *Attachment*, *Condition* vazios, *Second signature* desmarcado. PATE-FRUIT-200 não tem passos.
+
+| Product | Step | Step kind | Title (French) | Title (English) | O que preencher no tipo |
+|---|---|---|---|---|---|
+| PUREE-FRAISE | 10 | Add material | Verser les fraises (lire le lot) | Pour the strawberries (scan the lot) | *Material* 10 (FRAISE-IQF) |
+| | 20 | Measure | Température de cuisson (85 °C ou plus) | Cooking temperature (85 °C or more) | *Value code* TEMP_CUISSON, *Value type* Number, *Required*, *Unit* °C, *Min* 85, *Target* 90, *Max* 98, **Critical**, *If out of limits* **Hold the lot**; *Frequency* Each lot |
+| CONF-FRAISE-250 | 10 | Measure | Brix de la confiture (61 à 65) | Jam Brix (61 to 65) | *Value code* BRIX, Number, *Required*, *Unit* °Bx, *Min* 61, *Target* 63, *Max* 65, **Critical**, *If out of limits* **Block**; *Frequency* Once |
+| | 20 | Check | Pots bien scellés | Jars well sealed | *Required*, **Critical**, *If out of limits* **Block**; *Frequency* Once |
+
+**5. Co-products and by-products**: nenhum.
 
 | Passo | Esperado |
 |---|---|
