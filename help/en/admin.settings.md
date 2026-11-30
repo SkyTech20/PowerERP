@@ -99,4 +99,4 @@ The demo data to load:
 
 ## Clear all data {#admin.settings.clear}
 
-**🗑 Clear all data** deletes all the data, after a confirmation: GL accounts, cost centers, suppliers, products, stock, purchase orders, receptions, invoices, production, customers and the company profile. The users and the settings are kept. **Reset demo data** brings the demo back.
+**🗑 Clear all data** deletes all the data, after a confirmation: GL accounts, cost centers, suppliers, products, stock, purchase orders, receptions, invoices, production, customers and the company profile. The users and the settings are kept; the units of measure and their general conversions go back to the standard list (KG, G, LB, L, M, CM, UN, DZ, H...): the ones added by hand are deleted. **Reset demo data** brings the demo back.

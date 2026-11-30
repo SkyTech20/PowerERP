@@ -1,7 +1,8 @@
 """System module: the screens' files, the dashboard, the lookups, and the demo data life cycle (reset / clear).
 
 DataLifecycle replaces the old "hooks": each module registers the tables it seeds and what to do after a load
-or a clear; /api/reset loads the demo data again, /api/clear empties everything.
+or a clear; /api/reset loads the demo data again, /api/clear empties the business data (the reference tables that
+are the same for every company, such as the units of measure, go back to their standard rows).
 """
 
 from __future__ import annotations
@@ -29,10 +30,14 @@ class DataLifecycle:
       orders, rebuilt from two PowerWARE lists).
     after_load / on_clear: what follows a load (e.g. stock balances recalculated from the movements) or a clear.
     has_data: whether any of those tables holds a row (the start-up never seeds over business data).
+    clear_to: a reference table that is the same for every company (the units of measure and their general
+    conversions: a metre stays a metre): clear() loads its standard rows instead of emptying it, and has_data()
+    ignores it; reset loads its demo seed like any other table.
     """
 
     def __init__(self) -> None:
         self._repos: list[tuple[Any, str]] = []
+        self._clear_to: dict[str, Callable[[], list]] = {}
         self._datasets: list[tuple[tuple[str, ...], Loader, Callable[[], None]]] = []
         self._dataset_checks: list[Callable[[], bool]] = []
         self._after_load: list[Loader] = []
@@ -44,8 +49,10 @@ class DataLifecycle:
         self._stored: Callable[[], str | None] | None = None
         self._rebuild: Callable[[str], dict[str, Any]] | None = None
 
-    def add(self, repo: Any, key: str, rows: list) -> None:
+    def add(self, repo: Any, key: str, rows: list, clear_to: Callable[[], list] | None = None) -> None:
         self._repos.append((repo, key))
+        if clear_to is not None:
+            self._clear_to[key] = clear_to
         self._snapshot[key] = copy.deepcopy(rows)
 
     def add_stores(self, triples) -> None:
@@ -67,8 +74,11 @@ class DataLifecycle:
             self._dataset_checks.append(has_data)
 
     def has_data(self) -> bool:
-        """True when any table of the life cycle holds a row (count() of the repository, else all())."""
-        for repo, _key in self._repos:
+        """True when any table of the life cycle holds a row (count() of the repository, else all()). The
+        reference tables (clear_to) do not count: a cleared ERP is still an empty one."""
+        for repo, key in self._repos:
+            if key in self._clear_to:
+                continue
             count = getattr(repo, "count", None)
             if (count() if callable(count) else len(repo.all())) > 0:
                 return True
@@ -171,8 +181,11 @@ class DataLifecycle:
             fn()
         for _keys, _loader, clear in reversed(self._datasets):
             clear()
-        for repo, _key in reversed(self._repos):
-            repo.clear()
+        for repo, key in reversed(self._repos):
+            if key in self._clear_to:
+                repo.replace_all(self._clear_to[key]())
+            else:
+                repo.clear()
 
 
 class DashboardRegistry(list):
@@ -230,7 +243,9 @@ def _blueprint(lifecycle: DataLifecycle, dashboard: DashboardRegistry, lookups: 
 
     @bp.route("/api/clear", methods=["POST"])
     def clear():
-        """Empty every table (for demos that start from a blank ERP). /api/reset brings the demo data back."""
+        """Empty the business tables (for demos that start from a blank ERP); the units of measure and their
+        conversions go back to the standard list (the ones a company added are dropped). /api/reset brings the demo data back.
+        """
         lifecycle.clear()
         return jsonify({"ok": True})
 

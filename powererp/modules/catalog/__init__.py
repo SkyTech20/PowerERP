@@ -67,6 +67,22 @@ STANDARD_CONVERSIONS = (
 )
 
 
+def standard_units() -> list[Row]:
+    """The rows of the standard units: what "Clear all data" leaves in the table (docs/decisions/0020)."""
+    return [
+        {**S.DEFAULTS["uom"], "cCode": code, "cType": kind, "cDescFR": fr, "cDescEN": en}
+        for code, kind, fr, en in STANDARD_UNITS
+    ]
+
+
+def standard_conversions() -> list[Row]:
+    """The rows of the standard general conversions (docs/decisions/0020)."""
+    return [
+        {**S.DEFAULTS["uom_conversions"], "cFromUOM": a, "cToUOM": b, "dFactor": factor}
+        for a, b, factor in STANDARD_CONVERSIONS
+    ]
+
+
 class UnitConversionService(CrudService):
     """General conversions between two units, for every product: 1 cFromUOM = dFactor cToUOM.
     One pair is entered once: the reverse (1 G = 0.001 KG) is deduced."""
@@ -286,6 +302,9 @@ def register(app: Flask, c: Container, seed: dict) -> None:
 
     c.get("lookups").register("product_uoms", product_units)
     c.get("lookups").register("categories", label_lookup(categories, DESC_FR, DESC_EN))
-    c.get("lifecycle").add(units.repo, "inv_uom", seed.get("uom", []))
-    c.get("lifecycle").add(conversions.repo, "inv_uom_conversions", seed.get("uom_conversions", []))
+    # the same for every company: "Clear all data" leaves the standard list (a metre stays a metre)
+    c.get("lifecycle").add(units.repo, "inv_uom", seed.get("uom", []), clear_to=standard_units)
+    c.get("lifecycle").add(
+        conversions.repo, "inv_uom_conversions", seed.get("uom_conversions", []), clear_to=standard_conversions
+    )
     c.get("lifecycle").add(categories.repo, "inv_categories", seed.get("categories", []))

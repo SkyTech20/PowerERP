@@ -99,4 +99,4 @@ Les données de démonstration à charger :
 
 ## Vider toutes les données {#admin.settings.clear}
 
-**🗑 Vider toutes les données** supprime toutes les données, après une confirmation : comptes GL, centres de coûts, fournisseurs, produits, stock, bons de commande, réceptions, factures, production, clients et profil de l'entreprise. Les utilisateurs et les paramètres sont conservés. **Réinitialiser les données** ramène la démo.
+**🗑 Vider toutes les données** supprime toutes les données, après une confirmation : comptes GL, centres de coûts, fournisseurs, produits, stock, bons de commande, réceptions, factures, production, clients et profil de l'entreprise. Les utilisateurs et les paramètres sont conservés ; les unités de mesure et leurs conversions générales reviennent à la liste standard (KG, G, LB, L, M, CM, UN, DZ, H...) : celles ajoutées à la main sont supprimées. **Réinitialiser les données** ramène la démo.
