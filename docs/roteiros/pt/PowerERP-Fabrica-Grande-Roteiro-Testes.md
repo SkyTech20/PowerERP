@@ -10,9 +10,9 @@ A fábrica é a **Les Aliments Nordiques inc.**, de Lévis (QC). Ela compra frai
 | **INT** | Intermediário (purée) | T-A-01 a T-A-04 (4 tanques) |
 | **PF** | Produtos finais | F-A-01-1 a F-B-04-2 (2 ruas × 4 prateleiras × 2 andares = 16) + EXPED (expedição) |
 
-Os rótulos de tela estão em inglês, como aparecem no ERP com o botão **EN**. Os valores esperados foram conferidos no ERP em 2026-11-28. Use as datas indicadas (1 a 3 de dezembro de 2026) para ter os mesmos vencimentos.
+Os rótulos de tela estão em inglês, como aparecem no ERP com o botão **EN**. Os valores esperados foram conferidos no ERP em 2026-11-30, depois dos PRs #67 a #70. **Use sempre a data do dia** (o campo já vem com ela): o ERP recusa apontar produção numa data futura. Por isso as validades aparecem como "hoje + N dias".
 
-**Antes de começar:** entre como administrador. Tenha à mão uma imagem do logo (PNG, JPEG, GIF ou WEBP, até 5 MB).
+**Antes de começar:** entre como administrador. O logo da empresa está pronto em [assets/aliments-nordiques-logo.png](../assets/aliments-nordiques-logo.png) (PNG transparente, 1200 × 400; a fonte em SVG está ao lado). Baixe o arquivo para o computador.
 
 ---
 
@@ -22,8 +22,9 @@ Os rótulos de tela estão em inglês, como aparecem no ERP com o botão **EN**.
 |---|---|
 | **Administration > System settings**, card *Data*, **Clear all data** e confirmar | Mensagem "All data cleared." Usuários, perfis e configurações continuam. |
 | **Inventory > Products**, **Suppliers**, **GL Accounts / Cost Centers** | Listas vazias. |
+| **Inventory > Categories / units** | As **unidades padrão continuam** (são iguais para toda empresa): CM, DZ, G, H, KG, KM, L, LB, M, MG, MIN, ML, MM, UN, com as conversões padrão (1 KG = 1000 G, 1 DZ = 12 UN…). Categorias vazias. |
 
-> Os números das ordens de produção, das não conformidades e das notas de crédito continuam de onde estavam (não se repetem nunca, nem depois de limpar). Anote o número que o ERP der e use-o nos passos seguintes. As faturas recomeçam no número definido na empresa.
+> Os números das ordens de produção, das não conformidades e das notas de crédito continuam de onde estavam (não se repetem nunca, nem depois de limpar). Anote o número que o ERP der e use-o nos passos seguintes. As faturas começam no número definido na empresa (5001); se este roteiro já foi feito antes, continuam depois da última (5003, 5004…).
 
 ## 1. A empresa e o logo
 
@@ -45,7 +46,7 @@ Os rótulos de tela estão em inglês, como aparecem no ERP com o botão **EN**.
 | **Save** | "Company profile saved." |
 | *Logo*: aparece "No logo". **Choose an image…** e escolher um arquivo .pdf ou .txt | Recusado: "This file is not an image the ERP can read (use PNG, JPEG, GIF or WebP)." |
 | Escolher uma imagem de mais de 5 MB | Recusado: "The image is too big (5 MB at most)." |
-| Escolher o logo certo | "Logo saved." A prévia aparece; o botão vira **Change the logo…** e surge **Remove the logo**. Uma imagem grande é reduzida (cabe em 600 × 240) e girada conforme a foto. |
+| Escolher o arquivo `aliments-nordiques-logo.png` | "Logo saved." A prévia aparece; o botão vira **Change the logo…** e surge **Remove the logo**. Uma imagem grande é reduzida (cabe em 600 × 240) e girada conforme a foto. |
 | Recarregar a página (F5) | O logo continua. |
 | **Remove the logo**, confirmar, e depois escolher de novo | Some ("No logo") e volta. Deixe o logo para o resto do roteiro. |
 | Ícone **?** do card | A ajuda explica onde o logo é impresso (faturas, notas de crédito e Excel de rastreabilidade). |
@@ -121,8 +122,8 @@ Aba *Cost centers*:
 
 | Passo | Valor |
 |---|---|
-| Unidades | KG (Kilogramme / Kilogram, peso), G (Gramme / Gram, peso), UN (Unité / Each, contagem). |
-| Conversão | 1 KG = 1000 G. |
+| Unidades | Nada a criar: KG (Kilogram), G (Gram) e UN (Unit) já existem, vindos do **Clear all data**. Conferir que estão ativas. |
+| Conversão | 1 KG = 1000 G já existe. Criar de novo KG → G: recusado como duplicada. |
 | Categorias | RAW Matières premières / Raw materials; PACK Emballages / Packaging; WIP Produits semi-finis / Semi-finished products; FG Produits finis / Finished products. |
 
 ## 6. Depósitos e locations (rua, prateleira, andar)
@@ -219,7 +220,7 @@ Aba *Cost centers*:
 
 ## 10. Compras e recepções
 
-**Purchasing > Purchase orders** (data 2026-11-30):
+**Purchasing > Purchase orders** (data de hoje):
 
 | PO | Fornecedor | Linhas | Subtotal |
 |---|---|---|---|
@@ -227,7 +228,7 @@ Aba *Cost centers*:
 | PO-1002 | SUCRES-LAUR | SUCRE 500 KG × 1,10; PECTINE 10 KG × 18,00 | 730,00 $ |
 | PO-1003 | EMBAL-QC | POT-250 1200 × 0,38; COUV-63 1200 × 0,09; ETIQ-CONF 1200 × 0,04; SACHET-200 600 × 0,12 | 684,00 $ |
 
-**Purchasing > Receptions** (data 2026-12-01, *Warehouse* MP). Digite a location e o lote do fornecedor em cada linha:
+**Purchasing > Receptions** (data de hoje, *Warehouse* MP). Digite a location e o lote do fornecedor em cada linha:
 
 | Reception | PO | Linhas (location, lote do fornecedor) |
 |---|---|---|
@@ -238,7 +239,7 @@ Aba *Cost centers*:
 | Passo | Esperado |
 |---|---|
 | Linha da recepção: *Department* 999 | "Unknown or inactive cost center on a line". O campo só lista centros ativos; *Sub-department* só lista os do departamento escolhido. |
-| **Check** da 700001 | Sem problemas: lotes 700001-1 e 700001-2, validade 2027-12-01 (365 dias), 4,20 $/KG. |
+| **Check** da 700001 | Sem problemas: lotes 700001-1 e 700001-2, validade hoje + 365 dias, 4,20 $/KG. |
 | **Post** das três | Entram no estoque. |
 | **Inventory > Stock on hand** | Cada lote na sua location: FRAISE-IQF 200 em R-A-01-1 e 200 em R-A-01-2, SUCRE 500, PECTINE 10, potes, tampas e etiquetas 1200, sachets 600. |
 | **Inventory > Products**, FRAISE-IQF | Custo médio **4,20 $** (as duas linhas do mesmo produto na mesma recepção mantêm a média). |
@@ -257,7 +258,7 @@ Aba *Cost centers*:
 
 ## 12. Produção da purée (INT) e o desvio de temperatura
 
-**Production > Production orders**, **New**: PUREE-FRAISE 100 KG, *Warehouse* INT, início e prazo 2026-12-02.
+**Production > Production orders**, **New**: PUREE-FRAISE 100 KG, *Warehouse* INT, início e prazo hoje.
 
 | Passo | Esperado |
 |---|---|
@@ -265,9 +266,11 @@ Aba *Cost centers*:
 | **Save**, **Release**, **Show the lots** | 105 KG do lote 700001-1 (R-A-01-1). |
 | **Issue** | Materiais consumidos. |
 | Passo 10 (verser) e passo 20 temperatura **92** | Dentro do limite. |
-| **Report**: *Quantity made* 100, *Location* T-A-01 | Lote MO&lt;n&gt; (ex.: MO16), validade 30 dias, custo 5,3683 / KG. |
+| **Report**: *Quantity made* 100, *Location* T-A-01 | Lote MO&lt;n&gt; (ex.: MO16), validade hoje + 30 dias, custo 5,3683 / KG. |
 | **Complete** e **Close** | Custo real 536,83 $: materiais 441,00 + operações 95,83. |
-| Segunda ordem igual; temperatura **81** com o comentário "Brûleur 2 en panne"; *Quantity made* 98 em T-A-02 | O passo fica fora do limite e o lote novo vai **automaticamente para *On hold***. Os lotes usados: 95 KG do 700001-1 e 10 KG do 700001-2 (FEFO). Custo real 534,91 $ = 5,4583 / KG (98 KG feitos). |
+| Segunda ordem igual; temperatura **81** sem comentário | "The value is out of its limits: write the corrective action". |
+| Temperatura **81** com o comentário "Brûleur 2 en panne"; **Report** 98 KG em T-A-02 | O passo fica em desvio e o lote novo vai **automaticamente para *On hold***. Os lotes usados: 95 KG do 700001-1 e 10 KG do 700001-2 (FEFO). |
+| **Complete** | Recusado: "Required steps of the recipe are not done yet" (10/20 Cooking temperature). A ordem fica *In progress* até a qualidade decidir (seção 13 e fim da 14). |
 | **Quality > Lot status** | O lote da 2ª ordem *On hold*, motivo "Order &lt;n&gt;, step 10/20 Cooking temperature (85 °C or more): 81 °C". |
 
 ## 13. Qualidade: não conformidade
@@ -281,26 +284,28 @@ Aba *Cost centers*:
 | *Severity* | Major |
 | *Description* | Température de cuisson 81 °C (minimum 85 °C). |
 | *Cause* | Brûleur 2 en panne. |
-| *Disposition* | Scrap |
-| *Action* | Brûleur réparé; vérification du brûleur ajoutée à l'entretien hebdomadaire. |
+| *Disposition* | Rework |
+| *Action* | Brûleur réparé; purée recuite à 90 °C; vérification du brûleur ajoutée à l'entretien hebdomadaire. |
 
 | Passo | Esperado |
 |---|---|
-| **Save** | NC aberta, com número. |
-| **Quality > Lot status**, o lote, mudar para *Rejected* com o motivo "NC &lt;n&gt; : cuisson à 81 °C, lot détruit." | Histórico: Released → On hold → Rejected. |
-| **Close** da NC | *Closed*, *Disposition* Scrap. |
+| **Save** | NC aberta, com número. O lote continua *On hold* enquanto a purée não é recozida (fim da seção 14). |
 
 ## 14. Produtos finais (PF)
 
 | Ordem | Passos | Esperado |
 |---|---|---|
 | CONF-FRAISE-250 100 UN, *Warehouse* PF | Materiais | PUREE-FRAISE 15 KG do INT, SUCRE 12 KG, PECTINE 0,3 KG, potes, tampas e etiquetas 100 UN. Custo estimado 208,87 $. |
-| | **Show the lots** | A purée sai do lote **bom** (o da 1ª ordem, em T-A-01). O lote rejeitado nunca é usado. |
+| | **Show the lots** | A purée sai do lote **bom** (o da 1ª ordem, em T-A-01). O lote retido nunca é usado. |
 | | **Issue**; Brix 60 sem comentário | "The value is out of its limits: write the corrective action". Com o comentário "Trop liquide" grava, mas o **Report** recusa: "A critical step is out of its limits: record it again within its limits first". |
-| | Brix 63; *Pots bien scellés* = Yes; **Report** 100 em F-A-01-1 | Lote MO&lt;n&gt;, validade 540 dias. Potes, tampas e etiquetas saem sozinhos (*backflush*). |
+| | Brix 63; *Pots bien scellés* = Yes; **Report** 100 em F-A-01-1 | Lote MO&lt;n&gt;, validade hoje + 540 dias. Potes, tampas e etiquetas saem sozinhos (*backflush*). |
 | | **Complete**, **Close** | Real 208,87 $: materiais 150,12 + operações 58,75 = 2,0887 / UN. |
-| PATE-FRUIT-200 100 UN, PF | **Report** 100 em F-B-01-1 | Real 197,33 $: materiais 88,58 + operações 108,75 = 1,9733 / UN. |
-| **Inventory > Stock on hand**, depósito PF | | Geleia 100 em F-A-01-1, pâtes de fruits 100 em F-B-01-1. No INT: purée boa 75 KG (100 − 15 − 10) e a rejeitada 98 KG. No MP: FRAISE-IQF 190 KG (lote 700001-2), SUCRE 477, PECTINE 9,1, potes/tampas/etiquetas 1100, sachets 500. |
+| PATE-FRUIT-200 100 UN, PF | **Report** 100 em F-B-01-1 | Validade hoje + 365 dias. Real 197,33 $: materiais 88,58 + operações 108,75 = 1,9733 / UN. |
+| Voltar à 2ª ordem de purée (recozida) | Passo 20: temperatura **90** com o comentário "Purée recuite après réparation du brûleur" | Passo *done*. O lote continua *On hold*: só a qualidade libera. |
+| | **Complete**, **Close** | Custo real 534,91 $ = 5,4583 / KG (98 KG feitos). |
+| **Quality > Lot status**, o lote da 2ª ordem | *Released* com o motivo "NC &lt;n&gt; : purée recuite à 90 °C, conforme." | Histórico: Released → On hold → Released. |
+| **Quality > Nonconformances**, **Close** da NC | | *Closed*, *Disposition* Rework. |
+| **Inventory > Stock on hand**, depósito PF | | Geleia 100 em F-A-01-1, pâtes de fruits 100 em F-B-01-1. No INT: purée da 1ª ordem 75 KG (100 − 15 − 10) e a da 2ª, liberada, 98 KG. No MP: FRAISE-IQF 190 KG (lote 700001-2), SUCRE 477, PECTINE 9,1, potes/tampas/etiquetas 1100, sachets 500. |
 
 ## 15. Clientes e lista de preços
 
@@ -315,13 +320,13 @@ Aba *Cost centers*:
 
 ## 16. Vendas, impressão com logo e nota de crédito
 
-**Sales > Invoices** (data 2026-12-03):
+**Sales > Invoices** (data de hoje):
 
 | Fatura | Linhas | Esperado |
 |---|---|---|
 | EPICERIE-BEAUCE | 48 confitures + 24 pâtes de fruits | Confiture 3,75 (lista, faixa de 48), sem imposto (ZERO) = 180,00; pâtes 4,95 com QC = 118,80. Subtotal 298,80, TPS 5,94, TVQ 11,85, **total 316,59 $**. |
 | | **Check** | Sai do lote da geleia em F-A-01-1 e do lote das pâtes em F-B-01-1. |
-| | **Post** | Número **5001**. Custo 147,62 $. |
+| | **Post** | Número **5001** (ou o seguinte, ver seção 0). Custo 147,62 $. |
 | | **Print** | Logo no canto da fatura, ao lado do nome da empresa; texto em francês; números de TPS e TVQ; nota da fatura. |
 | CAFE-VIEUX-QC | 12 confitures + 6 pâtes | Preço do produto (4,25 e 5,50): 51,00 + 33,00 = 84,00, TPS 1,65, TVQ 3,29, **total 88,94 $**. **Post**: número **5002**. **Print** em inglês, com o logo. |
 | Na 5001, **Credit** | Deixar só a confiture, quantidade 2, sem *Return to stock* (potes quebrados) | Total 7,50 $ sem imposto. **Post**: NC-&lt;n&gt;. |
@@ -337,6 +342,7 @@ Aba *Cost centers*:
 | *Uses* / *Customers* | A purée dos dois lotes, a geleia e as pâtes, e os clientes EPICERIE-BEAUCE e CAFE-VIEUX-QC (recall). |
 | Lote da geleia | Volta à purée boa e daí à fraise 700001-1 e ao fornecedor. |
 | **Export** (Excel) | A planilha *Summary* abre com o **logo** no topo, acima do resumo. |
+| *Uses*, o lote da 2ª ordem de purée | Ainda sem uso: ela foi liberada depois da geleia e das pâtes. |
 
 ## 18. Ajuda das telas
 

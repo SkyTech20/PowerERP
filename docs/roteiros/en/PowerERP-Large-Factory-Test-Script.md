@@ -10,9 +10,9 @@ The factory is **Les Aliments Nordiques inc.**, in Lévis (QC). It buys frozen s
 | **INT** | Semi-finished goods (puree) | T-A-01 to T-A-04 (4 tanks) |
 | **PF** | Finished goods | F-A-01-1 to F-B-04-2 (2 aisles × 4 racks × 2 levels = 16) + EXPED (shipping) |
 
-Screen labels are in English, as the ERP shows them with the **EN** button. The expected values were checked in the ERP on 2026-11-28. Use the dates given (December 1 to 3, 2026) to get the same expiry dates.
+Screen labels are in English, as the ERP shows them with the **EN** button. The expected values were checked in the ERP on 2026-11-30, after PRs #67 to #70. **Always use today's date** (the field comes with it): the ERP refuses to post production on a future date. This is why expiry dates are given as "today + N days".
 
-**Before you start:** log in as an administrator. Have a logo image at hand (PNG, JPEG, GIF or WEBP, 5 MB at most).
+**Before you start:** log in as an administrator. The company logo is ready in [assets/aliments-nordiques-logo.png](../assets/aliments-nordiques-logo.png) (transparent PNG, 1200 × 400; the SVG source is next to it). Download the file to your computer.
 
 ---
 
@@ -22,8 +22,9 @@ Screen labels are in English, as the ERP shows them with the **EN** button. The 
 |---|---|
 | **Administration > System settings**, card *Data*, **Clear all data** and confirm | "All data cleared." Users, roles and settings are kept. |
 | **Inventory > Products**, **Suppliers**, **GL Accounts / Cost Centers** | Empty lists. |
+| **Inventory > Categories / units** | The **standard units are kept** (they are the same for every company): CM, DZ, G, H, KG, KM, L, LB, M, MG, MIN, ML, MM, UN, with the standard conversions (1 KG = 1000 G, 1 DZ = 12 UN…). No categories. |
 
-> Production order, nonconformance and credit note numbers carry on from where they were (they are never reused, not even after clearing). Write down the number the ERP gives and use it in the next steps. Invoices start again at the number set on the company.
+> Production order, nonconformance and credit note numbers carry on from where they were (they are never reused, not even after clearing). Write down the number the ERP gives and use it in the next steps. Invoices start at the number set on the company (5001); if this script was run before, they carry on after the last one (5003, 5004…).
 
 ## 1. The company and the logo
 
@@ -45,7 +46,7 @@ Screen labels are in English, as the ERP shows them with the **EN** button. The 
 | **Save** | "Company profile saved." |
 | *Logo* shows "No logo". **Choose an image…** and pick a .pdf or .txt file | Refused: "This file is not an image the ERP can read (use PNG, JPEG, GIF or WebP)." |
 | Pick an image over 5 MB | Refused: "The image is too big (5 MB at most)." |
-| Pick the right logo | "Logo saved." The preview shows; the button becomes **Change the logo…** and **Remove the logo** appears. A large image is made smaller (it fits 600 × 240) and turned upright like the photo. |
+| Pick the file `aliments-nordiques-logo.png` | "Logo saved." The preview shows; the button becomes **Change the logo…** and **Remove the logo** appears. A large image is made smaller (it fits 600 × 240) and turned upright like the photo. |
 | Reload the page (F5) | The logo is still there. |
 | **Remove the logo**, confirm, then pick it again | It goes ("No logo") and comes back. Keep the logo for the rest of the script. |
 | The card's **?** icon | The help says where the logo is printed (invoices, credit notes and the traceability Excel file). |
@@ -121,8 +122,8 @@ Tab *Cost centers*:
 
 | Step | Value |
 |---|---|
-| Units | KG (Kilogramme / Kilogram, weight), G (Gramme / Gram, weight), UN (Unité / Each, count). |
-| Conversion | 1 KG = 1000 G. |
+| Units | Nothing to create: KG (Kilogram), G (Gram) and UN (Unit) are already there after **Clear all data**. Check they are active. |
+| Conversion | 1 KG = 1000 G is already there. Creating KG → G again: refused as a duplicate. |
 | Categories | RAW Matières premières / Raw materials; PACK Emballages / Packaging; WIP Produits semi-finis / Semi-finished products; FG Produits finis / Finished products. |
 
 ## 6. Warehouses and locations (aisle, rack, level)
@@ -219,7 +220,7 @@ Tab *Cost centers*:
 
 ## 10. Purchasing and receptions
 
-**Purchasing > Purchase orders** (date 2026-11-30):
+**Purchasing > Purchase orders** (today's date):
 
 | PO | Supplier | Lines | Subtotal |
 |---|---|---|---|
@@ -227,7 +228,7 @@ Tab *Cost centers*:
 | PO-1002 | SUCRES-LAUR | SUCRE 500 KG × 1.10; PECTINE 10 KG × 18.00 | $730.00 |
 | PO-1003 | EMBAL-QC | POT-250 1200 × 0.38; COUV-63 1200 × 0.09; ETIQ-CONF 1200 × 0.04; SACHET-200 600 × 0.12 | $684.00 |
 
-**Purchasing > Receptions** (date 2026-12-01, *Warehouse* MP). Type the location and the supplier lot on each line:
+**Purchasing > Receptions** (today's date, *Warehouse* MP). Type the location and the supplier lot on each line:
 
 | Reception | PO | Lines (location, supplier lot) |
 |---|---|---|
@@ -238,7 +239,7 @@ Tab *Cost centers*:
 | Step | Expected |
 |---|---|
 | Reception line: *Department* 999 | "Unknown or inactive cost center on a line". The field only lists active centers; *Sub-department* only lists those of the department picked. |
-| **Check** of 700001 | No problem: lots 700001-1 and 700001-2, expiry 2027-12-01 (365 days), $4.20/KG. |
+| **Check** of 700001 | No problem: lots 700001-1 and 700001-2, expiry today + 365 days, $4.20/KG. |
 | **Post** all three | They go into the stock. |
 | **Inventory > Stock on hand** | Each lot in its location: FRAISE-IQF 200 in R-A-01-1 and 200 in R-A-01-2, SUCRE 500, PECTINE 10, jars, lids and labels 1200, pouches 600. |
 | **Inventory > Products**, FRAISE-IQF | Average cost **$4.20** (two lines of the same product in the same reception keep the average). |
@@ -257,7 +258,7 @@ Tab *Cost centers*:
 
 ## 12. Making the puree (INT) and the temperature deviation
 
-**Production > Production orders**, **New**: PUREE-FRAISE 100 KG, *Warehouse* INT, start and due 2026-12-02.
+**Production > Production orders**, **New**: PUREE-FRAISE 100 KG, *Warehouse* INT, start and due today.
 
 | Step | Expected |
 |---|---|
@@ -265,9 +266,11 @@ Tab *Cost centers*:
 | **Save**, **Release**, **Show the lots** | 105 KG of lot 700001-1 (R-A-01-1). |
 | **Issue** | Materials issued. |
 | Step 10 (pour) and step 20 temperature **92** | Within the limits. |
-| **Report**: *Quantity made* 100, *Location* T-A-01 | Lot MO&lt;n&gt; (e.g. MO16), 30-day expiry, cost 5.3683 / KG. |
+| **Report**: *Quantity made* 100, *Location* T-A-01 | Lot MO&lt;n&gt; (e.g. MO16), expiry today + 30 days, cost 5.3683 / KG. |
 | **Complete** and **Close** | Actual cost $536.83: materials 441.00 + operations 95.83. |
-| A second identical order; temperature **81** with the comment "Brûleur 2 en panne"; *Quantity made* 98 in T-A-02 | The step is out of its limits and the new lot goes **on hold automatically**. Lots used: 95 KG of 700001-1 and 10 KG of 700001-2 (FEFO). Actual cost $534.91 = 5.4583 / KG (98 KG made). |
+| A second identical order; temperature **81** without a comment | "The value is out of its limits: write the corrective action". |
+| Temperature **81** with the comment "Brûleur 2 en panne"; **Report** 98 KG in T-A-02 | The step stays in deviation and the new lot goes **on hold automatically**. Lots used: 95 KG of 700001-1 and 10 KG of 700001-2 (FEFO). |
+| **Complete** | Refused: "Required steps of the recipe are not done yet" (10/20 Cooking temperature). The order stays *In progress* until quality decides (section 13 and the end of 14). |
 | **Quality > Lot status** | The second order's lot *On hold*, reason "Order &lt;n&gt;, step 10/20 Cooking temperature (85 °C or more): 81 °C". |
 
 ## 13. Quality: nonconformance
@@ -281,26 +284,28 @@ Tab *Cost centers*:
 | *Severity* | Major |
 | *Description* | Température de cuisson 81 °C (minimum 85 °C). |
 | *Cause* | Brûleur 2 en panne. |
-| *Disposition* | Scrap |
-| *Action* | Brûleur réparé; vérification du brûleur ajoutée à l'entretien hebdomadaire. |
+| *Disposition* | Rework |
+| *Action* | Brûleur réparé; purée recuite à 90 °C; vérification du brûleur ajoutée à l'entretien hebdomadaire. |
 
 | Step | Expected |
 |---|---|
-| **Save** | An open NC, with its number. |
-| **Quality > Lot status**, the lot, change to *Rejected* with the reason "NC &lt;n&gt; : cuisson à 81 °C, lot détruit." | History: Released → On hold → Rejected. |
-| **Close** the NC | *Closed*, *Disposition* Scrap. |
+| **Save** | An open NC, with its number. The lot stays *On hold* until the puree is cooked again (end of section 14). |
 
 ## 14. Finished products (PF)
 
 | Order | Steps | Expected |
 |---|---|---|
 | CONF-FRAISE-250 100 UN, *Warehouse* PF | Materials | PUREE-FRAISE 15 KG from INT, SUCRE 12 KG, PECTINE 0.3 KG, jars, lids and labels 100 UN. Estimated cost $208.87. |
-| | **Show the lots** | The puree comes from the **good** lot (the first order's, in T-A-01). The rejected lot is never used. |
+| | **Show the lots** | The puree comes from the **good** lot (the first order's, in T-A-01). The held lot is never used. |
 | | **Issue**; Brix 60 without a comment | "The value is out of its limits: write the corrective action". With the comment "Trop liquide" it is saved, but **Report** refuses: "A critical step is out of its limits: record it again within its limits first". |
-| | Brix 63; *Pots bien scellés* = Yes; **Report** 100 in F-A-01-1 | Lot MO&lt;n&gt;, 540-day expiry. Jars, lids and labels go out by themselves (*backflush*). |
+| | Brix 63; *Pots bien scellés* = Yes; **Report** 100 in F-A-01-1 | Lot MO&lt;n&gt;, expiry today + 540 days. Jars, lids and labels go out by themselves (*backflush*). |
 | | **Complete**, **Close** | Actual $208.87: materials 150.12 + operations 58.75 = 2.0887 / UN. |
-| PATE-FRUIT-200 100 UN, PF | **Report** 100 in F-B-01-1 | Actual $197.33: materials 88.58 + operations 108.75 = 1.9733 / UN. |
-| **Inventory > Stock on hand** | | PF: jam 100 in F-A-01-1, fruit jellies 100 in F-B-01-1. INT: good puree 75 KG (100 − 15 − 10) and the rejected one 98 KG. MP: FRAISE-IQF 190 KG (lot 700001-2), SUCRE 477, PECTINE 9.1, jars/lids/labels 1100, pouches 500. |
+| PATE-FRUIT-200 100 UN, PF | **Report** 100 in F-B-01-1 | Expiry today + 365 days. Actual $197.33: materials 88.58 + operations 108.75 = 1.9733 / UN. |
+| Back on the second puree order (cooked again) | Step 20: temperature **90** with the comment "Purée recuite après réparation du brûleur" | Step *done*. The lot stays *On hold*: only quality releases it. |
+| | **Complete**, **Close** | Actual cost $534.91 = 5.4583 / KG (98 KG made). |
+| **Quality > Lot status**, the second order's lot | *Released* with the reason "NC &lt;n&gt; : purée recuite à 90 °C, conforme." | History: Released → On hold → Released. |
+| **Quality > Nonconformances**, **Close** the NC | | *Closed*, *Disposition* Rework. |
+| **Inventory > Stock on hand** | | PF: jam 100 in F-A-01-1, fruit jellies 100 in F-B-01-1. INT: the first order's puree 75 KG (100 − 15 − 10) and the second one's, released, 98 KG. MP: FRAISE-IQF 190 KG (lot 700001-2), SUCRE 477, PECTINE 9.1, jars/lids/labels 1100, pouches 500. |
 
 ## 15. Customers and price list
 
@@ -315,13 +320,13 @@ Tab *Cost centers*:
 
 ## 16. Sales, printing with the logo and a credit note
 
-**Sales > Invoices** (date 2026-12-03):
+**Sales > Invoices** (today's date):
 
 | Invoice | Lines | Expected |
 |---|---|---|
 | EPICERIE-BEAUCE | 48 jams + 24 fruit jellies | Jam 3.75 (price list, 48 break), no tax (ZERO) = 180.00; jellies 4.95 with QC = 118.80. Subtotal 298.80, TPS 5.94, TVQ 11.85, **total $316.59**. |
 | | **Check** | Taken from the jam lot in F-A-01-1 and the jellies lot in F-B-01-1. |
-| | **Post** | Number **5001**. Cost $147.62. |
+| | **Post** | Number **5001** (or the next one, see section 0). Cost $147.62. |
 | | **Print** | The logo at the top of the invoice, next to the company name; French text; TPS and TVQ numbers; the invoice note. |
 | CAFE-VIEUX-QC | 12 jams + 6 jellies | Product price (4.25 and 5.50): 51.00 + 33.00 = 84.00, TPS 1.65, TVQ 3.29, **total $88.94**. **Post**: number **5002**. **Print** in English, with the logo. |
 | On 5001, **Credit** | Keep only the jam, quantity 2, without *Return to stock* (broken jars) | Total $7.50, no tax. **Post**: NC-&lt;n&gt;. |
@@ -337,6 +342,7 @@ Tab *Cost centers*:
 | *Uses* / *Customers* | Both puree lots, the jam and the jellies, and the customers EPICERIE-BEAUCE and CAFE-VIEUX-QC (recall). |
 | The jam lot | Goes back to the good puree, then to strawberry lot 700001-1 and the supplier. |
 | **Export** (Excel) | The *Summary* sheet opens with the **logo** at the top, above the summary. |
+| *Uses* of the second puree order's lot | Not used yet: it was released after the jam and the jellies were made. |
 
 ## 18. Screen help
 
