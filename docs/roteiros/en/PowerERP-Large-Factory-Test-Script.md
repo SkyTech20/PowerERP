@@ -145,10 +145,13 @@ Tab *Cost centers*:
 | *Aisle* A to Z, *Rack* 01 to 99, *Level* 1 to 9 | Refused: "Too many locations at once (2000 at most): make smaller ranges." |
 | *Rack* 03 to 01 | Refused: "Invalid range: … the first one not after the last." |
 | **New location** (in the tab): QUAI, "Quai de réception", *Type* Receiving, *Several products* ticked, *Zone*, *Aisle*, *Rack* and *Level* empty | Back on MP's *Locations* tab with QUAI in the list. **Back** from a location always returns to its warehouse. |
-| MP's *Warehouse* tab: *Receiving location* QUAI, **Save** | Saved. |
-| INT: *Zone* T, *Aisle* A, *Rack* 01 to 04, no *Level*, *Type* Picking | 4 locations: T-A-01 to T-A-04. *Receiving location* T-A-01. |
+| MP's *Warehouse* tab: open the *Receiving location* list | Only QUAI shows: the list has only locations of type *Receiving*, active and not blocked. |
+| *Receiving location* QUAI, **Save** | Saved; back to the warehouse list. |
+| Open QUAI and change its *Type* to Reserve, **Save** | Refused: "This location is the receiving or shipping location of its warehouse: it keeps its type…". Cancel. |
+| INT: *Zone* T, *Aisle* A, *Rack* 01 to 04, no *Level*, *Type* Picking | 4 locations: T-A-01 to T-A-04. *Receiving location* stays **empty** (INT has no location of type Receiving; production always gives the tank). |
 | PF: *Zone* F, *Aisle* A to B, *Rack* 01 to 04, *Level* 1 to 2, *Type* Reserve | 16 locations: F-A-01-1 to F-B-04-2. |
-| PF: **New location** EXPED, "Quai d'expédition", *Type* Shipping, no zone/aisle/rack/level | *Shipping location* EXPED, *Receiving location* F-A-01-1. |
+| PF: **New location** EXPED, "Quai d'expédition", *Type* Shipping, no zone/aisle/rack/level | *Shipping location* EXPED (the list shows only EXPED). *Receiving location* stays **empty**: the racks are Reserve and production gives the rack. |
+| If INT or PF already had a rack/tank as *Receiving location* (older version of this script) | The warehouse **Save** refuses: "This location is not of the right type…". Clear the field and save. |
 | A warehouse with more than 10 locations | The search box shows: typing "B-02" filters the list. |
 
 ## 7. Suppliers
@@ -285,7 +288,7 @@ One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 **8. Stock**: view only (empty until the first reception).
 
-**9. Manufacturing**: only for PUREE-FRAISE, CONF-FRAISE-250 and PATE-FRUIT-200, **after saving** the product. Click **+ Add the manufacturing data**: *Make or buy* = Make, *Traceability* = By lot, save. Back on the tab, the summary shows Make and By lot. On the raw materials the tab stays without data (they are not made).
+**9. Manufacturing**: only for PUREE-FRAISE, CONF-FRAISE-250 and PATE-FRUIT-200, **after saving** the product (**Save** goes back to the list: open the product again). Click **+ Add the manufacturing data**: *Make or buy* = Make, *Traceability* = By lot, **Save** (goes to *Production > Manufactured items*). With the product opened again, the tab shows Make and By lot. On the raw materials the tab stays without data (they are not made).
 
 | Step | Expected |
 |---|---|

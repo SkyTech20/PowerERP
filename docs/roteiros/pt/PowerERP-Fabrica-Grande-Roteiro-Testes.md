@@ -145,10 +145,13 @@ Aba *Cost centers*:
 | *Aisle* de A até Z, *Rack* 01 até 99, *Level* 1 até 9 | Recusado: "Too many locations at once (2000 at most): make smaller ranges." |
 | *Rack* de 03 até 01 | Recusado: "Invalid range: … the first one not after the last." |
 | **New location** (na aba): QUAI, "Quai de réception", *Type* Receiving, *Several products* marcado, *Zone*, *Aisle*, *Rack* e *Level* vazios | Volta para a aba *Locations* do MP com QUAI na lista. **Back** de uma location sempre volta para o depósito. |
-| Aba *Warehouse* do MP: *Receiving location* QUAI, **Save** | Gravado. |
-| INT: *Zone* T, *Aisle* A, *Rack* 01 até 04, sem *Level*, *Type* Picking | 4 locations: T-A-01 a T-A-04. *Receiving location* T-A-01. |
+| Aba *Warehouse* do MP: abrir a lista de *Receiving location* | Só aparece QUAI: a lista mostra só locations do tipo *Receiving*, ativas e não bloqueadas. |
+| *Receiving location* QUAI, **Save** | Gravado; volta para a lista de depósitos. |
+| Abrir QUAI e trocar o *Type* para Reserve, **Save** | Recusado: "This location is the receiving or shipping location of its warehouse: it keeps its type…". Cancelar. |
+| INT: *Zone* T, *Aisle* A, *Rack* 01 até 04, sem *Level*, *Type* Picking | 4 locations: T-A-01 a T-A-04. *Receiving location* fica **vazio** (não há location do tipo Receiving no INT; a produção sempre informa o tanque). |
 | PF: *Zone* F, *Aisle* A até B, *Rack* 01 até 04, *Level* 1 até 2, *Type* Reserve | 16 locations: F-A-01-1 a F-B-04-2. |
-| PF: **New location** EXPED, "Quai d'expédition", *Type* Shipping, sem zona/rua/prateleira/andar | *Shipping location* EXPED, *Receiving location* F-A-01-1. |
+| PF: **New location** EXPED, "Quai d'expédition", *Type* Shipping, sem zona/rua/prateleira/andar | *Shipping location* EXPED (a lista só mostra EXPED). *Receiving location* fica **vazio**: as prateleiras são Reserve e a produção informa a prateleira. |
+| Se o INT ou o PF já tinham uma prateleira/tanque como *Receiving location* (versão antiga do roteiro) | O **Save** do depósito recusa: "This location is not of the right type…". Limpar o campo e salvar. |
 | Depósito com mais de 10 locations | Aparece a caixa de busca: digitar "B-02" filtra a lista. |
 
 ## 7. Fornecedores
@@ -285,7 +288,7 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 **8. Stock**: só consulta (vazio até a primeira recepção).
 
-**9. Manufacturing**: só para PUREE-FRAISE, CONF-FRAISE-250 e PATE-FRUIT-200, **depois de salvar** o produto. Clique em **+ Add the manufacturing data**: *Make or buy* = Make, *Traceability* = By lot, salve. De volta à aba, o resumo mostra Make e By lot. Nas matérias-primas a aba fica sem dados (não se fabricam).
+**9. Manufacturing**: só para PUREE-FRAISE, CONF-FRAISE-250 e PATE-FRUIT-200, **depois de salvar** o produto (o **Save** volta para a lista: abra o produto de novo). Clique em **+ Add the manufacturing data**: *Make or buy* = Make, *Traceability* = By lot, **Save** (volta para *Production > Manufactured items*). Reaberto o produto, a aba mostra Make e By lot. Nas matérias-primas a aba fica sem dados (não se fabricam).
 
 | Passo | Esperado |
 |---|---|
