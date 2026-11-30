@@ -18,7 +18,7 @@ import { replenishmentView } from "./screens/replenishment.js";
 import { traceabilityView } from "./screens/traceability.js";
 import { roleFormView, rolesListView } from "./screens/roles.js";
 import { settingsView } from "./screens/settings.js";
-import { can, isAdmin, navSeq, nextNav, setView } from "./state.js";
+import { can, isAdmin, navSeq, nextNav, setReturnTo, setView } from "./state.js";
 
 // ------------------------------------------------------------------ Router
 // The routes and the permission helpers are in routes.js (no import cycle); re-exported for the older importers.
@@ -61,6 +61,7 @@ export async function route() {
   if (to) history.replaceState(null, "", "#" + to);
   renderSidebar();
   const v = resolve(currentPath());
+  setReturnTo(null); // formView (synchronous, inside resolve) has taken it already: it never outlives one navigation
   $("#view").innerHTML = `<div class="empty">${esc(t("common.loading"))}</div>`;
   try {
     await v.load();

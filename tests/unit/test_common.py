@@ -140,5 +140,9 @@ def test_a_lookup_gets_the_query_string_from_the_route():
     lookups.register("parent", lambda args: ([{"code": args.get("parent", ""), "label": ""}], 5))
     assert lookups.call("uom", {"lang": "en"}) == ([{"code": "KG", "label": "Kilogram"}], 200)
     assert lookups.call("uom", {}) == ([{"code": "KG", "label": "Kilogramme"}], 200)
+    both = label_lookup(service, ("cDescFR",), ("cDescEN", "cDescFR"))
+    assert both({"lang": "en"})[0] == [{"code": "KG", "label": "Kilogram"}]  # one language, never "EN · FR"
+    service.repo = memory([{"cCode": "KG", "cDescFR": "Kilogramme", "cDescEN": ""}])
+    assert both({"lang": "en"})[0] == [{"code": "KG", "label": "Kilogramme"}]  # no English: the French one
     assert lookups.call("plain", {"lang": "en"}) == ([{"code": "X", "label": "x"}], 5)
     assert lookups.call("parent", {"parent": "P1"})[0][0]["code"] == "P1"

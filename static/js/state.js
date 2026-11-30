@@ -42,3 +42,7 @@ export function debouncer(live) {
 // The tab a form opens on (e.g. back from a location to the Locations tab of its warehouse), used once
 export let formTab = null;
 export function setFormTab(v) { formTab = v; }
+// Where the next form of RES[key] goes back to when another screen opened it (e.g. the manufacturing data from
+// the Manufacturing tab of a product): { key, route, tab }; read once, by that form only
+export let returnTo = null;
+export function setReturnTo(v) { returnTo = v; }

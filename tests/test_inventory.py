@@ -383,6 +383,6 @@ def test_unit_conversions(client, admin):
     assert client.get("/api/uom-conversions/factor?from=LB&to=G").get_json()["dFactor"] == pytest.approx(453.59237)
     assert client.get("/api/uom-conversions/factor?from=DZ&to=UN").get_json()["dFactor"] == 12
     en = {r["code"]: r["label"] for r in client.get("/api/lookups/uom?lang=en&all=1").get_json()}
-    assert en["M"].startswith("Metre")
+    assert en["M"] == "Metre"  # the English label only, not "Metre · Mètre"
     # nothing is missing: "Standard conversions" adds nothing
     assert client.post("/api/uom-conversions/standard").get_json() == {"iUnits": 0, "iConversions": 0}
