@@ -128,7 +128,7 @@ Aba *Cost centers*:
 
 ## 6. Depósitos e locations (rua, prateleira, andar)
 
-**Inventory > Warehouses / locations**, **New** para cada depósito (endereço da fábrica, *Type* Main, *Uses locations* marcado):
+**Inventory > Warehouses / locations**, **New** para cada depósito (endereço da fábrica, *Type* Warehouse, *Uses locations* marcado):
 
 | Code | Name (French) | Name (English) |
 |---|---|---|
@@ -138,17 +138,20 @@ Aba *Cost centers*:
 
 | Passo | Esperado |
 |---|---|
-| Abrir MP | Duas abas: *General* e *Locations*. A aba *Locations* diz "No location yet…". |
+| Abrir MP | Duas abas: *Warehouse* e *Locations*. A aba *Locations* diz "No location yet…". |
 | Aba *Locations*, card *Generate locations*: *Zone* R, *Aisle* A até B, *Rack* 01 até 03, *Level* 1 até 3, *Type* Reserve, **Preview** | "18 location(s) will be created.": R-A-01-1, R-A-01-2 … R-B-03-3. Nada é gravado ainda. |
 | **Create** | 18 locations na lista da aba, na ordem de picking (10, 20, 30…). |
 | **Create** de novo com os mesmos valores | Nenhuma nova: as 18 aparecem como já existentes. |
 | *Aisle* de A até Z, *Rack* 01 até 99, *Level* 1 até 9 | Recusado: "Too many locations at once (2000 at most): make smaller ranges." |
 | *Rack* de 03 até 01 | Recusado: "Invalid range: … the first one not after the last." |
-| **New location** (na aba): QUAI, "Quai de réception", *Type* Receiving, aceita produtos misturados | Volta para a aba *Locations* do MP com QUAI na lista. **Back** de uma location sempre volta para o depósito. |
-| Aba *General* do MP: *Receiving location* QUAI, **Save** | Gravado. |
-| INT: *Zone* T, *Aisle* A, *Rack* 01 até 04, sem *Level*, *Type* Picking | 4 locations: T-A-01 a T-A-04. *Receiving location* T-A-01. |
+| **New location** (na aba): QUAI, "Quai de réception", *Type* Receiving, *Several products* marcado, *Zone*, *Aisle*, *Rack* e *Level* vazios | Volta para a aba *Locations* do MP com QUAI na lista. **Back** de uma location sempre volta para o depósito. |
+| Aba *Warehouse* do MP: abrir a lista de *Receiving location* | Só aparece QUAI: a lista mostra só locations do tipo *Receiving*, ativas e não bloqueadas. |
+| *Receiving location* QUAI, **Save** | Gravado; volta para a lista de depósitos. |
+| Abrir QUAI e trocar o *Type* para Reserve, **Save** | Recusado: "This location is the receiving or shipping location of its warehouse: it keeps its type…". Cancelar. |
+| INT: *Zone* T, *Aisle* A, *Rack* 01 até 04, sem *Level*, *Type* Picking | 4 locations: T-A-01 a T-A-04. *Receiving location* fica **vazio** (não há location do tipo Receiving no INT; a produção sempre informa o tanque). |
 | PF: *Zone* F, *Aisle* A até B, *Rack* 01 até 04, *Level* 1 até 2, *Type* Reserve | 16 locations: F-A-01-1 a F-B-04-2. |
-| PF: **New location** EXPED, "Quai d'expédition", *Type* Shipping | *Shipping location* EXPED, *Receiving location* F-A-01-1. |
+| PF: **New location** EXPED, "Quai d'expédition", *Type* Shipping, sem zona/rua/prateleira/andar | *Shipping location* EXPED (a lista só mostra EXPED). *Receiving location* fica **vazio**: as prateleiras são Reserve e a produção informa a prateleira. |
+| Se o INT ou o PF já tinham uma prateleira/tanque como *Receiving location* (versão antiga do roteiro) | O **Save** do depósito recusa: "This location is not of the right type…". Limpar o campo e salvar. |
 | Depósito com mais de 10 locations | Aparece a caixa de busca: digitar "B-02" filtra a lista. |
 
 ## 7. Fornecedores
@@ -163,25 +166,135 @@ Aba *Cost centers*:
 
 ## 8. Produtos
 
-**Inventory > Products**. Todos físicos, estocados, custo médio, CAD. Os com lote têm *Lot numbers* e validade marcados, *Stock out order* FEFO.
+**Inventory > Products > + New**. Cadastre **um produto de cada vez**, seguindo as abas da esquerda para a direita; cada tabela abaixo é uma aba. Só preencha o que está nas tabelas; o resto fica como vem. Salve no fim (**Save**) e passe para o próximo produto.
 
-| Code | Class | Cat. | Description (FR / EN) | Unit | Warehouse | Tax | Lote / validade (dias) | Fornecedor e preço | GL |
-|---|---|---|---|---|---|---|---|---|---|
-| FRAISE-IQF | Raw material | RAW | Fraises surgelées IQF / Frozen IQF strawberries | KG | MP | ZERO | sim / 365 | FERME-ORLEANS 4,20 | compra 5100, estoque 1310 |
-| SUCRE | Raw material | RAW | Sucre granulé / Granulated sugar | KG | MP | ZERO | sim / 730 | SUCRES-LAUR 1,10 | 5100 / 1310 |
-| PECTINE | Raw material | RAW | Pectine de pomme / Apple pectin | KG | MP | ZERO | sim / 730 | SUCRES-LAUR 18,00 | 5100 / 1310 |
-| POT-250 | Raw material | PACK | Pot en verre 250 ml / Glass jar 250 ml | UN | MP | QC | não | EMBAL-QC 0,38 | 5110 / 1310 |
-| COUV-63 | Raw material | PACK | Couvercle 63 mm / Lid 63 mm | UN | MP | QC | não | EMBAL-QC 0,09 | 5110 / 1310 |
-| ETIQ-CONF | Raw material | PACK | Étiquette confiture / Jam label | UN | MP | QC | não | EMBAL-QC 0,04 | 5110 / 1310 |
-| SACHET-200 | Raw material | PACK | Sachet refermable 200 g / Resealable pouch 200 g | UN | MP | QC | não | EMBAL-QC 0,12 | 5110 / 1310 |
-| PUREE-FRAISE | Kit/Assembly | WIP | Purée de fraises cuite / Cooked strawberry puree | KG | INT | ZERO | sim / 30 | (não se compra) | estoque 1320 |
-| CONF-FRAISE-250 | Finished product | FG | Confiture de fraises, pot 250 ml / Strawberry jam, 250 ml jar | UN | PF | ZERO | sim / 540 | preço de venda 4,25 | venda 4100, estoque 1330, CPV 5200 |
-| PATE-FRUIT-200 | Finished product | FG | Pâtes de fruits aux fraises, sachet 200 g / Strawberry fruit jellies, 200 g pouch | UN | PF | QC | sim / 365 | preço de venda 5,50 | 4200 / 1330 / 5200 |
+Atenção ao que vem marcado por padrão e precisa ser trocado: unidades em UN (os de KG precisam de KG nas três), grupos de taxa QC, *Can be sold* e *Can be purchased* marcados, *Stock out order* Automatic.
+
+**1. General**
+
+*Status* Active, *Product or service* Product, *Stock type* Physical (já vêm assim).
+
+| Code | Category | Class | Description (FR) | Description (EN) |
+|---|---|---|---|---|
+| FRAISE-IQF | RAW | Raw material | Fraises surgelées IQF | Frozen IQF strawberries |
+| SUCRE | RAW | Raw material | Sucre granulé | Granulated sugar |
+| PECTINE | RAW | Raw material | Pectine de pomme | Apple pectin |
+| POT-250 | PACK | Raw material | Pot en verre 250 ml | Glass jar 250 ml |
+| COUV-63 | PACK | Raw material | Couvercle 63 mm | Lid 63 mm |
+| ETIQ-CONF | PACK | Raw material | Étiquette confiture | Jam label |
+| SACHET-200 | PACK | Raw material | Sachet refermable 200 g | Resealable pouch 200 g |
+| PUREE-FRAISE | WIP | Kit / assembly | Purée de fraises cuite | Cooked strawberry puree |
+| CONF-FRAISE-250 | FG | Finished product | Confiture de fraises, pot 250 ml | Strawberry jam, 250 ml jar |
+| PATE-FRUIT-200 | FG | Finished product | Pâtes de fruits aux fraises, sachet 200 g | Strawberry fruit jellies, 200 g pouch |
+
+**2. Units and dimensions**
+
+Sem conversões no produto (as gerais da seção 5 bastam). Peso e dimensões em branco.
+
+| Code | Stock unit | Purchase unit | Sales unit |
+|---|---|---|---|
+| FRAISE-IQF | KG | KG | KG |
+| SUCRE | KG | KG | KG |
+| PECTINE | KG | KG | KG |
+| POT-250 | UN | UN | UN |
+| COUV-63 | UN | UN | UN |
+| ETIQ-CONF | UN | UN | UN |
+| SACHET-200 | UN | UN | UN |
+| PUREE-FRAISE | KG | KG | KG |
+| CONF-FRAISE-250 | UN | UN | UN |
+| PATE-FRUIT-200 | UN | UN | UN |
+
+**3. Costs and prices**
+
+*Costing method* Moving average, *Currency* CAD (já vêm assim). *Standard cost* = preço do fornecedor; *Price 1 (list)* só nos produtos finais.
+
+| Code | Standard cost | Price 1 (list) |
+|---|---|---|
+| FRAISE-IQF | 4,20 | — |
+| SUCRE | 1,10 | — |
+| PECTINE | 18,00 | — |
+| POT-250 | 0,38 | — |
+| COUV-63 | 0,09 | — |
+| ETIQ-CONF | 0,04 | — |
+| SACHET-200 | 0,12 | — |
+| PUREE-FRAISE | — | — |
+| CONF-FRAISE-250 | — | 4,25 |
+| PATE-FRUIT-200 | — | 5,50 |
+
+**4. Taxes and accounting**
+
+As contas são escolhidas na lista do plano de contas (seção 2). *Cost center* em branco.
+
+| Code | Sales tax group | Purchase tax group | GL - sales | GL - purchases / expenses | GL - inventory | GL - cost of sales |
+|---|---|---|---|---|---|---|
+| FRAISE-IQF | ZERO | ZERO | — | 5100 | 1310 | — |
+| SUCRE | ZERO | ZERO | — | 5100 | 1310 | — |
+| PECTINE | ZERO | ZERO | — | 5100 | 1310 | — |
+| POT-250 | QC | QC | — | 5110 | 1310 | — |
+| COUV-63 | QC | QC | — | 5110 | 1310 | — |
+| ETIQ-CONF | QC | QC | — | 5110 | 1310 | — |
+| SACHET-200 | QC | QC | — | 5110 | 1310 | — |
+| PUREE-FRAISE | ZERO | ZERO | — | — | 1320 | — |
+| CONF-FRAISE-250 | ZERO | ZERO | 4100 | — | 1330 | 5200 |
+| PATE-FRUIT-200 | QC | QC | 4200 | — | 1330 | 5200 |
+
+**5. Inventory**
+
+*Stocked* marcado (já vem). *ABC class* e *Serial numbers* sem mudar.
+
+| Code | Default warehouse | Shelf life (days) | Lot numbers | Expiry date | Stock out order |
+|---|---|---|---|---|---|
+| FRAISE-IQF | MP | 365 | sim | sim | FEFO |
+| SUCRE | MP | 730 | sim | sim | FEFO |
+| PECTINE | MP | 730 | sim | sim | FEFO |
+| POT-250 | MP | 0 | não | não | Automatic |
+| COUV-63 | MP | 0 | não | não | Automatic |
+| ETIQ-CONF | MP | 0 | não | não | Automatic |
+| SACHET-200 | MP | 0 | não | não | Automatic |
+| PUREE-FRAISE | INT | 30 | sim | sim | FEFO |
+| CONF-FRAISE-250 | PF | 540 | sim | sim | FEFO |
+| PATE-FRUIT-200 | PF | 365 | sim | sim | FEFO |
+
+**6. Sales and logistics**
+
+*PO required* fica como vem; o resto em branco.
+
+| Code | Can be sold | Can be purchased |
+|---|---|---|
+| FRAISE-IQF | não | sim |
+| SUCRE | não | sim |
+| PECTINE | não | sim |
+| POT-250 | não | sim |
+| COUV-63 | não | sim |
+| ETIQ-CONF | não | sim |
+| SACHET-200 | não | sim |
+| PUREE-FRAISE | não | não |
+| CONF-FRAISE-250 | sim | não |
+| PATE-FRUIT-200 | sim | não |
+
+**7. Suppliers**
+
+Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Preferred* marcado. PUREE-FRAISE e os produtos finais não têm fornecedor.
+
+| Code | Supplier code | Price |
+|---|---|---|
+| FRAISE-IQF | FERME-ORLEANS | 4,20 |
+| SUCRE | SUCRES-LAUR | 1,10 |
+| PECTINE | SUCRES-LAUR | 18,00 |
+| POT-250 | EMBAL-QC | 0,38 |
+| COUV-63 | EMBAL-QC | 0,09 |
+| ETIQ-CONF | EMBAL-QC | 0,04 |
+| SACHET-200 | EMBAL-QC | 0,12 |
+
+**8. Stock**: só consulta (vazio até a primeira recepção).
+
+**9. Manufacturing**: só para PUREE-FRAISE, CONF-FRAISE-250 e PATE-FRUIT-200, **depois de salvar** o produto (o **Save** volta para a lista: abra o produto de novo). Clique em **+ Add the manufacturing data**: *Make or buy* = Make, *Traceability* = By lot, **Save** (volta para *Production > Manufactured items*). Reaberto o produto, a aba mostra Make e By lot. Nas matérias-primas a aba fica sem dados (não se fabricam).
 
 | Passo | Esperado |
 |---|---|
 | Lista | 10 produtos. |
 | Num produto, *GL - inventory* 9999 | Só aceita contas que existem (lista do plano de contas). |
+| **Production > Manufactured items** | Os 3 produtos fabricados, *Make or buy* Make, rastreio por lote. |
 
 ## 9. Chão de fábrica e receitas
 
@@ -202,7 +315,7 @@ Aba *Cost centers*:
 | REMPLIR | Remplir et capsuler les pots / Fill and cap the jars | REMPLISSAGE | 15 | 60 | 2 |
 | MOULER | Couler, sécher et ensacher / Pour, dry and bag | REMPLISSAGE | 15 | 120 | 2 |
 
-**Production > Manufactured items**: PUREE-FRAISE, CONF-FRAISE-250 e PATE-FRUIT-200 com *Make or buy* = Make e rastreio por lote.
+**Production > Manufactured items**: os 3 produtos fabricados já foram feitos na aba *Manufacturing* (seção 8).
 
 **Production > Recipes**, revisão A, *Batch*, depois **Submit** e **Approve**:
 
