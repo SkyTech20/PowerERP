@@ -372,11 +372,13 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 **Purchasing > Purchase orders** (data de hoje):
 
-| PO | Fornecedor | Linhas | Subtotal |
-|---|---|---|---|
-| PO-1001 | FERME-ORLEANS | FRAISE-IQF 400 KG × 4,20 | 1 680,00 $ |
-| PO-1002 | SUCRES-LAUR | SUCRE 500 KG × 1,10; PECTINE 10 KG × 18,00 | 730,00 $ |
-| PO-1003 | EMBAL-QC | POT-250 1200 × 0,38; COUV-63 1200 × 0,09; ETIQ-CONF 1200 × 0,04; SACHET-200 600 × 0,12 | 684,00 $ |
+| PO | Fornecedor | Linhas | Subtotal | TPS / TVQ | Total |
+|---|---|---|---|---|---|
+| PO-1001 | FERME-ORLEANS | FRAISE-IQF 400 KG × 4,20 | 1 680,00 $ | 0 / 0 (grupo ZERO) | 1 680,00 $ |
+| PO-1002 | SUCRES-LAUR | SUCRE 500 KG × 1,10; PECTINE 10 KG × 18,00 | 730,00 $ | 0 / 0 (grupo ZERO) | 730,00 $ |
+| PO-1003 | EMBAL-QC | POT-250 1200 × 0,38; COUV-63 1200 × 0,09; ETIQ-CONF 1200 × 0,04; SACHET-200 600 × 0,12 | 684,00 $ | 34,20 / 68,23 (grupo QC) | 786,43 $ |
+
+As taxas vêm do *Purchase tax group* de cada produto (decisão 0023): morango, açúcar e pectina estão no ZERO, as embalagens no QC. A recepção 700001 também fica sem TPS/TVQ (total 1 680,00 $).
 
 **Purchasing > Receptions** (data de hoje, *Warehouse* MP). Em cada linha digite a *Location* e o *Supplier lot*; deixe *Lot* (Automatic), *Expiry*, *GL*, *CC1* e *CC2* vazios: o ERP propõe lote e validade no **Check**.
 
