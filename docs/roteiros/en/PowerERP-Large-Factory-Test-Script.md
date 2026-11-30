@@ -418,7 +418,7 @@ The goal is to test the rule from section 2: an account with *Requires a cost ce
 
 | Step | Expected |
 |---|---|
-| **Save** with *CC1* empty | Refused: "This GL account requires a cost center on the line" (line 1). |
+| **Save** with *CC1* empty | Refused: "This GL account requires a cost center on the line (1: 5700)": line 1, account 5700. |
 | Pick *CC1* 200 and open the *CC2* list | It shows only 210 and 220 (the sub-departments of 200). |
 | *CC1* 200, *CC2* 210, **Save** | Saved; back to the invoice list. |
 | **General Ledger > GL Accounts / Cost Centers**, *Cost centers* tab: deactivate 500 (*Active* unticked); open the invoice and the line's *CC1* list | 500 is not listed any more. Activate 500 again afterwards. |

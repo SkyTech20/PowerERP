@@ -418,7 +418,7 @@ O objetivo é testar a regra da seção 2: uma conta com *Requires a cost center
 
 | Passo | Esperado |
 |---|---|
-| **Save** com *CC1* vazio | Recusado: "This GL account requires a cost center on the line" (linha 1). |
+| **Save** com *CC1* vazio | Recusado: "This GL account requires a cost center on the line (1: 5700)": linha 1, conta 5700. |
 | Escolher *CC1* 200 e abrir a lista *CC2* | Mostra só 210 e 220 (os subdepartamentos do 200). |
 | *CC1* 200, *CC2* 210, **Save** | Gravado; volta para a lista de faturas. |
 | **General Ledger > GL Accounts / Cost Centers**, aba *Cost centers*: desativar o 500 (*Active* desmarcado); abrir a fatura e a lista *CC1* da linha | O 500 não aparece mais. Reative o 500 depois. |
