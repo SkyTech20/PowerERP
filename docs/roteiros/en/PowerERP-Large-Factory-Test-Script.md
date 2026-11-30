@@ -163,25 +163,135 @@ Tab *Cost centers*:
 
 ## 8. Products
 
-**Inventory > Products**. All physical, stocked, average cost, CAD. Those with lots have *Lot numbers* and expiry ticked, *Stock out order* FEFO.
+**Inventory > Products > + New**. Enter **one product at a time**, going through the tabs from left to right; each table below is one tab. Only fill in what is in the tables; leave the rest as it comes. Save at the end (**Save**) and go to the next product.
 
-| Code | Class | Cat. | Description (FR / EN) | Unit | Warehouse | Tax | Lot / shelf life (days) | Supplier and price | GL |
-|---|---|---|---|---|---|---|---|---|---|
-| FRAISE-IQF | Raw material | RAW | Fraises surgelées IQF / Frozen IQF strawberries | KG | MP | ZERO | yes / 365 | FERME-ORLEANS 4.20 | purchase 5100, inventory 1310 |
-| SUCRE | Raw material | RAW | Sucre granulé / Granulated sugar | KG | MP | ZERO | yes / 730 | SUCRES-LAUR 1.10 | 5100 / 1310 |
-| PECTINE | Raw material | RAW | Pectine de pomme / Apple pectin | KG | MP | ZERO | yes / 730 | SUCRES-LAUR 18.00 | 5100 / 1310 |
-| POT-250 | Raw material | PACK | Pot en verre 250 ml / Glass jar 250 ml | UN | MP | QC | no | EMBAL-QC 0.38 | 5110 / 1310 |
-| COUV-63 | Raw material | PACK | Couvercle 63 mm / Lid 63 mm | UN | MP | QC | no | EMBAL-QC 0.09 | 5110 / 1310 |
-| ETIQ-CONF | Raw material | PACK | Étiquette confiture / Jam label | UN | MP | QC | no | EMBAL-QC 0.04 | 5110 / 1310 |
-| SACHET-200 | Raw material | PACK | Sachet refermable 200 g / Resealable pouch 200 g | UN | MP | QC | no | EMBAL-QC 0.12 | 5110 / 1310 |
-| PUREE-FRAISE | Kit/Assembly | WIP | Purée de fraises cuite / Cooked strawberry puree | KG | INT | ZERO | yes / 30 | (not bought) | inventory 1320 |
-| CONF-FRAISE-250 | Finished product | FG | Confiture de fraises, pot 250 ml / Strawberry jam, 250 ml jar | UN | PF | ZERO | yes / 540 | sales price 4.25 | sales 4100, inventory 1330, COGS 5200 |
-| PATE-FRUIT-200 | Finished product | FG | Pâtes de fruits aux fraises, sachet 200 g / Strawberry fruit jellies, 200 g pouch | UN | PF | QC | yes / 365 | sales price 5.50 | 4200 / 1330 / 5200 |
+Watch the defaults that must be changed: units in UN (the KG products need KG in all three), tax groups QC, *Can be sold* and *Can be purchased* ticked, *Stock out order* Automatic.
+
+**1. General**
+
+*Status* Active, *Product or service* Product, *Stock type* Physical (they come like this).
+
+| Code | Category | Class | Description (FR) | Description (EN) |
+|---|---|---|---|---|
+| FRAISE-IQF | RAW | Raw material | Fraises surgelées IQF | Frozen IQF strawberries |
+| SUCRE | RAW | Raw material | Sucre granulé | Granulated sugar |
+| PECTINE | RAW | Raw material | Pectine de pomme | Apple pectin |
+| POT-250 | PACK | Raw material | Pot en verre 250 ml | Glass jar 250 ml |
+| COUV-63 | PACK | Raw material | Couvercle 63 mm | Lid 63 mm |
+| ETIQ-CONF | PACK | Raw material | Étiquette confiture | Jam label |
+| SACHET-200 | PACK | Raw material | Sachet refermable 200 g | Resealable pouch 200 g |
+| PUREE-FRAISE | WIP | Kit / assembly | Purée de fraises cuite | Cooked strawberry puree |
+| CONF-FRAISE-250 | FG | Finished product | Confiture de fraises, pot 250 ml | Strawberry jam, 250 ml jar |
+| PATE-FRUIT-200 | FG | Finished product | Pâtes de fruits aux fraises, sachet 200 g | Strawberry fruit jellies, 200 g pouch |
+
+**2. Units and dimensions**
+
+No conversions on the product (the general ones from section 5 are enough). Weight and dimensions blank.
+
+| Code | Stock unit | Purchase unit | Sales unit |
+|---|---|---|---|
+| FRAISE-IQF | KG | KG | KG |
+| SUCRE | KG | KG | KG |
+| PECTINE | KG | KG | KG |
+| POT-250 | UN | UN | UN |
+| COUV-63 | UN | UN | UN |
+| ETIQ-CONF | UN | UN | UN |
+| SACHET-200 | UN | UN | UN |
+| PUREE-FRAISE | KG | KG | KG |
+| CONF-FRAISE-250 | UN | UN | UN |
+| PATE-FRUIT-200 | UN | UN | UN |
+
+**3. Costs and prices**
+
+*Costing method* Moving average, *Currency* CAD (they come like this). *Standard cost* = supplier price; *Price 1 (list)* only on the finished products.
+
+| Code | Standard cost | Price 1 (list) |
+|---|---|---|
+| FRAISE-IQF | 4.20 | — |
+| SUCRE | 1.10 | — |
+| PECTINE | 18.00 | — |
+| POT-250 | 0.38 | — |
+| COUV-63 | 0.09 | — |
+| ETIQ-CONF | 0.04 | — |
+| SACHET-200 | 0.12 | — |
+| PUREE-FRAISE | — | — |
+| CONF-FRAISE-250 | — | 4.25 |
+| PATE-FRUIT-200 | — | 5.50 |
+
+**4. Taxes and accounting**
+
+The accounts are picked from the chart of accounts list (section 2). *Cost center* blank.
+
+| Code | Sales tax group | Purchase tax group | GL - sales | GL - purchases / expenses | GL - inventory | GL - cost of sales |
+|---|---|---|---|---|---|---|
+| FRAISE-IQF | ZERO | ZERO | — | 5100 | 1310 | — |
+| SUCRE | ZERO | ZERO | — | 5100 | 1310 | — |
+| PECTINE | ZERO | ZERO | — | 5100 | 1310 | — |
+| POT-250 | QC | QC | — | 5110 | 1310 | — |
+| COUV-63 | QC | QC | — | 5110 | 1310 | — |
+| ETIQ-CONF | QC | QC | — | 5110 | 1310 | — |
+| SACHET-200 | QC | QC | — | 5110 | 1310 | — |
+| PUREE-FRAISE | ZERO | ZERO | — | — | 1320 | — |
+| CONF-FRAISE-250 | ZERO | ZERO | 4100 | — | 1330 | 5200 |
+| PATE-FRUIT-200 | QC | QC | 4200 | — | 1330 | 5200 |
+
+**5. Inventory**
+
+*Stocked* ticked (it comes ticked). *ABC class* and *Serial numbers* unchanged.
+
+| Code | Default warehouse | Shelf life (days) | Lot numbers | Expiry date | Stock out order |
+|---|---|---|---|---|---|
+| FRAISE-IQF | MP | 365 | yes | yes | FEFO |
+| SUCRE | MP | 730 | yes | yes | FEFO |
+| PECTINE | MP | 730 | yes | yes | FEFO |
+| POT-250 | MP | 0 | no | no | Automatic |
+| COUV-63 | MP | 0 | no | no | Automatic |
+| ETIQ-CONF | MP | 0 | no | no | Automatic |
+| SACHET-200 | MP | 0 | no | no | Automatic |
+| PUREE-FRAISE | INT | 30 | yes | yes | FEFO |
+| CONF-FRAISE-250 | PF | 540 | yes | yes | FEFO |
+| PATE-FRUIT-200 | PF | 365 | yes | yes | FEFO |
+
+**6. Sales and logistics**
+
+*PO required* stays as it comes; the rest blank.
+
+| Code | Can be sold | Can be purchased |
+|---|---|---|
+| FRAISE-IQF | no | yes |
+| SUCRE | no | yes |
+| PECTINE | no | yes |
+| POT-250 | no | yes |
+| COUV-63 | no | yes |
+| ETIQ-CONF | no | yes |
+| SACHET-200 | no | yes |
+| PUREE-FRAISE | no | no |
+| CONF-FRAISE-250 | yes | no |
+| PATE-FRUIT-200 | yes | no |
+
+**7. Suppliers**
+
+One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Preferred* ticked. PUREE-FRAISE and the finished products have no supplier.
+
+| Code | Supplier code | Price |
+|---|---|---|
+| FRAISE-IQF | FERME-ORLEANS | 4.20 |
+| SUCRE | SUCRES-LAUR | 1.10 |
+| PECTINE | SUCRES-LAUR | 18.00 |
+| POT-250 | EMBAL-QC | 0.38 |
+| COUV-63 | EMBAL-QC | 0.09 |
+| ETIQ-CONF | EMBAL-QC | 0.04 |
+| SACHET-200 | EMBAL-QC | 0.12 |
+
+**8. Stock**: view only (empty until the first reception).
+
+**9. Manufacturing**: only for PUREE-FRAISE, CONF-FRAISE-250 and PATE-FRUIT-200, **after saving** the product. Click **+ Add the manufacturing data**: *Make or buy* = Make, *Traceability* = By lot, save. Back on the tab, the summary shows Make and By lot. On the raw materials the tab stays without data (they are not made).
 
 | Step | Expected |
 |---|---|
 | List | 10 products. |
 | On a product, *GL - inventory* 9999 | Only existing accounts are accepted (the chart of accounts list). |
+| **Production > Manufactured items** | The 3 manufactured products, *Make or buy* Make, lot tracing. |
 
 ## 9. Shop floor and recipes
 
@@ -202,7 +312,7 @@ Tab *Cost centers*:
 | REMPLIR | Remplir et capsuler les pots / Fill and cap the jars | REMPLISSAGE | 15 | 60 | 2 |
 | MOULER | Couler, sécher et ensacher / Pour, dry and bag | REMPLISSAGE | 15 | 120 | 2 |
 
-**Production > Manufactured items**: PUREE-FRAISE, CONF-FRAISE-250 and PATE-FRUIT-200 with *Make or buy* = Make and lot tracing.
+**Production > Manufactured items**: the 3 manufactured products were already done in the *Manufacturing* tab (section 8).
 
 **Production > Recipes**, revision A, *Batch*, then **Submit** and **Approve**:
 
