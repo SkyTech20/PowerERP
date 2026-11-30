@@ -138,17 +138,17 @@ Aba *Cost centers*:
 
 | Passo | Esperado |
 |---|---|
-| Abrir MP | Duas abas: *General* e *Locations*. A aba *Locations* diz "No location yet…". |
+| Abrir MP | Duas abas: *Warehouse* e *Locations*. A aba *Locations* diz "No location yet…". |
 | Aba *Locations*, card *Generate locations*: *Zone* R, *Aisle* A até B, *Rack* 01 até 03, *Level* 1 até 3, *Type* Reserve, **Preview** | "18 location(s) will be created.": R-A-01-1, R-A-01-2 … R-B-03-3. Nada é gravado ainda. |
 | **Create** | 18 locations na lista da aba, na ordem de picking (10, 20, 30…). |
 | **Create** de novo com os mesmos valores | Nenhuma nova: as 18 aparecem como já existentes. |
 | *Aisle* de A até Z, *Rack* 01 até 99, *Level* 1 até 9 | Recusado: "Too many locations at once (2000 at most): make smaller ranges." |
 | *Rack* de 03 até 01 | Recusado: "Invalid range: … the first one not after the last." |
-| **New location** (na aba): QUAI, "Quai de réception", *Type* Receiving, aceita produtos misturados | Volta para a aba *Locations* do MP com QUAI na lista. **Back** de uma location sempre volta para o depósito. |
-| Aba *General* do MP: *Receiving location* QUAI, **Save** | Gravado. |
+| **New location** (na aba): QUAI, "Quai de réception", *Type* Receiving, *Several products* marcado, *Zone*, *Aisle*, *Rack* e *Level* vazios | Volta para a aba *Locations* do MP com QUAI na lista. **Back** de uma location sempre volta para o depósito. |
+| Aba *Warehouse* do MP: *Receiving location* QUAI, **Save** | Gravado. |
 | INT: *Zone* T, *Aisle* A, *Rack* 01 até 04, sem *Level*, *Type* Picking | 4 locations: T-A-01 a T-A-04. *Receiving location* T-A-01. |
 | PF: *Zone* F, *Aisle* A até B, *Rack* 01 até 04, *Level* 1 até 2, *Type* Reserve | 16 locations: F-A-01-1 a F-B-04-2. |
-| PF: **New location** EXPED, "Quai d'expédition", *Type* Shipping | *Shipping location* EXPED, *Receiving location* F-A-01-1. |
+| PF: **New location** EXPED, "Quai d'expédition", *Type* Shipping, sem zona/rua/prateleira/andar | *Shipping location* EXPED, *Receiving location* F-A-01-1. |
 | Depósito com mais de 10 locations | Aparece a caixa de busca: digitar "B-02" filtra a lista. |
 
 ## 7. Fornecedores

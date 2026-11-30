@@ -138,17 +138,17 @@ Tab *Cost centers*:
 
 | Step | Expected |
 |---|---|
-| Open MP | Two tabs: *General* and *Locations*. The *Locations* tab says "No location yet…". |
+| Open MP | Two tabs: *Warehouse* and *Locations*. The *Locations* tab says "No location yet…". |
 | Tab *Locations*, card *Generate locations*: *Zone* R, *Aisle* A to B, *Rack* 01 to 03, *Level* 1 to 3, *Type* Reserve, **Preview** | "18 location(s) will be created.": R-A-01-1, R-A-01-2 … R-B-03-3. Nothing is saved yet. |
 | **Create** | 18 locations in the tab's list, in picking order (10, 20, 30…). |
 | **Create** again with the same values | None new: the 18 show as already existing and skipped. |
 | *Aisle* A to Z, *Rack* 01 to 99, *Level* 1 to 9 | Refused: "Too many locations at once (2000 at most): make smaller ranges." |
 | *Rack* 03 to 01 | Refused: "Invalid range: … the first one not after the last." |
-| **New location** (in the tab): QUAI, "Quai de réception", *Type* Receiving, mixed products allowed | Back on MP's *Locations* tab with QUAI in the list. **Back** from a location always returns to its warehouse. |
-| MP's *General* tab: *Receiving location* QUAI, **Save** | Saved. |
+| **New location** (in the tab): QUAI, "Quai de réception", *Type* Receiving, *Several products* ticked, *Zone*, *Aisle*, *Rack* and *Level* empty | Back on MP's *Locations* tab with QUAI in the list. **Back** from a location always returns to its warehouse. |
+| MP's *Warehouse* tab: *Receiving location* QUAI, **Save** | Saved. |
 | INT: *Zone* T, *Aisle* A, *Rack* 01 to 04, no *Level*, *Type* Picking | 4 locations: T-A-01 to T-A-04. *Receiving location* T-A-01. |
 | PF: *Zone* F, *Aisle* A to B, *Rack* 01 to 04, *Level* 1 to 2, *Type* Reserve | 16 locations: F-A-01-1 to F-B-04-2. |
-| PF: **New location** EXPED, "Quai d'expédition", *Type* Shipping | *Shipping location* EXPED, *Receiving location* F-A-01-1. |
+| PF: **New location** EXPED, "Quai d'expédition", *Type* Shipping, no zone/aisle/rack/level | *Shipping location* EXPED, *Receiving location* F-A-01-1. |
 | A warehouse with more than 10 locations | The search box shows: typing "B-02" filters the list. |
 
 ## 7. Suppliers
