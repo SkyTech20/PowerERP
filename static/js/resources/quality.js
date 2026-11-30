@@ -23,6 +23,7 @@ const ncHistory = {
 
 Object.assign(RES, {
   qanc: {
+    stayAfterCreate: true, // after Create its form opens: close exists only once the non-conformance is saved (an edit goes back to the list)
     api: "nonconformances", route: "/qa/nonconformances", title: "qa.nc.title", sub: "qa.nc.subtitle",
     one: "qa.nc.one", newTitle: "qa.nc.new", id: (r) => r.iNo, label: (r) => `${r.iNo}${r.cProduct ? " — " + r.cProduct : ""}${r.cLot ? " · " + r.cLot : ""}`, sort: "iNo", dir: "desc",
     columns: [

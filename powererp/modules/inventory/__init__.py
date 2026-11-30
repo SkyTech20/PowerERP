@@ -282,7 +282,10 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     lookups.register("warehouses", label_lookup(s["warehouses"], ("cNameFR",), ("cNameEN", "cNameFR")))
 
     def locations_lookup():
+        """?wh= the locations of one warehouse; ?type= only that type (receiving, shipping...), and then only the
+        locations that can be chosen (active, not blocked): the receiving / shipping location of a warehouse."""
         wh = text(request.args.get("wh")).upper()
+        kind = text(request.args.get("type")).lower()
         rows = [
             {
                 "code": loc["cCode"],
@@ -291,8 +294,13 @@ def register(app: Flask, c: Container, seed: dict) -> None:
                 ),
             }
             for loc in repos["locations"].all()
-            if not wh or loc["cWarehouse"].upper() == wh
+            if (not wh or loc["cWarehouse"].upper() == wh)
+            and (
+                not kind or (text(loc.get("cType")).lower() == kind and loc.get("lActive") and not loc.get("lBlocked"))
+            )
         ]
+        if kind:  # the short list of one type: by code; the full list keeps the picking order (iPickSeq)
+            rows.sort(key=lambda r: r["code"].upper())
         return rows, 200
 
     lookups.register("locations", locations_lookup)

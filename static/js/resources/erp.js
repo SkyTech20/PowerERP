@@ -214,6 +214,7 @@ Object.assign(RES, {
     tax: { supplier: "cSupplierCode", freight: "dFreight", tps: "dGST", tvq: "dPST" },
   },
   receptions: {
+    stayAfterCreate: true, // after Create its form opens: check / post exist only once the reception is saved (an edit goes back to the list)
     api: "receptions", route: "/receptions", title: "rec.title", sub: "rec.subtitle", one: "rec.one", newTitle: "rec.new",
     id: (r) => r.NoReception, label: (r) => `${r.NoReception} — ${r.Fournisseur}`, sort: "DateReception", dir: "desc",
     filters: [

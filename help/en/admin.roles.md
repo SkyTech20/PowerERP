@@ -35,7 +35,7 @@ A role says what its users can open and do in PowerERP, screen by screen. Only t
 
 ## The role {#admin.roles.general}
 
-At the top: **👁 Preview menu**, **Cancel**, **Delete** and **Save**.
+At the top: **👁 Preview menu**, **Cancel**, **Delete** and **Save**. **Save** of a new role opens it (its users and history are then shown); **Save** of a change goes back to the list of the roles.
 
 ### Code {#admin.roles.cCode}
 

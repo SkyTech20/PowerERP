@@ -2,7 +2,7 @@
    state.js and views.js, so the screens, the resources, menu.js and router.js can all use it without an import cycle. */
 import { RES } from "./registry.js";
 import { can, isAdmin } from "./state.js";
-import { TABSETS } from "./views.js";
+import { TABSETS, listRoute } from "./views.js";
 
 // ------------------------------------------------------------------ Menu entries
 // Items given as plain strings are visible but disabled.
@@ -65,6 +65,15 @@ export const routeOf = (path) => {
     .sort((a, b) => RES[b].route.length - RES[a].route.length)[0];
   return key ? { key, rest: norm.slice(RES[key].route.length).split("/").filter(Boolean) } : null;
 };
+// A path that is no screen of its own, and where it goes instead: the bare route of a resource with no tab of its
+// own (hideTab, e.g. /inv/locations: the old list of every location) -> the first screen of its tab set
+// (/inv/warehouses). Its forms (/inv/locations/<warehouse>/<code>, /new) stay. null: the path is a screen.
+export function redirectOf(path) {
+  const hit = routeOf(path.replace(/^#/, ""));
+  if (!hit || hit.rest.length || !RES[hit.key].hideTab) return null;
+  const to = listRoute(RES[hit.key]);
+  return to !== RES[hit.key].route ? to : null;
+}
 // May the user open this path (a link to another screen, e.g. the product of a stock line)?
 export function canOpen(path) {
   const parts = path.replace(/^#/, "").split("/").filter(Boolean);

@@ -653,6 +653,7 @@ const explosion = {
 
 Object.assign(RES, {
   recipes: {
+    stayAfterCreate: true, // after Create its form opens: submit / approve exist only once the recipe is saved (an edit goes back to the list)
     api: "recipes", route: "/prod/recipes", title: "mfg.rc.title", sub: "mfg.rc.subtitle",
     one: "mfg.rc.one", newTitle: "mfg.rc.new", id: (r) => `${r.cProduct}/${r.cRevision}`, label: (r) => `${r.cProduct} ${t("mfg.f.cRevision")} ${r.cRevision} — ${dl(r, "cDesc")}`, sort: "cProduct",
     columns: [
@@ -1101,6 +1102,7 @@ const move = (action, ask) => async (m, ctx) => {
 
 Object.assign(RES, {
   prodorders: {
+    stayAfterCreate: true, // after Create its form opens: release exists only once the order is saved (an edit goes back to the list)
     api: "production-orders", route: "/prod/orders", title: "prod.ord.title", sub: "prod.ord.subtitle",
     one: "prod.ord.one", newTitle: "prod.ord.new", id: (r) => r.iNo, label: (r) => `${r.iNo} — ${r.cProduct} ${dl(r, "cDesc")}`, sort: "iNo", dir: "desc",
     columns: [

@@ -70,11 +70,11 @@ Checked: an issue, a transfer or a negative adjustment can take more than the av
 
 ### Receiving location {#inv.warehouses.cReceivingLoc}
 
-The location where the goods arrive. It must be a location of this warehouse. A reception put in stock uses it for a line without a location, when the product has no default location here (or its default location holds another lot).
+The location where the goods arrive. It must be a location of this warehouse of type *Receiving*, active and not blocked (the list shows only those; otherwise the save is refused with *This location is not of the right type* or *This location is blocked or inactive*). A reception put in stock uses it for a line without a location, when the product has no default location here (or its default location holds another lot).
 
 ### Shipping location {#inv.warehouses.cShippingLoc}
 
-The location the goods leave from. It must be a location of this warehouse. For information only, ready for the shipping by location.
+The location the goods leave from. It must be a location of this warehouse of type *Shipping*, active and not blocked (the list shows only those). For information only, ready for the shipping by location.
 
 ## Locations tab {#inv.warehouses.locationsTab}
 
@@ -148,7 +148,7 @@ Code of the location, in capitals. Left empty, it is built from zone / aisle / r
 
 ### Type {#inv.warehouses.locations.cType}
 
-*Picking*, *Reserve*, *Receiving*, *Shipping*, *Quarantine* or *Staging*. For information only for now.
+*Picking*, *Reserve*, *Receiving*, *Shipping*, *Quarantine* or *Staging*. The receiving location of a warehouse must be of type *Receiving*, its shipping location of type *Shipping*. While a location is the receiving or shipping location of its warehouse, its type cannot change, it cannot be blocked, made inactive or deleted: choose another location on the warehouse first.
 
 ### On hand {#inv.warehouses.locations.dQtyOnHand}
 

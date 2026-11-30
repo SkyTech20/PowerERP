@@ -28,4 +28,10 @@ export function tabsHtml(R) {
   if (tabs.length < 2) return "";
   return `<div class="tabs">${tabs.map(([k, l]) => `<a href="#${RES[k].route}" class="${RES[k] === R ? "active" : ""}">${esc(t(l))}</a>`).join("")}</div>`;
 }
+// The list a form goes back to: its own route, or for a resource with no tab of its own (hideTab: its route is
+// not a list) the first screen of its tab set (the locations: Warehouses)
+export function listRoute(R) {
+  const first = R.hideTab && TABSETS[R.tabset] ? RES[TABSETS[R.tabset][0][0]] : null;
+  return first ? first.route : R.route;
+}
 export const tabLabel = (R) => { const tab = TABSETS[R.tabset].find(([k]) => RES[k] === R); return tab ? t(tab[1]) : ""; };

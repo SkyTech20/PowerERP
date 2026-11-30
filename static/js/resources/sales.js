@@ -238,6 +238,7 @@ const saveThen = async (m, ctx, step) => {
 
 Object.assign(RES, {
   salesinvoices: {
+    stayAfterCreate: true, // after Create its form opens: print exists only once the invoice is saved (an edit goes back to the list)
     api: "sales-invoices", route: "/sales/invoices", title: "sales.inv.title", sub: "sales.inv.subtitle",
     one: "sales.inv.one", newTitle: "sales.inv.new", id: (r) => r.iNo,
     label: (r) => `${r.cInvoiceNo || "#" + r.iNo} — ${r.cCustomerName || r.cCustomer}`, sort: "iNo", dir: "desc",

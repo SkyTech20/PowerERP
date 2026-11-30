@@ -35,7 +35,7 @@ Un rôle dit ce que ses utilisateurs peuvent ouvrir et faire dans PowerERP, écr
 
 ## Le rôle {#admin.roles.general}
 
-En haut : **👁 Aperçu du menu**, **Annuler**, **Supprimer** et **Enregistrer**.
+En haut : **👁 Aperçu du menu**, **Annuler**, **Supprimer** et **Enregistrer**. **Enregistrer** un nouveau rôle l'ouvre (ses utilisateurs et son historique sont alors affichés) ; **Enregistrer** une modification revient à la liste des rôles.
 
 ### Code {#admin.roles.cCode}
 

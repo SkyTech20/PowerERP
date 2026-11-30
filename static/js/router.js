@@ -2,7 +2,7 @@
 import { $, esc, t } from "./core.js";
 import { renderSidebar } from "./menu.js";
 import { RES } from "./registry.js";
-import { canOn, currentPath, routeOf } from "./routes.js";
+import { canOn, currentPath, redirectOf, routeOf } from "./routes.js";
 import { accountView } from "./screens/account.js";
 import { auditView } from "./screens/audit.js";
 import { backupView } from "./screens/backups.js";
@@ -57,6 +57,8 @@ export function resolve(path) {
 // (or its error) once the user has moved on again.
 export async function route() {
   const token = nextNav();
+  const to = redirectOf(currentPath()); // e.g. the old list of the locations: the warehouses (no new history entry)
+  if (to) history.replaceState(null, "", "#" + to);
   renderSidebar();
   const v = resolve(currentPath());
   $("#view").innerHTML = `<div class="empty">${esc(t("common.loading"))}</div>`;

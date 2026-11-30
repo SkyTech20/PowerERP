@@ -233,16 +233,14 @@ export function roleFormView(code) {
           if (isNew) {
             const r = await api("roles", { method: "POST", body: { ...body, cCode: role.cCode, cCopyFrom: role.cCopyFrom || "" } });
             toast(t("rl.saved"), "success");
-            if (live()) go("/admin/roles/" + enc(r.cCode)); // busy stays on: the new role must not be created twice
+            // the new role opens (decision 0022, like stayAfterCreate): its Users and History tabs exist once it is
+            // saved, and a role copied from another is adjusted next; busy stays on: it must not be created twice
+            if (live()) go("/admin/roles/" + enc(r.cCode));
             return;
           }
-          const saved = await api("roles/" + enc(role.cCode), { method: "PUT", body });
+          await api("roles/" + enc(role.cCode), { method: "PUT", body });
           toast(t("rl.saved"), "success");
-          if (!live()) return;
-          role = saved;
-          map = byScreen(role.permissions); history = null;
-          busy = false;
-          this.render();
+          if (live()) go("/admin/roles"); // an edit goes back to the list (decision 0022); busy stays on meanwhile
         } catch (err) {
           setBusy(false);
           if (!live()) return;
