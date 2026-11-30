@@ -392,7 +392,7 @@ The taxes come from each product's *Purchase tax group* (decision 0023): strawbe
 |---|---|
 | Reception line: *CC1* 999 | "Unknown or inactive cost center on a line". The field only lists active centers; *CC2* only lists those of the department picked. Then leave it empty. |
 | **Check** of 700001 | No problem: lots 700001-1 and 700001-2, expiry today + 365 days, $4.20/KG. |
-| **Put in stock** on all three | They go into the stock. |
+| On **each** reception: **Save**, then **Check**, then **Put in stock** | **Save** only saves (the reception shows *Not in stock yet*). The stock only comes in with **Put in stock**; without it the production order has no materials. |
 | **Inventory > Stock on hand** | Each lot in its location: FRAISE-IQF 200 in R-A-01-1 and 200 in R-A-01-2, SUCRE 500, PECTINE 10, jars, lids and labels 1200, pouches 600. |
 | **Inventory > Products**, FRAISE-IQF | Average cost **$4.20** (two lines of the same product in the same reception keep the average). |
 | **Inventory > Inventory valuation** | $3,094.00 (1,680 + 730 + 684). |
