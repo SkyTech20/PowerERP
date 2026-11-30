@@ -128,7 +128,7 @@ Tab *Cost centers*:
 
 ## 6. Warehouses and locations (aisle, rack, level)
 
-**Inventory > Warehouses / locations**, **New** for each warehouse (factory address, *Type* Main, *Uses locations* ticked):
+**Inventory > Warehouses / locations**, **New** for each warehouse (factory address, *Type* Warehouse, *Uses locations* ticked):
 
 | Code | Name (French) | Name (English) |
 |---|---|---|
