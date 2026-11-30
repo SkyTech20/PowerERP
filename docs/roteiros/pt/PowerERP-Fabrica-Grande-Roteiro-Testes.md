@@ -378,7 +378,7 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 | PO-1002 | SUCRES-LAUR | SUCRE 500 KG × 1,10; PECTINE 10 KG × 18,00 | 730,00 $ |
 | PO-1003 | EMBAL-QC | POT-250 1200 × 0,38; COUV-63 1200 × 0,09; ETIQ-CONF 1200 × 0,04; SACHET-200 600 × 0,12 | 684,00 $ |
 
-**Purchasing > Receptions** (data de hoje, *Warehouse* MP). Digite a location e o lote do fornecedor em cada linha:
+**Purchasing > Receptions** (data de hoje, *Warehouse* MP). Em cada linha digite a *Location* e o *Supplier lot*; deixe *Lot* (Automatic), *Expiry*, *GL*, *CC1* e *CC2* vazios: o ERP propõe lote e validade no **Check**, e a conta vem do produto.
 
 | Reception | PO | Linhas (location, lote do fornecedor) |
 |---|---|---|
@@ -388,7 +388,7 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 | Passo | Esperado |
 |---|---|
-| Linha da recepção: *Department* 999 | "Unknown or inactive cost center on a line". O campo só lista centros ativos; *Sub-department* só lista os do departamento escolhido. |
+| Linha da recepção: *CC1* 999 | "Unknown or inactive cost center on a line". O campo só lista centros ativos; *CC2* só lista os do departamento escolhido. Depois deixe vazio. |
 | **Check** da 700001 | Sem problemas: lotes 700001-1 e 700001-2, validade hoje + 365 dias, 4,20 $/KG. |
 | **Post** das três | Entram no estoque. |
 | **Inventory > Stock on hand** | Cada lote na sua location: FRAISE-IQF 200 em R-A-01-1 e 200 em R-A-01-2, SUCRE 500, PECTINE 10, potes, tampas e etiquetas 1200, sachets 600. |

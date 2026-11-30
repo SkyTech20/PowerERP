@@ -378,7 +378,7 @@ One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Pref
 | PO-1002 | SUCRES-LAUR | SUCRE 500 KG × 1.10; PECTINE 10 KG × 18.00 | $730.00 |
 | PO-1003 | EMBAL-QC | POT-250 1200 × 0.38; COUV-63 1200 × 0.09; ETIQ-CONF 1200 × 0.04; SACHET-200 600 × 0.12 | $684.00 |
 
-**Purchasing > Receptions** (today's date, *Warehouse* MP). Type the location and the supplier lot on each line:
+**Purchasing > Receptions** (today's date, *Warehouse* MP). On each line type the *Location* and the *Supplier lot*; leave *Lot* (Automatic), *Expiry*, *GL*, *CC1* and *CC2* empty: the ERP proposes the lot and expiry on **Check**, and the account comes from the product.
 
 | Reception | PO | Lines (location, supplier lot) |
 |---|---|---|
@@ -388,7 +388,7 @@ One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 | Step | Expected |
 |---|---|
-| Reception line: *Department* 999 | "Unknown or inactive cost center on a line". The field only lists active centers; *Sub-department* only lists those of the department picked. |
+| Reception line: *CC1* 999 | "Unknown or inactive cost center on a line". The field only lists active centers; *CC2* only lists those of the department picked. Then leave it empty. |
 | **Check** of 700001 | No problem: lots 700001-1 and 700001-2, expiry today + 365 days, $4.20/KG. |
 | **Post** all three | They go into the stock. |
 | **Inventory > Stock on hand** | Each lot in its location: FRAISE-IQF 200 in R-A-01-1 and 200 in R-A-01-2, SUCRE 500, PECTINE 10, jars, lids and labels 1200, pouches 600. |
