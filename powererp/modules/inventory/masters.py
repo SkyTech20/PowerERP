@@ -34,6 +34,9 @@ def in_use(used: bool) -> None:
         raise AppError("in_use", status=409)
 
 
+# the locations a warehouse names, with the type each must have
+WAREHOUSE_LOCATIONS = {"cReceivingLoc": "receiving", "cShippingLoc": "shipping"}
+
 GENERATE_MAX = 2000  # locations made by one Generate locations
 
 
@@ -110,7 +113,51 @@ class LocationService(CrudService):
         return {**row, "dQtyOnHand": quantity(self.stock.quantity_at(row["cWarehouse"], row["cCode"]))}
 
     def before_delete(self, row: Row) -> None:
+        if self.default_of(row):
+            raise AppError("warehouse_default_location", "cCode", 409)
         in_use(self.stock is not None and self.stock.location_used(row["cWarehouse"], row["cCode"]))
+
+    def default_of(self, row: Row) -> list[str]:
+        """The fields of its warehouse (cReceivingLoc / cShippingLoc) that name this location (ignoring case)."""
+        wh = self.warehouses_repo.get(text(row.get("cWarehouse"))) or {}
+        code = text(row.get("cCode")).upper()
+        return [f for f in WAREHOUSE_LOCATIONS if code and text(wh.get(f)).upper() == code]
+
+    def _lock_warehouse(self, warehouse: str) -> None:
+        """Lock the warehouse row before the location (lock order: warehouse, then location; docs/decisions/0021):
+        a save of the warehouse that checks its receiving / shipping locations waits for this change, and the
+        other way round."""
+        lock = getattr(self.warehouses_repo, "get_for_update", None)
+        if callable(lock):
+            lock(text(warehouse))
+
+    def update(self, key_values: Iterable[str], payload: Row) -> Row:
+        """A location named as the receiving or shipping location of its warehouse keeps its type (receiving /
+        shipping) and stays active and not blocked: 409 warehouse_default_location."""
+        keys = list(key_values)
+        self._lock_warehouse(keys[0])
+        lock = getattr(self.repo, "get_for_update", None) or self.repo.get
+        current = lock(*keys)
+        if current is None:
+            raise NotFound()
+        row = self._fill(copy.deepcopy(current), payload, False)
+        # only a change is refused: a warehouse of older data may name a location already of another type (or
+        # blocked); the location can still be edited, and the warehouse's next save shows the error
+        for f in self.default_of(current):
+            kind = WAREHOUSE_LOCATIONS[f]
+            if text(current.get("cType")).lower() == kind and text(row.get("cType")).lower() != kind:
+                raise AppError("warehouse_default_location", "cType", 409)
+            if not current.get("lBlocked") and row.get("lBlocked"):
+                raise AppError("warehouse_default_location", "lBlocked", 409)
+            if current.get("lActive") and not row.get("lActive"):
+                raise AppError("warehouse_default_location", "lActive", 409)
+        self.repo.update(row, [current[k] for k in self.keys])
+        return row
+
+    def delete(self, key_values: Iterable[str]) -> None:
+        keys = list(key_values)
+        self._lock_warehouse(keys[0])
+        super().delete(keys)
 
     def generate(self, warehouse: str, p: Row, preview: bool = False) -> Row:
         """Generate locations: every aisle x rack x level (x bin) of the ranges, coded zone-aisle-rack-level-bin.
@@ -181,9 +228,17 @@ class WarehouseService(CrudService):
 
     def validate(self, row: Row, is_new: bool) -> None:
         require(row, "cNameFR")
-        for f in ("cReceivingLoc", "cShippingLoc"):
-            if row[f] and not self.locations.find_in(row["cCode"], row[f]):
+        for f, kind in WAREHOUSE_LOCATIONS.items():
+            if not row[f]:
+                continue
+            loc = self.locations.find_in(row["cCode"], row[f])
+            if loc is None:
                 raise AppError("unknown_ref", f)
+            if text(loc.get("cType")).lower() != kind:
+                raise AppError("wrong_location_type", f)
+            if loc.get("lBlocked") or not loc.get("lActive"):
+                raise AppError("blocked_location", f)
+            row[f] = loc["cCode"]
         # Turning "use locations" on while stock is kept without a location: every movement there would then need
         # a location, and that stock could no longer be moved or counted. Move it to a location first.
         if not is_new and row.get("lUseLocations") and self.stock is not None:
@@ -194,6 +249,29 @@ class WarehouseService(CrudService):
                 and self.stock.has_stock_at(row["cCode"], "")
             ):
                 raise AppError("stock_without_location", "lUseLocations", 409)
+
+    def update(self, key_values: Iterable[str], payload: Row) -> Row:
+        """The warehouse row is read locked (decision 0003): a change of one of its locations (LocationService
+        locks the warehouse first) waits until this save that checked them is committed."""
+        keys = list(key_values)
+        lock = getattr(self.repo, "get_for_update", None) or self.repo.get
+        current = lock(*keys)
+        if current is None:
+            raise NotFound()
+        row = self._fill(copy.deepcopy(current), payload, False)
+        self.repo.update(row, [current[k] for k in self.keys])
+        return row
+
+    def delete(self, key_values: Iterable[str]) -> None:
+        """The warehouse row is locked before its locations are deleted (lock order: warehouse, then location;
+        docs/decisions/0021), like a change of one of its locations."""
+        keys = list(key_values)
+        lock = getattr(self.repo, "get_for_update", None) or self.repo.get
+        row = lock(*keys)
+        if row is None:
+            raise NotFound()
+        self.before_delete(row)
+        self.repo.delete(row)
 
     def before_delete(self, row: Row) -> None:
         in_use(self.stock is not None and self.stock.warehouse_used(row["cCode"]))

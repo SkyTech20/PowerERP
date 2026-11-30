@@ -8,6 +8,11 @@ This help explains each screen of PowerERP, field by field. It shows only the sc
 - **Search:** type a few words in the search box (accents and capital letters do not matter). The search also finds an item by its code, such as `sales.invoices.post`.
 - **Link to an item:** move the mouse over an item and click 🔗 to copy its link. The link opens the help right at that item, so it can be sent to a colleague or to support. Each item also has a fixed code (shown in the tip of 🔗), the same in English and French.
 - **From a screen:** the **?** button at the top of a screen opens its help on the side, and the ⓘ next to a field opens the help of that field, without leaving what you are typing.
+- **F1:** in a field, press **F1** to open the help of that field (the same as its ⓘ); in a field without help, F1 opens the help of the screen. The **Tab** key goes from field to field and does not stop on the ⓘ.
+
+## Saving a form {#_intro.save}
+
+**Save** keeps the record and goes back to the list (or, for a location, to the Locations tab of its warehouse), like **Cancel** and **Delete**. A new record whose next step needs it saved first opens again after **Save**, ready for that step: a reception (check, put in stock), a count (sheet, post), a recipe (submit, approve), a production order (release), a nonconformance (close), a sales invoice (print), a warehouse (its locations) and a role (its users). Saving a change to one of them goes back to the list.
 
 ## Languages {#_intro.lang}
 

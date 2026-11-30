@@ -42,8 +42,39 @@ def test_deleting_a_warehouse_removes_its_locations_and_parameters(inventory):
 
 
 def test_warehouse_receiving_location_must_exist(inventory):
+    inventory["locations"].update(["W1", "A-1"], {"cType": "receiving"})
     assert code_of(inventory["warehouses"].update, ["W1"], {"cReceivingLoc": "Z-9"})[1] == "cReceivingLoc"
-    assert inventory["warehouses"].update(["W1"], {"cReceivingLoc": "A-1"})["cReceivingLoc"] == "A-1"
+    assert inventory["warehouses"].update(["W1"], {"cReceivingLoc": "a-1"})["cReceivingLoc"] == "A-1"
+
+
+def test_warehouse_locations_must_be_of_their_type_active_and_not_blocked(inventory):
+    locations, warehouses = inventory["locations"], inventory["warehouses"]
+    # A-1, A-2: picking
+    assert code_of(warehouses.update, ["W1"], {"cReceivingLoc": "A-1"}) == ("wrong_location_type", "cReceivingLoc", 400)
+    assert code_of(warehouses.update, ["W1"], {"cShippingLoc": "A-2"}) == ("wrong_location_type", "cShippingLoc", 400)
+    locations.update(["W1", "A-1"], {"cType": "receiving", "lBlocked": True})
+    locations.update(["W1", "A-2"], {"cType": "shipping", "lActive": False})
+    assert code_of(warehouses.update, ["W1"], {"cReceivingLoc": "A-1"}) == ("blocked_location", "cReceivingLoc", 400)
+    assert code_of(warehouses.update, ["W1"], {"cShippingLoc": "A-2"}) == ("blocked_location", "cShippingLoc", 400)
+    locations.update(["W1", "A-1"], {"lBlocked": False})
+    locations.update(["W1", "A-2"], {"lActive": True})
+    row = warehouses.update(["W1"], {"cReceivingLoc": "A-1", "cShippingLoc": "A-2"})
+    assert (row["cReceivingLoc"], row["cShippingLoc"]) == ("A-1", "A-2")
+
+
+def test_a_location_named_by_its_warehouse_keeps_its_type_and_stays_usable(inventory):
+    locations, warehouses = inventory["locations"], inventory["warehouses"]
+    locations.update(["W1", "A-1"], {"cType": "receiving"})
+    locations.update(["W1", "A-2"], {"cType": "shipping"})
+    warehouses.update(["W1"], {"cReceivingLoc": "A-1", "cShippingLoc": "a-2"})
+    refused = ("warehouse_default_location",)
+    assert code_of(locations.update, ["W1", "a-1"], {"cType": "picking"}) == (*refused, "cType", 409)
+    assert code_of(locations.update, ["W1", "A-1"], {"lBlocked": True}) == (*refused, "lBlocked", 409)
+    assert code_of(locations.update, ["W1", "A-2"], {"lActive": False}) == (*refused, "lActive", 409)
+    assert code_of(locations.delete, ["W1", "A-2"]) == (*refused, "cCode", 409)
+    assert locations.update(["W1", "A-1"], {"cDescription": "Dock"})["cDescription"] == "Dock"  # other fields: fine
+    warehouses.update(["W1"], {"cReceivingLoc": ""})
+    assert locations.update(["W1", "A-1"], {"cType": "picking"})["cType"] == "picking"  # no longer named: fine
 
 
 @pytest.fixture
@@ -265,3 +296,58 @@ def test_a_po_is_refused_when_the_purchase_unit_has_no_conversion(stocked):
     with pytest.raises(AppError) as e:
         service.create_pos({"lines": [{"cProduct": "P1", "dPurchaseQty": "3"}]})
     assert (e.value.code, e.value.field) == ("no_conversion", "lines")
+
+
+def test_old_data_a_location_named_with_another_type_can_still_be_edited(inventory):
+    """A warehouse of older data names a location of the wrong type (or blocked): only a change is refused."""
+    locations = inventory["locations"]
+    locations.update(["W1", "A-1"], {"cType": "picking", "lBlocked": True})
+    inventory["repos"]["warehouses"].rows[0]["cReceivingLoc"] = "A-1"  # saved before the rule
+    assert locations.update(["W1", "A-1"], {"cDescription": "Dock"})["cDescription"] == "Dock"
+    assert locations.update(["W1", "A-1"], {"cType": "reserve"})["cType"] == "reserve"  # was not receiving
+    locations.update(["W1", "A-1"], {"cType": "receiving", "lBlocked": False})  # put right
+    assert code_of(locations.update, ["W1", "A-1"], {"cType": "picking"})[:2] == ("warehouse_default_location", "cType")
+    assert code_of(locations.update, ["W1", "A-1"], {"lBlocked": True})[1] == "lBlocked"
+    inventory["repos"]["locations"].rows[0]["lActive"] = False  # inactive in older data: stays editable
+    assert locations.update(["W1", "A-1"], {"cDescription": "Dock 2"})["cDescription"] == "Dock 2"
+
+
+def record_locks(inventory) -> list[tuple[str, str]]:
+    """The order in which the repositories are locked (get_for_update) or rows deleted."""
+    events: list[tuple[str, str]] = []
+    for name in ("warehouses", "locations"):
+        repo = inventory["repos"][name]
+        lock, delete = repo.get_for_update, repo.delete
+
+        def locked(*key, _lock=lock, _name=name, **kw):
+            events.append(("lock", _name))
+            return _lock(*key, **kw)
+
+        def deleted(row, _delete=delete, _name=name):
+            events.append(("delete", _name))
+            return _delete(row)
+
+        repo.get_for_update, repo.delete = locked, deleted
+    return events
+
+
+@pytest.mark.parametrize(
+    "action, expected",
+    [
+        (
+            lambda s: s["locations"].update(["W1", "A-2"], {"cDescription": "x"}),
+            [("lock", "warehouses"), ("lock", "locations")],
+        ),
+        (lambda s: s["locations"].delete(["W1", "A-2"]), [("lock", "warehouses"), ("delete", "locations")]),
+        (lambda s: s["warehouses"].update(["W1"], {"cNameFR": "x"}), [("lock", "warehouses")]),
+        (
+            lambda s: s["warehouses"].delete(["W1"]),
+            [("lock", "warehouses"), ("delete", "locations"), ("delete", "locations"), ("delete", "warehouses")],
+        ),
+    ],
+    ids=["location update", "location delete", "warehouse update", "warehouse delete"],
+)
+def test_lock_order_is_the_warehouse_then_its_locations(inventory, action, expected):
+    events = record_locks(inventory)
+    action(inventory)
+    assert events == expected

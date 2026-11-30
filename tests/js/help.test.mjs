@@ -145,3 +145,99 @@ test("the inputs of the hand-written screens and panels are documented (data-hel
   const missing = codes.filter((c) => !documented[c.split(".").slice(0, 2).join(".")]?.has(c));
   assert.deepEqual(missing, []);
 });
+
+// ---- the ⓘ of a field: out of the Tab order; F1 in the field opens its help
+test("the ⓘ is not a stop of the Tab key (tabindex -1), a click still opens it (data-help)", () => {
+  const html = U.icon("inv.warehouses.cReceivingLoc", { title: "Receiving location", summary: "Where the goods arrive" });
+  assert.match(html, /^<button type="button" class="help-i" tabindex="-1" data-help="inv\.warehouses\.cReceivingLoc"/);
+});
+
+// A tiny stand-in for the screen: label[for] holding an ⓘ, a checkbox inside its label, a grid column, the "?" button
+function fakeScreen({ pageHelp = true } = {}) {
+  const node = (props = {}) => ({ dataset: {}, hidden: false, querySelector: () => null, querySelectorAll: () => [], closest: () => null, ...props });
+  const iconOf = (code) => node({ dataset: { help: code } });
+  const label = node({ htmlFor: "f-cCode", querySelector: (s) => (s === ".help-i" ? iconOf("inv.warehouses.cCode") : null) });
+  const plain = node({ htmlFor: "f-cCity" }); // a field without help
+  const check = node({ querySelector: (s) => (s === ".help-i" ? iconOf("inv.warehouses.lActive") : null) });
+  const th = node({ dataset: { col: "dQty" }, querySelector: (s) => (s === ".help-i" ? iconOf("sales.invoices.lines.dQty") : null) });
+  const grid = node({ dataset: { grid: "lines" }, querySelectorAll: (s) => (s === "th[data-col]" ? [th] : []) });
+  const button = node({ dataset: { helpOpen: "inv.warehouses" }, hidden: !pageHelp });
+  const root = node({
+    querySelectorAll: (s) => (s === "label[for]" ? [label, plain] : s === "[data-help-open]" ? [button] : []),
+  });
+  const input = (props) => node({ closest: () => null, ...props });
+  return {
+    root,
+    code: input({ id: "f-cCode" }),
+    city: input({ id: "f-cCity" }),
+    active: input({ id: "", closest: (s) => (s === "label" ? check : null) }),
+    qty: input({ dataset: { lf: "dQty" }, closest: (s) => (s === "[data-grid]" ? grid : null) }),
+  };
+}
+
+test("F1: the help of the focused field, else of the screen, else nothing", () => {
+  const s = fakeScreen();
+  assert.equal(U.helpCodeFor(s.code, s.root), "inv.warehouses.cCode"); // the ⓘ of its label[for]
+  assert.equal(U.helpCodeFor(s.active, s.root), "inv.warehouses.lActive"); // a checkbox inside its label
+  assert.equal(U.helpCodeFor(s.qty, s.root), "sales.invoices.lines.dQty"); // a column of a grid
+  assert.equal(U.helpCodeFor(s.city, s.root), "inv.warehouses"); // no help of its own: the screen's page
+  assert.equal(U.helpCodeFor(null, s.root), "inv.warehouses"); // nothing focused
+  const none = fakeScreen({ pageHelp: false });
+  assert.equal(U.helpCodeFor(none.city, none.root), null); // no "?" shown: no page for this screen
+  assert.equal(U.helpCodeFor(s.code, null), null); // no screen drawn
+});
+
+test("F1 inside a dialog: the help of its field, else the help of the screen", () => {
+  const s = fakeScreen();
+  const iconIn = { dataset: { help: "admin.roles.preview" } };
+  const dlgLabel = { htmlFor: "dlg-x", querySelector: (q) => (q === ".help-i" ? iconIn : null) };
+  const dialog = { querySelectorAll: (q) => (q === "label[for]" ? [dlgLabel] : []), querySelector: () => null };
+  const inDialog = (id) => ({ id, dataset: {}, closest: (q) => (q === '[role="dialog"]' ? dialog : null) });
+  assert.equal(U.f1Code(inDialog("dlg-x"), s.root), "admin.roles.preview");
+  assert.equal(U.f1Code(inDialog("dlg-y"), s.root), "inv.warehouses"); // no help of its own: the screen's
+  assert.equal(U.f1Code(s.code, s.root), "inv.warehouses.cCode"); // not in a dialog: as before
+});
+
+test("F1 is taken from the browser and opens the help of the focused field (not with Ctrl / Alt / Meta, once if held)", async () => {
+  const listeners = {};
+  const fetched = [];
+  const targets = [];
+  const s = fakeScreen();
+  const before = { document: globalThis.document, fetch: globalThis.fetch };
+  globalThis.document = {
+    addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+    querySelector: (sel) => (sel === "#view" ? s.root : null),
+    activeElement: s.code,
+    body: { classList: { add() {}, remove() {} }, insertAdjacentHTML() {} },
+    getElementById: (id) => { targets.push(id); return null; },
+  };
+  const page = { screen: "inv.warehouses", items: [{ code: "inv.warehouses", title: "Warehouses", html: "" }, { code: "inv.warehouses.cCode", title: "Code", html: "" }] };
+  globalThis.fetch = async (url) => {
+    fetched.push(String(url));
+    const data = String(url).includes("help/toc") ? { screens: [{ screen: "inv.warehouses", title: "Warehouses", sections: [] }] } : page;
+    return { ok: true, status: 200, json: async () => data };
+  };
+  try {
+    U.bindHelpUi();
+    let prevented = 0;
+    const press = (key, more = {}) => listeners.keydown.forEach((fn) => fn({ key, ...more, preventDefault: () => { prevented += 1; } }));
+    const settled = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+    press("a");
+    for (const mod of ["ctrlKey", "altKey", "metaKey"]) press("F1", { [mod]: true });
+    await settled();
+    assert.equal(prevented, 0, "Ctrl+F1, Alt+F1, Meta+F1 are left alone");
+    assert.deepEqual(fetched, []);
+    press("F1", { repeat: true }); // a held key: no second panel
+    await settled();
+    assert.equal(prevented, 1);
+    assert.deepEqual(fetched, []);
+    press("F1");
+    await settled();
+    assert.equal(prevented, 2, "the browser's own help does not open");
+    assert.ok(fetched.some((u) => u.includes("help/page/inv.warehouses")), fetched.join(", "));
+    assert.deepEqual(targets, ["help-inv.warehouses.cCode"], "the panel opens at the help of the focused field");
+  } finally {
+    globalThis.document = before.document;
+    globalThis.fetch = before.fetch;
+  }
+});

@@ -19,25 +19,27 @@ const els = new Map();
 function fakeEl(sel) {
   return {
     sel, innerHTML: "", value: "", hidden: false, disabled: false, isConnected: true, dataset: {}, style: {},
-    classList: { add() {}, remove() {}, toggle() {} }, firstElementChild: null,
-    addEventListener() {}, focus() {}, setSelectionRange() {}, insertAdjacentHTML() {}, scrollIntoView() {},
+    classList: { add() {}, remove() {}, toggle() {} }, firstElementChild: null, on: {},
+    addEventListener(type, fn) { this.on[type] = fn; }, // the last handler of each event (a test can call it)
+    focus() {}, setSelectionRange() {}, insertAdjacentHTML() {}, scrollIntoView() {}, appendChild() {},
     querySelector: (s) => el(s), querySelectorAll: () => [],
   };
 }
 function el(sel) { if (!els.has(sel)) els.set(sel, fakeEl(sel)); return els.get(sel); }
 globalThis.document = {
   querySelector: el, querySelectorAll: () => [], getElementById: (id) => el("#" + id), addEventListener() {},
-  body: fakeEl("body"), documentElement: {}, activeElement: null,
+  body: fakeEl("body"), documentElement: {}, activeElement: null, createElement: () => ({ remove() {} }),
 };
 globalThis.location = { hash: "#/", href: "http://x/#/" };
 globalThis.history = { replaceState() {} };
 
 // ---- the server: each request waits until the test answers it (help pages are answered at once: none)
 let calls = [];
-globalThis.fetch = (url) => new Promise((resolve) => {
+globalThis.fetch = (url, opts) => new Promise((resolve) => {
   const reply = (status, data) => resolve({ ok: status < 400, status, json: async () => data });
   if (String(url).includes("help/")) { reply(200, { screens: [] }); return; }
-  calls.push({ url: String(url), ok: (data) => reply(200, data), fail: () => reply(500, { error: "boom" }) });
+  const method = (opts && opts.method) || "GET";
+  calls.push({ url: String(url), method, ok: (data) => reply(200, data), fail: () => reply(500, { error: "boom" }), reply });
 });
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 const take = (part) => {
@@ -49,7 +51,10 @@ const take = (part) => {
 const S = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
 const { route } = await import(pathToFileURL(join(STATIC, "js", "router.js")).href);
 const { bindLookup } = await import(pathToFileURL(join(STATIC, "js", "lookups.js")).href);
-const { mergeEdits } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+const { afterSave, formView, mergeEdits } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+const { redirectOf } = await import(pathToFileURL(join(STATIC, "js", "routes.js")).href);
+const { listRoute } = await import(pathToFileURL(join(STATIC, "js", "views.js")).href);
+const { RES } = await import(pathToFileURL(join(STATIC, "js", "registry.js")).href);
 const { listView } = await import(pathToFileURL(join(STATIC, "js", "screens", "list.js")).href);
 S.setUser({ username: "ana", name: "Ana", role: "admin", isAdmin: true, permissions: [] });
 
@@ -172,4 +177,195 @@ test("mergeEdits: what the user typed during a recalculation is put back into it
   const added = { cProduct: "P3", dQty: "9" };
   const out2 = mergeEdits({ lines: [{ dQty: "2" }] }, { lines: [l0, added] }, { fields: new Set(), lines: [["lines", added, "dQty"]] }, { lines: [l0] });
   assert.deepEqual(out2.lines, [{ dQty: "2" }]);
+});
+
+// ---- a resource with no tab of its own (hideTab: the locations, a tab inside each warehouse)
+test("listRoute: a hideTab resource goes back to the first screen of its tab set; the others to their own list", () => {
+  assert.equal(listRoute(RES.locations), "/inv/warehouses");
+  assert.equal(listRoute(RES.warehouses), "/inv/warehouses");
+  assert.equal(listRoute(RES.taxgroups), RES.taxgroups.route); // a tab of its own: its own list
+  assert.equal(listRoute(RES.categories), RES.categories.route);
+});
+
+test("redirectOf: the bare /inv/locations (the old list) goes to the warehouses; its forms stay", () => {
+  assert.equal(redirectOf("/inv/locations"), "/inv/warehouses");
+  assert.equal(redirectOf("#/inv/locations/"), "/inv/warehouses");
+  assert.equal(redirectOf("/inv/locations/ENT-01/REC-01"), null);
+  assert.equal(redirectOf("/inv/locations/new"), null);
+  assert.equal(redirectOf("/inv/warehouses"), null);
+  assert.equal(redirectOf("/"), null);
+});
+
+test("route: #/inv/locations is replaced by #/inv/warehouses (no history entry) and shows the warehouses", async () => {
+  calls = [];
+  const replaced = [];
+  const before = globalThis.history.replaceState;
+  globalThis.history.replaceState = (st, title, url) => { replaced.push(url); location.hash = url; };
+  try {
+    location.hash = "#/inv/locations";
+    route();
+    await settle();
+    assert.deepEqual(replaced, ["#/inv/warehouses"]);
+    take("warehouses?"); // the list of the warehouses is loading
+    assert.ok(!calls.some((c) => c.url.includes("api/locations?")), "the old list of the locations is not loaded");
+  } finally {
+    globalThis.history.replaceState = before;
+    calls = [];
+  }
+});
+
+test("form of a location: the first crumb and Back of 'not found' go to the warehouses, not the old list", async () => {
+  calls = [];
+  const query = document.querySelector;
+  document.querySelector = (sel) => (sel === "#totals" ? null : el(sel)); // a location has no totals
+  try {
+    S.nextNav();
+    const v = formView("locations", "ENT-01/REC-01");
+    const loading = v.load();
+    await settle();
+    take("locations/ENT-01/REC-01").ok({ cWarehouse: "ENT-01", cCode: "REC-01", cType: "receiving", lActive: true });
+    await loading;
+    v.render();
+    const html = el("#view").innerHTML;
+    assert.match(html, /<div class="crumbs"><a href="#\/inv\/warehouses">/);
+    assert.doesNotMatch(html, /href="#\/inv\/locations"/);
+    calls = [];
+
+    S.nextNav();
+    const gone = formView("locations", "ENT-01/NOPE");
+    const loadingGone = gone.load();
+    await settle();
+    take("locations/ENT-01/NOPE").reply(404, { error: "not_found" });
+    await loadingGone;
+    gone.render();
+    assert.match(el("#view").innerHTML, /<a class="btn" href="#\/inv\/warehouses\/ENT-01" data-home>/); // its warehouse
+  } finally {
+    document.querySelector = query;
+    calls = [];
+  }
+});
+
+// ---- after Save (docs/decisions/0022): back to the list, except a new record whose next step needs it saved
+test("afterSave: back to the list by default; stayAfterCreate opens the new record, an edit of it goes back", async () => {
+  for (const f of ["erp.js", "inventory.js", "production.js", "quality.js", "sales.js"]) await import(pathToFileURL(join(STATIC, "js", "resources", f)).href);
+  assert.equal(afterSave({}, true), "home");
+  assert.equal(afterSave({}, false), "home");
+  assert.equal(afterSave({ stayAfterCreate: true }, true), "record");
+  assert.equal(afterSave({ stayAfterCreate: true }, false), "home");
+  const flagged = Object.keys(RES).filter((k) => RES[k].stayAfterCreate).sort();
+  assert.deepEqual(flagged, ["counts", "prodorders", "qanc", "receptions", "recipes", "salesinvoices", "warehouses"]);
+});
+
+// ---- save(): where the form goes once saved (docs/decisions/0022)
+async function openForm(key, id, record) {
+  S.nextNav();
+  const v = formView(key, id);
+  const loading = v.load();
+  await settle();
+  if (record) take(`${RES[key].api}/${id}`).ok(record);
+  await loading;
+  v.render();
+  calls = []; // the lookups of the form: not answered
+  return v;
+}
+async function clickSave(api, method, answer) {
+  el("#saveBtn").disabled = false;
+  el("#saveBtn").on.click();
+  await settle();
+  const c = take(api);
+  assert.equal(c.method, method);
+  c.ok(answer);
+  await settle();
+}
+
+test("save: an edit goes back to the list; busy stays on while it opens (no second save)", async () => {
+  const query = document.querySelector;
+  document.querySelector = (sel) => (sel === "#totals" ? null : el(sel));
+  try {
+    location.hash = "#/inv/categories/CAT1";
+    await openForm("categories", "CAT1", { cCode: "CAT1", cDescFR: "Vis" });
+    await clickSave("categories/CAT1", "PUT", { cCode: "CAT1", cDescFR: "Vis" });
+    assert.equal(location.hash, "#/inv/categories");
+    assert.equal(el("#saveBtn").disabled, true, "busy stays on");
+    el("#saveBtn").on.click(); // a second click while the list opens
+    await settle();
+    assert.equal(calls.length, 0, "nothing sent again");
+  } finally {
+    document.querySelector = query;
+    calls = [];
+  }
+});
+
+test("save: a location goes back to the Locations tab of its warehouse, new or edit", async () => {
+  const query = document.querySelector;
+  document.querySelector = (sel) => (sel === "#totals" ? null : el(sel));
+  try {
+    const loc = { cWarehouse: "ENT-01", cCode: "REC-01", cType: "receiving", lActive: true };
+    await openForm("locations", "ENT-01/REC-01", loc);
+    S.setFormTab(null);
+    await clickSave("locations/ENT-01/REC-01", "PUT", loc);
+    assert.equal(location.hash, "#/inv/warehouses/ENT-01");
+    assert.equal(S.formTab, "locations");
+
+    S.setPrefill({ key: "locations", values: { cWarehouse: "PLANT", cCode: "X-1" } });
+    S.nextNav();
+    const v = formView("locations", null);
+    const loading = v.load();
+    await settle();
+    calls.filter((c) => c.url.includes("lookups/")).forEach((c) => c.ok([])); // the lookups of the defaults
+    calls = [];
+    await loading;
+    v.render();
+    calls = [];
+    S.setFormTab(null);
+    await clickSave("api/locations", "POST", { cWarehouse: "PLANT", cCode: "X-1" });
+    assert.equal(location.hash, "#/inv/warehouses/PLANT");
+    assert.equal(S.formTab, "locations");
+  } finally {
+    document.querySelector = query;
+    calls = [];
+  }
+});
+
+test("save: stayAfterCreate opens the new record (a warehouse); an edit of it goes back to the list", async () => {
+  const query = document.querySelector;
+  document.querySelector = (sel) => (sel === "#totals" ? null : el(sel));
+  try {
+    S.setPrefill({ key: "warehouses", values: { cCode: "W9", cNameFR: "Neuf" } });
+    await openForm("warehouses", null);
+    await clickSave("api/warehouses", "POST", { cCode: "W9", cNameFR: "Neuf" });
+    assert.equal(location.hash, "#/inv/warehouses/W9");
+
+    await openForm("warehouses", "W9", { cCode: "W9", cNameFR: "Neuf" });
+    await clickSave("warehouses/W9", "PUT", { cCode: "W9", cNameFR: "Neuf" });
+    assert.equal(location.hash, "#/inv/warehouses");
+  } finally {
+    document.querySelector = query;
+    calls = [];
+  }
+});
+
+test("roles: Save of an edit goes back to the list of the roles", async () => {
+  const { roleFormView } = await import(pathToFileURL(join(STATIC, "js", "screens", "roles.js")).href);
+  try {
+    S.nextNav();
+    const v = roleFormView("BUYER");
+    const loading = v.load();
+    await settle();
+    take("api/permissions").ok([{ cModule: "inv", cScreen: "inv.items", actions: ["view", "edit"] }]);
+    await settle();
+    take("roles/BUYER").ok({ cCode: "BUYER", cDescFR: "Acheteur", cDescEN: "", lActive: true, lAdmin: false, permissions: [], users: [] });
+    await loading;
+    v.render();
+    calls = [];
+    el("#rlSave").on.click();
+    await settle();
+    const c = take("roles/BUYER");
+    assert.equal(c.method, "PUT");
+    c.ok({ cCode: "BUYER", permissions: [] });
+    await settle();
+    assert.equal(location.hash, "#/admin/roles");
+  } finally {
+    calls = [];
+  }
 });

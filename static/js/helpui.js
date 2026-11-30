@@ -50,7 +50,8 @@ export const helpButtonOf = (screen) => {
   return screen ? `<button type="button" class="btn help-btn" data-help-open="${esc(screen)}" title="${esc(t("help.open"))}" aria-label="${esc(t("help.open"))}" hidden>?</button>` : "";
 };
 
-const icon = (code, it) => `<button type="button" class="help-i" data-help="${esc(code)}" title="${esc(it.summary || it.title)}" aria-label="${esc(t("help.aboutField", { f: it.title }))}">ⓘ</button>`;
+// tabindex -1: Tab goes from field to field, not through the ⓘ (a click opens it; F1 in the field too)
+export const icon = (code, it) => `<button type="button" class="help-i" tabindex="-1" data-help="${esc(code)}" title="${esc(it.summary || it.title)}" aria-label="${esc(t("help.aboutField", { f: it.title }))}">ⓘ</button>`;
 
 // After a list or form is drawn: show its "?" and put an ⓘ next to every documented field / column
 export const decorateHelp = (R) => decorateScreen(screenOf(R), helpBase(R));
@@ -114,6 +115,31 @@ export async function copyHelpLink(code) {
   }
 }
 
+// F1: the help of the field that has the focus (the code of its ⓘ: next to its label, or on the column of its grid),
+// else the help of the screen (its "?" once shown), else null. root: the screen (#view).
+export function helpCodeFor(el, root) {
+  if (!root) return null;
+  if (el && el !== root && typeof el.closest === "function") {
+    const label = (el.id && [...root.querySelectorAll("label[for]")].find((l) => l.htmlFor === el.id)) || el.closest("label");
+    const own = label && label.querySelector(".help-i");
+    if (own) return own.dataset.help;
+    const grid = el.dataset && el.dataset.lf ? el.closest("[data-grid]") : null;
+    const col = grid && [...grid.querySelectorAll("th[data-col]")].find((th) => th.dataset.col === el.dataset.lf);
+    const colIcon = col && col.querySelector(".help-i");
+    if (colIcon) return colIcon.dataset.help;
+  }
+  const page = [...root.querySelectorAll("[data-help-open]")].find((b) => !b.hidden);
+  return page ? page.dataset.helpOpen : null;
+}
+
+// F1 from the focused element: inside a dialog (outside the screen too) the help of its field, else the help of
+// the screen
+export function f1Code(el, view) {
+  const dialog = el && typeof el.closest === "function" ? el.closest('[role="dialog"]') : null;
+  if (dialog) return helpCodeFor(el, dialog) || helpCodeFor(null, view);
+  return helpCodeFor(el, view);
+}
+
 let bound = false;
 export function bindHelpUi() {
   if (bound) return;
@@ -128,6 +154,13 @@ export function bindHelpUi() {
     if (el.dataset.helpClose != null) closeHelpPanel();
     else openHelpPanel(el.dataset.help || el.dataset.helpOpen);
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#helpPanel")) closeHelpPanel(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("#helpPanel")) closeHelpPanel();
+    if (e.key !== "F1" || e.ctrlKey || e.altKey || e.metaKey) return; // Ctrl+F1...: left to the browser / system
+    e.preventDefault(); // not the help of the browser
+    if (e.repeat) return; // a held key opens the help once
+    const code = f1Code(document.activeElement, $("#view"));
+    if (code) openHelpPanel(code);
+  });
   window.addEventListener("hashchange", closeHelpPanel);
 }

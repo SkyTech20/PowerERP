@@ -278,6 +278,7 @@ Object.assign(RES, {
     },
   },
   warehouses: {
+    stayAfterCreate: true, // after Create its form opens: its Locations tab (new / generate locations) works only once the warehouse is saved (an edit goes back to the list)
     api: "warehouses", route: "/inv/warehouses", tabset: "wh", title: "wh.title", sub: "wh.subtitle", one: "wh.one", newTitle: "wh.new",
     id: (r) => r.cCode, label: (r) => `${r.cCode} — ${dl(r, "cName")}`, sort: "cCode",
     columns: [
@@ -302,8 +303,8 @@ Object.assign(RES, {
       { t: "wh.rules", help: "wh.rules.help", fields: [
         { f: "lUseLocations", l: "f.wh.lUseLocations", type: "check", help: "f.wh.lUseLocations.help" },
         { f: "lAllowNegative", l: "f.wh.lAllowNegative", type: "check" },
-        { f: "cReceivingLoc", l: "f.wh.cReceivingLoc", lookup: "locations", lookupParams: (m) => ({ wh: m.cCode }) },
-        { f: "cShippingLoc", l: "f.wh.cShippingLoc", lookup: "locations", lookupParams: (m) => ({ wh: m.cCode }) },
+        { f: "cReceivingLoc", l: "f.wh.cReceivingLoc", lookup: "locations", lookupParams: (m) => ({ wh: m.cCode, type: "receiving" }), help: "f.wh.cReceivingLoc.help" },
+        { f: "cShippingLoc", l: "f.wh.cShippingLoc", lookup: "locations", lookupParams: (m) => ({ wh: m.cCode, type: "shipping" }), help: "f.wh.cShippingLoc.help" },
       ] },
     ],
   },
@@ -415,6 +416,7 @@ Object.assign(RES, {
     ],
   },
   counts: {
+    stayAfterCreate: true, // after Create its form opens: generate the sheet / post exist only once the count is saved (an edit goes back to the list)
     api: "stock-counts", route: "/inv/counts", title: "cnt.title", sub: "cnt.subtitle", one: "cnt.one", newTitle: "cnt.new",
     id: (r) => r.iNo, label: (r) => `#${r.iNo} — ${r.cWarehouse}`, sort: "iNo", dir: "desc",
     locked: (m) => m.cStatus === "Posted",

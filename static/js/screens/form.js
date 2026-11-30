@@ -5,7 +5,14 @@ import { decorateHelp, helpButton } from "../helpui.js";
 import { canOn } from "../routes.js";
 import { RES } from "../registry.js";
 import { clearLookups, formTab, navGuard, prefill, setFormTab, setPrefill } from "../state.js";
-import { pageHead, tabLabel } from "../views.js";
+import { listRoute, pageHead, tabLabel } from "../views.js";
+
+// Where a successful Save goes (docs/decisions/0022): back to the list (home: the list, or the parent of a child),
+// like Cancel and Delete; a resource whose next step exists only once created (stayAfterCreate: post, release,
+// print, its Locations tab...) opens the new record's form after Create, and an edit of it goes back to the list.
+export function afterSave(R, isNew) {
+  return isNew && R.stayAfterCreate ? "record" : "home";
+}
 
 // The answer of a recalculation (R.recalc) with what the user typed while it was out put back: edits.fields are
 // fields of the record, edits.lines [grid key, line, field] cells of a line; sent[key] holds the lines of each grid
@@ -25,7 +32,7 @@ export function mergeEdits(res, cur, edits, sent) {
 // fmt(value) (how a read-only value is shown).
 // Resource options: parent(model) (the route that Back / Cancel / Delete go to, e.g. a location's warehouse; else
 // R.route; parentTab: the tab of the parent's form to open, parentLabel(model): its name in the crumbs), lines, grids (other child lists: [{ key, title, help, cols, newLine, show, tab }]), totals, tax,
-// a line column's ph (placeholder text key), lines.minWidth (px: a wide grid scrolls instead of squeezing its columns), locked(model, isNew), actions (a field's readonly and a line column's show can be functions of the record), panel { html(model), bind(model, { path, reload(record), error(e) }), tab, onNew } and panels (more of them).
+// a line column's ph (placeholder text key), lines.minWidth (px: a wide grid scrolls instead of squeezing its columns), locked(model, isNew), actions (a field's readonly and a line column's show can be functions of the record), panel { html(model), bind(model, { path, reload(record), error(e) }), tab, onNew } and panels (more of them); stayAfterCreate (afterSave: open the record after Create instead of going back to the list).
 // warnings(model) -> Promise of { field: message }: shown under those fields (not errors: saving still decides),
 // checked again on every change of the form (e.g. a product unit with no conversion to its stock unit).
 // recalc(model, { path, field, line }) -> Promise of the model calculated by the server: called when a field or a
@@ -59,7 +66,14 @@ export function formView(key, id) {
   const touchRows = () => { if (pending) pending.rows = true; };
 
   const cur = () => (R.currency ? R.currency(model) : "CAD");
-  const home = () => (R.parent && model && R.parent(model)) || R.route; // where Back / Cancel / Delete go
+  const home = () => (R.parent && model && R.parent(model)) || listRoute(R); // where Back / Cancel / Delete go
+  // The key fields of the record from its address (cWarehouse, cCode of a location): Back of a record not found
+  // still goes to its parent (the location's warehouse)
+  const keyModel = () => {
+    const parts = String(id == null ? "" : id).split("/");
+    const keys = R.sections.flatMap((s) => s.fields).filter((fd) => fd.key);
+    return Object.fromEntries(keys.map((fd, i) => [fd.f, parts[i] || ""]));
+  };
   const visible = (fd) => !fd.show || fd.show(model, isNew);
 
   // Load the supplier's TPS / TVQ numbers and recompute the taxes. The answer for a supplier that is no longer the
@@ -283,15 +297,17 @@ export function formView(key, id) {
   function render() {
     if (!live()) return; // an answer that arrived once the user had moved to another screen
     if (missing) {
-      $("#view").innerHTML = pageHead(t(R.one), "", `<a class="btn" href="#${R.route}">← ${esc(t("common.back"))}</a>`) + `<div class="card"><div class="empty">${esc(t("common.notFound"))}</div></div>`;
+      const back = (R.parent && R.parent(keyModel())) || listRoute(R);
+      $("#view").innerHTML = pageHead(t(R.one), "", `<a class="btn" href="#${back}" data-home>← ${esc(t("common.back"))}</a>`) + `<div class="card"><div class="empty">${esc(t("common.notFound"))}</div></div>`;
+      if (R.parentTab) $$("[data-home]").forEach((a) => a.addEventListener("click", () => setFormTab(R.parentTab)));
       return;
     }
     // read-only: the record says so (e.g. a posted invoice), or the role may not change it
     locked = !!(R.locked && R.locked(model, isNew)) || (!isNew && !canOn(R, "edit"));
     const title = isNew ? t(R.newTitle) : `${t(R.oneOf ? R.oneOf(model) : R.one)} ${R.label(model)}`;
     const crumbs = R.parent && R.parentLabel
-      ? `<a href="#${R.route}">${esc(t(R.title))}</a> / <a href="#${home()}" data-home>${esc(R.parentLabel(model))}</a>${R.tabset ? " / " + esc(tabLabel(R)) : ""}`
-      : `<a href="#${R.route}">${esc(t(R.title))}</a>${R.tabset ? " / " + esc(tabLabel(R)) : ""}`;
+      ? `<a href="#${listRoute(R)}">${esc(t(R.title))}</a> / <a href="#${home()}" data-home>${esc(R.parentLabel(model))}</a>${R.tabset ? " / " + esc(tabLabel(R)) : ""}`
+      : `<a href="#${listRoute(R)}">${esc(t(R.title))}</a>${R.tabset ? " / " + esc(tabLabel(R)) : ""}`;
     // a.perm: the action of the role it needs (post, print, approve…); without it the button is not shown
     const extra = (R.actions || []).filter((a) => (!a.show || a.show(model, isNew)) && (!a.perm || canOn(R, a.perm)))
       .map((a) => `<button class="btn ${a.primary ? "primary" : ""}" data-action="${a.id}" ${busy ? "disabled" : ""}>${esc(t(a.l))}</button>`).join("");
@@ -583,13 +599,13 @@ export function formView(key, id) {
       const saved = await api(isNew ? R.api : apiPath(), { method: isNew ? "POST" : "PUT", body: model });
       toast(t(isNew ? "common.created" : "common.saved"), "success");
       if (!live()) return; // saved, but the user is on another screen now: leave them there
-      if (isNew) {
-        // busy stays on: the screen of the new record opens, a second click must not create it again
+      // busy stays on: another screen opens, a second click must not save (or create) it again
+      if (afterSave(R, isNew) === "record") {
         location.hash = "#" + R.route + "/" + String(R.id(saved)).split("/").map(enc).join("/");
       } else {
-        model = saved;
-        setBusy(false);
-        render();
+        model = saved; // home() of a child (a location) is its parent, from the record saved
+        if (R.parentTab) setFormTab(R.parentTab);
+        location.hash = "#" + home();
       }
     } catch (e) {
       if (!live()) return;

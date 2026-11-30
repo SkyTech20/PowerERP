@@ -70,11 +70,11 @@ Coché : une sortie, un transfert ou un ajustement négatif peut prendre plus qu
 
 ### Emplacement de réception {#inv.warehouses.cReceivingLoc}
 
-L'emplacement où arrivent les marchandises. Ce doit être un emplacement de cet entrepôt. Une réception mise en stock l'utilise pour une ligne sans emplacement, quand le produit n'a pas d'emplacement par défaut ici (ou que son emplacement par défaut contient un autre lot).
+L'emplacement où arrivent les marchandises. Ce doit être un emplacement de cet entrepôt de type *Réception*, actif et non bloqué (la liste ne montre que ceux-là ; sinon l'enregistrement est refusé avec *Cet emplacement n'est pas du bon type* ou *Cet emplacement est bloqué ou inactif*). Une réception mise en stock l'utilise pour une ligne sans emplacement, quand le produit n'a pas d'emplacement par défaut ici (ou que son emplacement par défaut contient un autre lot).
 
 ### Emplacement d'expédition {#inv.warehouses.cShippingLoc}
 
-L'emplacement d'où partent les marchandises. Ce doit être un emplacement de cet entrepôt. À titre d'information, prêt pour l'expédition par emplacement.
+L'emplacement d'où partent les marchandises. Ce doit être un emplacement de cet entrepôt de type *Expédition*, actif et non bloqué (la liste ne montre que ceux-là). À titre d'information, prêt pour l'expédition par emplacement.
 
 ## Onglet Emplacements {#inv.warehouses.locationsTab}
 
@@ -148,7 +148,7 @@ Code de l'emplacement, en majuscules. Laissé vide, il est construit à partir d
 
 ### Type {#inv.warehouses.locations.cType}
 
-*Préparation*, *Réserve*, *Réception*, *Expédition*, *Quarantaine* ou *Transit / quai*. À titre d'information pour le moment.
+*Préparation*, *Réserve*, *Réception*, *Expédition*, *Quarantaine* ou *Transit / quai*. L'emplacement de réception d'un entrepôt doit être de type *Réception*, son emplacement d'expédition de type *Expédition*. Tant qu'un emplacement est l'emplacement de réception ou d'expédition de son entrepôt, son type ne peut pas changer, et il ne peut pas être bloqué, rendu inactif ni supprimé : choisissez d'abord un autre emplacement dans l'entrepôt.
 
 ### En main {#inv.warehouses.locations.dQtyOnHand}
 
