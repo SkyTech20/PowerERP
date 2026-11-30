@@ -51,7 +51,7 @@ const take = (part) => {
 const S = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
 const { route } = await import(pathToFileURL(join(STATIC, "js", "router.js")).href);
 const { bindLookup } = await import(pathToFileURL(join(STATIC, "js", "lookups.js")).href);
-const { afterSave, formView, mergeEdits } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+const { afterSave, focusKey, focusSelector, formView, mergeEdits } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
 const { redirectOf } = await import(pathToFileURL(join(STATIC, "js", "routes.js")).href);
 const { listRoute } = await import(pathToFileURL(join(STATIC, "js", "views.js")).href);
 const { RES } = await import(pathToFileURL(join(STATIC, "js", "registry.js")).href);
@@ -368,4 +368,28 @@ test("roles: Save of an edit goes back to the list of the roles", async () => {
   } finally {
     calls = [];
   }
+});
+
+// A recalculation redraws the form: the field the user tabbed to gets the focus back (focusKey -> focusSelector)
+test("focus kept across a redraw: a line cell, a detail panel, a field, a total, an id", () => {
+  // a minimal element: its data-*, id, selection and the ancestors closest() finds
+  const el = (dataset, ancestors = {}, extra = {}) => ({ dataset, id: extra.id || "", selectionStart: extra.start, selectionEnd: extra.end, closest: (sel) => ancestors[sel] || null });
+  const grid = { dataset: { grid: "lines" } };
+  const cell = el({ lf: "dUnitCost" }, { "[data-grid]": grid, "tr[data-line]": { dataset: { line: "2" } } }, { start: 1, end: 3 });
+  const k = focusKey(cell);
+  assert.deepEqual(k, { grid: "lines", line: "2", lf: "dUnitCost", start: 1, end: 3 });
+  assert.equal(focusSelector(k), '[data-grid="lines"] tr[data-line="2"] [data-lf="dUnitCost"]');
+  const panel = el({ lf: "dQty" }, { "[data-grid]": { dataset: { grid: "steps" } }, "[data-panel]": {} });
+  assert.equal(focusSelector(focusKey(panel)), '[data-grid="steps"] [data-panel] [data-lf="dQty"]');
+  assert.equal(focusSelector(focusKey(el({ f: "dCreationDate" }))), '#form [data-f="dCreationDate"]');
+  const total = focusKey(el({ f: "dFreight" }, { "#totals": {} }, { start: 4, end: 4 }));
+  assert.deepEqual(total, { f: "dFreight", totals: true, start: 4, end: 4 });
+  assert.equal(focusSelector(total), '#totals [data-f="dFreight"]');
+  assert.equal(focusSelector(focusKey(el({}, {}, { id: 'saveBtn"x' }))), '[id="saveBtn\\"x"]');
+  // a select has no selection; nothing to find again: null
+  assert.deepEqual(focusKey(el({ f: "cSupplierCode" })), { f: "cSupplierCode", totals: false, start: null, end: null });
+  assert.equal(focusKey(el({})), null);
+  assert.equal(focusKey(el({ lf: "x" })), null); // a line cell outside a grid
+  assert.equal(focusKey(null), null);
+  assert.equal(focusSelector(null), null);
 });

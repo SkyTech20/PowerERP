@@ -37,6 +37,6 @@ La liste **Entrepôt** en haut montre les suggestions d'un entrepôt.
 
 ## Créer les bons de commande {#inv.replenishment.create_po}
 
-Fait les bons de commande des lignes cochées, après une confirmation : **un bon de commande par fournisseur**. Les quantités et les prix sont convertis en unités de stock sur les lignes du bon de commande, et les taxes viennent du groupe de taxes d'achat du produit (sinon des numéros de TPS / TVQ du fournisseur). Des liens vers les nouveaux bons de commande sont affichés en haut. Les suggestions sont ensuite recalculées : les nouvelles commandes comptent maintenant comme *En commande*.
+Fait les bons de commande des lignes cochées, après une confirmation : **un bon de commande par fournisseur**. Les quantités et les prix sont convertis en unités de stock sur les lignes du bon de commande, et les taxes viennent du groupe de taxes d'achat du produit (sinon des numéros de TPS / TVQ du fournisseur), comme sur tout bon de commande ; un fournisseur sans numéro de TPS / TVQ n'en facture pas. Des liens vers les nouveaux bons de commande sont affichés en haut. Les suggestions sont ensuite recalculées : les nouvelles commandes comptent maintenant comme *En commande*.
 
 Affiché seulement pour les rôles qui ont *Créer commande* sur cet écran.

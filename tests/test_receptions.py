@@ -1,15 +1,19 @@
-"""Receptions: creation, totals, unbilled list, and amounts typed with "$"."""
+"""Receptions: creation, totals, unbilled list, and amounts typed with "$".
+
+The TPS / TVQ of a reception saved here are the server's (decision 0023): the products of these tests do not exist,
+so they follow the supplier's numbers (PAPCEN has both): 5 % / 9.975 % of the lines + freight."""
 
 from conftest import new_reception
 
 
 def test_create_reception(client):
-    r = new_reception(client, Transport="1", TPS="1.05", TVQ="2.10")
+    r = new_reception(client, Transport="1", TPS="9", TVQ="9")  # the taxes sent are replaced by the server's
     assert r.status_code == 201
     rec = r.get_json()
     assert rec["Fournisseur"]  # filled from the supplier code
     assert rec["lines"][0]["QuantiteRecue"] == "5"
-    assert rec["MontantTotal"] == "24.15"
+    assert (rec["TPS"], rec["TVQ"]) == ("1.05", "2.09")  # (20 + 1) x 5 % / 9.975 %
+    assert rec["MontantTotal"] == "24.14"
     assert rec["lUnbilled"] is True
     unb = [
         x
@@ -44,8 +48,9 @@ def test_reception_amounts_typed_with_dollar_sign(client):
     ).get_json()
     assert [l["PrixUnitaire"] for l in rec["lines"]] == ["4.50", "1000.00"]
     assert rec["SousTotal"] == "1013.50"
-    assert rec["Transport"] == "2.00" and rec["TPS"] == "1.00" and rec["TVQ"] == "1.99"
-    assert rec["MontantTotal"] == "1018.49"
+    # the taxes are the server's (decision 0023), not the ones typed: (1013.50 + 2) x 5 % / 9.975 %
+    assert rec["Transport"] == "2.00" and rec["TPS"] == "50.78" and rec["TVQ"] == "101.30"
+    assert rec["MontantTotal"] == "1167.58"
 
 
 def test_update_and_delete_reception(client):
@@ -59,7 +64,8 @@ def test_update_and_delete_reception(client):
             "lines": [{"CodeArticle": "A", "QuantiteRecue": "2", "PrixUnitaire": "3"}],
         },
     ).get_json()
-    assert upd["MontantTotal"] == "6.00" and upd["lUnbilled"] is False
+    # no supplier sent: the reception's (PAPCEN) taxes the new lines, 6.00 + 0.30 + 0.60
+    assert upd["MontantTotal"] == "6.90" and upd["lUnbilled"] is False
     assert client.delete("/api/receptions/990101").status_code == 200
     assert client.get("/api/receptions/990101").status_code == 404
 

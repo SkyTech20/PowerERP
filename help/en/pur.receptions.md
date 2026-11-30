@@ -36,7 +36,7 @@ The purchase order received. Required: it must exist, and the supplier of the re
 
 ### Supplier code {#pur.receptions.CodeFournisseur}
 
-The supplier. Filled from the purchase order; its TPS / TVQ numbers decide the taxes.
+The supplier. Filled from the purchase order; a supplier without a TPS / TVQ number charges no TPS / TVQ.
 
 ### Supplier name {#pur.receptions.Fournisseur}
 
@@ -134,11 +134,11 @@ A sub-department of the department in CC1 (the list shows only its own). Empty: 
 
 ## Totals {#pur.receptions.totals}
 
-Subtotal (the lines), freight, taxes and total, in the currency of the reception. TPS 5 % and TVQ 9.975 % are calculated on the subtotal + freight when the supplier has a TPS / TVQ number.
+Subtotal (the lines), freight, taxes and total, in the currency of the reception. The taxes are calculated by the server: each line from its product's purchase tax group (**Inventory > Products**, for example ZERO: no tax, QC: TPS + TVQ); the freight and the lines without a product or a group at 5 % TPS and 9.975 % TVQ. A supplier without a TPS number charges no TPS, without a TVQ number no TVQ. They are shown again when the supplier, the date, a product, a quantity received, a price or the freight changes, and calculated again on Save.
 
 ### Freight {#pur.receptions.Transport}
 
-Shipping cost of the reception. It is taxed with the lines.
+Shipping cost of the reception. It is taxed by the supplier's TPS / TVQ numbers.
 
 ### TPS {#pur.receptions.TPS}
 

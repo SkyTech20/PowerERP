@@ -191,8 +191,8 @@ Object.assign(RES, {
     defaults: () => ({ COMPANY: "MA2", dCreationDate: localDate(), lUnbilled: true, lBlanketOrder: false, dFreight: "0.00", dGST: "0.00", dPST: "0.00", lines: [{ cUnique: "1", dQuantity: "1" }] }),
     sections: [{ t: "common.general", fields: [
       { f: "cPO", l: "f.cPO", req: true, key: true },
-      { f: "dCreationDate", l: "f.dCreationDate", type: "date" },
-      { f: "cSupplierCode", l: "f.cSupplierCode", req: true, lookup: "suppliers", fill: "cSupplierName" },
+      { f: "dCreationDate", l: "f.dCreationDate", type: "date", recalc: true },
+      { f: "cSupplierCode", l: "f.cSupplierCode", req: true, lookup: "suppliers", fill: "cSupplierName", recalc: true },
       { f: "cSupplierName", l: "f.cSupplierName" },
       { f: "cBuyerCode", l: "f.cBuyerCode", lookup: "buyers", free: true, fill: "cBuyerName" },
       { f: "cBuyerName", l: "f.cBuyerName" },
@@ -203,15 +203,19 @@ Object.assign(RES, {
     ] }],
     lines: {
       cols: [
-        { f: "cUnique", l: "#", w: "w-xs", raw: true }, { f: "cProductcode", l: "f.cProductcode", w: "w-md" },
-        { f: "cProductDesc", l: "f.cProductDesc", w: "w-lg" }, { f: "dQuantity", l: "f.dQuantity", w: "w-xs", n: true },
-        { f: "dUnitCost", l: "f.dUnitCost", w: "w-sm", n: true },
+        { f: "cUnique", l: "#", w: "w-xs", raw: true }, { f: "cProductcode", l: "f.cProductcode", w: "w-md", recalc: true },
+        { f: "cProductDesc", l: "f.cProductDesc", w: "w-lg" }, { f: "dQuantity", l: "f.dQuantity", w: "w-xs", n: true, recalc: true },
+        { f: "dUnitCost", l: "f.dUnitCost", w: "w-sm", n: true, recalc: true },
       ],
       amountLabel: "f.lineTotal", amount: (l) => num(l.dQuantity) * num(l.dUnitCost),
       newLine: (m) => ({ cUnique: String((m.lines || []).length + 1), dQuantity: "1" }),
+      recalcOnRemove: true,
     },
-    totals: { sub: "dSubTotal", extras: ["dFreight", "dGST", "dPST"], total: "dTotalAmount" },
-    tax: { supplier: "cSupplierCode", freight: "dFreight", tps: "dGST", tvq: "dPST" },
+    // The TPS / TVQ are the server's (decision 0023): asked again when the supplier, the date, a product, a quantity,
+    // a unit cost or the freight changes (or a line is removed), and calculated again when the PO is saved.
+    totals: { sub: "dSubTotal", extras: ["dFreight", "dGST", "dPST"], total: "dTotalAmount", readonly: ["dGST", "dPST"], recalc: ["dFreight"], note: "common.taxAuto", warnings: "taxWarnings" },
+    recalc: (m) => api("purchase-orders/calc", { method: "POST", body: m }),
+    recalcOnOpen: true, // an existing PO shows the taxes its next save stores (nothing is saved until then)
   },
   receptions: {
     stayAfterCreate: true, // after Create its form opens: check / post exist only once the reception is saved (an edit goes back to the list)
@@ -234,10 +238,10 @@ Object.assign(RES, {
     defaults: () => ({ COMPANY: "MA2", DateReception: localDate(), Statut: "Reçu", Entrepot: "ENT-01", Devise: "CAD", lUnbilled: true, Transport: "0.00", TPS: "0.00", TVQ: "0.00", lines: [] }),
     sections: [{ t: "common.general", fields: [
       { f: "NoReception", l: "f.NoReception", req: true, key: true, inputmode: "numeric" },
-      { f: "DateReception", l: "f.DateReception", req: true, type: "date" },
+      { f: "DateReception", l: "f.DateReception", req: true, type: "date", recalc: true },
       { f: "NoBonCommande", l: "f.NoBonCommande", req: true, lookup: "po", onPick: "fillFromPo" },
       { f: "Statut", l: "f.Statut", suggestions: ["Reçu", "En cours", "Partiellement reçu"] },
-      { f: "CodeFournisseur", l: "f.CodeFournisseur", lookup: "suppliers", fill: "Fournisseur" },
+      { f: "CodeFournisseur", l: "f.CodeFournisseur", lookup: "suppliers", fill: "Fournisseur", recalc: true },
       { f: "Fournisseur", l: "f.Fournisseur" },
       { f: "Entrepot", l: "f.Entrepot", lookup: "warehouses" },
       { f: "ResponsableReception", l: "f.ResponsableReception" },
@@ -258,9 +262,9 @@ Object.assign(RES, {
     lines: {
       help: "rec.lines.help", minWidth: 1900,
       cols: [
-        { f: "CodeArticle", l: "f.CodeArticle", w: "w-md" }, { f: "Description", l: "f.Description", w: "w-md" },
-        { f: "QuantiteCommandee", l: "f.QuantiteCommandee", w: "w-xs", n: true }, { f: "QuantiteRecue", l: "f.QuantiteRecue", w: "w-xs", n: true },
-        { f: "PrixUnitaire", l: "f.PrixUnitaire", w: "w-sm", n: true },
+        { f: "CodeArticle", l: "f.CodeArticle", w: "w-md", recalc: true }, { f: "Description", l: "f.Description", w: "w-md" },
+        { f: "QuantiteCommandee", l: "f.QuantiteCommandee", w: "w-xs", n: true }, { f: "QuantiteRecue", l: "f.QuantiteRecue", w: "w-xs", n: true, recalc: true },
+        { f: "PrixUnitaire", l: "f.PrixUnitaire", w: "w-sm", n: true, recalc: true },
         { f: "cSupplierLot", l: "f.rec.cSupplierLot", w: "w-md" }, { f: "cLot", l: "f.rec.cLot", w: "w-md", ph: "rec.auto" },
         { f: "dExpiry", l: "f.rec.dExpiry", w: "w-md", type: "date" },
         { f: "cLocation", l: "f.rec.cLocation", w: "w-md", lookup: "locations", lookupParams: (m) => ({ wh: m.Entrepot }) },
@@ -268,9 +272,12 @@ Object.assign(RES, {
         { f: "cGL", l: "f.cGL", w: "w-sm", lookup: "gl" }, ...CC_COLS,
       ],
       amountLabel: "f.Montant", amount: (l) => num(l.QuantiteRecue) * num(l.PrixUnitaire),
+      recalcOnRemove: true,
     },
-    totals: { sub: "SousTotal", extras: ["Transport", "TPS", "TVQ"], total: "MontantTotal" },
-    tax: { supplier: "CodeFournisseur", freight: "Transport", tps: "TPS", tvq: "TVQ" },
+    // The TPS / TVQ are the server's (decision 0023), as on the PO
+    totals: { sub: "SousTotal", extras: ["Transport", "TPS", "TVQ"], total: "MontantTotal", readonly: ["TPS", "TVQ"], recalc: ["Transport"], note: "common.taxAuto", warnings: "taxWarnings" },
+    recalc: (m) => api("receptions/calc", { method: "POST", body: m }),
+    recalcOnOpen: true, // not when posted (locked)
   },
 });
 

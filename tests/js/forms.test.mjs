@@ -196,3 +196,26 @@ test("the locations are a tab inside their warehouse; Generate locations counts 
     assert.ok(I18N.en[k] && I18N.fr[k], k);
   }
 });
+
+// Decision 0023: the TPS / TVQ of a PO and of a reception are the server's (POST .../calc), never the browser's
+test("PO and reception: taxes read only, asked to the server when what they depend on changes", () => {
+  for (const [key, sup, date, freight, taxes, cols] of [
+    ["po", "cSupplierCode", "dCreationDate", "dFreight", ["dGST", "dPST"], ["cProductcode", "dQuantity", "dUnitCost"]],
+    ["receptions", "CodeFournisseur", "DateReception", "Transport", ["TPS", "TVQ"], ["CodeArticle", "QuantiteRecue", "PrixUnitaire"]],
+  ]) {
+    const R = RES[key];
+    assert.equal(R.tax, undefined, key);
+    assert.equal(typeof R.recalc, "function", key);
+    assert.deepEqual(R.totals.readonly, taxes, key);
+    assert.deepEqual(R.totals.recalc, [freight], key);
+    assert.equal(R.totals.note, "common.taxAuto", key);
+    assert.equal(R.lines.recalcOnRemove, true, key);
+    assert.equal(R.totals.warnings, "taxWarnings", key);
+    assert.equal(R.recalcOnOpen, true, key);
+    const fields = R.sections.flatMap((s) => s.fields);
+    for (const f of [sup, date]) assert.equal(fields.find((fd) => fd.f === f).recalc, true, key + " " + f);
+    for (const f of cols) assert.equal(R.lines.cols.find((c) => c.f === f).recalc, true, key + " " + f);
+  }
+  assert.ok(I18N.en["common.taxWarnings"].includes("{list}") && I18N.fr["common.taxWarnings"].includes("{list}"));
+  assert.ok(I18N.en["common.taxAuto"].includes("purchase tax group") && I18N.fr["common.taxAuto"].includes("groupe de taxes d'achat"));
+});

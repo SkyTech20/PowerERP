@@ -1,5 +1,5 @@
 /* PowerERP: Generic form screen of a resource (create / edit). */
-import { $, $$, api, decimalShown, enc, esc, isDecimalField, money, num, numOnly, sourceBadge, supplierTaxes, t, toast } from "../core.js";
+import { $, $$, api, decimalShown, enc, esc, isDecimalField, money, num, numOnly, sourceBadge, t, toast } from "../core.js";
 import { bindLookup, lookupOptions, lookupRows } from "../lookups.js";
 import { decorateHelp, helpButton } from "../helpui.js";
 import { canOn } from "../routes.js";
@@ -26,12 +26,42 @@ export function mergeEdits(res, cur, edits, sent) {
   return res;
 }
 
+// The focus across a redraw (render() after a recalculation): focusKey(el) says which field had it, by what the
+// form draws again the same way (a line cell: grid key + line index + data-lf, or the panel of a grid with a detail;
+// a field or a total: data-f; else its id), with its selection; focusSelector(key) finds that field again in the new
+// form. null: nothing to restore.
+export function focusKey(el) {
+  if (!el || !el.dataset) return null;
+  const up = (sel) => (el.closest ? el.closest(sel) : null);
+  const sel = { start: el.selectionStart == null ? null : el.selectionStart, end: el.selectionEnd == null ? null : el.selectionEnd };
+  if (el.dataset.lf) {
+    const grid = up("[data-grid]");
+    const tr = up("tr[data-line]");
+    if (!grid || (!tr && !up("[data-panel]"))) return null;
+    return { grid: grid.dataset.grid, line: tr ? tr.dataset.line : null, lf: el.dataset.lf, ...sel };
+  }
+  if (el.dataset.f) return { f: el.dataset.f, totals: !!up("#totals"), ...sel };
+  if (el.id) return { id: el.id, ...sel };
+  return null;
+}
+
+export function focusSelector(key) {
+  if (!key) return null;
+  const q = (v) => String(v).replace(/["\\]/g, "\\$&");
+  if (key.lf) {
+    const where = key.line == null ? "[data-panel]" : `tr[data-line="${q(key.line)}"]`;
+    return `[data-grid="${q(key.grid)}"] ${where} [data-lf="${q(key.lf)}"]`;
+  }
+  if (key.f) return `${key.totals ? "#totals" : "#form"} [data-f="${q(key.f)}"]`;
+  return `[id="${q(key.id)}"]`;
+}
+
 // ---------- Generic form
 // Field options: req, reqNew, key (read-only once saved), readonly, type (text | number | date | select | check |
 // textarea | password | email), lookup (+ fill, lookupParams(model, line), onPick), show(model, isNew), rerender (redraw on change),
 // fmt(value) (how a read-only value is shown).
 // Resource options: parent(model) (the route that Back / Cancel / Delete go to, e.g. a location's warehouse; else
-// R.route; parentTab: the tab of the parent's form to open, parentLabel(model): its name in the crumbs), lines, grids (other child lists: [{ key, title, help, cols, newLine, show, tab }]), totals, tax,
+// R.route; parentTab: the tab of the parent's form to open, parentLabel(model): its name in the crumbs), lines (recalcOnRemove: R.recalc after a line is removed), grids (other child lists: [{ key, title, help, cols, newLine, show, tab }]), totals ({ sub, extras, total, readonly: extras only shown (calculated by the server), recalc: extras whose change calls R.recalc, note: key of a help text under them, warnings: field of the record with the warnings of the server's calculation }), recalcOnOpen (R.recalc once when a saved, editable record opens),
 // a line column's ph (placeholder text key), lines.minWidth (px: a wide grid scrolls instead of squeezing its columns), locked(model, isNew), actions (a field's readonly and a line column's show can be functions of the record), panel { html(model), bind(model, { path, reload(record), error(e) }), tab, onNew } and panels (more of them); stayAfterCreate (afterSave: open the record after Create instead of going back to the list).
 // warnings(model) -> Promise of { field: message }: shown under those fields (not errors: saving still decides),
 // checked again on every change of the form (e.g. a product unit with no conversion to its stock unit).
@@ -59,9 +89,8 @@ export function formView(key, id) {
   const picked = {}; // grid with a detail -> index of the line shown in its panel
   let lineError = null; // { key, i, f, code }: the line (and its field) refused on save
   clearLookups();
-  let taxInfo = null; // { code, tps, tvq } of the supplier, when R.tax
-  let taxLive = isNew; // existing records keep their stored taxes until something is changed
   const live = navGuard(); // false once the user has moved to another screen: nothing is drawn any more
+  let openRecalcDone = false; // R.recalcOnOpen: asked once, at the first drawing of the record
   let busy = false; // a save or a delete is out: its buttons are disabled, a second click does nothing
   // While a recalculation is out: what the user changes meanwhile (merged into its answer, see mergeEdits)
   let pending = null;
@@ -80,34 +109,6 @@ export function formView(key, id) {
     return Object.fromEntries(keys.map((fd, i) => [fd.f, parts[i] || ""]));
   };
   const visible = (fd) => !fd.show || fd.show(model, isNew);
-
-  // Load the supplier's TPS / TVQ numbers and recompute the taxes. The answer for a supplier that is no longer the
-  // one picked (the user changed it meanwhile) is ignored.
-  let taxSeq = 0;
-  async function loadSupplierTax(code) {
-    code = String(code || "").trim();
-    if (!R.tax || (taxInfo && taxInfo.code === code)) return;
-    const n = ++taxSeq;
-    taxInfo = { code, tps: false, tvq: false };
-    if (code) {
-      let info = { code, tps: false, tvq: false };
-      try {
-        const sup = await api("suppliers/" + enc(code));
-        info = { code, tps: !!String(sup.cNoTPS || "").trim(), tvq: !!String(sup.cNoTVQ || "").trim() };
-      } catch (e) { /* unknown supplier: no taxes */ }
-      if (n !== taxSeq || !live()) return;
-      taxInfo = info;
-    }
-    if ($("#totals")) refreshAmounts();
-  }
-
-  function applyTaxes() {
-    if (!R.tax || !taxInfo || !taxLive) return;
-    const base = (model.lines || []).reduce((s, l) => s + R.lines.amount(l), 0) + num(model[R.tax.freight]);
-    const tx = supplierTaxes(base, taxInfo);
-    model[R.tax.tps] = tx.tps;
-    model[R.tax.tvq] = tx.tvq;
-  }
 
   function fieldHtml(fd) {
     if (!visible(fd)) return "";
@@ -252,21 +253,35 @@ export function formView(key, id) {
       ${key === "lines" && R.totals ? '<div class="totals" id="totals"></div>' : ""}</div>`;
   }
 
-  function totalsHtml() {
-    const T = R.totals;
-    applyTaxes();
-    const isTax = (f) => R.tax && (f === R.tax.tps || f === R.tax.tvq);
+  function totalsFigures() {
     const sub = (model.lines || []).reduce((s, l) => s + R.lines.amount(l), 0);
-    const total = sub + T.extras.reduce((s, f) => s + num(model[f]), 0);
-    // drawn again on every key: the field being typed in keeps its text, the others show their decimals
-    const typing = document.activeElement && document.activeElement.id;
-    const shown = (f) => (typing === "t-" + f ? model[f] : decimalShown(model[f]));
-    return `<table><tr><td>${esc(t("f." + T.sub))}</td><td>${esc(money(sub, cur()))}</td></tr>
-      ${T.extras.map((f) => `<tr><td><label for="t-${f}">${esc(t("f." + f))}</label></td><td><input type="text" id="t-${f}" data-f="${f}" inputmode="decimal" value="${esc(shown(f))}" ${isTax(f) ? "readonly" : ""}></td></tr>`).join("")}
-      <tr class="grand"><td>${esc(t("f." + T.total))}</td><td>${esc(money(total, cur()))}</td></tr></table>
-      ${R.tax ? `<p class="help tax-note">${esc(t("common.taxAuto"))}</p>` : ""}`;
+    return { sub, total: sub + R.totals.extras.reduce((s, f) => s + num(model[f]), 0) };
   }
 
+  // The warnings of the server's calculation (totals.warnings: the field of the record that holds them, e.g. a tax
+  // without a rate at the date: not charged)
+  function totalsWarnHtml() {
+    const w = R.totals.warnings && model[R.totals.warnings];
+    return Array.isArray(w) && w.length ? `<p class="help warn">${esc(t("common.taxWarnings", { list: w.join(", ") }))}</p>` : "";
+  }
+
+  function totalsHtml() {
+    const T = R.totals;
+    const shownOnly = (f) => (T.readonly || []).includes(f); // calculated by the server (the taxes of a PO)
+    const { sub, total } = totalsFigures();
+    // the field being typed in keeps its text, the others show their decimals
+    const typing = document.activeElement && document.activeElement.id;
+    const shown = (f) => (typing === "t-" + f ? model[f] : decimalShown(model[f]));
+    return `<table><tr><td>${esc(t("f." + T.sub))}</td><td data-total-sub>${esc(money(sub, cur()))}</td></tr>
+      ${T.extras.map((f) => `<tr><td><label for="t-${f}">${esc(t("f." + f))}</label></td><td><input type="text" id="t-${f}" data-f="${f}" inputmode="decimal" value="${esc(shown(f))}" ${shownOnly(f) ? "readonly" : ""}></td></tr>`).join("")}
+      <tr class="grand"><td>${esc(t("f." + T.total))}</td><td data-total-grand>${esc(money(total, cur()))}</td></tr></table>
+      <div data-total-warn>${totalsWarnHtml()}</div>
+      ${T.note ? `<p class="help tax-note">${esc(t(T.note))}</p>` : ""}`;
+  }
+
+  // The amounts and totals after a key typed: updated in place. The totals' inputs are never replaced here, so the
+  // one being typed in keeps its focus, its caret and its value at focus: its change event (formatDecimal, recalc of
+  // the freight) fires when it is left, in every browser, and Tab moves on to the next field.
   function refreshAmounts() {
     if (!R.lines) return;
     if (R.lines.amount) {
@@ -277,21 +292,33 @@ export function formView(key, id) {
     }
     const totals = $("#totals");
     if (!totals) return;
-    const focused = document.activeElement && document.activeElement.id;
-    const caret = focused && document.activeElement.selectionStart;
-    totals.innerHTML = totalsHtml();
-    bindTotals();
-    decorateHelp(R); // the totals were drawn again: their labels get their ⓘ back
-    if (focused && focused.startsWith("t-")) { const el = $("#" + focused); el.focus(); try { el.setSelectionRange(caret, caret); } catch (e) { /* ignore */ } }
+    if (!$("[data-total-grand]", totals)) { // not drawn yet
+      totals.innerHTML = totalsHtml();
+      bindTotals();
+      decorateHelp(R);
+      return;
+    }
+    const { sub, total } = totalsFigures();
+    $("[data-total-sub]", totals).textContent = money(sub, cur());
+    $("[data-total-grand]", totals).textContent = money(total, cur());
+    $$("input[data-f]", totals).forEach((el) => {
+      if (el !== document.activeElement) el.value = decimalShown(model[el.dataset.f]);
+    });
+    $("[data-total-warn]", totals).innerHTML = totalsWarnHtml();
   }
 
   function bindTotals() {
     $$("#totals input[data-f]").forEach((el) => {
-      const save = () => { model[el.dataset.f] = numOnly(el); touch(el.dataset.f); taxLive = true; refreshAmounts(); };
+      const save = () => { model[el.dataset.f] = numOnly(el); touch(el.dataset.f); refreshAmounts(); };
       el.addEventListener("input", save);
       // leaving the field: the same number, only shown with its decimals; the totals are not drawn again here
-      // (that would replace the field while the focus moves on to the next one)
-      el.addEventListener("change", () => formatDecimal(el, () => { model[el.dataset.f] = numOnly(el); touch(el.dataset.f); }));
+      // (that would replace the field while the focus moves on to the next one). A total the server's calculation
+      // depends on (totals.recalc: the freight of a PO, for its taxes) asks for it. The input is never replaced
+      // while it has the focus (refreshAmounts updates in place), so this change event does fire.
+      el.addEventListener("change", () => {
+        formatDecimal(el, () => { model[el.dataset.f] = numOnly(el); touch(el.dataset.f); });
+        if ((R.totals.recalc || []).includes(el.dataset.f)) recalc(el.dataset.f, null);
+      });
     });
   }
 
@@ -304,9 +331,8 @@ export function formView(key, id) {
       if (!(model.lines || []).some((l) => l.CodeArticle || l.Description)) {
         model.lines = p.lines.map((l) => ({ CodeArticle: l.cProductcode, Description: l.cProductDesc, QuantiteCommandee: l.dQuantity, QuantiteRecue: l.dQuantity, PrixUnitaire: l.dUnitCost }));
       }
-      taxLive = true;
       render();
-      if (R.tax) loadSupplierTax(model[R.tax.supplier]);
+      recalc("NoBonCommande", null); // the server's taxes of the lines just filled in
     } catch (e) { /* unknown PO: leave the form as typed */ }
   }
 
@@ -372,7 +398,12 @@ export function formView(key, id) {
     const panelCtx = { path: isNew ? null : apiPath(), reload: (res) => { model = res; render(); }, error: (e) => showError(e) };
     shownPanels.forEach((P) => P.bind && P.bind(model, panelCtx));
     decorateHelp(R);
-    if (R.tax && model[R.tax.supplier]) loadSupplierTax(model[R.tax.supplier]);
+    // R.recalcOnOpen: a saved record that can be edited shows, once opened, what a save would store (the taxes of a
+    // PO calculated again); nothing is saved until Save. Not for a new, locked or read-only record.
+    if (!openRecalcDone) {
+      openRecalcDone = true;
+      if (R.recalcOnOpen && R.recalc && !isNew && !locked) recalc(null, null);
+    }
   }
 
   // A decimal input left (change): shown with its decimals (decimalShown) and saved as shown, before the other
@@ -426,7 +457,6 @@ export function formView(key, id) {
           }
           if (fd.onPick === "fillFromPo") fillFromPo(code);
           if (fd.recalc) recalc(fd.f, null);
-          if (R.tax && fd.f === R.tax.supplier) { taxLive = true; loadSupplierTax(code); }
         }, fd.lookupParams ? () => fd.lookupParams(model) : null);
         if (fd.lookupParams) refreshers.push(fill);
       }
@@ -523,7 +553,7 @@ export function formView(key, id) {
         if (el.type === "checkbox" || el.tagName === "SELECT") {
           el.addEventListener("change", () => { ln[el.dataset.lf] = el.type === "checkbox" ? el.checked : el.value; touchLine(key, ln, el.dataset.lf); });
         } else {
-          const onInput = () => { ln[el.dataset.lf] = el.dataset.num ? numOnly(el) : el.value; touchLine(key, ln, el.dataset.lf); taxLive = true; refreshAmounts(); };
+          const onInput = () => { ln[el.dataset.lf] = el.dataset.num ? numOnly(el) : el.value; touchLine(key, ln, el.dataset.lf); refreshAmounts(); };
           el.addEventListener("input", onInput);
           if (el.dataset.num && !col.int && isDecimalField(el.dataset.lf)) el.addEventListener("change", () => formatDecimal(el, onInput));
         }
@@ -545,7 +575,12 @@ export function formView(key, id) {
         }
       });
     });
-    $$("[data-remove]", card).forEach((b) => b.addEventListener("click", () => { model[key].splice(+b.dataset.remove, 1); touchRows(); taxLive = true; render(); }));
+    $$("[data-remove]", card).forEach((b) => b.addEventListener("click", () => {
+      model[key].splice(+b.dataset.remove, 1);
+      touchRows();
+      render();
+      if (L.recalcOnRemove) recalc(null, null); // e.g. the taxes of a PO without that line
+    }));
     const add = $("[data-add]", card);
     if (add) {
       add.addEventListener("click", () => {
@@ -583,12 +618,29 @@ export function formView(key, id) {
       model = mergeEdits(res, model, edits, sent);
       errors = {};
       lineError = null;
+      // the user went on typing (Tab to the next field): the redraw keeps the focus and the selection there
+      const active = document.activeElement;
+      const form = $("#form");
+      const keep = form && active && form.contains(active) ? focusKey(active) : null;
       render();
+      restoreFocus(keep);
     } catch (e) {
       if (token !== recalcToken || !live()) return;
       pending = null;
       showError(e);
     }
+  }
+
+  // After a redraw: the field that had the focus (focusKey) gets it back, with its selection; only on this screen
+  // (live) and only when nothing else took the focus meanwhile (a menu, a dialog: the focus is on the page body).
+  function restoreFocus(keep) {
+    if (!keep || !live()) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !($("#form") && $("#form").contains(active))) return;
+    const el = $(focusSelector(keep));
+    if (!el) return;
+    el.focus();
+    if (keep.start != null) { try { el.setSelectionRange(keep.start, keep.end == null ? keep.start : keep.end); } catch (e) { /* not a text field */ } }
   }
 
   function apiPath() {

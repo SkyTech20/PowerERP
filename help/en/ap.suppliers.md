@@ -56,11 +56,11 @@ The term in words (for example *net 30 jours*).
 
 ### TPS number {#ap.suppliers.cNoTPS}
 
-The supplier's GST registration number. Filled: the purchase orders and receptions of this supplier calculate the TPS (5 %). Empty: no TPS.
+The supplier's GST registration number. Filled: the purchase orders and receptions of this supplier charge the TPS (from each product's purchase tax group; 5 % on the freight and the lines without a group). Empty: no TPS.
 
 ### TVQ number {#ap.suppliers.cNoTVQ}
 
-The supplier's QST registration number. Filled: the purchase orders and receptions calculate the TVQ (9.975 %). Empty: no TVQ.
+The supplier's QST registration number. Filled: the purchase orders and receptions charge the TVQ (from each product's purchase tax group; 9.975 % on the freight and the lines without a group). Empty: no TVQ.
 
 ## Purchasing {#ap.suppliers.purchasing}
 

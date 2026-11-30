@@ -3,7 +3,9 @@
 SkyAI chooses the supplier of each item itself (from its own purchase history) and calls apCreatePO.p once per
 supplier after the approval. Calling it again for the same requisition and supplier returns the existing PO.
 JSON in and out; same protection as the other PowerERP web services (PowerWARE-compatible format): the X-API-Key
-header when ERP_API_KEY is set. The taxes are rounded half up in Decimal (docs/decisions/0004).
+header when ERP_API_KEY is set. SkyAI sends no taxes: the ERP calculates them with the rule of every purchase
+(the service "purchase_taxes", docs/decisions/0023: each product's purchase tax group, else the supplier's TPS / TVQ
+numbers; a supplier without a number charges none), in Decimal rounded half up (docs/decisions/0004).
 """
 
 from __future__ import annotations
@@ -13,23 +15,28 @@ from typing import Any
 
 from flask import Blueprint, jsonify, request
 
-from powererp.core.values import amount, number, round_half_up, to_decimal
+from powererp.core.values import amount, money, number, to_decimal
 from powererp.core.values import today as business_today
 
 logger = logging.getLogger(__name__)
 
 FIRST_PO = 500501
-GST_RATE, QST_RATE = 0.05, 0.09975  # Québec: TPS / TVQ charged when the supplier has the registration number
 
 
 class RequisitionError(Exception):
     pass
 
 
+def money_of(line: dict[str, Any]) -> str:
+    """Amount of a line: quantity x unit cost, rounded half up to the cent (as the PO saves it)."""
+    return money(to_decimal(line["dQuantity"]) * to_decimal(line["dUnitCost"]))
+
+
 class RequisitionService:
-    def __init__(self, suppliers, purchase_orders):
+    def __init__(self, suppliers, purchase_orders, purchase_taxes):
         self.suppliers = suppliers
         self.pos = purchase_orders
+        self.taxes = purchase_taxes  # PurchaseTaxes (purchasing/taxes.py)
 
     def create_po(self, p: dict[str, Any]) -> tuple[dict, bool]:
         """(response, created) for a requisition payload; RequisitionError for a bad request."""
@@ -66,10 +73,9 @@ class RequisitionService:
                     "dUnitCost": amount(unit),
                 }
             )
-        sub = sum((to_decimal(ln["dQuantity"]) * to_decimal(ln["dUnitCost"]) for ln in lines), to_decimal(0))
-        gst = float(round_half_up(sub * to_decimal(GST_RATE), 2)) if supplier.get("cNoTPS") else 0.0
-        pst = float(round_half_up(sub * to_decimal(QST_RATE), 2)) if supplier.get("cNoTVQ") else 0.0
         today = business_today()
+        amounts = [(ln["cProductcode"], money_of(ln)) for ln in lines]  # REQ-n: no product, the supplier's numbers
+        gst, pst = self.taxes.of_lines(supplier_code, amounts, 0, today)
         buyer = str(p.get("buyerCode") or supplier.get("cCodeAch") or "")
         cpo = self.pos.next_number(FIRST_PO)
         view = self.pos.save(
@@ -83,8 +89,8 @@ class RequisitionService:
                 "dOrderDate": today,
                 "dCreationDate": today,
                 "dFreight": 0,
-                "dGST": gst,
-                "dPST": pst,
+                "dGST": money(gst),
+                "dPST": money(pst),
                 "lines": lines,
                 "lUnbilled": True,
             },

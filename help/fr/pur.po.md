@@ -20,7 +20,7 @@ Date de la commande. Aujourd'hui par défaut.
 
 ### Code fournisseur {#pur.po.cSupplierCode}
 
-Le fournisseur (**Comptes fournisseurs > Fournisseurs**). Obligatoire. Le choisir remplit le nom du fournisseur, et ses numéros de TPS / TVQ décident des taxes.
+Le fournisseur (**Comptes fournisseurs > Fournisseurs**). Obligatoire. Le choisir remplit le nom du fournisseur ; un fournisseur sans numéro de TPS / TVQ ne facture pas de TPS / TVQ.
 
 ### Nom du fournisseur {#pur.po.cSupplierName}
 
@@ -76,11 +76,11 @@ Prix d'une unité.
 
 ## Totaux {#pur.po.totals}
 
-Sous-total (les lignes), transport, taxes et total. La TPS (5 %) et la TVQ (9,975 %) sont calculées sur le sous-total + transport lorsque le fournisseur a un numéro de TPS / TVQ.
+Sous-total (les lignes), transport, taxes et total. Les taxes sont calculées par le serveur : chaque ligne selon le groupe de taxes d'achat de son produit (**Inventaire > Produits**, par exemple ZERO : pas de taxe, QC : TPS + TVQ) ; le transport et les lignes sans produit ou sans groupe à 5 % de TPS et 9,975 % de TVQ. Un fournisseur sans numéro de TPS ne facture pas de TPS, sans numéro de TVQ pas de TVQ. Elles sont affichées de nouveau quand le fournisseur, la date, un produit, une quantité, un prix ou le transport change, et recalculées à l'enregistrement.
 
 ### Transport {#pur.po.dFreight}
 
-Frais de livraison ajoutés à la commande. Ils sont taxés avec les lignes.
+Frais de livraison ajoutés à la commande. Ils sont taxés selon les numéros de TPS / TVQ du fournisseur.
 
 ### TPS {#pur.po.dGST}
 

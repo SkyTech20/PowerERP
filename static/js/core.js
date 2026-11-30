@@ -127,14 +127,7 @@ export function money(v, cur) {
     return new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { style: "currency", currency: cur || "CAD" }).format(roundHalfUp(v, 2));
   } catch (e) { return roundText(v, 2) + " " + (cur || ""); }
 }
-// Quebec sales taxes, charged when the supplier has the matching registration number.
-export const TAX_RATES = { tps: 0.05, tvq: 0.09975 };
 export const round2 = (v) => roundHalfUp(v, 2);
-// The TPS / TVQ of a base amount, as text with 2 decimals; a tax the supplier is not registered for is "0.00".
-export const supplierTaxes = (base, info) => ({
-  tps: info && info.tps ? roundText(num(base) * TAX_RATES.tps, 2) : "0.00",
-  tvq: info && info.tvq ? roundText(num(base) * TAX_RATES.tvq, 2) : "0.00",
-});
 export const fmtInt = (v) => new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA").format(v || 0);
 
 // ------------------------------------------------------------------ API

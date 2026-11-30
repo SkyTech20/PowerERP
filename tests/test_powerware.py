@@ -64,7 +64,8 @@ def test_po_saved_with_dollar_sign_reaches_skyai_as_numbers(client):
             if _local(c).startswith("d") and _local(c) not in ("dOrderDate", "dDueDate", "dCreationDate"):
                 assert "$" not in (c.text or ""), (_local(c), c.text)
     assert _text(_all(root, "ttPOdetail")[0], "dUnitCost") == "10.00"
-    assert _text(_all(root, "ttPOheader")[0], "dTotalAmount") == "21.00"
+    # 20.00 + the server's taxes (decision 0023; TECBUR has both numbers): 1.00 + 2.00
+    assert _text(_all(root, "ttPOheader")[0], "dTotalAmount") == "23.00"
 
 
 def test_get_receiving_details(client):
@@ -82,7 +83,8 @@ def test_reception_saved_with_dollar_sign_reaches_skyai_as_numbers(client):
     det = _all(root, "ttRcvDetail")[0]
     assert _text(det, "dUnitCost") == "4.50"
     assert float(_text(det, "dTotalAmount")) == 13.5
-    assert _text(_all(root, "ttRcvHeader")[0], "dTotalAmount") == "13.50"
+    # 13.50 + the server's taxes (decision 0023; PAPCEN has both numbers): 0.68 + 1.35
+    assert _text(_all(root, "ttRcvHeader")[0], "dTotalAmount") == "15.53"
 
 
 def test_get_unbilled_po_with_supplier_filter(client):

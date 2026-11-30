@@ -206,7 +206,7 @@ Tax group of the product when sold (**Administration > Taxes**). The taxes of an
 
 ### Purchase tax group {#inv.items.cPurchaseTaxGroup}
 
-Tax group when bought. For information only.
+Tax group when bought: the TPS / TVQ of this product on the purchase orders and receptions (for example ZERO: no tax). Empty: the supplier's TPS / TVQ numbers (5 % / 9.975 %). A supplier without a number charges no such tax.
 
 ### Eco fee {#inv.items.dEcoFee}
 
