@@ -300,12 +300,12 @@ One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 **Production > Calendars**: USINE-1X5, "Usine : 1 équipe, lundi au vendredi", Monday to Friday, shift JOUR 07:00–15:30, 30 min break.
 
-**Production > Work centers**:
+**Production > Work centers > + New**, in the screen order. *Type* Machines, *Calendar* USINE-1X5; *Finite capacity*, *Efficiency %* 100, *Utilization %* 100, *Queue time* and *Move time* 0 stay as they come. *Staging location*, *Output location* and *Notes* stay empty.
 
-| Code | Description | Type | Warehouse | Setup/run rate (h) | Burden (h) | Cost center |
-|---|---|---|---|---|---|---|
-| CUISSON | Marmites de cuisson / Cooking kettles | Machine | INT | 40 | 15 | 200-210 |
-| REMPLISSAGE | Ligne de remplissage / Filling line | Machine | PF | 35 | 15 | 200-220 |
+| Code | Description (French) | Description (English) | Setup rate / h | Run rate / h | Overhead rate / h | Cost center | Warehouse |
+|---|---|---|---|---|---|---|---|
+| CUISSON | Marmites de cuisson | Cooking kettles | 40 | 40 | 15 | 200-210 | INT |
+| REMPLISSAGE | Ligne de remplissage | Filling line | 35 | 35 | 15 | 200-220 | PF |
 
 **Production > Standard operations** (all *min per lot*, reporting point):
 

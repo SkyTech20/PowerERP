@@ -300,12 +300,12 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 **Production > Calendars**: USINE-1X5, "Usine : 1 équipe, lundi au vendredi", segunda a sexta, turno JOUR 07:00–15:30, 30 min de pausa.
 
-**Production > Work centers**:
+**Production > Work centers > + New**, na ordem da tela. *Type* Machines, *Calendar* USINE-1X5; *Finite capacity*, *Efficiency %* 100, *Utilization %* 100, *Queue time* e *Move time* 0 ficam como vêm. *Staging location*, *Output location* e *Notes* ficam vazios.
 
-| Code | Descrição | Type | Warehouse | Taxa setup/run (h) | Burden (h) | Cost center |
-|---|---|---|---|---|---|---|
-| CUISSON | Marmites de cuisson / Cooking kettles | Machine | INT | 40 | 15 | 200-210 |
-| REMPLISSAGE | Ligne de remplissage / Filling line | Machine | PF | 35 | 15 | 200-220 |
+| Code | Description (French) | Description (English) | Setup rate / h | Run rate / h | Overhead rate / h | Cost center | Warehouse |
+|---|---|---|---|---|---|---|---|
+| CUISSON | Marmites de cuisson | Cooking kettles | 40 | 40 | 15 | 200-210 | INT |
+| REMPLISSAGE | Ligne de remplissage | Filling line | 35 | 35 | 15 | 200-220 | PF |
 
 **Production > Standard operations** (todas *min per lot*, ponto de apontamento):
 
