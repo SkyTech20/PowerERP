@@ -252,6 +252,8 @@ input[readonly] { background: var(--surface-2); color: var(--muted); }
 }
 .totals { flex-wrap: wrap; }
 .totals .tax-note { flex-basis: 100%; text-align: right; margin: 6px 10px 0; font-size: 11px; color: var(--muted); }
+.totals [data-total-warn] { flex-basis: 100%; text-align: right; margin: 6px 10px 0; font-size: 11px; color: var(--warning); }
+.totals [data-total-warn]:empty { display: none; }
 
 .muted { color: #94a3b8; }
 

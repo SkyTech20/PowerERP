@@ -82,6 +82,9 @@ def test_crud_action_follows_the_method():
         "pur.receptions:view",
     }
     assert P.required("suppliers.supplier_item", "PUT", {}) == ["ap.suppliers:edit"]
+    # the taxes of a PO / a reception asked by its form (decision 0023): the view of the screen
+    assert P.required("purchasing.po_calc", "POST", {}) == ["pur.po:view"]
+    assert P.required("purchasing.rec_calc", "POST", {}) == ["pur.receptions:view"]
     assert P.required("nobody.knows", "GET", {}) is None
 
 

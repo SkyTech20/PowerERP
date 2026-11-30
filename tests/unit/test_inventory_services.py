@@ -8,6 +8,7 @@ from powererp.modules.common.registry import ReferenceRegistry
 from powererp.modules.inventory.counts import CountService
 from powererp.modules.inventory.masters import ProductService
 from powererp.modules.inventory.replenishment import ReplenishmentService, preferred_supplier
+from powererp.modules.purchasing.taxes import PurchaseTaxes
 from tests.unit.helpers import Numbering, memory, receive
 
 
@@ -232,7 +233,7 @@ def replenishment(inventory, on_order=0.0):
         inventory["repos"]["stock_params"],
         Suppliers(),
         PurchaseOrders(on_order),
-        None,
+        PurchaseTaxes(lambda: None, Suppliers().find, lambda codes: {}),
         lambda: "t",
         converter().factor,
     )

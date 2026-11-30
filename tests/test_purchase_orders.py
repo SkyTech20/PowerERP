@@ -1,15 +1,19 @@
-"""Purchase orders: creation, totals, unbilled flag, and amounts typed with "$"."""
+"""Purchase orders: creation, totals, unbilled flag, and amounts typed with "$".
+
+The TPS / TVQ of a PO saved here are the server's (decision 0023): the products of these tests do not exist, so they
+follow the supplier's numbers (TECBUR has both): 5 % / 9.975 % of the lines + freight."""
 
 from conftest import new_po
 
 
 def test_create_po_computes_totals(client):
-    r = new_po(client, dFreight="5", dGST="1.25", dPST="2.49")
+    r = new_po(client, dFreight="5", dGST="99", dPST="99")  # the taxes sent are replaced by the server's
     assert r.status_code == 201
     po = r.get_json()
     assert po["cSupplierName"]  # filled from the supplier code
     assert po["lines"][0]["dTotalAmount"] == "20.00"
     assert po["dSubTotal"] == "20.00"
+    assert (po["dGST"], po["dPST"]) == ("1.25", "2.49")  # (20 + 5) x 5 % / 9.975 %
     assert po["dTotalAmount"] == "28.74"
     assert po["lUnbilled"] is True
     assert client.get("/api/purchase-orders/990001").get_json()["dTotalAmount"] == "28.74"
@@ -52,7 +56,8 @@ def test_update_and_delete_po(client):
         "/api/purchase-orders/990001",
         json={"cSupplierCode": "TECBUR", "lines": [{"cProductcode": "X", "dQuantity": "3", "dUnitCost": "2.5"}]},
     ).get_json()
-    assert upd["dTotalAmount"] == "7.50"
+    assert (upd["dGST"], upd["dPST"]) == ("0.38", "0.75")  # the taxes calculated again on the new lines
+    assert upd["dTotalAmount"] == "8.63"
     assert client.delete("/api/purchase-orders/990001").status_code == 200
     assert client.get("/api/purchase-orders/990001").status_code == 404
 
@@ -72,8 +77,9 @@ def test_po_amounts_typed_with_dollar_sign(client):
     assert [l["dUnitCost"] for l in po["lines"]] == ["10.00", "1234.50"]
     assert [l["dTotalAmount"] for l in po["lines"]] == ["20.00", "1234.50"]
     assert po["dSubTotal"] == "1254.50"
-    assert po["dFreight"] == "5.00" and po["dGST"] == "1.25" and po["dPST"] == "2.49"
-    assert po["dTotalAmount"] == "1263.24"
+    # the taxes are the server's (decision 0023), not the ones typed: (1254.50 + 5) x 5 % / 9.975 %
+    assert po["dFreight"] == "5.00" and po["dGST"] == "62.98" and po["dPST"] == "125.64"
+    assert po["dTotalAmount"] == "1448.12"
 
 
 def test_existing_demo_po_is_unchanged(client):

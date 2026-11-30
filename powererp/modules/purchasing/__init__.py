@@ -1,7 +1,11 @@
 """Purchasing module: purchase orders (/api/purchase-orders), receptions (/api/receptions) and supplier invoices
 (/api/invoices). A reception goes into the stock with POST /api/receptions/<no>/check (what it would put in, what
 must be fixed) and POST /api/receptions/<no>/post (receiving.py). SkyAI reads and writes the same records through the PowerERP web services (PowerWARE-compatible format)
-(powererp.integrations.powerware)."""
+(powererp.integrations.powerware).
+
+The TPS / TVQ of a PO or a reception saved here (the screens) are calculated by the server (taxes.py, decision
+0023); POST /api/purchase-orders/calc and /api/receptions/calc answer them for the form without saving. The web
+services keep the taxes they send."""
 
 from __future__ import annotations
 
@@ -23,12 +27,14 @@ from .services import (
     ReceptionService,
     compute_invoice,
 )
+from .taxes import PurchaseTaxes
 
 __all__ = [
     "BillingService",
     "DocumentNumbering",
     "InvoiceService",
     "PurchaseOrderService",
+    "PurchaseTaxes",
     "ReceptionService",
     "ReceptionStockService",
     "compute_invoice",
@@ -47,7 +53,11 @@ def _blueprint(
         if request.method == "GET":
             rows = [{k: v for k, v in r.items() if k != "lines"} for r in pos.list()]
             return jsonify(paginate_request(rows, ("cPO", "cSupplierCode", "cSupplierName", "cBuyerName")))
-        return jsonify(pos.create(json_payload())), 201
+        return jsonify(pos.create(json_payload(), recalc_taxes=True)), 201
+
+    @bp.route("/api/purchase-orders/calc", methods=["POST"])
+    def po_calc():
+        return jsonify(pos.calc(json_payload()))
 
     @bp.route("/api/purchase-orders/<cpo>", methods=["GET", "PUT", "DELETE"])
     def po_item(cpo):
@@ -57,14 +67,18 @@ def _blueprint(
         if request.method == "DELETE":
             pos.delete(cpo)
             return jsonify({"ok": True})
-        return jsonify(pos.update(cpo, json_payload()))
+        return jsonify(pos.update(cpo, json_payload(), recalc_taxes=True))
 
     @bp.route("/api/receptions", methods=["GET", "POST"])
     def rec_collection():
         if request.method == "GET":
             rows = [{k: v for k, v in r.items() if k != "lines"} for r in recs.list()]
             return jsonify(paginate_request(rows, ("NoReception", "NoBonCommande", "CodeFournisseur", "Fournisseur")))
-        return jsonify(recs.create(json_payload())), 201
+        return jsonify(recs.create(json_payload(), recalc_taxes=True)), 201
+
+    @bp.route("/api/receptions/calc", methods=["POST"])
+    def rec_calc():
+        return jsonify(recs.calc(json_payload()))
 
     @bp.route("/api/receptions/<no>", methods=["GET", "PUT", "DELETE"])
     def rec_item(no):
@@ -74,7 +88,7 @@ def _blueprint(
         if request.method == "DELETE":
             recs.delete(no)
             return jsonify({"ok": True})
-        return jsonify(recs.update(no, json_payload()))
+        return jsonify(recs.update(no, json_payload(), recalc_taxes=True))
 
     @bp.route("/api/receptions/<no>/check", methods=["POST"])
     def rec_check(no):
@@ -117,6 +131,17 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     numbering = c.register("numbering", DocumentNumbering())
     pos = c.register("purchase_orders", PurchaseOrderService(supplier_name, numbering, references))
     recs = c.register("receptions", ReceptionService(supplier_name, pos, company_currency))
+    # The TPS / TVQ of a purchase (decision 0023): POs and receptions saved from the screens, POs of the
+    # replenishment. The products are registered by Inventory, after Purchasing: read when called.
+    taxes = c.register(
+        "purchase_taxes",
+        PurchaseTaxes(
+            lambda: c.get("tax_calculator") if "tax_calculator" in c else None,
+            c.get("suppliers").find,
+            lambda codes: c.get("products").purchase_tax_groups(codes) if "products" in c else {},
+        ),
+    )
+    pos.taxes = recs.taxes = taxes
     billing = c.register("billing", BillingService(company_currency))
     invs = c.register("invoices", InvoiceService(supplier_name, billing, numbering, recs, company_currency))
     entry = c.register(

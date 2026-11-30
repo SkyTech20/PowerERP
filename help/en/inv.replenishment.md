@@ -37,6 +37,6 @@ The **Warehouse** list at the top shows the suggestions of one warehouse.
 
 ## Create purchase orders {#inv.replenishment.create_po}
 
-Makes the purchase orders for the lines checked, after a confirmation: **one purchase order per supplier**. The quantities and prices are converted to stock units on the purchase order lines, and the taxes come from the product's purchase tax group (else the supplier's GST / QST numbers). Links to the new purchase orders are shown at the top. The suggestions are then calculated again: the new orders now count as *On order*.
+Makes the purchase orders for the lines checked, after a confirmation: **one purchase order per supplier**. The quantities and prices are converted to stock units on the purchase order lines, and the taxes come from the product's purchase tax group (else the supplier's GST / QST numbers), as on any purchase order; a supplier without a GST / QST number charges none. Links to the new purchase orders are shown at the top. The suggestions are then calculated again: the new orders now count as *On order*.
 
 Shown only to the roles that have *Create PO* on this screen.

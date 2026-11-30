@@ -247,7 +247,7 @@ def create_blueprint(c: Container) -> Blueprint:
         """Invoice with PO (dsInput: ttInputHD with cNoCommAch + ttInputDT with iNoReception)."""
         return create_invoice()
 
-    create_po_route(bp, PW_PREFIX, RequisitionService(suppliers, pos))
+    create_po_route(bp, PW_PREFIX, RequisitionService(suppliers, pos, c.get("purchase_taxes")))
     return bp
 
 

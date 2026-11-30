@@ -68,13 +68,19 @@ SCREENS: tuple[Screen, ...] = (
         reads=("suppliers.supplier_item", "purchasing.po_item"),
     ),
     # Purchasing
-    Screen("pur.po", "pur", crud=("purchasing.po",), reads=("suppliers.supplier_item",)),
+    Screen(
+        "pur.po",
+        "pur",
+        crud=("purchasing.po",),
+        routes={"purchasing.po_calc": "view"},
+        reads=("suppliers.supplier_item",),
+    ),
     Screen(
         "pur.receptions",
         "pur",
         actions=(*CRUD, "post"),
         crud=("purchasing.rec",),
-        routes={"purchasing.rec_check": "view", "purchasing.rec_post": "post"},
+        routes={"purchasing.rec_calc": "view", "purchasing.rec_check": "view", "purchasing.rec_post": "post"},
         reads=("suppliers.supplier_item", "purchasing.po_item"),
     ),
     # Sales

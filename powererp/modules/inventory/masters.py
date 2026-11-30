@@ -377,6 +377,17 @@ class ProductService(CrudService):
             if par["cProduct"].upper() == code:
                 self.stock.params_repo.delete(par)
 
+    def purchase_tax_groups(self, codes: Iterable[str]) -> dict[str, str]:
+        """CODE (upper case) -> purchase tax group of these products, read at once (the taxes of a PO / a reception,
+        decision 0023); an unknown code is not in the answer."""
+        wanted = {text(c).lower() for c in codes if text(c)}
+        if not wanted:
+            return {}
+        rows = self.repo.all(lines=False, where=lambda c: [func.lower(c["cCode"]).in_(sorted(wanted))])
+        return {
+            r["cCode"].upper(): text(r.get("cPurchaseTaxGroup")) for r in rows if text(r["cCode"]).lower() in wanted
+        }
+
     def uses(self, fields: tuple[str, ...], code: str) -> bool:
         """Is `code` in one of these fields of a product (tax group, unit, category)?"""
         cu = code.upper()
