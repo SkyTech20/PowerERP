@@ -364,9 +364,25 @@ def test_unit_conversions(client, admin):
     assert client.delete(f"/api/uom/{other}").status_code == 409  # used by the product
     bad = client.put(f"/api/products/{prod['cCode']}", json={"conversions": [{"cUOM": stock, "dFactor": "2"}]})
     assert bad.get_json()["error"] == "same_unit"
-    # after "Clear all data", the standard units and conversions can be added again in one click
+    # "Clear all data" leaves the standard units and general conversions (the same for every company: a metre
+    # stays a metre); the ones added by hand and the products (and so their packaging) are gone
+    from powererp.modules.catalog import STANDARD_CONVERSIONS, STANDARD_UNITS
+
+    assert client.post(
+        "/api/uom", json={"cCode": "PALETTE", "cDescFR": "Palette", "cDescEN": "Pallet"}
+    ).status_code in (
+        200,
+        201,
+    )
     admin.post("/api/clear")
-    assert client.get("/api/uom-conversions").get_json()["total"] == 0
-    added = client.post("/api/uom-conversions/standard").get_json()
-    assert added["iUnits"] >= 10 and added["iConversions"] >= 8
+    assert client.get("/api/products").get_json()["total"] == 0
+    units = {u["cCode"] for u in client.get("/api/uom?size=500").get_json()["items"]}
+    assert units == {u[0] for u in STANDARD_UNITS}
+    assert client.get("/api/uom-conversions?size=500").get_json()["total"] == len(STANDARD_CONVERSIONS)
+    assert client.get("/api/uom-conversions/KG/G").get_json()["dFactor"] == "1000"
+    assert client.get("/api/uom-conversions/factor?from=LB&to=G").get_json()["dFactor"] == pytest.approx(453.59237)
     assert client.get("/api/uom-conversions/factor?from=DZ&to=UN").get_json()["dFactor"] == 12
+    en = {r["code"]: r["label"] for r in client.get("/api/lookups/uom?lang=en&all=1").get_json()}
+    assert en["M"].startswith("Metre")
+    # nothing is missing: "Standard conversions" adds nothing
+    assert client.post("/api/uom-conversions/standard").get_json() == {"iUnits": 0, "iConversions": 0}

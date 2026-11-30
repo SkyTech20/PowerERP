@@ -503,3 +503,46 @@ def test_a_commit_failure_on_the_powerware_services_answers_xml(app, monkeypatch
     r = mini.test_client().post("/cgi-bin/write.p")
     assert r.status_code == 500 and b"<cErreur>server_error</cErreur>" in r.get_data()
     assert seen == [500]
+
+
+def test_clear_puts_the_reference_tables_back_to_standard_and_has_data_ignores_them():
+    """The units of measure are the same for every company: a clear leaves the standard ones, and they do not make
+    an ERP look used (the start-up still seeds a cleared database). docs/decisions/0020"""
+    from powererp.modules.system import DataLifecycle
+
+    class Repo:
+        def __init__(self, rows):
+            self.rows = list(rows)
+
+        def all(self):
+            return self.rows
+
+        def clear(self):
+            self.rows = []
+
+        def replace_all(self, rows):
+            self.rows = list(rows)
+
+    lifecycle, units, suppliers = DataLifecycle(), Repo([{"cCode": "M"}, {"cCode": "PALETTE"}]), Repo([{"cCode": "S1"}])
+    lifecycle.add(units, "inv_uom", [{"cCode": "M"}, {"cCode": "KG"}], clear_to=lambda: [{"cCode": "UN"}])
+    lifecycle.add(suppliers, "suppliers", [{"cCode": "S1"}])
+    assert lifecycle.has_data()
+    lifecycle.clear()
+    assert units.rows == [{"cCode": "UN"}] and suppliers.rows == []  # the unit added by hand is gone
+    assert not lifecycle.has_data()
+    lifecycle.seed()  # reset: the demo units are loaded again
+    assert [u["cCode"] for u in units.rows] == ["M", "KG"] and suppliers.rows
+
+
+def test_a_cleared_database_is_seeded_again_although_it_has_the_standard_units(client, admin, app):
+    """docs/decisions/0020: the standard units left by a clear do not make it look used (0006)."""
+    from powererp.factory import _seed_or_migrate
+
+    c, demo = _demo(app)
+    assert admin.post("/api/clear").status_code == 200
+    assert _sql("SELECT count(*) FROM suppliers")[0][0] == 0
+    assert _sql("SELECT count(*) FROM uoms")[0][0] > 0
+    db.set_setting("dataset", "older-dataset")
+    _seed_or_migrate(c, demo)
+    assert _sql("SELECT count(*) FROM suppliers")[0][0] > 0
+    assert db.get_setting("dataset") == demo.name
