@@ -1,6 +1,7 @@
 /* PowerERP: Administration > Backups. */
 import { $, api, enc, esc, fmtDateTime, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
 const SCREEN = "admin.backups";
@@ -9,11 +10,13 @@ const SCREEN = "admin.backups";
 export function backupView() {
   let st = null;
   let busy = false;
+  const live = navGuard(); // false once the user has moved to another screen
   const errText = (e) => (t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic")) + (e.detail ? " — " + e.detail : "");
   const size = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
   return {
     async load() { st = await api("admin/backup"); },
     render() {
+      if (!live()) return; // an answer that arrived once the user had moved to another screen
       const s = st.settings, last = st.status || {};
       const num = (id, f, l, v, help) => `<div class="field"><label for="${id}">${esc(t(l))}<span class="req">*</span></label>
           <input type="text" id="${id}" data-help-f="${f}" value="${esc(v)}" inputmode="numeric"><p class="help">${esc(t(help))}</p></div>`;
@@ -49,11 +52,15 @@ export function backupView() {
         } catch (err) { toast(errText(err), "error"); }
       });
       $("#bkRun").addEventListener("click", async () => {
+        if (busy) return;
         busy = true; this.render();
         try {
           st = await api("admin/backup/run", { method: "POST", body: {} });
           toast(t("bk.done", { name: st.status.lastFile }), "success");
-        } catch (err) { toast(errText(err), "error"); await this.load(); }
+        } catch (err) {
+          toast(errText(err), "error");
+          try { await this.load(); } catch (e) { /* the screen keeps what it showed */ }
+        }
         busy = false; this.render();
       });
     },

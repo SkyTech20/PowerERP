@@ -42,7 +42,7 @@ Unchecked: the user can no longer sign in. The last active administrator cannot 
 
 ### New password {#admin.users.password}
 
-At least 6 characters. Required for a new user. When changing a user, leave it empty to keep the current password. Each user can also change their own password in **My account**.
+At least 10 characters, not the user name nor one character repeated. Required for a new user. When changing a user, leave it empty to keep the current password. Each user can also change their own password in **My account**.
 
 ## When a change counts {#admin.users.when}
 

@@ -170,11 +170,13 @@ The quantity of each material to take out, in its stock unit. It starts at what 
 
 ### Date (issue) {#prod.orders.floor.issueDate}
 
-The date of the stock movements. It also decides which lots are expired.
+The date of the stock movements: today, or a day back to the day the order was released; never in the future. The lots taken are always checked for expiry on today's date, whatever the date typed.
 
 ### 2. Report the production {#prod.orders.floor.report}
 
-Puts the quantity made into the stock of the order's warehouse, at the estimated unit cost of the order. The backflushed materials go out at the same time, for that quantity (required × quantity reported / quantity of the order). Several reports can be made (for example one per shift).
+Puts the quantity made into the stock of the order's warehouse. The backflushed materials go out at the same time, for that quantity (required × quantity reported / quantity of the order). The [co-products and by-products](#prod.orders.coproducts) of the recipe go in with it, with the same lot. The report takes the actual cost of the order into the stock (materials issued + operations for the quantity made, for the share of the order made), split by the cost share of each product. Several reports can be made (for example one per shift).
+
+A material followed by lot that was not issued at all gives a warning (the lot made would not show it in its genealogy); the report is refused when the recipe asks for it (*Issue lot-controlled materials before reporting*).
 
 ### Quantity made {#prod.orders.floor.reportQty}
 
@@ -194,7 +196,11 @@ Where the product goes in the warehouse. *Automatic*: the default location of th
 
 ### Date (report) {#prod.orders.floor.reportDate}
 
-The date of the stock movements; the expiry is counted from it.
+The date of the stock movements (today, or back to the release of the order; never in the future); the expiry of the lot made is counted from it.
+
+## Co-products and by-products {#prod.orders.coproducts}
+
+What the recipe makes with the product (for example crumbs from the bread), for the quantity of the order, in their stock unit: planned, made, and the share of the cost each one takes. They go into the stock with each report, in proportion of the quantity reported, with the lot of the report (a product followed by lot), their own shelf life and their default location. Their lots are traced like the product's (Production > Lots and traceability).
 
 ## Lots made and lots used {#prod.orders.lots}
 
@@ -206,7 +212,7 @@ On a lot used, gives back a quantity that was not consumed: it goes back into th
 
 ## Actual cost {#prod.orders.actual}
 
-Shown once the stock has moved: the value of the materials issued (net of returns), the estimated operation cost for the quantity made (no labour is reported yet), the actual cost and actual cost per unit, the estimated cost for the quantity made and the **variance** (actual − estimated: red when the order cost more). It is kept as it is when the order is closed.
+Shown once the stock has moved: the value of the materials issued (net of returns), the estimated operation cost for the quantity made (no labour is reported yet), the actual cost and actual cost per unit (the product's share, without its co-products), the estimated cost for the quantity made and the **variance** (actual − estimated cost of the whole order for the quantity made, co-products included: red when the order cost more). It is kept as it is when the order is closed.
 
 ## Operations and cost {#prod.orders.operations}
 
@@ -236,15 +242,15 @@ Draft or released orders, while nothing was issued or produced. The order stays 
 
 ### Complete {#prod.orders.complete}
 
-In-progress orders with a quantity made. Production is over: nothing more can be issued or reported. Refused while a critical step that blocks is out of its limits (see [Recipe steps](#prod.orders.steps)). Needs the *Release* permission.
+In-progress orders with a quantity made. Production is over: nothing more can be issued or reported. Refused while a critical step that blocks is out of its limits, and while a required step of the recipe that applies is not done (see [Recipe steps](#prod.orders.steps)). Needs the *Complete* permission.
 
 ### Reopen {#prod.orders.reopen}
 
-Completed orders: back in progress, to issue or report more. You can give a reason.
+Completed orders: back in progress, to issue or report more. You can give a reason. Needs the *Reopen* permission.
 
 ### Close {#prod.orders.close}
 
-Completed orders. Keeps the actual cost and the variance; the order can no longer change. Needs the *Release* permission.
+Completed orders. Keeps the actual cost and the variance; the order can no longer change. Needs the *Close* permission.
 
 ### Delete {#prod.orders.delete}
 

@@ -3,7 +3,8 @@
 import { $, api, enc, esc, money, num, onDateFilter, reloadKeepingFocus, t } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { MOVE_TYPES, STOCK_NONE, dl, productLink, qtyFmt } from "../resources/inventory.js";
-import { canOpen } from "../router.js";
+import { canOpen } from "../routes.js";
+import { navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
 const SCREEN = "inv.stock";
@@ -40,20 +41,22 @@ export function stockCardView(product, warehouse, location, lot, serial) {
   const st = { from: "", to: "", type: "" };
   let data = null;
   let seq = 0; // the latest load: an older answer that arrives later is dropped
+  const live = navGuard(); // false once the user has moved to another screen
   const query = () => Object.entries({ ...key, ...st }).filter(([, v]) => v).map(([k, v]) => `${k}=${enc(v)}`).join("&");
   return {
     async load() {
       const n = ++seq;
       let r;
       try { r = await api("inventory/stock/card?" + query()); } catch (e) {
-        if (n !== seq) return false; // a stale failure: a newer load is on its way
+        if (n !== seq || !live()) return false; // a stale failure: a newer load is on its way
         throw e;
       }
-      if (n !== seq) return false;
+      if (n !== seq || !live()) return false;
       data = r;
       return true;
     },
     render() {
+      if (!live()) return;
       const d = data;
       const u = d.cUOM || "";
       const q = (v) => (v === "" || v == null ? "" : esc(qtyFmt(v)));

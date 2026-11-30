@@ -62,7 +62,7 @@ Courriel de l'entrepôt.
 
 ### Gère les emplacements {#inv.warehouses.lUseLocations}
 
-Coché : chaque mouvement dans cet entrepôt demande l'emplacement (dès que l'entrepôt a des emplacements). Décoché : le stock est tenu par entrepôt seulement.
+Coché : chaque mouvement dans cet entrepôt demande l'emplacement (dès que l'entrepôt a des emplacements). Décoché : le stock est tenu par entrepôt seulement. Il ne peut pas être coché (ni le premier emplacement ajouté) tant que du stock est gardé dans l'entrepôt sans emplacement : déplacez d'abord ce stock dans un emplacement.
 
 ### Permettre le stock négatif {#inv.warehouses.lAllowNegative}
 

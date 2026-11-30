@@ -29,80 +29,108 @@ invoiced minus what posted credit notes already credited; the taxes are those of
 the lines marked lReturn bring the goods back to the stock, into the lots / locations / serial numbers they went out
 of, at their cost (ADJ movements, document "SO"); the others only credit the price. Numbered NC-1, NC-2... (sequence
 SALES_CREDIT).
+
+Rules of a credit note (docs/decisions/0013): its date is not before the invoice's; a price typed is never negative
+and its net price never above the invoice line's; a line never credits more than what is left of the invoice line
+(quantity and amount); the credit note that completes a line (or a tax group) takes what is left of it, so the
+credit notes of an invoice add up to the invoice to the cent. Posting it locks the invoice credited first, so two
+credit notes of one invoice are checked one after the other.
+
+Posting locks the draft (SELECT ... FOR UPDATE) and checks its status on that locked copy (docs/decisions/0003);
+the number is unique per type in the table (uq_sales_invoices_number). A missing tax rate is an error, never a tax
+of 0 (no_tax_rate; only the preview of the screen calculates without it, with a warning). What is printed of the
+customer, the company and the taxes is kept on the posted invoice (snapshot, docs/decisions/0017): a reprint shows
+what was sent.
 """
 
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable
-from datetime import datetime
+from collections.abc import Callable, Mapping, Sequence
+from decimal import Decimal
 from typing import Any
 
 from powererp import schemas as S
 from powererp.core.errors import AppError, NotFound
-from powererp.core.values import amount, number, quantity, text, today, unit_cost
+from powererp.core.values import amount, now, number, quantity, round_half_up, text, to_decimal, today, unit_cost
 from powererp.modules.common.forms import RecordForm, Row
 from powererp.modules.common.registry import ReferenceRegistry
 from powererp.modules.inventory.picking import location_usable, pick_order, received_dates, shortage_code
-from powererp.store import Store
 
 DRAFT_SEQUENCE = "SALES_INVOICE_DRAFT"
 INVOICE_SEQUENCE = "SALES_INVOICE"
 CREDIT_SEQUENCE = "SALES_CREDIT"
 CREDIT_PREFIX = "NC-"
 EPS = 1e-9
+CENT = Decimal("0.01")
+ZERO = Decimal(0)
 Rows = list[Row]
+# what the snapshot of a posted invoice keeps (printing.context reads these)
+ADDRESS_PRINTED = ("cName", "cAddress1", "cAddress2", "cCity", "cProvince", "cZipCode", "cCountry")
+CUSTOMER_PRINTED = (*ADDRESS_PRINTED, "cLegalName", "cTaxExemptNo")
+TAX_CODE_PRINTED = ("cCode", "cDescFR", "cDescEN", "cRegistrationNo")
+
+
+def _net(price: Any, discount: Any) -> Decimal:
+    return to_decimal(price) * (1 - to_decimal(discount) / 100)
 
 
 class SalesInvoiceService:
     def __init__(
         self,
-        repo: Store,
+        repo: Any,
         refs: dict[str, Any],
         numbering: Any,
         username: Callable[[], str],
         references: ReferenceRegistry,
     ):
-        """refs: given by the container: customers, products, warehouses, tax_groups (services with find),
+        """repo: an InvoiceRepository (repository.py; MemoryInvoiceRepository in the unit tests).
+        refs: given by the container: customers, products, warehouses, tax_groups (services with find),
         pricing (PriceResolver), tax_calculator (TaxCalculator); for the posting: stock (StockService),
-        unit_factor (UnitConverter.factor) and invoice_start (the first invoice number)."""
+        unit_factor (UnitConverter.factor) and invoice_start (the first invoice number); for the snapshot printed:
+        company() (the company profile's view) and tax_codes() (the tax codes)."""
         self.repo = repo
         self.refs = refs
         self.numbering = numbering
         self.username = username
         self.form = RecordForm(S.SALES_INVOICE)
         self.line_form = RecordForm(S.SALES_INVOICE_LINE)
-        references.register("customer", lambda code: self._uses("cCustomer", code))
-        references.register("product", self._uses_product)
-
-    # ---------------------------------------------------------- references
-    def _uses(self, field: str, code: str) -> bool:
-        return any(r[field].upper() == code.upper() for r in self.repo.all(lines=False))
-
-    def _uses_product(self, code: str) -> bool:
-        return any(ln["cProduct"].upper() == code.upper() for r in self.repo.all() for ln in r.get("lines", []))
+        references.register("customer", lambda code: self.repo.uses("cCustomer", code))
+        references.register("product", self.repo.uses_product)
 
     # ---------------------------------------------------------- read
+    def page(self, args: Mapping[str, str], search: Sequence[str]) -> Row:
+        """One page of the list (headers with iLines; search, filters and sort done by the repository)."""
+        return dict(self.repo.page(args, search))
+
+    def headers(self) -> list[Row]:
+        """Every invoice and credit note without its lines (the reports)."""
+        return list(self.repo.headers())
+
     def list(self) -> list[Row]:
-        return self.repo.all()
+        """Every invoice with its lines (prefer page() or headers())."""
+        return list(self.repo.all())
 
     def get(self, no: int) -> Row:
         inv = self.repo.get(no)
         if inv is None:
             raise NotFound()
-        return inv
+        return dict(inv)
 
-    def draft(self, no: int) -> Row:
-        inv = self.get(no)
+    def draft(self, no: int, lock: bool = False) -> Row:
+        """The draft; lock=True: its row locked until the end of the request, the status checked on that copy."""
+        inv = self.repo.get_for_update(no) if lock else self.repo.get(no)
+        if inv is None:
+            raise NotFound()
         if inv["cStatus"] != "draft":
             raise AppError("posted", status=409)
-        return inv
+        return dict(inv)
 
     @staticmethod
     def view(inv: Row, full: bool = True) -> Row:
         if full:
             return inv
-        out = {k: v for k, v in inv.items() if k not in ("lines", "taxes", "allocations")}
+        out = {k: v for k, v in inv.items() if k not in ("lines", "taxes", "allocations", "snapshot")}
         out["iLines"] = len(inv.get("lines", []))
         return out
 
@@ -138,33 +166,42 @@ class SalesInvoiceService:
         )
         return inv
 
-    def calc(self, inv: Row) -> Row:
-        """Check the draft and fill in everything calculated (see the module's docstring). Changes inv in place."""
+    def calc(self, inv: Row, strict: bool = True) -> Row:
+        """Check the draft and fill in everything calculated (see the module's docstring). Changes inv in place.
+        strict=False (the preview): a tax rate missing is listed in inv["warnings"] instead of an error."""
         if inv.get("cType") == "credit":
             orig = self._credit_header(inv)
+            done = self._credited(orig, inv.get("iNo") or 0)
             for i, ln in enumerate(inv.get("lines", []), 1):
-                self._credit_line(inv, orig, ln, i)
-            return self._totals(inv, orig["dDate"])
+                self._credit_line(inv, orig, ln, i, done)
+            return self._totals(inv, orig["dDate"], strict, (orig, done))
         customer = self._header(inv)
         group = self.refs["tax_groups"].find(inv["cTaxGroup"]) if inv["cTaxGroup"] else None
         invoice_taxable = group is None or group.get("cTreatment") == "taxable"
         for i, ln in enumerate(inv.get("lines", []), 1):
             self._line(inv, customer, ln, i, invoice_taxable)
-        return self._totals(inv, inv["dDate"])
+        return self._totals(inv, inv["dDate"], strict)
 
-    def _totals(self, inv: Row, tax_date: str) -> Row:
-        """The taxes on the total of the lines of each tax group (at tax_date), the totals."""
-        bases: dict[str, float] = {}
-        gross = 0.0
+    def _totals(self, inv: Row, tax_date: str, strict: bool, credit: tuple[Row, Row] | None = None) -> Row:
+        """The taxes on the total of the lines of each tax group (at tax_date), the totals (Decimal)."""
+        bases: dict[str, Decimal] = {}
+        gross = ZERO
         for ln in inv.get("lines", []):
-            gross += number(ln["dQty"]) * number(ln["dPrice"])
+            gross += to_decimal(ln["dQty"]) * to_decimal(ln["dPrice"])
             if ln["cTaxGroup"]:
-                bases[ln["cTaxGroup"]] = bases.get(ln["cTaxGroup"], 0.0) + number(ln["dAmount"])
-        sub = sum(number(ln["dAmount"]) for ln in inv.get("lines", []))
+                bases[ln["cTaxGroup"]] = bases.get(ln["cTaxGroup"], ZERO) + to_decimal(ln["dAmount"])
+        sub = sum((to_decimal(ln["dAmount"]) for ln in inv.get("lines", [])), ZERO)
         taxes: list[Row] = []
+        warnings: list[str] = []
         for code in sorted(bases):
-            result = self.refs["tax_calculator"].calc(code, round(bases[code], 2), tax_date)
-            for tx in (result or {}).get("taxes", []):
+            result = self.refs["tax_calculator"].calc(code, bases[code], tax_date, strict=strict)
+            if result is None:  # the group of a line no longer exists: never "no tax" silently
+                if strict:
+                    raise AppError("no_tax_rate", "lines", detail=f"{code}: unknown tax group")
+                warnings.append(f"{code}: unknown tax group")
+                continue
+            warnings += result.get("warnings", [])
+            for tx in result.get("taxes", []):
                 taxes.append(
                     {
                         "cTaxGroup": code,
@@ -175,12 +212,18 @@ class SalesInvoiceService:
                         "dTax": tx["dTax"],
                     }
                 )
-        tax_total = sum(number(tx["dTax"]) for tx in taxes)
+        if credit is not None:
+            self._tax_remainders(taxes, bases, *credit)
+        tax_total = sum((to_decimal(tx["dTax"]) for tx in taxes), ZERO)
         inv["taxes"] = taxes
         inv["dSubTotal"] = amount(sub)
         inv["dDiscountTotal"] = amount(gross - sub)
         inv["dTaxTotal"] = amount(tax_total)
         inv["dTotal"] = amount(sub + tax_total)
+        if strict:
+            inv.pop("warnings", None)
+        else:
+            inv["warnings"] = warnings
         return inv
 
     def _header(self, inv: Row) -> Row:
@@ -214,7 +257,7 @@ class SalesInvoiceService:
             raise AppError("invalid_choice", "cLang")
         if changed or not inv["cTermCode"]:
             inv["cTermCode"], inv["cTermDesc"] = customer.get("cTermCode", ""), customer.get("cTermDesc", "")
-        return customer
+        return dict(customer)
 
     def _line(self, inv: Row, customer: Row, ln: Row, i: int, invoice_taxable: bool) -> None:
         where = f"line {i}"
@@ -224,9 +267,9 @@ class SalesInvoiceService:
         if not prod.get("lSellable") or prod.get("cStatus") != "active":
             raise AppError("not_sellable", "lines", detail=f"{where}: {prod['cCode']}")
         ln["cProduct"] = prod["cCode"]
-        if not text(ln["dQty"]) or number(ln["dQty"]) <= 0:
+        if not text(ln["dQty"]) or to_decimal(ln["dQty"]) <= 0:
             raise AppError("positive", "lines", detail=f"{where}: dQty")
-        ln["dQty"] = quantity(number(ln["dQty"]))
+        ln["dQty"] = quantity(ln["dQty"])
         if not ln["cDescription"]:
             en = inv["cLang"] == "en" and prod.get("cDescEN")
             ln["cDescription"] = en or prod.get("cDescFR", "")
@@ -236,23 +279,23 @@ class SalesInvoiceService:
             raise AppError(e.code, "lines", detail=f"{where}: {e.detail or e.field}") from None
         ln["cUOM"] = p["cUOM"]
         if text(ln["dPrice"]):
-            if number(ln["dPrice"]) < 0:
+            if to_decimal(ln["dPrice"]) < 0:
                 raise AppError("negative", "lines", detail=f"{where}: dPrice")
-            manual = abs(number(ln["dPrice"]) - number(p["dPrice"])) > 1e-9
+            manual = to_decimal(unit_cost(ln["dPrice"])) != to_decimal(p["dPrice"])
             ln["cPriceSource"] = "manual" if manual else p["cPriceSource"]
-            ln["dPrice"] = unit_cost(number(ln["dPrice"]))
+            ln["dPrice"] = unit_cost(ln["dPrice"])
         else:
             ln["dPrice"], ln["cPriceSource"] = p["dPrice"], p["cPriceSource"]
         if not text(ln["dDiscountPct"]):
             ln["dDiscountPct"] = p["dDiscountPct"] or "0"
-        if not 0 <= number(ln["dDiscountPct"]) <= 100:
+        if not 0 <= to_decimal(ln["dDiscountPct"]) <= 100:
             raise AppError("out_of_range", "lines", detail=f"{where}: dDiscountPct 0-100")
-        ln["dDiscountPct"] = quantity(number(ln["dDiscountPct"]))
-        net = number(ln["dPrice"]) * (1 - number(ln["dDiscountPct"]) / 100)
-        if text(p["dMinPrice"]) and net < number(p["dMinPrice"]) - 1e-9:
+        ln["dDiscountPct"] = quantity(ln["dDiscountPct"])
+        net = _net(ln["dPrice"], ln["dDiscountPct"])
+        if text(p["dMinPrice"]) and net < to_decimal(p["dMinPrice"]):
             raise AppError("below_min_price", "lines", detail=f"{where}: {unit_cost(net)} < {p['dMinPrice']}")
         ln["dNetPrice"] = unit_cost(net)
-        ln["dAmount"] = amount(number(ln["dQty"]) * net)
+        ln["dAmount"] = amount(to_decimal(ln["dQty"]) * net)
         ln["cTaxGroup"] = self._line_tax_group(inv, prod, invoice_taxable)
 
     def _line_tax_group(self, inv: Row, prod: Row, invoice_taxable: bool) -> str:
@@ -264,29 +307,37 @@ class SalesInvoiceService:
         return str(inv["cTaxGroup"])
 
     # ---------------------------------------------------------- credit notes (V6)
-    def posted_invoice(self, number_: str) -> Row | None:
-        """The posted invoice of that number (not a credit note)."""
-        n = text(number_).strip()
-        return next(
-            (
-                i
-                for i in self.repo.all()
-                if i.get("cType", "invoice") == "invoice" and i["cStatus"] == "posted" and i["cInvoiceNo"] == n
-            ),
-            None,
-        )
+    def posted_invoice(self, number_: str, lock: bool = False) -> Row | None:
+        """The posted invoice of that number (not a credit note); lock=True: its row locked."""
+        inv = self.repo.posted_invoice(text(number_), lock=lock)
+        return dict(inv) if inv is not None else None
 
-    def credited(self, invoice_no: str, but: int = 0) -> dict[int, float]:
-        """Quantity credited per line of the invoice by its posted credit notes (other than the draft `but`)."""
-        out: dict[int, float] = {}
-        for c in self.repo.all():
-            if c.get("cType") != "credit" or c["cOrigInvoice"] != invoice_no or c["cStatus"] != "posted":
-                continue
+    def _credited(self, orig: Row, but: int = 0) -> Row:
+        """What the posted credit notes of the invoice (other than the draft `but`) already credited:
+        lines {invoice line: {qty, amount, notes}}, groups {tax group: base}, taxes {(group, code): [base, tax]}."""
+        lines: dict[int, dict[str, Any]] = {}
+        groups: dict[str, Decimal] = {}
+        taxes: dict[tuple[str, str], list[Decimal]] = {}
+        for c in self.repo.credits_of(orig["cInvoiceNo"]):
             if c["iNo"] == but:
                 continue
             for ln in c.get("lines", []):
-                out[ln["iOrigLine"]] = out.get(ln["iOrigLine"], 0.0) + number(ln["dQty"])
-        return out
+                d = lines.setdefault(int(ln["iOrigLine"]), {"qty": ZERO, "amount": ZERO, "notes": 0})
+                d["qty"] += to_decimal(ln["dQty"])
+                d["amount"] += to_decimal(ln["dAmount"])
+                d["notes"] += 1
+                if ln.get("cTaxGroup"):
+                    groups[ln["cTaxGroup"]] = groups.get(ln["cTaxGroup"], ZERO) + to_decimal(ln["dAmount"])
+            for tx in c.get("taxes", []):
+                t = taxes.setdefault((tx["cTaxGroup"], tx["cTaxCode"].upper()), [ZERO, ZERO])
+                t[0] += to_decimal(tx["dBase"])
+                t[1] += to_decimal(tx["dTax"])
+        return {"lines": lines, "groups": groups, "taxes": taxes}
+
+    def credited(self, invoice_no: str, but: int = 0) -> dict[int, float]:
+        """Quantity credited per line of the invoice by its posted credit notes (other than the draft `but`)."""
+        done = self._credited({"cInvoiceNo": invoice_no}, but)["lines"]
+        return {n: float(d["qty"]) for n, d in done.items()}
 
     def _credit_header(self, inv: Row) -> Row:
         if not text(inv["cOrigInvoice"]):
@@ -297,10 +348,12 @@ class SalesInvoiceService:
         for f in ("cCustomer", "cCustomerName", "cShipTo", "cWarehouse", "cLang", "cTaxGroup", "cCustomerPO"):
             inv[f] = orig[f]
         inv["cTermCode"], inv["cTermDesc"] = "", ""
-        inv["dDate"] = inv["dDate"] or today()
+        inv["dDate"] = inv["dDate"] or max(today(), text(orig["dDate"])[:10])  # never before the invoice
+        if text(inv["dDate"])[:10] < text(orig["dDate"])[:10]:
+            raise AppError("before_invoice", "dDate", detail=f"{inv['dDate']} < {orig['dDate']}")
         return orig
 
-    def _credit_line(self, inv: Row, orig: Row, ln: Row, i: int) -> None:
+    def _credit_line(self, inv: Row, orig: Row, ln: Row, i: int, done: Row) -> None:
         where = f"line {i}"
         lines = orig.get("lines", [])
         n = int(ln.get("iOrigLine") or 0)
@@ -312,70 +365,110 @@ class SalesInvoiceService:
         ln["iOrigLine"] = n
         ln["cProduct"], ln["cUOM"], ln["cTaxGroup"] = ol["cProduct"], ol["cUOM"], ol["cTaxGroup"]
         ln["cDescription"] = ln["cDescription"] or ol["cDescription"]
-        if not text(ln["dQty"]) or number(ln["dQty"]) <= 0:
+        if not text(ln["dQty"]) or to_decimal(ln["dQty"]) <= 0:
             raise AppError("positive", "lines", detail=f"{where}: dQty")
-        left = number(ol["dQty"]) - self.credited(orig["cInvoiceNo"], inv.get("iNo") or 0).get(n, 0.0)
-        left -= sum(number(x["dQty"]) for x in inv["lines"][: i - 1] if x.get("iOrigLine") == n)
-        if number(ln["dQty"]) > left + EPS:
-            raise AppError(
-                "over_credit", "lines", detail=f"{where}: {ol['cProduct']} {number(ln['dQty']):g} > {left:g}"
-            )
-        ln["dQty"] = quantity(number(ln["dQty"]))
-        ln["dPrice"] = unit_cost(number(ln["dPrice"] if text(ln["dPrice"]) else ol["dPrice"]))
-        ln["cPriceSource"] = "invoice" if abs(number(ln["dPrice"]) - number(ol["dPrice"])) < EPS else "manual"
-        disc = number(ln["dDiscountPct"] if text(ln["dDiscountPct"]) else ol["dDiscountPct"])
+        before = [x for x in inv["lines"][: i - 1] if x.get("iOrigLine") == n]  # this note's earlier lines
+        credited = done["lines"].get(n, {"qty": ZERO, "amount": ZERO, "notes": 0})
+        qty = to_decimal(quantity(ln["dQty"]))
+        left = to_decimal(ol["dQty"]) - credited["qty"] - sum((to_decimal(x["dQty"]) for x in before), ZERO)
+        if qty > left:
+            raise AppError("over_credit", "lines", detail=f"{where}: {ol['cProduct']} {qty:f} > {left.normalize():f}")
+        ln["dQty"] = quantity(qty)
+        if text(ln["dPrice"]) and to_decimal(ln["dPrice"]) < 0:
+            raise AppError("negative", "lines", detail=f"{where}: dPrice")
+        ln["dPrice"] = unit_cost(ln["dPrice"] if text(ln["dPrice"]) else ol["dPrice"])
+        ln["cPriceSource"] = "invoice" if to_decimal(ln["dPrice"]) == to_decimal(ol["dPrice"]) else "manual"
+        disc = to_decimal(ln["dDiscountPct"] if text(ln["dDiscountPct"]) else ol["dDiscountPct"])
         if not 0 <= disc <= 100:
             raise AppError("out_of_range", "lines", detail=f"{where}: dDiscountPct 0-100")
         ln["dDiscountPct"] = quantity(disc)
-        net = number(ln["dPrice"]) * (1 - disc / 100)
+        net = _net(ln["dPrice"], disc)
+        invoiced_net = _net(ol["dPrice"], ol["dDiscountPct"])
+        if round_half_up(net, 4) > round_half_up(invoiced_net, 4):  # a credit never pays back more than was paid
+            raise AppError(
+                "above_invoice_price", "lines", detail=f"{where}: {unit_cost(net)} > {unit_cost(invoiced_net)}"
+            )
         ln["dNetPrice"] = unit_cost(net)
-        ln["dAmount"] = amount(number(ln["dQty"]) * net)
+        value = round_half_up(qty * net, 2)
+        remaining = (
+            to_decimal(ol["dAmount"]) - credited["amount"] - sum((to_decimal(x["dAmount"]) for x in before), ZERO)
+        )
+        remaining = max(remaining, ZERO)
+        drift = CENT * (credited["notes"] + len(before) + 1)  # at most half a cent of rounding per credit note
+        if qty == left and round_half_up(net, 4) == round_half_up(invoiced_net, 4) and abs(remaining - value) <= drift:
+            value = remaining  # the last credit of the line takes what is left of it, to the cent
+        ln["dAmount"] = amount(min(value, remaining))
         prod = self.refs["products"].find(ln["cProduct"]) or {}
         ln["lReturn"] = bool(ln.get("lReturn")) and bool(prod.get("lStocked"))
+
+    @staticmethod
+    def _tax_remainders(taxes: Rows, bases: dict[str, Decimal], orig: Row, done: Row) -> None:
+        """The credit note that completes the base of a tax group takes what is left of each of its taxes, so the
+        credit notes of an invoice add up to the invoice's taxes to the cent."""
+        invoiced: dict[str, Decimal] = {}
+        for ol in orig.get("lines", []):
+            if ol.get("cTaxGroup"):
+                invoiced[ol["cTaxGroup"]] = invoiced.get(ol["cTaxGroup"], ZERO) + to_decimal(ol["dAmount"])
+        orig_taxes = {(t["cTaxGroup"], t["cTaxCode"].upper()): t for t in orig.get("taxes", [])}
+        for tx in taxes:
+            group = tx["cTaxGroup"]
+            if done["groups"].get(group, ZERO) + bases.get(group, ZERO) != invoiced.get(group):
+                continue
+            key = (group, tx["cTaxCode"].upper())
+            ot = orig_taxes.get(key)
+            if ot is None:
+                continue
+            base_done, tax_done = done["taxes"].get(key, [ZERO, ZERO])
+            tx["dBase"] = amount(to_decimal(ot["dBase"]) - base_done)
+            tx["dTax"] = amount(max(to_decimal(ot["dTax"]) - tax_done, ZERO))
 
     def credit_from(self, no: int) -> Row:
         """A draft credit note of a posted invoice: every line still creditable, the goods coming back."""
         orig = self.get(no)
         if orig.get("cType") == "credit" or orig["cStatus"] != "posted":
             raise AppError("not_posted", status=409)
-        done = self.credited(orig["cInvoiceNo"])
+        done = self._credited(orig)["lines"]
         lines = []
         for n, ol in enumerate(orig.get("lines", []), 1):
-            left = number(ol["dQty"]) - done.get(n, 0.0)
-            if left > EPS:
+            left = to_decimal(ol["dQty"]) - done.get(n, {"qty": ZERO})["qty"]
+            if left > 0:
                 lines.append({"iOrigLine": n, "cProduct": ol["cProduct"], "dQty": quantity(left), "lReturn": True})
         if not lines:
             raise AppError("fully_credited", status=409)
         return self.create({"cType": "credit", "cOrigInvoice": orig["cInvoiceNo"], "lines": lines})
 
     def preview(self, payload: Row, no: int | None = None) -> Row:
-        """The draft calculated from a payload, without saving it (the screen shows the prices and taxes)."""
+        """The draft calculated from a payload, without saving it (the screen shows the prices and taxes); a tax
+        rate missing is a warning here (inv["warnings"]), an error when it is saved or posted."""
         inv = copy.deepcopy(self.draft(no)) if no else self.blank()
-        return self.calc(self._apply(inv, payload))
+        return self.calc(self._apply(inv, payload), strict=False)
 
     # ---------------------------------------------------------- write
     def create(self, payload: Row) -> Row:
         inv = self.calc(self._apply(self.blank(), payload))
         inv["iNo"] = self.numbering.next(DRAFT_SEQUENCE)
         inv["cUser"] = self.username()
-        inv["dCreated"] = datetime.now().isoformat(timespec="seconds")
+        inv["dCreated"] = now()
         self.repo.insert(inv)
         return inv
 
     def update(self, no: int, payload: Row) -> Row:
-        current = self.draft(no)
+        current = self.draft(no, lock=True)  # a post running at the same time: wait, then see it posted
         inv = self.calc(self._apply(copy.deepcopy(current), payload))
         self.repo.update(inv, [current["iNo"]])
         return inv
 
     def delete(self, no: int) -> None:
-        self.repo.delete(self.draft(no))
+        self.repo.delete(self.draft(no, lock=True))
 
     # ---------------------------------------------------------- posting (V4)
     def check(self, no: int) -> Row:
         """What posting the draft would do, without doing it: {ok, problems: [{iLine, cProduct, code, detail}],
         allocations: [...]} (the invoice is calculated again; nothing is saved)."""
-        inv = copy.deepcopy(self.draft(no))
+        return self._check(copy.deepcopy(self.draft(no)))
+
+    def _check(self, inv: Row) -> Row:
+        """check() of a draft already read (calculated in place)."""
         problems: list[Row] = []
         allocations: list[Row] = []
         try:
@@ -457,12 +550,11 @@ class SalesInvoiceService:
         (its allocations), less what posted credit notes already brought back."""
         orig = self.posted_invoice(inv["cOrigInvoice"]) or {}
         back: dict[tuple, float] = {}  # (invoice line, location, lot, serial) -> quantity already returned
-        for c in self.repo.all():
-            if c.get("cType") == "credit" and c["cOrigInvoice"] == orig.get("cInvoiceNo") and c["cStatus"] == "posted":
-                for a in c.get("allocations", []):
-                    ol = c["lines"][a["iLine"] - 1]["iOrigLine"]
-                    k = (ol, a["cLocation"], a["cLot"], a["cSerial"])
-                    back[k] = back.get(k, 0.0) + number(a["dQty"])
+        for c in self.repo.credits_of(orig.get("cInvoiceNo", "")) if orig else []:
+            for a in c.get("allocations", []):
+                ol = c["lines"][a["iLine"] - 1]["iOrigLine"]
+                k = (ol, a["cLocation"], a["cLot"], a["cSerial"])
+                back[k] = back.get(k, 0.0) + number(a["dQty"])
         allocations: Rows = []
         problems: Rows = []
         for i, ln in enumerate(inv["lines"], 1):
@@ -470,7 +562,10 @@ class SalesInvoiceService:
                 continue
             prod = self.refs["products"].find(ln["cProduct"]) or {}
             stock_uom = prod.get("cStockUOM") or ln["cUOM"]
-            factor = self.refs["unit_factor"](ln["cUOM"], stock_uom, prod) or 1.0
+            factor = self.refs["unit_factor"](ln["cUOM"], stock_uom, prod)
+            if factor is None:  # never guessed as 1: the quantity back would be wrong
+                problems.append(self._line_problem(i, prod, "no_conversion", f"{ln['cUOM']} -> {stock_uom}"))
+                continue
             left = round(number(ln["dQty"]) * factor, 6)
             for a in orig.get("allocations", []):
                 if a["iLine"] != ln["iOrigLine"] or left <= EPS:
@@ -483,7 +578,8 @@ class SalesInvoiceService:
                 back[k] = back.get(k, 0.0) + take
                 left = round(left - take, 6)
                 row = self._allocation(i, prod, {"cCode": a["cWarehouse"]}, a, take, stock_uom)
-                row["dValue"] = amount(number(a["dValue"]) / number(a["dQty"]) * take) if number(a["dQty"]) else "0.00"
+                value = to_decimal(a["dValue"]) / to_decimal(a["dQty"]) * to_decimal(take) if number(a["dQty"]) else 0
+                row["dValue"] = amount(value)
                 allocations.append(row)
             if left > EPS:
                 problems.append(self._line_problem(i, prod, "over_return", f"{quantity(left)} {stock_uom}"))
@@ -517,15 +613,24 @@ class SalesInvoiceService:
 
     def post(self, no: int) -> Row:
         """Check everything, then take the stock out and give the invoice its number (see the module's docstring).
-        The first problem is the error (400 / 409); nothing has moved then."""
-        result = self.check(no)
+        The first problem is the error (400 / 409); nothing has moved then.
+
+        Lock order (docs/decisions/0003, 0018): the draft, then (a credit note) the invoice it credits, then the
+        products of its lines (stock.lock_products, sorted), then the stock is read; the status and the quantities
+        left are checked on what was read locked."""
+        current = self.draft(no, lock=True)
+        credit = current.get("cType") == "credit"
+        if credit:  # two credit notes of one invoice: the second waits, then sees what the first credited
+            self.posted_invoice(current["cOrigInvoice"], lock=True)
+        stock = self.refs["stock"]
+        # then the products, sorted, before the stock is read (decision 0018: no deadlock with a reception, a count
+        # or the shop floor moving the same products)
+        stock.lock_products(sorted({text(ln.get("cProduct")).upper() for ln in current.get("lines") or []} - {""}))
+        inv = copy.deepcopy(current)
+        result = self._check(inv)  # calculated again on the locked copy
         if result["problems"]:
             p = result["problems"][0]
             raise AppError(p["code"], p["field"] or None, detail=p["detail"])
-        current = self.draft(no)
-        inv = self.calc(copy.deepcopy(current))
-        stock = self.refs["stock"]
-        credit = inv["cType"] == "credit"
         number_ = self._next_credit_no() if credit else self._next_invoice_no()
         staged: list[tuple[Row, Row]] = []
         for a in result["allocations"]:
@@ -543,7 +648,9 @@ class SalesInvoiceService:
                 "dDate": inv["dDate"],
             }
             if credit:  # back at the cost it went out at, into its lot
-                payload["dUnitCost"] = unit_cost(number(a["dValue"]) / number(a["dQty"])) if number(a["dQty"]) else ""
+                payload["dUnitCost"] = (
+                    unit_cost(to_decimal(a["dValue"]) / to_decimal(a["dQty"])) if number(a["dQty"]) else ""
+                )
                 payload["dExpiry"] = a["dExpiry"]
             m = stock.movement_from(payload)
             try:
@@ -553,38 +660,66 @@ class SalesInvoiceService:
                     e.code, "lines", e.status, detail=f"line {a['iLine']}: {a['cProduct']} {e.detail or ''}".strip()
                 ) from None
             staged.append((m, prod))
-        cost = 0.0
+        cost = ZERO
         for a, (m, prod) in zip(result["allocations"], staged, strict=True):
             done = stock.post(m, prod)
             a["iMovement"] = done["iNo"]
-            a["dValue"] = amount(abs(number(done["dValue"])))
-            cost += number(a["dValue"])
+            a["dValue"] = amount(abs(to_decimal(done["dValue"])))
+            cost += to_decimal(a["dValue"])
         inv.update(
             {
                 "cStatus": "posted",
                 "cInvoiceNo": number_,
-                "dPosted": datetime.now().isoformat(timespec="seconds"),
+                "dPosted": now(),
                 "cPostedBy": self.username(),
                 "dCost": amount(cost),
                 "allocations": result["allocations"],
+                "snapshot": self._snapshot(inv),
             }
         )
         self.repo.update(inv, [current["iNo"]])
         return inv
 
+    # ---------------------------------------------------------- printing (V5)
+    def _current_sources(self, inv: Row) -> tuple[Row, Row | None, Row | None, dict[str, Row]]:
+        """The company, customer, ship-to address and tax codes as they are today."""
+        customers = self.refs["customers"]
+        customer = customers.find(inv["cCustomer"]) if text(inv.get("cCustomer")) else None
+        ship_to = customers.ship_to(customer, inv["cShipTo"]) if customer and inv.get("cShipTo") else None
+        company = self.refs["company"]() if "company" in self.refs else {}
+        codes = {t["cCode"].upper(): t for t in self.refs["tax_codes"]()} if "tax_codes" in self.refs else {}
+        return company, customer, ship_to, codes
+
+    def _snapshot(self, inv: Row) -> Row:
+        """What the invoice prints of the master data, kept when it is posted (docs/decisions/0017)."""
+        company, customer, ship_to, codes = self._current_sources(inv)
+        used = {t["cTaxCode"].upper() for t in inv.get("taxes", [])}
+        return {
+            "company": {k: v for k, v in company.items() if k != "cLogo"},
+            "customer": {k: (customer or {}).get(k, "") for k in CUSTOMER_PRINTED},
+            "shipTo": {k: ship_to.get(k, "") for k in ADDRESS_PRINTED} if ship_to else None,
+            "taxCodes": {c: {k: codes[c].get(k, "") for k in TAX_CODE_PRINTED} for c in sorted(used) if c in codes},
+        }
+
+    def print_sources(self, inv: Row) -> tuple[Row, Row | None, Row | None, dict[str, Row]]:
+        """(company, customer, ship-to address, tax codes by CODE) to print: a posted invoice prints what was kept
+        when it was posted (its snapshot), a draft (or an invoice posted before the snapshot) today's master data."""
+        snap = inv.get("snapshot") if inv.get("cStatus") == "posted" else None
+        if not isinstance(snap, dict) or not snap:
+            return self._current_sources(inv)
+        codes = {str(k).upper(): dict(v) for k, v in (snap.get("taxCodes") or {}).items()}
+        return dict(snap.get("company") or {}), snap.get("customer"), snap.get("shipTo"), codes
+
+    # ---------------------------------------------------------- numbers
     def _next_credit_no(self) -> str:
         used = [
-            int(i["cInvoiceNo"][len(CREDIT_PREFIX) :])
-            for i in self.repo.all(lines=False)
-            if i.get("cType") == "credit" and i["cInvoiceNo"][len(CREDIT_PREFIX) :].isdigit()
+            int(n[len(CREDIT_PREFIX) :])
+            for n in self.repo.numbers("credit")
+            if n.startswith(CREDIT_PREFIX) and n[len(CREDIT_PREFIX) :].isdigit()
         ]
         return CREDIT_PREFIX + str(self.numbering.next(CREDIT_SEQUENCE, minimum=max(used, default=0) + 1))
 
     def _next_invoice_no(self) -> str:
         start = max(1, int(self.refs["invoice_start"]() or 0))
-        used = [
-            int(i["cInvoiceNo"])
-            for i in self.repo.all(lines=False)
-            if i.get("cType") != "credit" and str(i.get("cInvoiceNo", "")).isdigit()
-        ]
+        used = [int(n) for n in self.repo.numbers("invoice") if n.isdigit()]
         return str(self.numbering.next(INVOICE_SEQUENCE, start=start, minimum=max([start - 1, *used]) + 1))

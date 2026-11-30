@@ -1,4 +1,8 @@
-"""The demonstration dataset: data/*.json (full) or data/demo/*.json (ERP_DATASET=demo, fictitious data).
+"""The demonstration dataset: data/demo/*.json (fictitious data), or data/*.json (full) when those files exist.
+
+The full dataset (data/suppliers.json, purchase_orders.json, receptions.json, gl_accounts.json, cost_centers.json)
+holds a client's real data: it is not in the repository nor in the Docker images (docs/decisions/0015). When one of
+its files is missing, the full dataset falls back to data/demo; ERP_DATASET=demo always uses data/demo.
 
 Scenario (chosen on the dashboard when the demo data is reset, ERP_SCENARIO for the first start):
     purchasing      SkyAI: GL, suppliers, products, POs, receptions, invoices and stock, nothing of production
@@ -17,6 +21,7 @@ closed POs / receptions / invoices for the supplier selection of SkyAI requisiti
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +32,21 @@ MAPLE = DATA_ROOT / "maple"
 # what the maple products company keeps from data/inventory.json: taxes and units
 SHARED_INVENTORY = ("tax_codes", "tax_groups", "uom", "uom_conversions")
 DEFAULT_SCENARIO = "maple"
+# the files of the full dataset (a client's real data, kept out of git and of the images: docs/decisions/0015)
+FULL_DATASET_FILES = (
+    "suppliers.json",
+    "purchase_orders.json",
+    "receptions.json",
+    "gl_accounts.json",
+    "cost_centers.json",
+)
+logger = logging.getLogger(__name__)
+
+
+def full_dataset_available(root: Path | None = None) -> bool:
+    """True when every file of the full dataset is in data/ (a local copy; never in git nor in an image)."""
+    root = root or DATA_ROOT
+    return all((root / name).is_file() for name in FULL_DATASET_FILES)
 
 
 def scenario_or_default(scenario: str | None) -> str:
@@ -62,6 +82,10 @@ class DemoData:
         scenario = scenario_or_default(scenario)
         dataset = (dataset if dataset is not None else os.environ.get("ERP_DATASET", "")).strip().lower()
         demo = dataset == "demo"
+        if not demo and not full_dataset_available():
+            # the real data is not here (git checkout, Docker image): the fictitious data of data/demo
+            logger.info("full dataset not found in %s: using data/demo", DATA_ROOT)
+            demo = True
         folder = DATA_ROOT / "demo" if demo else DATA_ROOT
 
         def read(name):

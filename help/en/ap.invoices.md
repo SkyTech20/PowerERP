@@ -20,7 +20,7 @@ Name of the supplier. Read only, filled from the code.
 
 ### Status {#ap.invoices.cStatut}
 
-*Draft*, *Approved*, *Posted* or *Paid*. Chosen by hand for now. An invoice from SkyAI arrives as *Posted*, or *Draft* when SkyAI found it incomplete.
+*Draft*, *Approved*, *Posted* or *Paid*. A *Draft* or *Approved* invoice can be changed or deleted, and can become *Posted*. A *Posted* invoice is read only: it can only become *Paid* (the other changes are not saved) and it cannot be deleted. *Paid* is final. An invoice from SkyAI arrives as *Posted*, or *Draft* when SkyAI found it incomplete. Deleting an invoice, or taking a reception off its lines, makes the receptions it billed *Not invoiced yet* again (unless another invoice bills them).
 
 ### Invoice number {#ap.invoices.cNoFacture}
 

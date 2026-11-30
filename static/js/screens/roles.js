@@ -2,6 +2,7 @@
 import { $, $$, api, enc, esc, fmtDateTime, lang, t, toast } from "../core.js";
 import { actionsOf, byScreen, levelOf, levelsOf, moduleSummary, toPermissions, toggleAction } from "../access.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
 const errText = (e) => (t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic")) + (e.detail ? " — " + e.detail : "");
@@ -46,6 +47,7 @@ export function roleFormView(code) {
   let open = ""; // screen whose actions are shown
   let preview = false;
   let busy = false;
+  const live = navGuard(); // false once the user has moved to another screen
 
   const modules = () => [...new Set(catalog.map((c) => c.cModule))];
   const screensOf = (m) => catalog.filter((c) => c.cModule === m);
@@ -135,10 +137,11 @@ export function roleFormView(code) {
       map = byScreen(role.permissions);
     },
     render() {
+      if (!live()) return; // an answer that arrived once the user had moved to another screen
       const title = isNew ? t("rl.new") : `${t("rl.one")} ${role.cCode} — ${desc(role)}`;
       const actions = helpButtonOf(SCREEN) + `<button type="button" class="btn" id="rlPreview">👁 ${esc(t("rl.preview"))}</button>
         <a class="btn" href="#/admin/roles">${esc(t("common.cancel"))}</a>
-        ${!isNew && !ro() ? `<button type="button" class="btn danger" id="rlDelete">${esc(t("common.delete"))}</button>` : ""}
+        ${!isNew && !ro() ? `<button type="button" class="btn danger" id="rlDelete" ${busy ? "disabled" : ""}>${esc(t("common.delete"))}</button>` : ""}
         ${ro() ? "" : `<button type="button" class="btn primary" id="rlSave" ${busy ? "disabled" : ""}>${esc(t("common.save"))}</button>`}`;
       // existing role: code, description FR, active on one line; new role: code, copy from, active, then the descriptions
       const active = `<div class="field"><label class="check"><input type="checkbox" id="rlActive" data-help-f="lActive" ${role.lActive ? "checked" : ""} ${ro() ? "disabled" : ""}> ${esc(t("opt.active"))}</label></div>`;
@@ -204,33 +207,49 @@ export function roleFormView(code) {
         const close = () => { preview = false; this.render(); };
         $("#pvClose").addEventListener("click", close); $("#pvShade").addEventListener("click", close);
       }
+      // a save or a delete in flight: both buttons are disabled, a second click does nothing
+      const setBusy = (on) => { busy = on; ["#rlSave", "#rlDelete"].forEach((s) => { if ($(s)) $(s).disabled = on; }); };
       const del = $("#rlDelete");
       if (del) del.addEventListener("click", async () => {
+        if (busy) return;
         if (!confirm(t("rl.confirmDelete", { role: role.cCode }))) return;
-        try { await api("roles/" + enc(role.cCode), { method: "DELETE" }); toast(t("rl.deleted"), "success"); go("/admin/roles"); }
-        catch (err) { toast(errText(err), "error"); }
+        setBusy(true);
+        try {
+          await api("roles/" + enc(role.cCode), { method: "DELETE" });
+          toast(t("rl.deleted"), "success");
+          if (live()) go("/admin/roles");
+        } catch (err) {
+          setBusy(false);
+          if (live()) toast(errText(err), "error");
+        }
       });
       const save = $("#rlSave");
       if (save) save.addEventListener("click", async () => {
+        if (busy) return;
         this.keep();
         const body = { cDescFR: role.cDescFR, cDescEN: role.cDescEN, lActive: role.lActive, permissions: toPermissions(map, catalog) };
-        busy = true;
+        setBusy(true);
         try {
           if (isNew) {
             const r = await api("roles", { method: "POST", body: { ...body, cCode: role.cCode, cCopyFrom: role.cCopyFrom || "" } });
-            toast(t("rl.saved"), "success"); go("/admin/roles/" + enc(r.cCode));
-          } else {
-            role = await api("roles/" + enc(role.cCode), { method: "PUT", body });
-            map = byScreen(role.permissions); history = null;
             toast(t("rl.saved"), "success");
+            if (live()) go("/admin/roles/" + enc(r.cCode)); // busy stays on: the new role must not be created twice
+            return;
           }
+          const saved = await api("roles/" + enc(role.cCode), { method: "PUT", body });
+          toast(t("rl.saved"), "success");
+          if (!live()) return;
+          role = saved;
+          map = byScreen(role.permissions); history = null;
+          busy = false;
+          this.render();
         } catch (err) {
+          setBusy(false);
+          if (!live()) return;
           toast(errText(err), "error");
           const f = { cCode: "#rlCode", cDescFR: "#rlDescFR" }[err.field];
           if (f && $(f)) $(f).focus();
         }
-        busy = false;
-        if (!isNew) this.render();
       });
     },
   };

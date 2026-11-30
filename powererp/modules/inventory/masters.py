@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import copy
+from collections.abc import Callable, Iterable
 from typing import Any
+
+from sqlalchemy import func
 
 from powererp import schemas as S
 from powererp.core.errors import AppError, NotFound
@@ -59,7 +62,7 @@ class LocationService(CrudService):
     keys = ("cWarehouse", "cCode")
     full_view_on_create = False
 
-    def __init__(self, repo, warehouses_repo, stock=None):
+    def __init__(self, repo: Any, warehouses_repo: Any, stock: Any = None):
         super().__init__(repo, S.LOCATION, S.DEFAULTS["locations"])
         self.warehouses_repo = warehouses_repo
         self.stock = stock  # StockService (quantities on the location's screen), set by the module
@@ -67,14 +70,32 @@ class LocationService(CrudService):
     def find_in(self, warehouse: str, code: str) -> Row | None:
         return self.repo.get(text(warehouse), text(code)) if text(code) else None
 
+    def index(self) -> dict[tuple[str, str], Row]:
+        """Every location by (WAREHOUSE, CODE) in capitals: one read for a list of the stock."""
+        return {(loc["cWarehouse"].upper(), loc["cCode"].upper()): loc for loc in self.repo.all(lines=False)}
+
     def has_locations(self, warehouse: str) -> bool:
-        return any(loc["cWarehouse"].upper() == warehouse.upper() for loc in self.repo.all(lines=False))
+        """Does the warehouse have a location? One EXISTS on the table (a scan of the rows in memory)."""
+        wh = text(warehouse).lower()
+        exists = getattr(self.repo, "exists", None)
+        if callable(exists):
+            return bool(exists(lambda c: [func.lower(c["cWarehouse"]) == wh]))
+        return any(loc["cWarehouse"].lower() == wh for loc in self.repo.all(lines=False))
 
     def validate(self, row: Row, is_new: bool) -> None:
         if is_new:
             wh = must_exist(self.warehouses_repo.get, row, "cWarehouse", required=True)
             assert wh is not None
             row["cWarehouse"] = wh["cCode"]
+            # the first location of a warehouse that uses locations: its stock without a location would be stuck
+            # (every movement there needs a location from then on)
+            if (
+                wh.get("lUseLocations")
+                and self.stock is not None
+                and not self.has_locations(wh["cCode"])
+                and self.stock.has_stock_at(wh["cCode"], "")
+            ):
+                raise AppError("stock_without_location", "cWarehouse", 409)
             if not row["cCode"]:
                 row["cCode"] = "-".join(
                     x for x in (row["cZone"], row["cAisle"], row["cRack"], row["cLevel"], row["cBin"]) if x
@@ -152,7 +173,7 @@ class LocationService(CrudService):
 
 
 class WarehouseService(CrudService):
-    def __init__(self, repo, locations: LocationService, params_repo, stock=None):
+    def __init__(self, repo: Any, locations: LocationService, params_repo: Any, stock: Any = None):
         super().__init__(repo, S.WAREHOUSE, S.DEFAULTS["warehouses"])
         self.locations = locations
         self.params_repo = params_repo
@@ -163,6 +184,16 @@ class WarehouseService(CrudService):
         for f in ("cReceivingLoc", "cShippingLoc"):
             if row[f] and not self.locations.find_in(row["cCode"], row[f]):
                 raise AppError("unknown_ref", f)
+        # Turning "use locations" on while stock is kept without a location: every movement there would then need
+        # a location, and that stock could no longer be moved or counted. Move it to a location first.
+        if not is_new and row.get("lUseLocations") and self.stock is not None:
+            before = self.repo.get(row["cCode"]) or {}
+            if (
+                not before.get("lUseLocations")
+                and self.locations.has_locations(row["cCode"])
+                and self.stock.has_stock_at(row["cCode"], "")
+            ):
+                raise AppError("stock_without_location", "lUseLocations", 409)
 
     def before_delete(self, row: Row) -> None:
         in_use(self.stock is not None and self.stock.warehouse_used(row["cCode"]))
@@ -182,7 +213,7 @@ class ProductService(CrudService):
     children = {"conversions": S.PRODUCT_UOM}  # its own units: 1 BAG = 25 KG (the stock unit)
     readonly = ("dAvgCost", "dLastCost")
 
-    def __init__(self, repo, refs: dict[str, Any], stock=None):
+    def __init__(self, repo: Any, refs: dict[str, Any], stock: Any = None):
         super().__init__(repo, S.PRODUCT, S.DEFAULTS["products"])
         self.refs = refs  # finders of the other master files: categories, uom, tax_groups, warehouses, suppliers
         self.stock = stock
@@ -235,6 +266,14 @@ class ProductService(CrudService):
         for f in ("dAvgCost", "dLastCost"):
             row.setdefault(f, "")
 
+    def update(self, key_values: Iterable[str], payload: Row) -> Row:
+        """Save an edit of the product without its costs: dAvgCost / dLastCost belong to the stock (update_costs),
+        and writing the copy read before would bring back an older cost if a receipt was posted meanwhile."""
+        current = self.get(*list(key_values))
+        row = self._fill(copy.deepcopy(current), payload, False)
+        self.repo.update({k: v for k, v in row.items() if k not in self.readonly}, [current[k] for k in self.keys])
+        return row
+
     def missing_conversions(self, row: Row) -> list[str]:
         """The purchase / sales units of a product that do not convert to its stock unit (with its own conversions,
         then the general ones). Nothing to check without the unit converter (the demo data is prepared without)."""
@@ -265,6 +304,11 @@ class ProductService(CrudService):
         cu = code.upper()
         return any(text(p.get(f)).upper() == cu for p in self.repo.all(lines=False) for f in fields)
 
+    def uses_supplier(self, code: str) -> bool:
+        """Is the supplier on a supplier line of a product?"""
+        cu = code.upper()
+        return any(text(ln.get("cSupplierCode")).upper() == cu for p in self.repo.all() for ln in p.get("lines", []))
+
     def uses_unit(self, code: str) -> bool:
         """Is the unit a stock, purchase or sales unit, or a conversion, of a product?"""
         cu = code.upper()
@@ -279,7 +323,9 @@ class StockParamService(CrudService):
 
     keys = ("cProduct", "cWarehouse")
 
-    def __init__(self, repo, products_repo, warehouses_repo, locations: LocationService, stock=None):
+    def __init__(
+        self, repo: Any, products_repo: Any, warehouses_repo: Any, locations: LocationService, stock: Any = None
+    ):
         super().__init__(repo, S.STOCK_PARAM, S.DEFAULTS["stock_params"])
         self.products_repo = products_repo
         self.warehouses_repo = warehouses_repo

@@ -15,15 +15,18 @@ ledger: the products get their average cost the same way as in use, and the resu
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
+from typing import Any
 
 from flask import Blueprint, Flask, jsonify, request
 
+from powererp import stock as balances_table
 from powererp.container import Container
 from powererp.core.errors import AppError
 from powererp.core.http import json_payload
 from powererp.core.pagination import paginate_request
-from powererp.core.security import current_username
-from powererp.core.values import amount, boolean, number, text
+from powererp.core.security import current_can, current_username
+from powererp.core.values import amount, boolean, round_half_up, text, to_decimal
 from powererp.modules.common.crud import register_crud_routes
 from powererp.modules.common.memory import MemoryRepository
 from powererp.modules.common.registry import label_lookup
@@ -51,7 +54,13 @@ MOVEMENT_SEARCH = ("cProduct", "cDescFR", "cDescEN", "cDocNo", "cLot", "cSerial"
 VALUATION_SEARCH = ("cProduct", "cDescFR", "cDescEN", "cCategory", "cGLInventory")
 
 
-def build_services(repos: dict, ledger, refs: dict, on_order=lambda code: 0.0, username=current_username):
+def build_services(
+    repos: dict,
+    ledger: Any,
+    refs: dict,
+    on_order: Callable[[str], float] = lambda code: 0.0,
+    username: Callable[[], str] = current_username,
+) -> dict[str, Any]:
     """The inventory services on a set of repositories (tables, or memory for the demo data)."""
     locations = LocationService(repos["locations"], repos["warehouses"])
     stock = StockService(
@@ -132,7 +141,10 @@ def _blueprint(s: dict, counts: CountService, replenishment: ReplenishmentServic
     def movements_collection():
         if request.method == "GET":
             return jsonify(paginate_request(stock.movements_view(), MOVEMENT_SEARCH))
-        return jsonify(stock.view(stock.add(json_payload()))), 201
+        # a manual movement (document MAN). A reservation by hand needs "inv.movements:reserve": an administrator or
+        # the API key (no role can be given it: the sales and the production reserve through their documents)
+        may_reserve = current_can("inv.movements:reserve")
+        return jsonify(stock.view(stock.add_manual(json_payload(), may_reserve=may_reserve))), 201
 
     @bp.route("/api/stock-movements/<int:no>", methods=["GET", "PUT", "DELETE"])
     def movements_item(no):
@@ -168,7 +180,7 @@ def _blueprint(s: dict, counts: CountService, replenishment: ReplenishmentServic
         rows = stock.valuation_rows()
         page = paginate_request(rows, VALUATION_SEARCH)
         # The total follows the search and the filters, not only the page shown
-        total = 0.0
+        total = to_decimal(0)
         q = (request.args.get("q") or "").strip().lower()
         for r in rows:
             if q and not any(q in text(r.get(f)).lower() for f in VALUATION_SEARCH):
@@ -177,7 +189,7 @@ def _blueprint(s: dict, counts: CountService, replenishment: ReplenishmentServic
                 k.startswith("f_") and v and text(r.get(k[2:])).lower() != v.lower() for k, v in request.args.items()
             ):
                 continue
-            total += number(r["dValue"])
+            total += to_decimal(r["dValue"])
         page["totalValue"] = amount(total)
         return jsonify(page)
 
@@ -223,7 +235,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     repos = {name: store(name) for name in ("warehouses", "locations", "products", "stock_params")}
     numbering = c.get("numbering")
     movements_repo, counts_repo = store("stock_movements"), store("stock_counts")
-    ledger = DatabaseLedger(movements_repo, numbering)
+    ledger = DatabaseLedger(movements_repo)
     suppliers, pos = c.get("suppliers"), c.get("purchase_orders")
     refs = {
         "categories": c.get("categories").find,
@@ -240,6 +252,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     c.register("locations", s["locations"])
     c.register("stock_params", s["params"])
     counts = c.register("counts", CountService(counts_repo, stock, repos["warehouses"], numbering, current_username))
+    stock.counted_until = counts.last_posted  # no manual movement dated before the last count of its warehouse
     replenishment = c.register(
         "replenishment",
         ReplenishmentService(
@@ -259,6 +272,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     references.register("tax_group", lambda code: products.uses(("cSalesTaxGroup", "cPurchaseTaxGroup"), code))
     references.register("uom", products.uses_unit)
     references.register("category", lambda code: products.uses(("cCategory",), code))
+    references.register("supplier", products.uses_supplier)  # a supplier line of a product
 
     lookups = c.get("lookups")
     lookups.register("products", label_lookup(products, DESC_FR, DESC_EN, limit=30))
@@ -287,7 +301,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         return {
             "products": repos["products"].count(),
             "warehouses": repos["warehouses"].count(),
-            "stockValue": round(sum(number(r["dValue"]) for r in stock.valuation_rows()), 2),
+            "stockValue": float(round_half_up(sum(to_decimal(r["dValue"]) for r in stock.valuation_rows()), 2)),
             "reorderItems": len(replenishment.rows()),
         }
 
@@ -305,7 +319,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         """Balances and numbering follow the movements and counts that were loaded."""
         if "inv_movements" in data:
             ledger.rebuild()
-            numbering.set_next("STOCK_MOVE", max((int(x["iNo"]) for x in data["inv_movements"]), default=0) + 1)
+            balances_table.set_next_movement_no(max((int(x["iNo"]) for x in data["inv_movements"]), default=0) + 1)
         if "inv_counts" in data:
             numbering.set_next("STOCK_COUNT", max((int(x["iNo"]) for x in data["inv_counts"]), default=0) + 1)
 

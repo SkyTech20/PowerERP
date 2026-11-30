@@ -1,9 +1,10 @@
 /* PowerERP: Generic list screen of a resource. */
-import { $, $$, api, enc, esc, fmtInt, lang, t, toast } from "../core.js";
+import { $, $$, api, enc, esc, fmtInt, t, toast } from "../core.js";
 import { decorateHelp, helpButton } from "../helpui.js";
-import { canOn } from "../menu.js";
+import { lookupRows } from "../lookups.js";
 import { RES } from "../registry.js";
-import { canOpen } from "../router.js";
+import { canOn, canOpen } from "../routes.js";
+import { debouncer, navGuard } from "../state.js";
 import { listState, pageHead, tabsHtml } from "../views.js";
 
 // ---------- Generic list
@@ -11,18 +12,34 @@ export function listView(key) {
   const R = RES[key];
   const st = listState[key] = listState[key] || { q: "", page: 1, size: 25, sort: R.sort, dir: R.dir || "asc", filters: {} };
   let data = null;
+  let lookupOpts = {}; // filter -> its options, for the filters whose options come from a lookup (e.g. the warehouses)
+  let seq = 0; // the latest load: an older answer that arrives later is dropped (decision 0002)
+  const live = navGuard(); // false once the user has moved to another screen
+  const debounce = debouncer(live);
+  const optionsOf = (f) => f.options || lookupOpts[f.f] || [];
   return {
     async load() {
+      const n = ++seq;
       const params = new URLSearchParams({ q: st.q, page: st.page, size: st.size, sort: st.sort || "", dir: st.dir });
       Object.entries(st.filters).forEach(([k, v]) => { if (v !== "") params.set("f_" + k, v); });
-      // Filters whose options come from a lookup (e.g. the warehouses)
-      await Promise.all((R.filters || []).filter((f) => f.lookup && !f.options).map(async (f) => {
-        f.options = (await api("lookups/" + f.lookup + "?lang=" + lang)).map((r) => [r.code, r.code]);
-        f.raw = true;
-      }));
-      data = await api(R.api + "?" + params.toString());
+      let r, opts = {};
+      try {
+        // the lookup lists go through the lookup cache (cleared when a form opens and on logout), not onto the resource
+        await Promise.all((R.filters || []).filter((f) => f.lookup && !f.options).map(async (f) => {
+          opts[f.f] = (await lookupRows(f.lookup)).map((x) => [x.code, x.code]);
+        }));
+        r = await api(R.api + "?" + params.toString());
+      } catch (e) {
+        if (n !== seq || !live()) return false; // a stale failure: a newer load is on its way
+        throw e;
+      }
+      if (n !== seq || !live()) return false;
+      data = r;
+      lookupOpts = opts;
+      return true;
     },
     render() {
+      if (!live()) return; // the user has moved to another screen
       const pages = Math.max(1, Math.ceil(data.total / data.size));
       const head = R.columns.map((c) => {
         const arrow = st.sort === c.f ? `<span class="arrow">${st.dir === "desc" ? "▼" : "▲"}</span>` : "";
@@ -37,7 +54,7 @@ export function listView(key) {
       }).join("")}</tr>`).join("");
       const filters = (R.filters || []).map((f) => `<select data-filter="${f.f}" aria-label="${esc(t(f.l))}" style="width:auto">
           <option value="">${esc(t(f.l))}: ${esc(t("common.all"))}</option>
-          ${f.options.map(([v, l]) => `<option value="${esc(v)}" ${st.filters[f.f] === v ? "selected" : ""}>${esc(f.raw ? l : t(l))}</option>`).join("")}
+          ${optionsOf(f).map(([v, l]) => `<option value="${esc(v)}" ${st.filters[f.f] === v ? "selected" : ""}>${esc(f.raw || !f.options ? l : t(l))}</option>`).join("")}
         </select>`).join("");
       // R.listActions: buttons of the list (e.g. add the standard conversions), next to "New"
       const listActions = (R.listActions || []).filter((a) => canOn(R, a.perm || "create")).map((a) => `<button class="btn" data-list-action="${a.id}">${esc(t(a.l))}</button>`).join("");
@@ -51,14 +68,13 @@ export function listView(key) {
             <button class="btn small" id="prev" ${data.page <= 1 ? "disabled" : ""}>‹ ${esc(t("common.prev"))}</button>
             <button class="btn small" id="next" ${data.page >= pages ? "disabled" : ""}>${esc(t("common.next"))} ›</button></div></div>`;
 
-      const reload = async () => { await this.load(); this.render(); };
-      let timer = null;
+      // true when the answer was rendered (false: stale, or the user left the screen)
+      const reload = async () => { if (!(await this.load()) || !live()) return false; this.render(); return true; };
       const q = $("#q");
       q.addEventListener("input", () => {
-        clearTimeout(timer);
-        timer = setTimeout(async () => {
+        debounce(async () => {
           st.q = q.value; st.page = 1;
-          await reload();
+          if (!(await reload())) return;
           const nq = $("#q"); nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length);
         }, 250);
       });

@@ -1,1 +1,1 @@
-"""Integrations with external systems (PowerWARE web services used by SkyAI)."""
+"""Integrations with external systems: the PowerERP web services (PowerWARE-compatible format) used by SkyAI."""

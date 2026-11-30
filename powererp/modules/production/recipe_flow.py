@@ -5,22 +5,25 @@ draft --submit--> in_review --approve--> approved --obsolete--> obsolete
 - Only a draft can be edited or deleted; an approved version is frozen: a change is a new version
   ("new version from", any status), which starts as a draft with the next revision letter.
 - Approving (also rejecting, making obsolete, making default) needs the "Approve" permission of Recipes
-  (prod.recipes:approve) and at least one operation. The approved version becomes the product's default (the one
+  (prod.recipes:approve) and at least one operation. Nobody approves a version they submitted (four eyes), except
+  an administrator; the version is validated again before it is approved (its products, units, operations may
+  have changed since it was submitted). The approved version becomes the product's default (the one
   new production orders take); the previous default stays approved but is no longer the default.
 - current(product, day): the default approved version valid that day (effective from / to), else the latest
-  approved one valid that day.
+  approved one valid that day. valid_on(recipe, day) is the same date test for a revision chosen by hand.
 - Every change of status is kept in the history: when, who, from, to, comment.
 - compare(a, b): what changed between two versions: header fields, materials, outputs, operations and steps.
 """
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from powererp.core.errors import AppError
-from powererp.core.values import text
+from powererp.core.values import now, text, today_date
 from powererp.modules.common.forms import Row
 
 from .recipes import RecipeService
@@ -44,6 +47,14 @@ LINE_KEYS: dict[str, Callable[[Row], Any]] = {
     "operations": lambda r: r["iOpSeq"],
     "steps": lambda r: (r["iOpSeq"], r["iStep"]),
 }
+
+
+def valid_on(recipe: Row, day: date | str) -> bool:
+    """True when the recipe's effective dates (from / to, both optional) include the day."""
+    d = day.isoformat() if isinstance(day, date) else str(day)[:10]
+    return (not recipe.get("dEffectiveFrom") or recipe["dEffectiveFrom"] <= d) and (
+        not recipe.get("dEffectiveTo") or d <= recipe["dEffectiveTo"]
+    )
 
 
 def next_revision(existing: list[str]) -> str:
@@ -70,21 +81,28 @@ def next_revision(existing: list[str]) -> str:
 class RecipeFlow:
     """The approval flow on top of RecipeService (the rules of a recipe stay there)."""
 
-    def __init__(self, recipes: RecipeService, username: Callable[[], str], can_approve: Callable[[], bool]):
+    def __init__(
+        self,
+        recipes: RecipeService,
+        username: Callable[[], str],
+        can_approve: Callable[[], bool],
+        is_admin: Callable[[], bool] = lambda: False,
+    ):
         self.recipes = recipes
         self.username = username
         self.can_approve = can_approve  # the role's prod.recipes:approve
+        self.is_admin = is_admin  # an administrator may approve what they submitted
 
     # ---------------------------------------------------------- status changes
     def _move(
         self, product: str, revision: str, allowed_from: tuple[str, ...], to: str, action: str, comment: str = ""
     ) -> Row:
-        row = self.recipes.get(product, revision)
+        row = self._locked(product, revision)  # the status is checked on the locked row (docs/decisions/0003)
         if row["cStatus"] not in allowed_from:
             raise AppError("invalid_status", "cStatus", status=409, detail=f"{row['cStatus']} -> {to}")
         row.setdefault("history", []).append(
             {
-                "dAt": datetime.now().isoformat(timespec="seconds"),
+                "dAt": now(),
                 "cUser": self.username(),
                 "cAction": action,
                 "cFrom": row["cStatus"],
@@ -94,6 +112,12 @@ class RecipeFlow:
         )
         row["cStatus"] = to
         return row
+
+    def _locked(self, product: str, revision: str) -> Row:
+        """The version read with its row locked until the end of the request (a memory repository: a plain read)."""
+        get = getattr(self.recipes.repo, "get_for_update", None)
+        row = get(product, revision) if get is not None else None
+        return row if row is not None else self.recipes.get(product, revision)  # NotFound when unknown
 
     def _need_approver(self) -> None:
         if not self.can_approve():
@@ -118,8 +142,16 @@ class RecipeFlow:
     def approve(self, product: str, revision: str, comment: str = "") -> Row:
         self._need_approver()
         row = self._move(product, revision, ("in_review",), "approved", "approve", comment)
+        submitter = text(row.get("cSubmittedBy"))
+        if submitter and submitter.lower() == self.username().lower() and not self.is_admin():
+            raise AppError("self_approval", "cStatus", status=403)
+        if not row.get("operations"):
+            raise AppError("no_operations", "operations")
+        check = copy.deepcopy(row)
+        check["cStatus"] = "draft"  # the rules of an edit, on a copy (nothing of it is kept)
+        self.recipes.validate(check, False)
         row["cApprovedBy"] = self.username()
-        row["dApprovedAt"] = datetime.now().isoformat(timespec="seconds")
+        row["dApprovedAt"] = now()
         row["lDefault"] = True
         for other in self.versions(row["cProduct"]):
             if other["cRevision"] != row["cRevision"] and other.get("lDefault"):
@@ -163,7 +195,7 @@ class RecipeFlow:
         row = self.recipes.create(payload)
         row["history"] = [
             {
-                "dAt": datetime.now().isoformat(timespec="seconds"),
+                "dAt": now(),
                 "cUser": self.username(),
                 "cAction": "copy",
                 "cFrom": f"{src['cRevision']} ({src['cStatus']})",
@@ -176,14 +208,8 @@ class RecipeFlow:
 
     def current(self, product: str, day: date | None = None) -> Row | None:
         """The version new orders use that day: the default approved one valid that day, else the latest approved."""
-        day_s = (day or date.today()).isoformat()
-
-        def valid(r: Row) -> bool:
-            return (not r.get("dEffectiveFrom") or r["dEffectiveFrom"] <= day_s) and (
-                not r.get("dEffectiveTo") or day_s <= r["dEffectiveTo"]
-            )
-
-        approved = [r for r in self.versions(product) if r["cStatus"] == "approved" and valid(r)]
+        day_s = (day or today_date()).isoformat()
+        approved = [r for r in self.versions(product) if r["cStatus"] == "approved" and valid_on(r, day_s)]
         if not approved:
             return None
         defaults = [r for r in approved if r.get("lDefault")]

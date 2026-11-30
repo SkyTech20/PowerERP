@@ -8,18 +8,22 @@ GET  /api/privacy/<kind>/<ref>/export?format=json|xlsx&lang=   the file to give 
 POST /api/privacy/<kind>/<ref>/anonymize      anonymize the person (cannot be undone)
 GET  /api/privacy/retention                   the persons kept longer than the retention rule
 POST /api/privacy/retention/apply             anonymize them
+Opening or exporting a person's file is kept in the audit log (privacy_viewed / privacy_exported); an anonymization
+is kept in the transaction of the request (the event is saved with the anonymization, or not at all).
 """
 
 from __future__ import annotations
 
-from flask import Blueprint, Flask, Response, jsonify, request
+import io
+
+from flask import Blueprint, Flask, jsonify, request, send_file
 
 from powererp import settings
 from powererp.container import Container
 from powererp.core.errors import NotFound
 from powererp.core.security import current_username
 from powererp.core.values import text
-from powererp.modules.audit import client_ip
+from powererp.modules.audit import client_ip, record_access
 
 from .service import PrivacyService
 
@@ -52,17 +56,18 @@ def register(app: Flask, c: Container) -> PrivacyService:
 
     @bp.route("/api/privacy/<kind>/<ref>/export")
     def privacy_export(kind, ref):
-        body, mimetype, name = privacy.export(
-            kind, ref, text(request.args.get("format")) or "json", text(request.args.get("lang")) or "en"
-        )
-        return Response(body, mimetype=mimetype, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+        fmt = text(request.args.get("format")) or "json"
+        body, mimetype, name = privacy.export(kind, ref, fmt, text(request.args.get("lang")) or "en")
+        record_access(c.get("audit"), "privacy_exported", "admin.privacy", ref, kind=kind, format=fmt)
+        # send_file writes the name as RFC 5987 (filename*=UTF-8''...) when it is not plain ASCII
+        return send_file(io.BytesIO(body), mimetype=mimetype, as_attachment=True, download_name=name)
 
     @bp.route("/api/privacy/<kind>/<ref>/<action>", methods=["POST"])
     def privacy_action(kind, ref, action):
         if action != "anonymize":
             raise NotFound()
         done = privacy.anonymize(kind, ref, current_username())
-        ref = done["name"] if kind == "former" else ref  # the path named the person: kept with the new name
+        ref = done["name"] if kind == "former" else done["ref"]  # the path named the person: kept with the new name
         c.get("audit").record(
             "change",
             "anonymize",
@@ -74,12 +79,15 @@ def register(app: Flask, c: Container) -> PrivacyService:
             status=200,
             ip=client_ip(),
             details={"changed": done["changed"]},
+            own_transaction=False,  # saved with the anonymization, or not at all
         )
         return jsonify(done)
 
     @bp.route("/api/privacy/<kind>/<ref>")
     def privacy_file(kind, ref):
-        return jsonify(privacy.file(kind, ref))
+        found = privacy.file(kind, ref)
+        record_access(c.get("audit"), "privacy_viewed", "admin.privacy", ref, kind=kind)
+        return jsonify(found)
 
     app.register_blueprint(bp)
     return privacy

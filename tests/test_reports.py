@@ -2,7 +2,7 @@
 order, the period checked, the access of the roles."""
 
 import pytest
-from test_production_floor import _stock
+from test_production_floor import _stock, do_required_steps
 
 URL = "/api/kpi/scor"
 ORDERS = "/api/production-orders"
@@ -56,11 +56,13 @@ def test_a_production_order_feeds_the_indicators(client):
     client.post(f"{ORDERS}/{no}/release", json={})
     rec = {"iOpSeq": 20, "iStep": 40, "cValue": "22", "cComment": "warm water added"}  # TEMP_PATE below 24: a warning
     assert client.post(f"{ORDERS}/{no}/steps/record", json=rec).status_code == 200
-    assert client.post(f"{ORDERS}/{no}/report", json={"dQty": "380", "dDate": "2026-12-01"}).status_code == 200
+    assert client.post(f"{ORDERS}/{no}/report", json={"dQty": "380"}).status_code == 200  # today (decision 0012)
+    do_required_steps(client, no)  # completing needs the required steps (decision 0011)
     assert client.post(f"{ORDERS}/{no}/complete", json={}).status_code == 200
     out = client.get(f"{URL}?from=2026-01-01&to=2030-12-31").get_json()
     assert _k(out, "reliability", "prod_yield")["value"] == pytest.approx(0.95)
-    assert _k(out, "reliability", "steps_first_time")["den"] == 1
+    records = client.get(f"{ORDERS}/{no}").get_json()["records"]
+    assert _k(out, "reliability", "steps_first_time")["den"] == len(records)  # every record (completing: 0011)
     assert [(d["iOrder"], d["cStep"], d["cAction"], d["cComment"]) for d in out["deviations"]] == [
         (no, "20/40", "warn", "warm water added")
     ]

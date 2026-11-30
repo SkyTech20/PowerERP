@@ -1,36 +1,49 @@
 """Login, users and access control.
 
-Who needs what:
+Who needs what (docs/decisions/0005):
   /  and  /assets/*            open (the page shows the login screen itself)
   /api/health, /api/auth/*     open
-  /api/*                       a logged-in user (session cookie) or the API key, with the permission of the
-                               route for the user's role (powererp/core/permissions.py: own account, lookups and
-                               dashboard for everyone; users, backups, settings and demo data for the
-                               administrator role; every other route the "<screen>:<action>" it needs)
-  PowerWARE web services       open, unless ERP_API_KEY is set: then the
-  (/cgi-bin/..., used by SkyAI) caller sends it in the X-API-Key header
+  /api/*                       a logged-in user (session cookie), with the permission of the route for the user's
+                               role (powererp/core/permissions.py: own account, lookups and dashboard for everyone;
+                               users, backups, settings and demo data for the administrator role; every other
+                               route the "<screen>:<action>" it needs); or the API key, for every route except
+                               the administrator ones (ADMIN_ENDPOINTS: 403)
+  PowerERP web services        the X-API-Key header with ERP_API_KEY; without ERP_API_KEY they answer 401,
+  (/cgi-bin/..., used by SkyAI) unless ERP_POWERWARE_OPEN=1 (local development only: open to anyone)
+
+CSRF: a POST / PUT / PATCH / DELETE authenticated by the session cookie needs the header
+X-Requested-With: PowerERP (static/js/core.js api() sends it), or an Origin / Referer of this host; else 403 "csrf".
+Calls with the API key and the PowerERP web services (/cgi-bin/) do not use the cookie and are not checked.
 
 ERP_API_KEY lets SkyAI and scripts call the ERP without a session (in SkyAI: APIs > Authentication "API Key",
-header X-API-Key). The first start creates the administrator ERP_ADMIN_USER (default "admin") with
-ERP_ADMIN_PASSWORD; without it a random password is generated and printed in the log.
+header X-API-Key). Inside the routes the API key is not an administrator (current_is_admin() is False), see
+docs/decisions/0014. The first start creates the administrator ERP_ADMIN_USER (default "admin") with
+ERP_ADMIN_PASSWORD; without it a random password is generated and written to instance/initial-admin-password.txt
+(ERP_ADMIN_PASSWORD_FILE), never to the log.
+
+Sessions (docs/decisions/0014): the cookie keeps the user id and the user's session_version ("sv"); a logout, a
+password change or a deactivation adds 1 to it, which ends every session of the user. Login and second signature:
+see service.py (lockout, throttle of the address, same answer for an unknown user).
 """
 
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 from datetime import timedelta
+from urllib.parse import urlsplit
 
-from flask import Blueprint, Flask, jsonify, request, session
+from flask import Blueprint, Flask, current_app, g, jsonify, request, session
 
-from powererp.container import Container
+from powererp.container import Container, container_of
 from powererp.core import permissions
 from powererp.core.http import json_payload
 from powererp.core.security import current_username
 from powererp.core.values import text
 
 from .roles import RoleService
-from .service import AuthError, AuthService, UserRepository, UserService, public
+from .service import FAILURE_EVENTS, AuthError, AuthService, UserRepository, UserService, public
 
 __all__ = [
     "AuthError",
@@ -45,20 +58,48 @@ __all__ = [
 
 PW_PREFIX = "/cgi-bin/"
 OPEN_PATHS = {"/", "/api/health", "/api/auth/login", "/api/auth/logout", "/api/auth/me"}
+WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+CSRF_HEADER = "X-Requested-With"
+CSRF_VALUE = "PowerERP"
 
-_users = UserRepository()
+logger = logging.getLogger(__name__)
 
 
-def current_user():
-    """The logged-in user (a dict, with the password hash), or None. Clears the session of an inactive user."""
+def current_user() -> dict | None:
+    """The logged-in user (a dict, with the password hash), or None. Clears the session of a user who is gone,
+    inactive, or whose sessions were ended (logout elsewhere, password changed: session_version). Read once per
+    request. RuntimeError outside a request."""
     uid = session.get("uid")
     if not uid:
         return None
-    row = _users.get(uid)
-    if row is None or not row["active"]:
+    if "_erp_user" in g:
+        return g._erp_user
+    row = container_of(current_app).get("auth").session_user(int(uid), int(session.get("sv") or 0))
+    if row is None:
         session.clear()
-        return None
+    g._erp_user = row
     return row
+
+
+def _start_session(uid: int, version: int) -> None:
+    session.clear()
+    session.permanent = True
+    session["uid"], session["sv"] = uid, version
+    g.pop("_erp_user", None)
+
+
+def _keep_session_after_commit(uid: int, version: int) -> None:
+    """This session goes on with a new session number (own password changed), once the change is saved:
+    _apply_new_session runs after the commit of the request. If the commit fails the cookie keeps the old number,
+    which the database still has."""
+    g._erp_next_session = (uid, version)
+
+
+def _apply_new_session(response):
+    pending = g.pop("_erp_next_session", None)
+    if pending is not None and response.status_code < 400:
+        _start_session(*pending)
+    return response
 
 
 def api_key_ok() -> bool:
@@ -67,21 +108,41 @@ def api_key_ok() -> bool:
     return bool(key) and hmac.compare_digest(sent.encode(), key.encode())
 
 
+def powerware_open() -> bool:
+    """ERP_POWERWARE_OPEN=1 without ERP_API_KEY: the PowerERP web services (/cgi-bin/) answer anyone (local development)."""
+    return os.environ.get("ERP_POWERWARE_OPEN", "").strip() == "1" and not os.environ.get("ERP_API_KEY")
+
+
+def same_origin() -> bool:
+    """The X-Requested-With header of the screens, or an Origin / Referer of this scheme and host."""
+    if request.headers.get(CSRF_HEADER, "") == CSRF_VALUE:
+        return True
+    source = request.headers.get("Origin") or request.headers.get("Referer") or ""
+    if not source or source == "null":
+        return False
+    parts = urlsplit(source)
+    return parts.scheme.lower() == request.scheme.lower() and parts.netloc.lower() == request.host.lower()
+
+
 def guard():
     """Access control of every request (see the table at the top)."""
     path = request.path
     if request.method == "OPTIONS" or path in OPEN_PATHS or path.startswith("/assets/"):
         return None
     if path.startswith(PW_PREFIX):
-        # SkyAI calls these without a session; protected only when ERP_API_KEY is set.
-        if os.environ.get("ERP_API_KEY") and not api_key_ok():
-            return jsonify({"error": "unauthorized"}), 401
-        return None
+        # SkyAI calls these without a session, with the API key; closed when no key is set (unless opted out)
+        if api_key_ok() or powerware_open():
+            return None
+        return jsonify({"error": "unauthorized"}), 401
     if api_key_ok():
+        if request.endpoint in permissions.ADMIN_ENDPOINTS:
+            return jsonify({"error": "forbidden"}), 403  # users, roles, backups, demo data: a logged-in admin
         return None
     user = current_user()
     if user is None:
         return jsonify({"error": "unauthorized"}), 401
+    if request.method in WRITES and not same_origin():
+        return jsonify({"error": "csrf"}), 403
     if not permissions.allowed(
         request.endpoint, request.method, request.view_args or {}, user["permissions"], user["is_admin"]
     ):
@@ -126,17 +187,19 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
     def login():
         p = json_payload()
         uid = auth.login(text(p.get("username")), p.get("password") or "")
-        session.clear()
-        session.permanent = True
-        session["uid"] = uid
-        return jsonify(_me(users.get(uid)))
+        me = users.get(uid)
+        _start_session(uid, int(me["session_version"]))
+        return jsonify(_me(me))
 
     @bp.route("/api/auth/logout", methods=["POST"])
     def logout():
+        """Signs out: ends every session of the user (this browser and the others), see docs/decisions/0014."""
         user = current_user()
         if user is not None:
+            auth.end_sessions(user)
             auth.audit("logout", user["username"])
         session.clear()
+        g.pop("_erp_user", None)
         return jsonify({"ok": True})
 
     @bp.route("/api/auth/me")
@@ -153,7 +216,8 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
         if user is None:
             raise AuthError("unauthorized", status=401)
         p = json_payload()
-        auth.change_password(user, p.get("current") or "", p.get("password") or "")
+        version = auth.change_password(user, p.get("current") or "", p.get("password") or "")
+        _keep_session_after_commit(int(user["id"]), version)  # this session goes on; the others end
         return jsonify({"ok": True})
 
     @bp.route("/api/auth/lang", methods=["POST"])
@@ -179,7 +243,10 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
         if request.method == "DELETE":
             users.delete(user_id, session.get("uid"))
             return jsonify({"ok": True})
-        return jsonify(users.update(user_id, json_payload()))
+        row = users.update(user_id, json_payload())
+        if user_id == session.get("uid"):  # own password changed here: this session goes on
+            _keep_session_after_commit(user_id, int(users.get(user_id)["session_version"]))
+        return jsonify(row)
 
     @bp.route("/api/users/<int:user_id>/unlock", methods=["POST"])
     def user_unlock(user_id):
@@ -240,8 +307,12 @@ def register(app: Flask, c: Container) -> None:
             "security", event, username, method=request.method, path=request.path, ip=client_ip(), details=details
         )
 
-    auth = c.register("auth", AuthService(_users, security))
-    users = c.register("users", UserService(_users))
+    def failures(ip: str, since) -> int:
+        return trail.count_since(FAILURE_EVENTS, ip, since)
+
+    repo = c.register("user_repository", UserRepository())
+    auth = c.register("auth", AuthService(repo, security, failures, client_ip))
+    users = c.register("users", UserService(repo))
     roles = c.register("roles", RoleService(current_username))
     app.config.update(
         SECRET_KEY=auth.secret_key(),
@@ -253,5 +324,9 @@ def register(app: Flask, c: Container) -> None:
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     )
     auth.ensure_admin()
+    if powerware_open():
+        logger.warning("PowerERP: ERP_POWERWARE_OPEN=1, no ERP_API_KEY: /cgi-bin/ is open to anyone")
     app.before_request(guard)
+    # registered before the commit hook of powererp.database.init_app, so it runs after the commit
+    app.after_request(_apply_new_session)
     app.register_blueprint(_blueprint(auth, users, roles))

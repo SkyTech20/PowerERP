@@ -35,11 +35,23 @@ class Repo:
 
 
 class Ledger:
+    """The queries of the stock ledger the lots use (with_lots, of_product), on three movements."""
+
     def all(self):
         return [
             {"cProduct": "P1", "cLot": "A", "dExpiry": "2027-01-01"},
             {"cProduct": "P1", "cLot": "B", "dExpiry": ""},
             {"cProduct": "P2", "cLot": "", "dExpiry": ""},
+        ]
+
+    def with_lots(self, product=None):
+        return [m for m in self.all() if m["cLot"] and (product is None or m["cProduct"].upper() == product.upper())]
+
+    def of_product(self, product, lot=None, serial=None):
+        return [
+            m
+            for m in self.all()
+            if m["cProduct"].upper() == product.upper() and (lot is None or m["cLot"].upper() == lot.upper())
         ]
 
 

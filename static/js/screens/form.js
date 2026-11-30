@@ -1,11 +1,23 @@
 /* PowerERP: Generic form screen of a resource (create / edit). */
-import { $, $$, TAX_RATES, api, enc, esc, money, num, numOnly, round2, sourceBadge, t, toast } from "../core.js";
+import { $, $$, api, enc, esc, money, num, numOnly, sourceBadge, supplierTaxes, t, toast } from "../core.js";
 import { bindLookup, lookupOptions, lookupRows } from "../lookups.js";
 import { decorateHelp, helpButton } from "../helpui.js";
-import { canOn } from "../menu.js";
+import { canOn } from "../routes.js";
 import { RES } from "../registry.js";
-import { clearLookups, formTab, prefill, setFormTab, setPrefill } from "../state.js";
+import { clearLookups, formTab, navGuard, prefill, setFormTab, setPrefill } from "../state.js";
 import { pageHead, tabLabel } from "../views.js";
+
+// The answer of a recalculation (R.recalc) with what the user typed while it was out put back: edits.fields are
+// fields of the record, edits.lines [grid key, line, field] cells of a line; sent[key] holds the lines of each grid
+// as they were sent (the answer's line i is the line sent at i). cur is the record as it is now.
+export function mergeEdits(res, cur, edits, sent) {
+  edits.fields.forEach((f) => { res[f] = cur[f]; });
+  edits.lines.forEach(([key, ln, f]) => {
+    const i = (sent[key] || []).indexOf(ln);
+    if (i >= 0 && Array.isArray(res[key]) && res[key][i]) res[key][i][f] = ln[f];
+  });
+  return res;
+}
 
 // ---------- Generic form
 // Field options: req, reqNew, key (read-only once saved), readonly, type (text | number | date | select | check |
@@ -38,21 +50,34 @@ export function formView(key, id) {
   clearLookups();
   let taxInfo = null; // { code, tps, tvq } of the supplier, when R.tax
   let taxLive = isNew; // existing records keep their stored taxes until something is changed
+  const live = navGuard(); // false once the user has moved to another screen: nothing is drawn any more
+  let busy = false; // a save or a delete is out: its buttons are disabled, a second click does nothing
+  // While a recalculation is out: what the user changes meanwhile (merged into its answer, see mergeEdits)
+  let pending = null;
+  const touch = (f) => { if (pending) pending.fields.add(f); };
+  const touchLine = (key, ln, f) => { if (pending) pending.lines.push([key, ln, f]); };
+  const touchRows = () => { if (pending) pending.rows = true; };
 
   const cur = () => (R.currency ? R.currency(model) : "CAD");
   const home = () => (R.parent && model && R.parent(model)) || R.route; // where Back / Cancel / Delete go
   const visible = (fd) => !fd.show || fd.show(model, isNew);
 
-  // Load the supplier's TPS / TVQ numbers and recompute the taxes.
+  // Load the supplier's TPS / TVQ numbers and recompute the taxes. The answer for a supplier that is no longer the
+  // one picked (the user changed it meanwhile) is ignored.
+  let taxSeq = 0;
   async function loadSupplierTax(code) {
     code = String(code || "").trim();
     if (!R.tax || (taxInfo && taxInfo.code === code)) return;
+    const n = ++taxSeq;
     taxInfo = { code, tps: false, tvq: false };
     if (code) {
+      let info = { code, tps: false, tvq: false };
       try {
         const sup = await api("suppliers/" + enc(code));
-        taxInfo = { code, tps: !!String(sup.cNoTPS || "").trim(), tvq: !!String(sup.cNoTVQ || "").trim() };
+        info = { code, tps: !!String(sup.cNoTPS || "").trim(), tvq: !!String(sup.cNoTVQ || "").trim() };
       } catch (e) { /* unknown supplier: no taxes */ }
+      if (n !== taxSeq || !live()) return;
+      taxInfo = info;
     }
     if ($("#totals")) refreshAmounts();
   }
@@ -60,8 +85,9 @@ export function formView(key, id) {
   function applyTaxes() {
     if (!R.tax || !taxInfo || !taxLive) return;
     const base = (model.lines || []).reduce((s, l) => s + R.lines.amount(l), 0) + num(model[R.tax.freight]);
-    model[R.tax.tps] = (taxInfo.tps ? round2(base * TAX_RATES.tps) : 0).toFixed(2);
-    model[R.tax.tvq] = (taxInfo.tvq ? round2(base * TAX_RATES.tvq) : 0).toFixed(2);
+    const tx = supplierTaxes(base, taxInfo);
+    model[R.tax.tps] = tx.tps;
+    model[R.tax.tvq] = tx.tvq;
   }
 
   function fieldHtml(fd) {
@@ -107,7 +133,7 @@ export function formView(key, id) {
     if (!R.warnings || locked) return;
     const seq = ++warnSeq;
     Promise.resolve(R.warnings(model)).then((w) => {
-      if (seq !== warnSeq) return;
+      if (seq !== warnSeq || !live()) return;
       $$("[data-warn]").forEach((el) => {
         const msg = (w || {})[el.dataset.warn] || "";
         el.textContent = msg ? "⚠ " + msg : "";
@@ -236,13 +262,14 @@ export function formView(key, id) {
   }
 
   function bindTotals() {
-    $$("#totals input[data-f]").forEach((el) => el.addEventListener("input", () => { model[el.dataset.f] = numOnly(el); taxLive = true; refreshAmounts(); }));
+    $$("#totals input[data-f]").forEach((el) => el.addEventListener("input", () => { model[el.dataset.f] = numOnly(el); touch(el.dataset.f); taxLive = true; refreshAmounts(); }));
   }
 
   async function fillFromPo(po) {
     if (!po) return;
     try {
       const p = await api("purchase-orders/" + enc(po));
+      if (!live()) return;
       if (!model.CodeFournisseur) { model.CodeFournisseur = p.cSupplierCode; model.Fournisseur = p.cSupplierName; }
       if (!(model.lines || []).some((l) => l.CodeArticle || l.Description)) {
         model.lines = p.lines.map((l) => ({ CodeArticle: l.cProductcode, Description: l.cProductDesc, QuantiteCommandee: l.dQuantity, QuantiteRecue: l.dQuantity, PrixUnitaire: l.dUnitCost }));
@@ -254,6 +281,7 @@ export function formView(key, id) {
   }
 
   function render() {
+    if (!live()) return; // an answer that arrived once the user had moved to another screen
     if (missing) {
       $("#view").innerHTML = pageHead(t(R.one), "", `<a class="btn" href="#${R.route}">← ${esc(t("common.back"))}</a>`) + `<div class="card"><div class="empty">${esc(t("common.notFound"))}</div></div>`;
       return;
@@ -266,12 +294,12 @@ export function formView(key, id) {
       : `<a href="#${R.route}">${esc(t(R.title))}</a>${R.tabset ? " / " + esc(tabLabel(R)) : ""}`;
     // a.perm: the action of the role it needs (post, print, approve…); without it the button is not shown
     const extra = (R.actions || []).filter((a) => (!a.show || a.show(model, isNew)) && (!a.perm || canOn(R, a.perm)))
-      .map((a) => `<button class="btn ${a.primary ? "primary" : ""}" data-action="${a.id}">${esc(t(a.l))}</button>`).join("");
+      .map((a) => `<button class="btn ${a.primary ? "primary" : ""}" data-action="${a.id}" ${busy ? "disabled" : ""}>${esc(t(a.l))}</button>`).join("");
     const actions = helpButton(R) + (locked
       ? `<a class="btn" href="#${home()}" data-home>← ${esc(t("common.back"))}</a>${extra}`
       : `<a class="btn" href="#${home()}" data-home>${esc(t("common.cancel"))}</a>
-      ${isNew || R.noDelete || !canOn(R, "delete") ? "" : `<button class="btn danger" id="deleteBtn">${esc(t("common.delete"))}</button>`}
-      ${extra}<button class="btn primary" id="saveBtn">${esc(t("common.save"))}</button>`);
+      ${isNew || R.noDelete || !canOn(R, "delete") ? "" : `<button class="btn danger" id="deleteBtn" ${busy ? "disabled" : ""}>${esc(t("common.delete"))}</button>`}
+      ${extra}<button class="btn primary" id="saveBtn" ${busy ? "disabled" : ""}>${esc(t("common.save"))}</button>`);
     const badge = R.badge ? R.badge(model, isNew) : (!isNew && model.cSource ? sourceBadge(model.cSource) : "");
     // Tabs: each section / the lines / the panel says its tab; the tab with an error is opened
     const tabOf = (x) => (R.formTabs ? x.tab || R.formTabs[0][0] : null);
@@ -325,6 +353,7 @@ export function formView(key, id) {
       if (!el) return;
       const update = () => {
         model[fd.f] = fd.type === "check" ? el.checked : fd.int ? parseInt(el.value, 10) : fd.type === "number" ? numOnly(el) : el.value;
+        touch(fd.f);
         if (fd.f === "cDevise" || fd.f === "Devise") refreshAmounts();
         if (fd.rerender) render(); else refresh();
       };
@@ -340,14 +369,16 @@ export function formView(key, id) {
         el.addEventListener("input", () => {
           const r = rows.find((x) => x.code === el.value);
           const target = fd.fill && $(`[data-f="${fd.fill}"]`);
-          if (r && r.label && target) { model[fd.fill] = r.label; target.value = r.label; }
+          if (r && r.label && target) { model[fd.fill] = r.label; target.value = r.label; touch(fd.fill); }
         });
       }
       if (fd.lookup && !fd.free && el.tagName === "SELECT") {
         const fill = bindLookup(el, fd.lookup, (code, label) => {
           model[fd.f] = code;
+          touch(fd.f);
           if (fd.fill && label) {
             model[fd.fill] = label;
+            touch(fd.fill);
             const target = $(`[data-f="${fd.fill}"]`);
             if (target) target.value = label;
           }
@@ -368,16 +399,20 @@ export function formView(key, id) {
     if (del) del.addEventListener("click", remove);
     $$("[data-action]").forEach((b) => b.addEventListener("click", async () => {
       const a = R.actions.find((x) => x.id === b.dataset.action);
+      if (busy || b.disabled) return;
       if (a.confirm && !confirm(t(a.confirm))) return;
-      b.disabled = true;
+      setBusy(true); // one request at a time: no save, delete or other action while this one is out
       try {
         const res = await a.run(model, { path: apiPath() });
+        if (!live()) return;
         if (res && typeof res === "object") model = res;
         if (a.done) toast(t(a.done), "success");
+        setBusy(false);
         render();
       } catch (e) {
+        if (!live()) return;
+        setBusy(false);
         showError(e);
-        b.disabled = false;
       }
     }));
   }
@@ -401,10 +436,11 @@ export function formView(key, id) {
         if (el.type === "checkbox" || el.tagName === "SELECT") {
           el.addEventListener("change", () => {
             ln[fd.f] = el.type === "checkbox" ? el.checked : fd.int ? parseInt(el.value, 10) || 0 : el.value;
+            touchLine(key, ln, fd.f);
             if (fd.rerender) render(); else relabel();
           });
         } else {
-          el.addEventListener("input", () => { ln[fd.f] = el.dataset.num ? numOnly(el) : el.value; relabel(); });
+          el.addEventListener("input", () => { ln[fd.f] = el.dataset.num ? numOnly(el) : el.value; touchLine(key, ln, fd.f); relabel(); });
           if (fd.rerender) el.addEventListener("change", render);
         }
       });
@@ -412,6 +448,7 @@ export function formView(key, id) {
     $$("[data-remove]", card).forEach((b) => b.addEventListener("click", () => {
       const r = +b.dataset.remove;
       model[key].splice(r, 1);
+      touchRows();
       if (picked[key] > r || picked[key] >= model[key].length) picked[key] -= 1;
       if (lineError && lineError.key === key) lineError = null;
       render();
@@ -421,6 +458,7 @@ export function formView(key, id) {
       add.addEventListener("click", () => {
         model[key] = model[key] || [];
         model[key].push(L.newLine ? L.newLine(model, model[key][picked[key]]) : {});
+        touchRows();
         picked[key] = model[key].length - 1;
         render();
         const first = $(`[data-grid="${key}"] [data-panel] ${D.focus ? `[data-lf="${D.focus}"]` : "input[data-lf]:not([readonly])"}`);
@@ -439,16 +477,18 @@ export function formView(key, id) {
       $$("[data-lf]", tr).forEach((el) => {
         const col = L.cols.find((c) => c.f === el.dataset.lf) || {};
         if (el.type === "checkbox" || el.tagName === "SELECT") {
-          el.addEventListener("change", () => { ln[el.dataset.lf] = el.type === "checkbox" ? el.checked : el.value; });
+          el.addEventListener("change", () => { ln[el.dataset.lf] = el.type === "checkbox" ? el.checked : el.value; touchLine(key, ln, el.dataset.lf); });
         } else {
-          el.addEventListener("input", () => { ln[el.dataset.lf] = el.dataset.num ? numOnly(el) : el.value; taxLive = true; refreshAmounts(); });
+          el.addEventListener("input", () => { ln[el.dataset.lf] = el.dataset.num ? numOnly(el) : el.value; touchLine(key, ln, el.dataset.lf); taxLive = true; refreshAmounts(); });
         }
         if (col.recalc && !el.dataset.lookup) el.addEventListener("change", () => recalc(el.dataset.lf, ln));
         if (el.dataset.lookup) {
           const fill = bindLookup(el, el.dataset.lookup, (code, label) => {
             ln[el.dataset.lf] = code;
+            touchLine(key, ln, el.dataset.lf);
             if (col.fill && label) {
               ln[col.fill] = label;
+              touchLine(key, ln, col.fill);
               const target = $(`[data-lf="${col.fill}"]`, tr);
               if (target) target.value = label;
             }
@@ -459,12 +499,13 @@ export function formView(key, id) {
         }
       });
     });
-    $$("[data-remove]", card).forEach((b) => b.addEventListener("click", () => { model[key].splice(+b.dataset.remove, 1); taxLive = true; render(); }));
+    $$("[data-remove]", card).forEach((b) => b.addEventListener("click", () => { model[key].splice(+b.dataset.remove, 1); touchRows(); taxLive = true; render(); }));
     const add = $("[data-add]", card);
     if (add) {
       add.addEventListener("click", () => {
         model[key] = model[key] || [];
         model[key].push(L.newLine ? L.newLine(model) : {});
+        touchRows();
         render();
         const rows = $$("tr[data-line]", $(`[data-grid="${key}"]`));
         const first = rows.length && $("input[data-lf]:not([data-lf=cUnique]):not([readonly])", rows[rows.length - 1]);
@@ -473,20 +514,34 @@ export function formView(key, id) {
     }
   }
 
-  // The server recalculates the record (R.recalc) after a change of a field or line column marked recalc
+  // The server recalculates the record (R.recalc) after a change of a field or line column marked recalc. What the
+  // user types while it is out is kept (merged into the answer); when lines were added or removed meanwhile, the
+  // answer is for other lines: the record is sent again.
   let recalcToken = 0;
   async function recalc(field, line) {
     if (!R.recalc || locked) return;
     const token = ++recalcToken;
+    const sent = {};
+    Object.keys(model).forEach((k) => { if (Array.isArray(model[k])) sent[k] = [...model[k]]; });
+    const edits = pending = { fields: new Set(), lines: [], rows: false };
     try {
       const res = await R.recalc(model, { path: isNew ? null : apiPath(), field, line });
-      if (token !== recalcToken || !res) return;
-      model = res;
+      if (token !== recalcToken || !live()) return;
+      pending = null;
+      if (!res) return;
+      if (edits.rows) {
+        const still = line && Object.values(model).some((v) => Array.isArray(v) && v.includes(line));
+        recalc(field, still ? line : null);
+        return;
+      }
+      model = mergeEdits(res, model, edits, sent);
       errors = {};
       lineError = null;
       render();
     } catch (e) {
-      if (token === recalcToken) showError(e);
+      if (token !== recalcToken || !live()) return;
+      pending = null;
+      showError(e);
     }
   }
 
@@ -505,35 +560,59 @@ export function formView(key, id) {
     toast(msg, "error");
   }
 
+  // A save, a delete or an action (release, complete...) in flight: Save, Delete and the action buttons are disabled
+  // (and a second click, or Enter, does nothing)
+  function setBusy(on) {
+    busy = on;
+    ["#saveBtn", "#deleteBtn"].forEach((sel) => { const b = $(sel); if (b) b.disabled = on; });
+    $$("[data-action]").forEach((b) => { b.disabled = on; });
+  }
+
   async function save() {
+    if (busy) return;
     errors = {};
     lineError = null;
     R.sections.flatMap((s) => s.fields).filter(visible).forEach((fd) => {
       if ((fd.req || (fd.reqNew && isNew)) && !String(model[fd.f] == null ? "" : model[fd.f]).trim()) errors[fd.f] = "required";
     });
     if (Object.keys(errors).length) { render(); toast(t("err.form"), "error"); return; }
+    recalcToken++; // a recalculation still out must not replace the record being saved
+    pending = null;
+    setBusy(true);
     try {
       const saved = await api(isNew ? R.api : apiPath(), { method: isNew ? "POST" : "PUT", body: model });
       toast(t(isNew ? "common.created" : "common.saved"), "success");
+      if (!live()) return; // saved, but the user is on another screen now: leave them there
       if (isNew) {
+        // busy stays on: the screen of the new record opens, a second click must not create it again
         location.hash = "#" + R.route + "/" + String(R.id(saved)).split("/").map(enc).join("/");
       } else {
         model = saved;
+        setBusy(false);
         render();
       }
     } catch (e) {
+      if (!live()) return;
+      setBusy(false);
       showError(e);
     }
   }
 
   async function remove() {
+    if (busy) return;
     if (!confirm(t("common.confirmDelete"))) return;
+    setBusy(true);
     try {
       await api(apiPath(), { method: "DELETE" });
       toast(t("common.deleted"), "success");
+      if (!live()) return;
       if (R.parentTab) setFormTab(R.parentTab);
       location.hash = "#" + home();
-    } catch (e) { showError(e); }
+    } catch (e) {
+      if (!live()) return;
+      setBusy(false);
+      showError(e);
+    }
   }
 
   // A default of a new record that is not in its list (e.g. the tax group QC after "Clear all data") is left

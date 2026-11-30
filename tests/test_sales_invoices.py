@@ -116,10 +116,10 @@ def test_list_delete_and_references(client):
     assert client.delete("/api/customers/HOTEL-LAURIER").status_code == 200
 
 
-def test_reset_restarts_the_numbering(client):
+def test_reset_restarts_the_numbering(client, admin):
     new(client)
     new(client)
-    client.post("/api/reset")
+    admin.post("/api/reset")
     assert client.get("/api/sales-invoices").get_json()["total"] == DEMO
     assert new(client)["iNo"] == DEMO + 1
 

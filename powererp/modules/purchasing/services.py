@@ -3,26 +3,41 @@
 The records keep the PowerWARE shape that SkyAI reads (see repository.py): a purchase order is a detail
 (ttPOheader + ttPOdetail) and, while not fully invoiced, an "unbilled" record; a reception likewise.
 The services build the screens' views from them and apply the rules when they change.
+
+Amounts are computed in Decimal and rounded once (decision 0004); the quantities of the lines keep up to 4
+decimals, like the stock. A flow that checks a status and then writes locks the document first (decision 0003).
+The statuses of a supplier invoice and what each one allows: decision 0008.
 """
 
 from __future__ import annotations
 
 import copy
 from collections.abc import Callable, Iterable
-from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import require
-from powererp.core.values import boolean, decimal_text, money, number, qty_text, text
+from powererp.core.values import boolean, decimal_text, money, now, number, quantity, text, to_decimal, today
 
 from . import repository as repo
 
 Row = dict[str, Any]
 Rows = list[Row]  # (a module-level alias: inside the classes, "list" is the list() method)
 NameOf = Callable[[str], str]
+Quantities = list[tuple[str, str]]
 
 DEFAULT_COMPANY = "MA2"  # PowerWARE company of the demo data
+EPS = 1e-9
+
+
+def _total(qty: Any, unit: Any) -> str:
+    """Amount of a line: quantity x unit cost, in Decimal, rounded half up to 2 decimals."""
+    return money(to_decimal(qty) * to_decimal(unit))
+
+
+def _same(a: Any, b: Any) -> bool:
+    return text(a).upper() == text(b).upper()
 
 
 class DocumentNumbering:
@@ -40,10 +55,26 @@ class DocumentNumbering:
 PO_HEADER_TEXT = ("cSupplierCode", "cSupplierName", "cBuyerCode", "cBuyerName", "cApplicantCode", "dOrderDate")
 
 
+def unbilled_po_record(cpo: str, det: Row) -> Row:
+    """The unbilled record of a PO rebuilt from its detail (the PO is open again: getUnbilledPO.p lists it)."""
+    h = det.get("ttPOheader", {})
+    return {
+        "COMPANY": det.get("COMPANY", DEFAULT_COMPANY),
+        "cPO": cpo,
+        "dCreationDate": text(h.get("dOrderDate")) or today(),
+        "cSupplierName": text(h.get("cSupplierName")),
+        "cSupplierCode": text(h.get("cSupplierCode")),
+        "lBlanketOrder": False,  # po_set_unbilled puts back the flag the PO had
+    }
+
+
 class PurchaseOrderService:
-    def __init__(self, supplier_name: NameOf, numbering: DocumentNumbering):
+    def __init__(self, supplier_name: NameOf, numbering: DocumentNumbering, references: Any = None) -> None:
         self.supplier_name = supplier_name
         self.numbering = numbering
+        # the ReferenceRegistry: what refers to a PO ("purchase_order": receptions, invoices) blocks a delete and a
+        # change of its quantities (set by the module; None in the unit tests)
+        self.references = references
 
     @staticmethod
     def view(cpo: str, records: tuple[Row | None, Row | None]) -> Row | None:
@@ -61,11 +92,10 @@ class PurchaseOrderService:
                     "cProductDesc": text(ln.get("cProductDesc")),
                     "dQuantity": text(ln.get("dQuantity")),
                     "dUnitCost": text(ln.get("dUnitCost")),
-                    "dTotalAmount": text(ln.get("dTotalAmount"))
-                    or money(number(ln.get("dQuantity")) * number(ln.get("dUnitCost"))),
+                    "dTotalAmount": text(ln.get("dTotalAmount")) or _total(ln.get("dQuantity"), ln.get("dUnitCost")),
                 }
             )
-        sub = text(h.get("dSubTotal")) or money(sum(number(ln["dTotalAmount"]) for ln in lines))
+        sub = text(h.get("dSubTotal")) or money(sum((to_decimal(ln["dTotalAmount"]) for ln in lines), Decimal(0)))
         return {
             "cPO": cpo,
             "COMPANY": (det or unb or {}).get("COMPANY", DEFAULT_COMPANY),
@@ -85,7 +115,7 @@ class PurchaseOrderService:
             "dGST": text(h.get("dGST")),
             "dPST": text(h.get("dPST")),
             "dTotalAmount": text(h.get("dTotalAmount"))
-            or money(number(sub) + number(h.get("dFreight")) + number(h.get("dGST")) + number(h.get("dPST"))),
+            or money(sum((to_decimal(h.get(f)) for f in ("dFreight", "dGST", "dPST")), to_decimal(sub))),
             "lines": lines,
             "lineCount": len(lines),
         }
@@ -105,7 +135,7 @@ class PurchaseOrderService:
     def list(self) -> Rows:
         return [v for no, det, unb in repo.po_all() if (v := self.view(no, (det, unb))) is not None]
 
-    def lookup(self):
+    def lookup(self) -> tuple[Rows, int]:
         return [{"code": p["cPO"], "label": p["cSupplierName"]} for p in self.list()], 20
 
     def create(self, payload: Row) -> Row:
@@ -115,13 +145,39 @@ class PurchaseOrderService:
             raise AppError("duplicate", "cPO", 409)
         return self.save(cpo, payload)
 
+    def _referenced(self, cpo: str) -> bool:
+        return self.references is not None and self.references.is_used("purchase_order", cpo)
+
+    @staticmethod
+    def _quantities(lines: Iterable[Row]) -> Quantities:
+        """What a PO orders: (PRODUCT, quantity) of its lines, sorted (the order of the lines does not matter)."""
+        return sorted(
+            (text(ln.get("cProductcode")).upper(), quantity(to_decimal(ln.get("dQuantity"))))
+            for ln in lines
+            if text(ln.get("cProductcode")) or text(ln.get("cProductDesc"))
+        )
+
     def update(self, cpo: str, payload: Row) -> Row:
-        self.get(cpo)
+        """Save a PO. Once a reception or a supplier invoice refers to it, its products and quantities are kept
+        (409 po_in_use): the receptions and the invoices were checked against them. Prices, dates and the other
+        header fields may still change."""
+        if not repo.po_lock(cpo):
+            raise NotFound()
+        current = self.get(cpo)
         require(payload, "cSupplierCode")
+        if self._referenced(cpo):
+            if self._quantities(payload.get("lines") or []) != self._quantities(current["lines"]):
+                raise AppError("po_in_use", "lines", 409)
+            if not _same(payload.get("cSupplierCode"), current["cSupplierCode"]):
+                raise AppError("po_in_use", "cSupplierCode", 409)
         return self.save(cpo, payload)
 
     def delete(self, cpo: str) -> None:
-        self.get(cpo)
+        """Delete a PO no reception and no supplier invoice refers to (409 in_use otherwise)."""
+        if not repo.po_lock(cpo):
+            raise NotFound()
+        if self.references is not None:
+            self.references.check("purchase_order", cpo)
         repo.po_put(cpo, None, None)
 
     def save(self, cpo: str, p: Row) -> Row:
@@ -138,13 +194,13 @@ class PurchaseOrderService:
                     "cUnique": text(ln.get("cUnique")) or str(i),
                     "cProductcode": text(ln.get("cProductcode")),
                     "cProductDesc": text(ln.get("cProductDesc")),
-                    "dQuantity": qty_text(ln.get("dQuantity")),
+                    "dQuantity": quantity(to_decimal(ln.get("dQuantity"))),
                     "dUnitCost": decimal_text(ln.get("dUnitCost")),
-                    "dTotalAmount": money(number(ln.get("dQuantity")) * number(ln.get("dUnitCost"))),
+                    "dTotalAmount": _total(ln.get("dQuantity"), ln.get("dUnitCost")),
                 }
             )
-        sub = sum(number(ln["dTotalAmount"]) for ln in lines)
-        freight, gst, pst = number(p.get("dFreight")), number(p.get("dGST")), number(p.get("dPST"))
+        sub = sum((to_decimal(ln["dTotalAmount"]) for ln in lines), Decimal(0))
+        freight, gst, pst = (to_decimal(p.get(f)) for f in ("dFreight", "dGST", "dPST"))
         header = {f: text(p.get(f)) for f in PO_HEADER_TEXT}
         header["dOrderDate"] = header["dOrderDate"] or text(p.get("dCreationDate"))
         header.update(
@@ -168,7 +224,7 @@ class PurchaseOrderService:
             unb.update(
                 {
                     "COMPANY": company,
-                    "dCreationDate": text(p.get("dCreationDate")) or datetime.now().strftime("%Y-%m-%d"),
+                    "dCreationDate": text(p.get("dCreationDate")) or today(),
                     "cSupplierName": header["cSupplierName"],
                     "cSupplierCode": header["cSupplierCode"],
                     "lBlanketOrder": boolean(p.get("lBlanketOrder")),
@@ -214,28 +270,40 @@ class PurchaseOrderService:
                     best = (h.get("dOrderDate", ""), number(ln.get("dUnitCost")))
         return best[1] if best else 0.0
 
+    def quantities_on_order(self) -> dict[str, float]:
+        """PRODUCT -> quantity ordered on open POs (not invoiced yet) and not received yet, for every product at
+        once (two queries: the open PO lines, the quantities received by PO and product)."""
+        received = repo.received_by_po_product()
+        ordered: dict[str, float] = {}
+        got: dict[str, float] = {}
+        seen: set[tuple[str, str]] = set()
+        for cpo, code, qty in repo.ordered_on_open_pos():
+            ordered[code] = ordered.get(code, 0.0) + qty
+            if (cpo, code) not in seen:
+                seen.add((cpo, code))
+                got[code] = got.get(code, 0.0) + received.get((cpo, code), 0.0)
+        return {code: max(0.0, qty - got.get(code, 0.0)) for code, qty in ordered.items()}
+
     def quantity_on_order(self, product: str) -> float:
         """Quantity of a product ordered on open POs (not invoiced yet) and not received yet."""
-        open_pos = {p["cPO"] for p in repo.unbilled_po_list()}
-        receptions = repo.receiving_details_list()
-        ordered = received = 0.0
-        code = product.upper()
-        for po in repo.po_details_list():
-            if po["cPO"] not in open_pos:
-                continue
-            ordered += sum(
-                number(ln.get("dQuantity"))
-                for ln in po.get("ttPOdetail", [])
-                if text(ln.get("cProductcode")).upper() == code
-            )
-            received += sum(
-                number(a.get("QuantiteRecue"))
-                for r in receptions
-                if text(r.get("NoBonCommande")) == po["cPO"]
-                for a in r.get("Articles", [])
-                if text(a.get("CodeArticle")).upper() == code
-            )
-        return max(0.0, ordered - received)
+        return self.quantities_on_order().get(text(product).upper(), 0.0)
+
+    def open_quantities(self, cpo: str, exclude_reception: str | None = None) -> dict[str, float] | None:
+        """PRODUCT -> quantity of the PO not received yet by its other receptions; None when the PO is unknown."""
+        det, unb = repo.po_get(cpo)
+        if det is None:
+            return None if unb is None else {}
+        out: dict[str, float] = {}
+        for ln in det.get("ttPOdetail", []):
+            code = text(ln.get("cProductcode")).upper()
+            if code:
+                out[code] = out.get(code, 0.0) + number(ln.get("dQuantity"))
+        for _no, rdet, _unb in repo.receptions_of_po(cpo, exclude=exclude_reception):
+            for a in (rdet or {}).get("Articles", []):
+                code = text(a.get("CodeArticle")).upper()
+                if code in out:
+                    out[code] -= number(a.get("QuantiteRecue"))
+        return out
 
     def find_by_reference(self, reference: str, supplier: str) -> Row | None:
         """The PO a service created for a requisition and supplier (cReference), if any."""
@@ -274,14 +342,44 @@ NEW_UNBILLED_RECEPTION = {
 }
 
 
+def unbilled_reception_record(no: str, det: Row, unb: Row | None = None, company_currency: str = "CAD") -> Row:
+    """The unbilled record of a reception (getUnbilledReceiving.p) from its detail: kept fields of `unb` when given,
+    else a new one (a reception invoiced, then its invoice deleted, is unbilled again). Its currency: the one of its
+    lines, else the company's."""
+    out = dict(unb) if unb is not None else {"NoReception": no, **NEW_UNBILLED_RECEPTION}
+    lines = det.get("Articles", [])
+    currency = next((text(a.get("Devise")) for a in lines if a.get("Devise")), "") or company_currency or "CAD"
+    out.update(
+        {
+            "COMPANY": det.get("COMPANY", DEFAULT_COMPANY),
+            "DateReception": text(det.get("DateReception")),
+            "NoBonCommande": text(det.get("NoBonCommande")),
+            "Fournisseur": text(det.get("Fournisseur")),
+            "CodeFournisseur": text(det.get("CodeFournisseur")),
+            "MontantRecu": text(det.get("MontantTotal")) or "0.00",
+            "Devise": text((unb or {}).get("Devise")) or currency,
+            "Entrepot": text(det.get("Entrepot")),
+        }
+    )
+    return out
+
+
 class ReceptionService:
-    def __init__(self, supplier_name: NameOf):
+    def __init__(
+        self,
+        supplier_name: NameOf,
+        purchase_orders: PurchaseOrderService | None = None,
+        company_currency: Callable[[], str] = lambda: "CAD",
+    ) -> None:
         self.supplier_name = supplier_name
+        self.pos = purchase_orders  # the PO of a reception must exist, with the same supplier (None: not checked)
+        self.company_currency = company_currency
         # set by the module: the GL account and cost center of the lines typed on the screen (ledger AccountingCheck)
         self.check_lines: Callable[[list[Row]], None] | None = None
 
     @staticmethod
-    def view(no: str, records: tuple[Row | None, Row | None]) -> Row | None:
+    def view(no: str, records: tuple[Row | None, Row | None], company_currency: str = "CAD") -> Row | None:
+        """The screen's view of a reception; its currency: the unbilled record's, the lines', else the company's."""
         det, unb = records
         if det is None and unb is None:
             return None
@@ -299,7 +397,7 @@ class ReceptionService:
                     "cGL": text(a.get("cGL")),
                     "cCC1": text(a.get("cCC1")),
                     "cCC2": text(a.get("cCC2")),
-                    "Montant": text(a.get("dTotalAmount")) or money(number(a.get("QuantiteRecue")) * number(unit)),
+                    "Montant": text(a.get("dTotalAmount")) or _total(a.get("QuantiteRecue"), unit),
                     **{f: text(a.get(f)) for f in REC_STOCK_FIELDS},
                 }
             )
@@ -316,7 +414,10 @@ class ReceptionService:
             "ResponsableReception": text((det or {}).get("ResponsableReception")),
             "Commentaires": text((det or {}).get("Commentaires")),
             "Devise": text((unb or {}).get("Devise"))
-            or next((text(a.get("Devise")) for a in (det or {}).get("Articles", []) if a.get("Devise")), "CAD"),
+            or next((text(a.get("Devise")) for a in (det or {}).get("Articles", []) if a.get("Devise")), "")
+            or company_currency
+            or "CAD",
+            "dTauxChange": text((det or {}).get("dTauxChange")),
             "SousTotal": text((det or {}).get("SousTotal")),
             "Transport": text((det or {}).get("Transport")),
             "TPS": text((det or {}).get("TPS")),
@@ -331,7 +432,7 @@ class ReceptionService:
         }
 
     def find(self, no: str) -> Row | None:
-        return self.view(no, repo.rec_get(no))
+        return self.view(no, repo.rec_get(no), self.company_currency())
 
     def get(self, no: str) -> Row:
         view = self.find(no)
@@ -340,7 +441,8 @@ class ReceptionService:
         return view
 
     def list(self) -> Rows:
-        return [v for no, det, unb in repo.rec_all() if (v := self.view(no, (det, unb))) is not None]
+        cur = self.company_currency()
+        return [v for no, det, unb in repo.rec_all() if (v := self.view(no, (det, unb), cur)) is not None]
 
     def detail(self, no: str) -> Row | None:
         """The PowerWARE detail record (with its Articles), or None."""
@@ -350,6 +452,19 @@ class ReceptionService:
         """The PowerWARE unbilled records, in the order they became unbilled (getUnbilledReceiving.p)."""
         return repo.unbilled_receiving_list()
 
+    def _check_po(self, p: Row) -> None:
+        """The PO of the reception exists and is the supplier's (the supplier is taken from the PO when empty)."""
+        if self.pos is None:
+            return
+        repo.po_lock(text(p.get("NoBonCommande")))  # a PO being deleted waits for this reception, or the opposite
+        po = self.pos.find(text(p.get("NoBonCommande")))
+        if po is None:
+            raise AppError("unknown_ref", "NoBonCommande")
+        if not text(p.get("CodeFournisseur")):
+            p["CodeFournisseur"] = po["cSupplierCode"]
+        elif po["cSupplierCode"] and not _same(p["CodeFournisseur"], po["cSupplierCode"]):
+            raise AppError("supplier_mismatch", "CodeFournisseur", detail=po["cSupplierCode"])
+
     def create(self, payload: Row) -> Row:
         require(payload, "NoReception", "NoBonCommande", "DateReception")
         no = text(payload["NoReception"])
@@ -357,33 +472,94 @@ class ReceptionService:
             raise AppError("numeric", "NoReception")
         if self.find(no):
             raise AppError("duplicate", "NoReception", 409)
+        self._check_po(payload)
         if self.check_lines:
             self.check_lines(payload.get("lines") or [])
         return self.save(no, payload)
 
     def update(self, no: str, payload: Row) -> Row:
-        self.not_posted(no)
+        # lock order (decision 0008): the PO(s) first, then the reception
+        before = self.find(no)
+        for cpo in sorted({text(payload.get("NoBonCommande")), text((before or {}).get("NoBonCommande"))} - {""}):
+            repo.po_lock(cpo)
+        current = self.not_posted(no, lock=True)
         require(payload, "NoBonCommande", "DateReception")
+        # a reception keeps its PO and supplier as they were (an older one may refer to a PO that is gone);
+        # a new PO or supplier is checked like on a new reception
+        if not _same(payload.get("NoBonCommande"), current["NoBonCommande"]) or not _same(
+            payload.get("CodeFournisseur") or current["CodeFournisseur"], current["CodeFournisseur"]
+        ):
+            self._check_po(payload)
         if self.check_lines:
             self.check_lines(payload.get("lines") or [])
         return self.save(no, payload)
 
     def delete(self, no: str) -> None:
-        self.not_posted(no)
+        self.not_posted(no, lock=True)
         repo.rec_put(no, None, None)
 
-    def not_posted(self, no: str) -> Row:
-        """The reception, while it is not in the stock yet: once posted it is no longer changed or deleted (409)."""
+    def not_posted(self, no: str, lock: bool = False) -> Row:
+        """The reception, while it is not in the stock yet: once posted it is no longer changed or deleted (409).
+        lock=True: its row is locked first (until the end of the request) and the status read after the lock."""
+        if lock and not repo.rec_lock(no):
+            raise NotFound()
         view = self.get(no)
         if view["lStockPosted"]:
             raise AppError("posted", status=409)
         return view
 
+    def po_warnings(self, rec: Row) -> Rows:
+        """What a reception receives beyond its PO: a product the PO does not order (not_on_po), or more than the PO
+        still waits for after its other receptions (over_po, detail = the open quantity). Warnings: posting is
+        not refused (a supplier may ship more, a PO may be incomplete)."""
+        if self.pos is None:
+            return []
+        open_qty = self.pos.open_quantities(text(rec.get("NoBonCommande")), exclude_reception=rec["NoReception"])
+        if not open_qty:  # unknown PO (an older reception), or a PO without product lines: nothing to compare
+            return []
+        out: Rows = []
+        received: dict[str, float] = {}
+        for i, ln in enumerate(rec.get("lines", []), 1):
+            code = text(ln.get("CodeArticle")).upper()
+            if not code or number(ln.get("QuantiteRecue")) <= 0:
+                continue
+            if code not in open_qty:
+                out.append({"iLine": i, "cProduct": ln["CodeArticle"], "code": "not_on_po", "detail": ""})
+                continue
+            received[code] = received.get(code, 0.0) + number(ln.get("QuantiteRecue"))
+            if received[code] > open_qty[code] + EPS:
+                left = quantity(max(0.0, open_qty[code] - (received[code] - number(ln.get("QuantiteRecue")))))
+                out.append({"iLine": i, "cProduct": ln["CodeArticle"], "code": "over_po", "detail": left})
+        return out
+
+    def mark_in_stock(self, no: str, placed: Rows, user: str) -> None:
+        """The reception is in the stock: the location / lot / expiry used on its lines (`placed`: iLine and those
+        fields), when and by whom. It is then read only."""
+        det, unb = repo.rec_get(no)
+        if det is None:
+            raise NotFound()
+        articles = copy.deepcopy(det.get("Articles") or [])  # the lines of the view, in the same order
+        for e in placed:
+            if e["iLine"] <= len(articles):
+                articles[e["iLine"] - 1].update({f: e[f] for f in ("cLocation", "cLot", "dExpiry")})
+        det.update(
+            {
+                "Articles": articles,
+                "lStockPosted": True,
+                "dStockPosted": now(),
+                "cStockPostedBy": user,
+            }
+        )
+        repo.rec_put(no, det, unb)
+
     def save(self, no: str, p: Row) -> Row:
         company = text(p.get("COMPANY")) or DEFAULT_COMPANY
         if text(p.get("CodeFournisseur")) and not text(p.get("Fournisseur")):
             p["Fournisseur"] = self.supplier_name(p["CodeFournisseur"])
-        currency = text(p.get("Devise")) or "CAD"
+        currency = (text(p.get("Devise")) or self.company_currency() or "CAD").upper()
+        rate = decimal_text(p.get("dTauxChange"), "") or ""
+        if rate and to_decimal(rate) <= 0:
+            raise AppError("positive", "dTauxChange")
         articles = []
         for ln in p.get("lines") or []:
             if not text(ln.get("CodeArticle")) and not text(ln.get("Description")):
@@ -392,19 +568,19 @@ class ReceptionService:
                 {
                     "CodeArticle": text(ln.get("CodeArticle")),
                     "Description": text(ln.get("Description")),
-                    "QuantiteCommandee": qty_text(ln.get("QuantiteCommandee")),
-                    "QuantiteRecue": qty_text(ln.get("QuantiteRecue")),
+                    "QuantiteCommandee": quantity(to_decimal(ln.get("QuantiteCommandee"))),
+                    "QuantiteRecue": quantity(to_decimal(ln.get("QuantiteRecue"))),
                     "PrixUnitaire": decimal_text(ln.get("PrixUnitaire")),
                     "Devise": currency,
-                    "dTotalAmount": money(number(ln.get("QuantiteRecue")) * number(ln.get("PrixUnitaire"))),
+                    "dTotalAmount": _total(ln.get("QuantiteRecue"), ln.get("PrixUnitaire")),
                     "cGL": text(ln.get("cGL")),
                     "cCC1": text(ln.get("cCC1")),
                     "cCC2": text(ln.get("cCC2")),
                     **{f: text(ln.get(f)) for f in REC_STOCK_FIELDS},
                 }
             )
-        sub = sum(number(a["dTotalAmount"]) for a in articles)
-        freight, tps, tvq = number(p.get("Transport")), number(p.get("TPS")), number(p.get("TVQ"))
+        sub = sum((to_decimal(a["dTotalAmount"]) for a in articles), Decimal(0))
+        freight, tps, tvq = (to_decimal(p.get(f)) for f in ("Transport", "TPS", "TVQ"))
         total = sub + freight + tps + tvq
         det, unb = repo.rec_get(no)
         if det is None:
@@ -421,25 +597,18 @@ class ReceptionService:
                 "MontantTotal": money(total),
             }
         )
+        if "dTauxChange" in p:  # a payload without it (an older client) keeps the rate saved
+            if rate:
+                det["dTauxChange"] = rate
+            else:
+                det.pop("dTauxChange", None)
         if boolean(p.get("lUnbilled", True)):
-            if unb is None:
-                unb = {"NoReception": no, **NEW_UNBILLED_RECEPTION}
-            unb.update(
-                {
-                    "COMPANY": company,
-                    "DateReception": det["DateReception"],
-                    "NoBonCommande": det["NoBonCommande"],
-                    "Fournisseur": det["Fournisseur"],
-                    "CodeFournisseur": det["CodeFournisseur"],
-                    "MontantRecu": money(total),
-                    "Devise": currency,
-                    "Entrepot": det["Entrepot"],
-                }
-            )
+            unb = unbilled_reception_record(no, det, unb, self.company_currency())
+            unb["Devise"] = currency
         else:
             unb = None
         repo.rec_put(no, det, unb)
-        view = self.view(no, (det, unb))
+        view = self.view(no, (det, unb), self.company_currency())
         assert view is not None
         return view
 
@@ -454,35 +623,110 @@ class ReceptionService:
 class BillingService:
     """What an invoice bills. An invoice bills the receptions on its lines (iNoReception); an invoice with a PO and
     no reception numbers bills every open reception of that PO. Billed receptions leave getUnbilledReceiving.p, and
-    a PO whose receptions are all billed leaves getUnbilledPO.p."""
+    a PO whose receptions are all billed leaves getUnbilledPO.p. Deleting an invoice, or taking a reception off
+    it, makes what it billed (and no other invoice bills) unbilled again (unbill).
+
+    Locks (decision 0008): the invoice row, then the POs, then the receptions (each sorted), then the products; the
+    billing flags are written column by column (rec_set_billed / rec_set_unbilled...), never the whole document, so
+    a reception put into the stock or a PO edited at the same time keeps its change."""
+
+    def __init__(self, company_currency: Callable[[], str] = lambda: "CAD") -> None:
+        self.company_currency = company_currency
+
+    def lock_for(self, invoices: Iterable[Row]) -> None:
+        """Lock what these invoices bill or billed: their POs and the POs of their receptions, then the receptions
+        (sorted each time: two requests always lock in the same order)."""
+        recs: set[str] = set()
+        pos: set[str] = set()
+        for inv in invoices:
+            recs |= self.covered(inv)
+            pos.add(text(inv.get("cNoCommAch")))
+        self._lock(pos, recs)
+
+    @staticmethod
+    def _lock(pos: Iterable[str], recs: Iterable[str]) -> None:
+        """Lock the POs, then the receptions (sorted each time), the POs of the receptions included. The PO of a
+        reception is read again once the reception is locked: when it changed in between (a reception moved to
+        another PO), that PO would be locked after a reception (a cycle with another request): 409 conflict, the
+        request is retried by the user, nothing was written."""
+        recs = set(recs)
+        locked = (set(pos) | set(repo.po_of_receptions(recs).values())) - {""}
+        for cpo in sorted(locked):
+            repo.po_lock(cpo)
+        for no in sorted(recs):
+            repo.rec_lock(no)
+        if set(repo.po_of_receptions(recs).values()) - {""} - locked:
+            raise AppError("conflict", "cNoCommAch", 409)
 
     def mark_billed(self, invoice: Row) -> None:
+        """Bill the receptions of an invoice (its lines, else the open receptions of its PO) and the POs that have no
+        open reception left. Reads only that PO and those receptions."""
         recs = {text(ln.get("iNoReception")) for ln in invoice.get("lines") or []} - {"", "0"}
         po = text(invoice.get("cNoCommAch"))
-        all_recs = repo.rec_all()
-        unbilled = [u for _n, _d, u in all_recs if u is not None]
         if po and not recs:
-            recs = {r["NoReception"] for r in unbilled if text(r.get("NoBonCommande")) == po}
+            recs = {no for no, _d, unb in repo.receptions_of_po(po) if unb is not None}
         if not recs:
             return
-        pos = {po} if po else set()
-        pos |= {
-            text(r.get("NoBonCommande"))
-            for _n, d, u in all_recs
-            for r in (d, u)
-            if r is not None and r["NoReception"] in recs
-        }
+        pos = ({po} | set(repo.po_of_receptions(recs).values())) - {""}
         repo.rec_set_billed(recs)
-        still_open = {text(r.get("NoBonCommande")) for r in unbilled if r["NoReception"] not in recs}
         repo.po_set_billed(
-            [p["cPO"] for p in repo.unbilled_po_list() if p["cPO"] in pos - {""} and p["cPO"] not in still_open]
+            [
+                cpo
+                for cpo in sorted(pos)
+                if repo.po_get(cpo)[1] is not None  # still unbilled
+                and not any(unb is not None for _no, _d, unb in repo.receptions_of_po(cpo))  # no open reception
+            ]
         )
+
+    @staticmethod
+    def covered(invoice: Row) -> set[str]:
+        """The receptions an invoice bills: those of its lines, else (a PO and no reception number) every reception
+        of its PO."""
+        recs = {text(ln.get("iNoReception")) for ln in invoice.get("lines") or []} - {"", "0"}
+        po = text(invoice.get("cNoCommAch"))
+        if not recs and po:
+            recs = {no for no, _d, _u in repo.receptions_of_po(po)}
+        return recs
+
+    def unbill(self, numbers: Iterable[str], invoice_id: int | None) -> None:
+        """The receptions `numbers` are no longer billed by invoice `invoice_id`: those no other invoice bills are
+        unbilled again (with their PO). The POs and the receptions are locked first, and what the other invoices
+        bill is read after the locks: two invoices of one reception deleted at the same time cannot both leave it
+        billed (the second one sees the first one gone)."""
+        numbers = set(numbers)
+        if not numbers:
+            return
+        self._lock((), numbers)
+        numbers -= repo.still_billed(numbers, repo.po_of_receptions(numbers), invoice_id)
+        pos: set[str] = set()
+        for no in sorted(numbers):
+            det, unb = repo.rec_get(no)
+            if det is None or unb is not None:
+                continue  # unknown (an unbilled-only record is gone once billed), or still unbilled
+            repo.rec_set_unbilled(no, unbilled_reception_record(no, det, None, self.company_currency()))
+            if text(det.get("NoBonCommande")):
+                pos.add(text(det["NoBonCommande"]))
+        for cpo in sorted(pos):
+            det, unb = repo.po_get(cpo)
+            if det is not None and unb is None:
+                repo.po_set_unbilled(cpo, unbilled_po_record(cpo, det))
 
 
 # ---------------------------------------------------------------------- invoices
 
 INVOICE_TEXT = ("cNoFourn", "cNoFacture", "dDateFacture", "cNoCommAch", "cDevise", "cStatut")
 INVOICE_AMOUNTS = ("dTransport", "dTotalTPS", "dTotalTVP")
+
+# The statuses of a supplier invoice and the changes allowed (decision 0008). Posted is in the books: only its
+# payment (Paid) may follow; Paid is final.
+INVOICE_STATUSES = ("Draft", "Approved", "Posted", "Paid")
+INVOICE_NEXT = {
+    "Draft": ("Draft", "Approved", "Posted"),
+    "Approved": ("Draft", "Approved", "Posted"),
+    "Posted": ("Posted", "Paid"),
+    "Paid": ("Paid",),
+}
+INVOICE_LOCKED = ("Posted", "Paid")  # no longer edited nor deleted
 
 
 def compute_invoice(inv: Row, supplier_name: NameOf) -> Row:
@@ -492,13 +736,14 @@ def compute_invoice(inv: Row, supplier_name: NameOf) -> Row:
     for ln in inv.get("lines") or []:
         if not text(ln.get("cCodeProduit")) and not text(ln.get("cDescription")) and not number(ln.get("dMontant")):
             continue
-        qty, unit = number(ln.get("dQuantite"), 1), number(ln.get("dCoutUnitaire"))
-        line_amount = qty * unit if unit else number(ln.get("dMontant"))
+        qty = to_decimal(ln.get("dQuantite")) if decimal_text(ln.get("dQuantite"), "") else Decimal(1)
+        unit = to_decimal(ln.get("dCoutUnitaire"))
+        line_amount = qty * unit if unit else to_decimal(ln.get("dMontant"))
         lines.append(
             {
                 "cCodeProduit": text(ln.get("cCodeProduit")) or "LINE",
                 "cDescription": text(ln.get("cDescription")),
-                "dQuantite": qty_text(qty),
+                "dQuantite": quantity(qty),
                 "dCoutUnitaire": money(unit if unit else line_amount / (qty or 1)),
                 "dMontant": money(line_amount),
                 "cGL": text(ln.get("cGL")),
@@ -508,12 +753,12 @@ def compute_invoice(inv: Row, supplier_name: NameOf) -> Row:
             }
         )
     inv["lines"] = lines
-    sub = sum(number(ln["dMontant"]) for ln in lines)
+    sub = sum((to_decimal(ln["dMontant"]) for ln in lines), Decimal(0))
     inv["dSousTotal"] = money(sub)
     for f in INVOICE_AMOUNTS:
         inv[f] = money(inv.get(f))
     if not inv.get("_keepTotal"):
-        inv["dTotalFacture"] = money(sub + sum(number(inv[f]) for f in INVOICE_AMOUNTS))
+        inv["dTotalFacture"] = money(sub + sum((to_decimal(inv[f]) for f in INVOICE_AMOUNTS), Decimal(0)))
     inv.pop("_keepTotal", None)
     inv["cNomFourn"] = supplier_name(inv.get("cNoFourn") or "") or text(inv.get("cNomFourn"))
     inv["lineCount"] = len(lines)
@@ -527,11 +772,13 @@ class InvoiceService:
         billing: BillingService,
         numbering: DocumentNumbering,
         receptions: ReceptionService,
-    ):
+        company_currency: Callable[[], str] = lambda: "CAD",
+    ) -> None:
         self.supplier_name = supplier_name
         self.billing = billing
         self.numbering = numbering
         self.receptions = receptions
+        self.company_currency = company_currency
         self.check_lines: Callable[[list[Row]], None] | None = None  # set by the module, as for the receptions
 
     @staticmethod
@@ -547,8 +794,24 @@ class InvoiceService:
             raise NotFound()
         return inv
 
+    def _locked(self, no: int) -> Row:
+        """The invoice, its row locked until the end of the request (the status is read after the lock)."""
+        if not repo.inv_lock(no):
+            raise NotFound()
+        return self.get(no)
+
     def exists(self, supplier: str, number_: str, exclude_no: int | None = None) -> bool:
         return repo.inv_duplicate(supplier, number_, exclude_no)
+
+    @staticmethod
+    def _status(p: Row, current: str | None) -> str:
+        """The status asked for: one of INVOICE_STATUSES (400 invalid_choice), reachable from `current` (409)."""
+        status = text(p.get("cStatut")) or current or "Draft"
+        if status not in INVOICE_STATUSES:
+            raise AppError("invalid_choice", "cStatut")
+        if current is not None and status not in INVOICE_NEXT.get(current, (current,)):
+            raise AppError("invalid_transition", "cStatut", 409, detail=f"{current} -> {status}")
+        return status
 
     def _from_payload(self, p: Row, inv: Row) -> Row:
         for f in INVOICE_TEXT:
@@ -559,7 +822,7 @@ class InvoiceService:
         inv["lines"] = p.get("lines") or []
         if self.check_lines:
             self.check_lines(inv["lines"])
-        inv["cDevise"] = inv.get("cDevise") or "CAD"
+        inv["cDevise"] = inv.get("cDevise") or self.company_currency() or "CAD"
         inv["cStatut"] = inv.get("cStatut") or "Draft"
         return compute_invoice(inv, self.supplier_name)
 
@@ -567,30 +830,53 @@ class InvoiceService:
         require(p, "cNoFourn", "cNoFacture", "dDateFacture")
         if self.exists(text(p["cNoFourn"]), text(p["cNoFacture"])):
             raise AppError("duplicate", "cNoFacture", 409)
+        p = {**p, "cStatut": self._status(p, None)}
         inv = self._from_payload(p, {"cSource": "ERP"})
+        self.billing.lock_for([inv])  # its PO and receptions, before it refers to them
         inv["id"] = self.numbering.next("AP_INVOICE")
         repo.inv_put(inv)
         self.billing.mark_billed(inv)
         return inv
 
     def update(self, no: int, p: Row) -> Row:
-        inv = self.get(no)
+        """Save an invoice. Draft / Approved: everything may change; a reception taken off its lines is unbilled
+        again. Posted: only its payment (cStatut Paid) is saved, the rest of the payload is ignored; Paid: 409."""
+        inv = self._locked(no)
+        current = text(inv.get("cStatut")) or "Draft"
+        status = self._status(p, current)
+        if current in INVOICE_LOCKED:
+            if status == current:
+                raise AppError("posted", "cStatut", 409)
+            inv["cStatut"] = status  # Posted -> Paid
+            repo.inv_put(inv)
+            return inv
         require(p, "cNoFourn", "cNoFacture", "dDateFacture")
         if self.exists(text(p["cNoFourn"]), text(p["cNoFacture"]), no):
             raise AppError("duplicate", "cNoFacture", 409)
-        self._from_payload(p, inv)
+        old = copy.deepcopy(inv)
+        before = self.billing.covered(inv)
+        self._from_payload({**p, "cStatut": status}, inv)
+        self.billing.lock_for([old, inv])  # every PO and reception it billed or bills, once, in order
         repo.inv_put(inv)
         self.billing.mark_billed(inv)
+        self.billing.unbill(before - self.billing.covered(inv), no)
         return inv
 
     def delete(self, no: int) -> None:
-        self.get(no)
+        """Delete a Draft / Approved invoice (409 once Posted): what it billed is unbilled again."""
+        inv = self._locked(no)
+        if text(inv.get("cStatut")) in INVOICE_LOCKED:
+            raise AppError("posted", "cStatut", 409)
+        self.billing.lock_for([inv])
+        covered = self.billing.covered(inv)
         repo.inv_delete(no)
+        self.billing.unbill(covered, no)
 
     def add(self, inv: Row) -> Row:
         """Number, compute, save and bill an invoice built by a service (e.g. sent by SkyAI)."""
-        inv["id"] = self.numbering.next("AP_INVOICE")
         compute_invoice(inv, self.supplier_name)
+        self.billing.lock_for([inv])
+        inv["id"] = self.numbering.next("AP_INVOICE")
         repo.inv_put(inv)
         self.billing.mark_billed(inv)
         return inv
@@ -600,7 +886,7 @@ class InvoiceService:
         inv: Row = {
             "cNoFourn": header.get("cNoFourn", ""),
             "cNoFacture": header.get("cNoFacture", ""),
-            "dDateFacture": header.get("dDateFacture", "") or datetime.now().strftime("%Y-%m-%d"),
+            "dDateFacture": header.get("dDateFacture", "") or today(),
             "cNoCommAch": header.get("cNoCommAch", ""),
             "cDevise": "CAD",
             "cStatut": "Draft" if boolean(header.get("lIncomplete")) else "Posted",
@@ -654,6 +940,6 @@ class InvoiceService:
         return {
             "invoices": len(invoices),
             "openInvoices": len(open_inv),
-            "openInvoicesAmount": round(sum(number(i.get("dTotalFacture")) for i in open_inv), 2),
+            "openInvoicesAmount": float(money(sum((to_decimal(i.get("dTotalFacture")) for i in open_inv), Decimal(0)))),
             "recentInvoices": [self.with_count(i) for i in sorted(invoices, key=lambda i: i["id"], reverse=True)[:5]],
         }

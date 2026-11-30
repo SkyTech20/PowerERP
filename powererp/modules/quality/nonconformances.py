@@ -10,18 +10,22 @@ It is closed when the decision is taken: the disposition (what is done with the 
     use as is -> released        scrap, return to the supplier -> rejected        rework -> stays on hold
 (a lot put on hold by something else keeps its status when the disposition is "use as is"). A closed
 nonconformance is read only; it is kept (never deleted), with its history (who, when, what).
+
+The lot is held once: when the nonconformance is created, when "Hold the lot" is ticked later, or when a lot is
+given to a nonconformance that never held one. Saving it again never holds the lot again (a lot released by
+quality while the nonconformance is open stays released). Once it held its lot, its product and lot no longer
+change (the hold would stay on the old lot): close it and open another one.
 """
 
 from __future__ import annotations
 
 import copy
 from collections.abc import Callable
-from datetime import date, datetime
 from typing import Any
 
 from powererp import schemas as S
 from powererp.core.errors import AppError, NotFound
-from powererp.core.values import text
+from powererp.core.values import now, text, today
 from powererp.modules.common.forms import RecordForm
 
 from .lots import RELEASED, LotStatusService
@@ -39,7 +43,7 @@ class NonconformanceService:
         refs: dict[str, Callable[..., Any]],
         numbering: Any,
         username: Callable[[], str],
-    ):
+    ) -> None:
         """refs: products (find)."""
         self.repo = repo
         self.lots = lots
@@ -70,7 +74,7 @@ class NonconformanceService:
 
     def blank(self) -> Row:
         row = self.form.blank()
-        row.update({"iNo": 0, "cStatus": "open", "dDate": date.today().isoformat(), "lHoldLot": True})
+        row.update({"iNo": 0, "cStatus": "open", "dDate": today(), "lHoldLot": True})
         return row
 
     # ---------------------------------------------------------- checks
@@ -100,7 +104,7 @@ class NonconformanceService:
 
     @staticmethod
     def _now() -> str:
-        return datetime.now().isoformat(timespec="seconds")
+        return now()
 
     def _hold(self, row: Row) -> None:
         """Put the lot on hold (when asked and the lot is released)."""
@@ -109,8 +113,17 @@ class NonconformanceService:
             self.lots.change(row["cProduct"], row["cLot"], "on_hold", reason, row["iNo"])
             row["history"].append(self._event("lot_held", row["cLot"]))
 
+    @staticmethod
+    def _held(row: Row) -> bool:
+        """Did this nonconformance put its lot on hold?"""
+        return any(e.get("cAction") == "lot_held" for e in row.get("history", []))
+
     def _open(self, no: int) -> Row:
-        row = self.get(no)
+        """The nonconformance, locked until the end of the request, while it is open (409 once closed)."""
+        lock = getattr(self.repo, "get_for_update", None)
+        row = lock(no) if callable(lock) else self.repo.get(no)
+        if row is None:
+            raise NotFound()
         if row["cStatus"] != "open":
             raise AppError("nc_closed", status=409)
         return row
@@ -132,8 +145,16 @@ class NonconformanceService:
         current = self._open(no)
         row = self.form.apply(copy.deepcopy(current), payload)
         self._check(row)
+        moved = (text(row.get("cProduct")).upper(), text(row.get("cLot")).upper()) != (
+            text(current.get("cProduct")).upper(),
+            text(current.get("cLot")).upper(),
+        )
+        held = self._held(current)
+        if held and moved:
+            raise AppError("nc_holds_lot", "cLot", 409)
         row["history"] = current.get("history", []) + [self._event("edited")]
-        self._hold(row)
+        if row.get("lHoldLot") and (not current.get("lHoldLot") or (moved and not held)):
+            self._hold(row)
         self.repo.update(row, [no])
         return self.view(row)
 

@@ -9,12 +9,17 @@ DashboardRegistry: the figures each module adds to the dashboard (/api/summary).
 
 from __future__ import annotations
 
+import inspect
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from powererp.core.errors import AppError
+from powererp.core.values import text
 
-Lookup = Callable[[], tuple[list[dict], int]]
+# A lookup: fn() or fn(args) -> (rows [{"code", "label"}], default limit); args: the query string of the request
+# (lang, the parent of the list...), given by the route, so the lookups never read the request themselves.
+Lookup = Callable[..., tuple[list[dict], int]]
 
 
 class ReferenceRegistry:
@@ -32,23 +37,32 @@ class ReferenceRegistry:
             raise AppError("in_use", status=409)
 
 
+def _takes_args(fn: Callable[..., Any]) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL) for p in params)
+
+
 class LookupRegistry(dict):
     """kind -> function returning (rows [{"code", "label"}], default limit)."""
 
     def register(self, kind: str, fn: Lookup) -> None:
         self[kind] = fn
 
+    def call(self, kind: str, args: Mapping[str, str] | None = None) -> tuple[list[dict], int]:
+        """The rows of a lookup; a lookup taking an argument gets the query string (args)."""
+        fn = self[kind]
+        return fn(args or {}) if _takes_args(fn) else fn()
+
 
 def label_lookup(service, fr_fields: tuple[str, ...], en_fields: tuple[str, ...] | None = None, keep=None, limit=200):
-    """A lookup of a master file: code + label in the language of the screen (?lang=fr|en, French by default)."""
-    from flask import request
-
-    from powererp.core.values import text
-
+    """A lookup of a master file: code + label in the language asked (args lang=fr|en, French by default)."""
     en_fields = en_fields or fr_fields
 
-    def fn():
-        fields = fr_fields if (request.args.get("lang") or "fr") != "en" else en_fields
+    def fn(args: Mapping[str, str] | None = None) -> tuple[list[dict], int]:
+        fields = fr_fields if ((args or {}).get("lang") or "fr") != "en" else en_fields
         rows = []
         for r in service.repo.all(lines=False):
             if keep and not keep(r):

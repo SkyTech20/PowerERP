@@ -5,9 +5,10 @@ so reading the stock no longer replays every movement. The texts keep the spelli
 the key ignores case, like everywhere else in the ERP.
 """
 
-from sqlalchemy import BigInteger, Column, Date, ForeignKey, Index, Numeric, Table, Text, text
+from sqlalchemy import BigInteger, Column, Date, ForeignKey, Index, Numeric, Sequence, Table, Text, func, text
 
 from ..database import Base
+from .master import SPECS
 
 stock_balances = Table(
     "stock_balances",
@@ -33,3 +34,11 @@ stock_balances = Table(
         unique=True,
     ),
 )
+
+# The ledger is read by product, by document and by lot (powererp.modules.inventory.ledger), never whole: migration 0035
+_movements = SPECS["stock_movements"].table
+Index("ix_stock_movements_product", _movements.c.company_id, func.lower(_movements.c.product))
+Index("ix_stock_movements_document", _movements.c.company_id, _movements.c.doc_type, _movements.c.doc_no)
+Index("ix_stock_movements_lot", _movements.c.company_id, func.lower(_movements.c.lot))
+# The movement numbers (iNo): nextval of this sequence, no row lock (powererp.stock.next_movement_no)
+stock_movement_no_seq = Sequence("stock_movement_no_seq", metadata=Base.metadata)

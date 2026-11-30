@@ -30,7 +30,7 @@ def test_balance_table_follows_the_movements(client):
     assert float(total[0][0]) == before + 5
 
 
-def test_balances_match_a_replay_of_the_ledger(client):
+def test_balances_match_a_replay_of_the_ledger(client, admin):
     """The running balances equal the balances recalculated from every movement."""
     client.post(
         "/api/stock-movements",
@@ -40,7 +40,7 @@ def test_balances_match_a_replay_of_the_ledger(client):
         "SELECT lower(product), lower(warehouse), lower(location), lower(lot), lower(serial), qty FROM stock_balances"
     )
     running = {r[:5]: float(r[5]) for r in rows}
-    client.post("/api/reset")  # reset rebuilds the balances from the seed movements only
+    admin.post("/api/reset")  # reset rebuilds the balances from the seed movements only
     assert running  # balances exist
     rebuilt = {
         r[:5]: float(r[5])

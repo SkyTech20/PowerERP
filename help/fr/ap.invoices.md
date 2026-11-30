@@ -20,7 +20,7 @@ Nom du fournisseur. Lecture seule, rempli à partir du code.
 
 ### Statut {#ap.invoices.cStatut}
 
-*Brouillon*, *Approuvée*, *Comptabilisée* ou *Payée*. Choisi à la main pour le moment. Une facture de SkyAI arrive *Comptabilisée*, ou *Brouillon* quand SkyAI l'a trouvée incomplète.
+*Brouillon*, *Approuvée*, *Comptabilisée* ou *Payée*. Une facture *Brouillon* ou *Approuvée* peut être modifiée ou supprimée, et peut devenir *Comptabilisée*. Une facture *Comptabilisée* est en lecture seule : elle peut seulement devenir *Payée* (les autres changements ne sont pas enregistrés) et ne peut pas être supprimée. *Payée* est final. Une facture de SkyAI arrive *Comptabilisée*, ou *Brouillon* quand SkyAI l'a trouvée incomplète. Supprimer une facture, ou retirer une réception de ses lignes, remet les réceptions qu'elle facturait *Non facturé* (sauf si une autre facture les facture).
 
 ### No de facture {#ap.invoices.cNoFacture}
 

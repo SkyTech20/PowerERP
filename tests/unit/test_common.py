@@ -125,3 +125,20 @@ ROWS = [
 def test_paginate(args, codes, total):
     page = paginate(ROWS, ("cCode", "c"), args)
     assert [r["cCode"] for r in page["items"]] == codes and page["total"] == total
+
+
+def test_a_lookup_gets_the_query_string_from_the_route():
+    from types import SimpleNamespace
+
+    from powererp.modules.common.registry import label_lookup
+    from tests.unit.helpers import memory
+
+    service = SimpleNamespace(repo=memory([{"cCode": "KG", "cDescFR": "Kilogramme", "cDescEN": "Kilogram"}]))
+    lookups = LookupRegistry()
+    lookups.register("uom", label_lookup(service, ("cDescFR",), ("cDescEN",)))
+    lookups.register("plain", lambda: ([{"code": "X", "label": "x"}], 5))
+    lookups.register("parent", lambda args: ([{"code": args.get("parent", ""), "label": ""}], 5))
+    assert lookups.call("uom", {"lang": "en"}) == ([{"code": "KG", "label": "Kilogram"}], 200)
+    assert lookups.call("uom", {}) == ([{"code": "KG", "label": "Kilogramme"}], 200)
+    assert lookups.call("plain", {"lang": "en"}) == ([{"code": "X", "label": "x"}], 5)
+    assert lookups.call("parent", {"parent": "P1"})[0][0]["code"] == "P1"

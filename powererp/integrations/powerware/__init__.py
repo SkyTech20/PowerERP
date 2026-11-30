@@ -1,22 +1,33 @@
-"""PowerWARE / SkyAI-compatible web services served by PowerERP.
+"""PowerERP web services (PowerWARE-compatible format), the ones SkyAI calls.
 
 Same paths, parameters and XML formats as the real PowerWARE web services (and the SkyAI mock API), backed by
 the ERP's services. Point the SkyAI "APIs" configuration at this server (e.g. http://erp-sample:5050): SkyAI reads
 suppliers, GL accounts, POs and receptions, creates its invoices (apInvoiceNoPO.p / apInvoiceWithPO.p) and the POs
 of its requisitions (apCreatePO.p).
 
-The routes are thin: the data comes from the services in the container, the XML from xml.py.
+The routes are thin: the data comes from the services in the container, the XML from xml.py (parsed with
+defusedxml: no entities, no external references). An invoice that fails half-way is rolled back (a savepoint)
+before its ttError is answered: the contract answers 200 with the ttError, so the commit of the request would
+otherwise keep what was written. An unexpected error is logged and answered with a generic message (never the
+exception's text); the business messages ("Facture existante"...) stay as they are. The internal names (the
+blueprint "powerware", this package) are never shown to a consumer: the audit trail records these calls under
+the module "api".
 """
 
 from __future__ import annotations
 
 import logging
-import xml.etree.ElementTree as ET
-from datetime import datetime
+from xml.etree.ElementTree import ParseError
 
+from defusedxml import DefusedXmlException
 from flask import Blueprint, Flask, Response, jsonify, request
+from sqlalchemy.exc import IntegrityError
 
+from powererp import database
 from powererp.container import Container
+from powererp.core.errors import AppError
+from powererp.core.values import now_local
+from powererp.core.values import today as business_today
 
 from .requisitions import RequisitionService, create_po_route
 from .xml import (
@@ -36,6 +47,9 @@ logger = logging.getLogger(__name__)
 
 PW_PREFIX = "/cgi-bin/cgiip.exe/WService=wsbroker1/wm/custom/vol100/SkyAI"
 XML = "application/xml; charset=utf-8"
+DUPLICATE = "Facture existante"
+INVALID_XML = "XML invalide"
+UNEXPECTED = "Erreur lors de la création de la facture"  # the details are in the log, never in the answer
 
 
 def create_blueprint(c: Container) -> Blueprint:
@@ -164,7 +178,7 @@ def create_blueprint(c: Container) -> Blueprint:
             company = request.args.get("COMPANY", "MA2")
             stats = {
                 "COMPANY": company,
-                "DateGenerationStats": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "DateGenerationStats": now_local().strftime("%Y-%m-%d %H:%M:%S"),
                 "TotalBonesCommandeNonFactures": len([p for p in pos.unbilled() if p.get("COMPANY") == company]),
                 "TotalReceptionsNonFacturees": len([r for r in recs.unbilled() if r.get("COMPANY") == company]),
                 "MontantTotalEnAttente": f"{0.0:.2f}",
@@ -178,15 +192,17 @@ def create_blueprint(c: Container) -> Blueprint:
             return jsonify({"error": "Erreur lors du calcul des statistiques"}), 500
 
     def create_invoice():
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = business_today()
         body = request.get_data(as_text=True) or ""
         if not body.strip():
             return invoice_error_response("", "", today, "Corps de la requête vide")
         try:
             header, lines = parse_dsinput(body)
-        except ET.ParseError as e:
-            return invoice_error_response("", "", today, f"XML invalide: {e}")
-        except ValueError as e:
+        except ParseError as e:
+            return invoice_error_response("", "", today, f"{INVALID_XML}: {e}")
+        except DefusedXmlException:  # an entity, a DTD or an external reference: refused, never expanded
+            return invoice_error_response("", "", today, INVALID_XML)
+        except ValueError as e:  # parse_dsinput's own messages ("ttInputHD manquant")
             return invoice_error_response("", "", today, str(e))
         supplier = header.get("cNoFourn", "")
         number = header.get("cNoFacture", "")
@@ -196,14 +212,29 @@ def create_blueprint(c: Container) -> Blueprint:
         # Same error simulation as the SkyAI mock API
         simulate = request.args.get("simulate_error", "").strip() in ("1", "true", "yes")
         if simulate or "FAIL" in number.upper() or "ERROR" in number.upper():
-            return invoice_error_response(supplier, number, date, "Facture existante")
+            return invoice_error_response(supplier, number, date, DUPLICATE)
         if invoices.exists(supplier, number):
-            return invoice_error_response(supplier, number, date, "Facture existante")
+            return invoice_error_response(supplier, number, date, DUPLICATE)
+        # The contract answers 200 with a ttError, so the request's commit would keep a half-written invoice: the
+        # savepoint undoes it first. A retry of SkyAI racing the first call hits the unique index (migration 0036).
+        savepoint = database.current().begin_nested()
         try:
             invoices.from_powerware(header, lines)
-        except Exception as e:  # keep the PowerWARE contract: errors come back as ttError
-            logger.exception("PowerERP: could not create invoice")
-            return invoice_error_response(supplier, number, date, str(e))
+            savepoint.commit()
+        except IntegrityError:
+            savepoint.rollback()
+            if invoices.exists(supplier, number):
+                return invoice_error_response(supplier, number, date, DUPLICATE)
+            logger.exception("apInvoice: could not create invoice %s / %s", supplier, number)
+            return invoice_error_response(supplier, number, date, UNEXPECTED)
+        except AppError as e:  # a rule of the invoice (unknown GL account...): its code, never internal details
+            savepoint.rollback()
+            logger.info("apInvoice: invoice %s / %s refused: %s %s", supplier, number, e.code, e.detail or "")
+            return invoice_error_response(supplier, number, date, " ".join(x for x in (e.code, e.detail) if x))
+        except Exception:
+            savepoint.rollback()
+            logger.exception("apInvoice: could not create invoice %s / %s", supplier, number)
+            return invoice_error_response(supplier, number, date, UNEXPECTED)
         return invoice_success_response(supplier, number, date)
 
     @bp.route(PW_PREFIX + "/apInvoiceNoPO.p", methods=["POST"])

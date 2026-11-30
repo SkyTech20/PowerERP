@@ -73,9 +73,9 @@ def test_upload_show_and_remove(app, admin):
     assert admin.get("/api/company/logo").status_code == 404
 
     admin.put("/api/admin/company/logo", json={"cLogo": data_url()})
-    admin.post("/api/users", json={"username": "lea", "name": "Léa", "password": "secret1", "role": "user"})
+    admin.post("/api/users", json={"username": "lea", "name": "Léa", "password": "Secret-123", "role": "user"})
     c = app.test_client()
-    assert c.post("/api/auth/login", json={"username": "lea", "password": "secret1"}).status_code == 200
+    assert c.post("/api/auth/login", json={"username": "lea", "password": "Secret-123"}).status_code == 200
     assert c.get("/api/company/logo").status_code == 200  # every user prints it
     assert c.put("/api/admin/company/logo", json={"cLogo": data_url()}).status_code == 403
     assert c.delete("/api/admin/company/logo").status_code == 403

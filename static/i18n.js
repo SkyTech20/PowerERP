@@ -148,7 +148,7 @@ window.ERP_I18N = {
     "usr.one": "User",
     "usr.new": "New user",
     "usr.passwordSection": "Password",
-    "usr.passwordHelp": "At least 6 characters. When editing a user, leave it empty to keep the current password.",
+    "usr.passwordHelp": "At least 10 characters, not the user name. When editing a user, leave it empty to keep the current password.",
     "auth.locked": "Too many failed sign-ins: this account is locked for {n} min. Try again later, or ask the administrator to unlock it.",
     "usr.locked": "Locked",
     "usr.lockedBadge": "Locked",
@@ -173,7 +173,7 @@ window.ERP_I18N = {
     "acc.confirm": "Confirm the new password",
     "acc.passwordChanged": "Password changed.",
 
-    "err.password_short": "The password must have at least 6 characters.",
+    "err.password_short": "The password must have at least 10 characters.",
     "err.password_mismatch": "The two passwords are different.",
     "err.bad_password": "The current password is wrong.",
     "err.last_admin": "There must be at least one active administrator.",
@@ -185,6 +185,11 @@ window.ERP_I18N = {
     "err.not_found": "Record not found.",
     "err.invalid_body": "Invalid data.",
     "err.generic": "Something went wrong. Please try again.",
+    "err.conflict": "Someone else changed this record at the same time. Open it again and retry.",
+    "err.invalid_value": "This value is not valid.",
+    "err.server_error": "The server could not save the change. Please try again.",
+    "err.too_large": "The data sent is too large.",
+    "err.csrf": "The request was refused (security check). Reload the page and try again.",
     "err.form": "Please correct the highlighted fields.",
 
     "gl.title": "GL Accounts / Cost Centers",
@@ -369,7 +374,15 @@ window.ERP_I18N = {
     "rec.skip.no_item": "No item: not stocked",
     "rec.skip.not_stocked": "Product not stocked: no movement",
     "rec.skip.nothing_received": "Nothing received",
-    "rec.warn.currency_not_cad": "The amounts are not in CAD: the stock takes the unit costs as if they were CAD."
+    "rec.warn.currency_converted": "Another currency than the company's: the unit costs go into the stock converted ({d}).",
+    "rec.warn.over_po": "more than the PO still waits for ({d} open).",
+    "rec.warn.not_on_po": "this product is not on the PO.",
+    "f.dTauxChange": "Exchange rate",
+    "f.dTauxChange.help": "Company currency for 1 unit of the reception's currency (e.g. 1.365 for 1 USD in CAD). Required to put a reception in another currency into the stock.",
+    "err.exchange_rate_required": "This reception is not in the company's currency: enter its exchange rate before putting it into the stock.",
+    "err.supplier_mismatch": "This is not the supplier of the PO.",
+    "err.po_in_use": "Receptions or supplier invoices refer to this PO: its products, quantities and supplier can no longer change.",
+    "err.invalid_transition": "This status change is not allowed (a posted invoice can only become paid)."
   },
 
   fr: {
@@ -520,7 +533,7 @@ window.ERP_I18N = {
     "usr.one": "Utilisateur",
     "usr.new": "Nouvel utilisateur",
     "usr.passwordSection": "Mot de passe",
-    "usr.passwordHelp": "Au moins 6 caractères. En modification, laissez vide pour garder le mot de passe actuel.",
+    "usr.passwordHelp": "Au moins 10 caractères, pas le nom d'utilisateur. En modification, laissez vide pour garder le mot de passe actuel.",
     "auth.locked": "Trop de connexions refusées : ce compte est bloqué pour {n} min. Réessayez plus tard, ou demandez à l'administrateur de le débloquer.",
     "usr.locked": "Bloqué",
     "usr.lockedBadge": "Bloqué",
@@ -545,7 +558,7 @@ window.ERP_I18N = {
     "acc.confirm": "Confirmez le nouveau mot de passe",
     "acc.passwordChanged": "Mot de passe modifié.",
 
-    "err.password_short": "Le mot de passe doit contenir au moins 6 caractères.",
+    "err.password_short": "Le mot de passe doit contenir au moins 10 caractères.",
     "err.password_mismatch": "Les deux mots de passe sont différents.",
     "err.bad_password": "Le mot de passe actuel est incorrect.",
     "err.last_admin": "Il doit rester au moins un administrateur actif.",
@@ -557,6 +570,11 @@ window.ERP_I18N = {
     "err.not_found": "Enregistrement introuvable.",
     "err.invalid_body": "Données invalides.",
     "err.generic": "Une erreur est survenue. Veuillez réessayer.",
+    "err.conflict": "Quelqu'un d'autre a modifié cet enregistrement en même temps. Rouvrez-le et réessayez.",
+    "err.invalid_value": "Cette valeur n'est pas valide.",
+    "err.server_error": "Le serveur n'a pas pu enregistrer la modification. Veuillez réessayer.",
+    "err.too_large": "Les données envoyées sont trop volumineuses.",
+    "err.csrf": "La requête a été refusée (contrôle de sécurité). Rechargez la page et réessayez.",
     "err.form": "Veuillez corriger les champs en surbrillance.",
 
     "gl.title": "Comptes GL / Centres de coûts",
@@ -741,6 +759,14 @@ window.ERP_I18N = {
     "rec.skip.no_item": "Sans article : non stocké",
     "rec.skip.not_stocked": "Produit non stocké : aucun mouvement",
     "rec.skip.nothing_received": "Rien de reçu",
-    "rec.warn.currency_not_cad": "Les montants ne sont pas en CAD : le stock prend les coûts unitaires comme s'ils étaient en CAD."
+    "rec.warn.currency_converted": "Une autre devise que celle de l'entreprise : les coûts unitaires entrent dans le stock convertis ({d}).",
+    "rec.warn.over_po": "plus que ce que le bon de commande attend encore ({d} ouvert).",
+    "rec.warn.not_on_po": "ce produit n'est pas sur le bon de commande.",
+    "f.dTauxChange": "Taux de change",
+    "f.dTauxChange.help": "Devise de l'entreprise pour 1 unité de la devise de la réception (p. ex. 1,365 pour 1 USD en CAD). Requis pour entrer en stock une réception dans une autre devise.",
+    "err.exchange_rate_required": "Cette réception n'est pas dans la devise de l'entreprise : entrez son taux de change avant de l'entrer en stock.",
+    "err.supplier_mismatch": "Ce n'est pas le fournisseur du bon de commande.",
+    "err.po_in_use": "Des réceptions ou des factures fournisseur renvoient à ce bon de commande : ses produits, quantités et fournisseur ne peuvent plus changer.",
+    "err.invalid_transition": "Ce changement de statut n'est pas permis (une facture reportée peut seulement devenir payée)."
   }
 };

@@ -2,7 +2,9 @@
 #   Database only (run the ERP and the tests on your PC):  docker compose up -d db
 #     -> PostgreSQL on localhost:5433, databases powererp (ERP) and powererp_test (pytest)
 #   Database + ERP in Docker:                               docker compose up -d --build
-#     -> http://localhost:5050/
+#     -> http://localhost:5050/ (admin password: ERP_ADMIN_PASSWORD, else a random one written to
+#        /app/instance/initial-admin-password.txt: docker compose exec erp cat /app/instance/initial-admin-password.txt)
+# Both ports are published on 127.0.0.1 only. On a server use docker/docker-compose.yml.
 name: powererp
 
 services:
@@ -14,7 +16,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-powererp}
       POSTGRES_DB: powererp
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/initdb-test.sql:/docker-entrypoint-initdb.d/01-test-db.sql:ro
@@ -29,16 +31,31 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://powererp:${POSTGRES_PASSWORD:-powererp}@db:5432/powererp
-      ERP_ADMIN_PASSWORD: ${ERP_ADMIN_PASSWORD:-admin123}
+      # The administrator created on the first start. No default password: without ERP_ADMIN_PASSWORD a random one
+      # is written to /app/instance/initial-admin-password.txt (volume erp-instance; never to the log,
+      # docs/decisions/0014): read it, sign in, change the password, delete the file. Not ":?": compose checks
+      # it for every service, and "docker compose up -d db" (the database of the tests) would then need it too.
+      ERP_ADMIN_PASSWORD: ${ERP_ADMIN_PASSWORD:-}
       ERP_DATASET: ${ERP_DATASET:-default}
+      # the business dates (today, posting dates, expiry) are in this zone, not the container's UTC (0019)
+      ERP_TIMEZONE: ${ERP_TIMEZONE:-America/Toronto}
+      TZ: ${ERP_TIMEZONE:-America/Toronto}
       ERP_COOKIE_SECURE: "0"
+      # The PowerERP web services (/cgi-bin/, SkyAI) need ERP_API_KEY (header X-API-Key); without a key they
+      # answer 401, unless ERP_POWERWARE_OPEN=1 (development only: open to anyone)
+      ERP_API_KEY: ${ERP_API_KEY:-}
+      ERP_POWERWARE_OPEN: ${ERP_POWERWARE_OPEN:-0}
     volumes:
-      - ./backups:/app/backups   # Administration > Backups (default folder /app/backups)
+      # Administration > Backups (default folder /app/backups). The ERP runs as uid 10001: on Linux the folder must
+      # be writable by it (sudo chown 10001:10001 backups)
+      - ./backups:/app/backups
+      - erp-instance:/app/instance   # the generated first administrator password (see above)
     ports:
-      - "${ERP_PORT:-5050}:5050"
+      - "127.0.0.1:${ERP_PORT:-5050}:5050"
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
   pgdata:
+  erp-instance:

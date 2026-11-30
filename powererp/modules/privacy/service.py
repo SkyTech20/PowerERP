@@ -4,7 +4,8 @@ its export and its anonymization, the retention rule and the privacy policy.
 The persons the ERP knows (kind:ref):
 - user:<id>        a user of the ERP (Administration > Users): name, e-mail, user name, and where the user name was
                    written (documents released / posted / signed, history, audit log with the IP address);
-- former:<name>    a user name still written in the documents or the audit log, whose user was deleted;
+- former:<name>    a user name still written in the documents or the audit log, whose user was deleted (never the
+                   name of a user that exists: that is user:<id>; never the names the ERP writes itself, RESERVED);
 - contact:<id>     a contact of a customer (name, title, phone, e-mail);
 - shipto:<id>      the contact of a ship-to address of a customer (name, phone);
 - warehouse:<id>   the manager of a warehouse (name, phone, e-mail).
@@ -16,6 +17,10 @@ Anonymize (Law 25 s. 23: destroy or anonymize once the purpose is over) cannot b
 - a contact is removed from the customer; a ship-to contact and a warehouse manager are emptied;
 - in what the audit log kept of the changes, the values equal to the person's name, e-mail or phone are replaced.
 The documents (invoices, orders, lots) stay: only who did them is no longer a person.
+
+A person's file (and its export, Law 25 s. 27) has the audit events of the person: the ones the user did, and the
+ones whose record or one of whose values sent is exactly the person's name, e-mail or phone (a text search is only
+the first filter: "Jo Smith" does not find the events of "Jo Smithson"). docs/decisions/0014.
 """
 
 from __future__ import annotations
@@ -24,13 +29,14 @@ import io
 import json
 import secrets
 from collections.abc import Callable
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text as sql
 
 from powererp import database
 from powererp.core.errors import AppError, NotFound
+from powererp.core.spreadsheet import row as sheet_row
 from powererp.core.values import text
 
 Row = dict[str, Any]
@@ -41,6 +47,8 @@ POLICY_KEY = "privacy.policy"
 POLICY_FIELDS = ("cOfficerName", "cOfficerTitle", "cOfficerEmail", "cHosting", "cRegion", "iRetentionMonths")
 DEFAULT_RETENTION = 24  # months
 MAX_EVENTS = 50000  # audit events in an export
+# the user names the ERP writes itself (start-up, API key calls): not persons, never a former user
+RESERVED = ("system", "api")
 
 # Every column where the ERP writes the user name of who did something (tests/test_privacy.py checks that a new
 # table with such a column is added here).
@@ -92,7 +100,7 @@ def _iso(v: Any) -> str | None:
     if v is None:
         return None
     if isinstance(v, datetime):
-        return v.astimezone(timezone.utc).isoformat(timespec="seconds")
+        return v.astimezone(UTC).isoformat(timespec="seconds")
     return v.isoformat() if isinstance(v, date) else text(v)
 
 
@@ -198,7 +206,7 @@ class PrivacyService:
                 for v in s.execute(
                     sql(f"SELECT DISTINCT {_q(col)} FROM {table} WHERE lower({_q(col)}) LIKE :q"), like
                 ).scalars()
-                if v and v.lower() not in known and not v.startswith(ANON_PREFIX)
+                if v and v.lower() not in known and v.lower() not in RESERVED and not v.startswith(ANON_PREFIX)
             )
         out += [self._person("former", name, name, where=name, active=False) for name in sorted(former, key=str.lower)]
         for r in s.execute(
@@ -321,7 +329,9 @@ class PrivacyService:
             return profile, u["username"]
         if kind == "former":
             name = text(ref)
-            if not name or not any(self._count(t, c, name) for t, c in USER_COLUMNS):
+            if not name or name.lower() in RESERVED or self._user_exists(name):
+                raise NotFound()  # the ERP's own names, or a user that exists (user:<id>), are not former users
+            if not any(self._count(t, c, name) for t, c in USER_COLUMNS):
                 raise NotFound()
             # the name and e-mail it had: from what the audit log kept of the user's creation and changes
             found: Row = {"username": name}
@@ -358,6 +368,14 @@ class PrivacyService:
             )
             return r, ""
         raise NotFound()
+
+    def _user_exists(self, username: str) -> bool:
+        found = (
+            self._s()
+            .execute(sql("SELECT 1 FROM users WHERE lower(username) = :u LIMIT 1"), {"u": username.lower()})
+            .first()
+        )
+        return found is not None
 
     def _count(self, table: str, col: str, username: str) -> int:
         return int(
@@ -412,24 +430,54 @@ class PrivacyService:
         }
 
     def _events(self, username: str, values: set[str], limit: int) -> list[Row]:
-        """The audit events of the user, and the ones whose details name the person."""
-        where, params = [], {}
+        """The audit events of the user, and the ones whose record or one of whose values sent is exactly one of the
+        person's values, newest first, `limit` at most. Two bounded reads: the user's own events (always theirs:
+        LIMIT in SQL), and the others narrowed by a LIKE, streamed from the database (yield_per) and each checked
+        exactly (_names) until `limit` are found."""
+        cols = "id, at, username, kind, event, screen, method, path, record, status, ip, details FROM audit_log"
+        order = "ORDER BY at DESC, id DESC"
+        s = self._s()
+        own: list[Row] = []
         if username:
-            where.append("lower(username) = :u")
-            params["u"] = username.lower()
-        for i, v in enumerate(sorted(values)):
-            where.append(f"lower(details::text) LIKE :v{i} OR lower(record) = :r{i}")
-            params[f"v{i}"], params[f"r{i}"] = _like(v), v
-        if not where:
-            return []
-        rows = self._s().execute(
-            sql(
-                "SELECT id, at, username, kind, event, screen, method, path, record, status, ip, details FROM audit_log "
-                f"WHERE {' OR '.join(where)} ORDER BY at DESC, id DESC LIMIT {int(limit)}"
-            ),
-            params,
-        )
-        return [{**dict(r), "at": _iso(r["at"])} for r in rows.mappings()]
+            own = [
+                dict(r)
+                for r in s.execute(
+                    sql(f"SELECT {cols} WHERE lower(username) = :u {order} LIMIT :n"),
+                    {"u": username.lower(), "n": int(limit)},
+                ).mappings()
+            ]
+        named: list[Row] = []
+        if values:
+            where, params = [], {}
+            for i, v in enumerate(sorted(values)):
+                where.append(f"lower(details::text) LIKE :v{i} OR lower(record) = :r{i}")
+                params[f"v{i}"], params[f"r{i}"] = _like(v), v
+            mine = ""
+            if username:
+                mine, params["u"] = "lower(username) <> :u AND ", username.lower()
+            rows = s.execute(
+                sql(f"SELECT {cols} WHERE {mine}({' OR '.join(where)}) {order}").execution_options(yield_per=500),
+                params,
+            )
+            try:
+                for r in rows.mappings():
+                    if self._names(r, "", values):
+                        named.append(dict(r))
+                        if len(named) >= limit:
+                            break
+            finally:
+                rows.close()
+        both = sorted(own + named, key=lambda e: (e["at"], e["id"]), reverse=True)[: int(limit)]
+        return [{**e, "at": _iso(e["at"])} for e in both]
+
+    @staticmethod
+    def _names(event: Any, username: str, values: set[str]) -> bool:
+        """The event is the person's: done by the user, or its record / a value sent is exactly a value of theirs."""
+        if username and text(event["username"]).lower() == username.lower():
+            return True
+        if text(event["record"]).strip().lower() in values:
+            return True
+        return bool(_scrub(event["details"] or {}, values, "")[1])
 
     def _refusal(self, kind: str, identity: Row) -> str | None:
         if kind == "user":
@@ -446,7 +494,7 @@ class PrivacyService:
         identity, username = self._identity(kind, ref)
         events = self._events(username, self._values(identity, username), MAX_EVENTS)
         data = {
-            "exported": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "exported": datetime.now(UTC).isoformat(timespec="seconds"),
             "person": f["identity"],
             "kind": kind,
             "documents": f["documents"],
@@ -472,7 +520,7 @@ class PrivacyService:
         ws = wb.active
         ws.title = "Personne" if fr else "Person"
         for k, v in data["person"].items():
-            ws.append([k, "" if v is None else str(v)])
+            ws.append(sheet_row([k, "" if v is None else str(v)]))
         ws.append([])
         ws.append(["Exporté le (UTC)" if fr else "Exported (UTC)", data["exported"]])
         ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 22, 50
@@ -481,14 +529,12 @@ class PrivacyService:
             ["Table", "Colonne" if fr else "Column", "Nombre" if fr else "Count", "Fiches" if fr else "Records"]
         )
         for d in data["documents"]:
-            docs.append([d["table"], d["column"], d["count"], ", ".join(map(str, d["records"]))])
+            docs.append(sheet_row([d["table"], d["column"], d["count"], ", ".join(map(str, d["records"]))]))
         log = wb.create_sheet("Journal d'audit" if fr else "Audit log")
         head = ["at", "username", "kind", "event", "screen", "method", "path", "record", "status", "ip", "details"]
         log.append(head)
         for e in data["auditLog"]:
-            log.append(
-                [json.dumps(e[h], ensure_ascii=False) if h == "details" else e[h] for h in head]  # type: ignore[index]
-            )
+            log.append(sheet_row(json.dumps(e[h], ensure_ascii=False) if h == "details" else e[h] for h in head))
         for sheet in (docs, log):
             for cell in sheet[1]:
                 cell.font = Font(bold=True)
@@ -509,7 +555,9 @@ class PrivacyService:
             raise AppError(refusal, status=409)
         s = self._s()
         values = self._values(identity, username)
-        new_name = f"{ANON_PREFIX}{ref}" if kind == "user" else ANON_NAME
+        rid = 0 if kind == "former" else int(ref)  # _identity found the record with this id
+        ref = username if kind == "former" else str(rid)
+        new_name = f"{ANON_PREFIX}{rid}" if kind == "user" else ANON_NAME
         if kind == "former":
             new_name = f"{ANON_PREFIX}{secrets.token_hex(4)}"
         changed = 0
@@ -527,18 +575,16 @@ class PrivacyService:
             s.execute(
                 sql(
                     "UPDATE users SET username = :n, name = :name, email = '', active = false, password_hash = :pw, "
-                    "failed_logins = 0, locked_until = NULL WHERE id = :id"
+                    "failed_logins = 0, locked_until = NULL, session_version = session_version + 1 WHERE id = :id"
                 ),
-                {"n": new_name, "name": ANON_NAME, "pw": "!" + secrets.token_hex(16), "id": int(ref)},
+                {"n": new_name, "name": ANON_NAME, "pw": "!" + secrets.token_hex(16), "id": rid},
             )
         elif kind == "contact":
-            s.execute(sql("DELETE FROM customers_contacts WHERE id = :id"), {"id": int(ref)})
+            s.execute(sql("DELETE FROM customers_contacts WHERE id = :id"), {"id": rid})
         elif kind == "shipto":
-            s.execute(sql("UPDATE customers_addresses SET contact = '', phone = '' WHERE id = :id"), {"id": int(ref)})
+            s.execute(sql("UPDATE customers_addresses SET contact = '', phone = '' WHERE id = :id"), {"id": rid})
         elif kind == "warehouse":
-            s.execute(
-                sql("UPDATE warehouses SET manager = '', phone = '', email = '' WHERE id = :id"), {"id": int(ref)}
-            )
+            s.execute(sql("UPDATE warehouses SET manager = '', phone = '', email = '' WHERE id = :id"), {"id": rid})
         changed += self._scrub_log(values, new_name)
         return {"ok": True, "kind": kind, "ref": str(ref), "name": new_name, "changed": changed}
 
@@ -578,7 +624,7 @@ class PrivacyService:
         contacts of inactive customers without an invoice for N months."""
         months = self.policy()["iRetentionMonths"]
         limit = self._today() - timedelta(days=round(months * 30.44))
-        cut = datetime.combine(limit, datetime.min.time(), timezone.utc)
+        cut = datetime.combine(limit, datetime.min.time(), UTC)
         s = self._s()
         out: list[Row] = []
         for r in s.execute(

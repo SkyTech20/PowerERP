@@ -1,6 +1,6 @@
 """Purchasing module: purchase orders (/api/purchase-orders), receptions (/api/receptions) and supplier invoices
 (/api/invoices). A reception goes into the stock with POST /api/receptions/<no>/check (what it would put in, what
-must be fixed) and POST /api/receptions/<no>/post (receiving.py). SkyAI reads and writes the same records through the PowerWARE services
+must be fixed) and POST /api/receptions/<no>/post (receiving.py). SkyAI reads and writes the same records through the PowerERP web services (PowerWARE-compatible format)
 (powererp.integrations.powerware)."""
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from powererp.container import Container
 from powererp.core.http import json_payload
 from powererp.core.pagination import paginate_request
 from powererp.core.security import current_username
+from powererp.core.values import text
 
 from . import repository
 from .receiving import ReceptionStockService
@@ -33,92 +34,6 @@ __all__ = [
     "compute_invoice",
     "register",
     "repository",
-]
-
-# The full dataset starts with these invoices; the demo dataset with none (or its history)
-SAMPLE_INVOICES = [
-    {
-        "cNoFourn": "ZEPMAN",
-        "cNoFacture": "ZM-48812",
-        "dDateFacture": "2026-09-02",
-        "cNoCommAch": "",
-        "cDevise": "CAD",
-        "cStatut": "Posted",
-        "cSource": "ERP",
-        "dTransport": "0.00",
-        "dTotalTPS": "12.50",
-        "dTotalTVP": "24.94",
-        "lines": [
-            {
-                "cCodeProduit": "CLEAN-01",
-                "cDescription": "Industrial degreaser 20L",
-                "dQuantite": "2",
-                "dCoutUnitaire": "125.00",
-                "cGL": "5960",
-                "cCC1": "100",
-                "cCC2": "215",
-                "iNoReception": "",
-            },
-        ],
-    },
-    {
-        "cNoFourn": "MANSCO",
-        "cNoFacture": "SC-2024-0311",
-        "dDateFacture": "2024-03-15",
-        "cNoCommAch": "266009",
-        "cDevise": "CAD",
-        "cStatut": "Approved",
-        "cSource": "ERP",
-        "dTransport": "15.00",
-        "dTotalTPS": "0.00",
-        "dTotalTVP": "0.00",
-        "lines": [
-            {
-                "cCodeProduit": "AIR00276",
-                "cDescription": "MRFCP.08.1/8 Flow regulator",
-                "dQuantite": "10",
-                "dCoutUnitaire": "8.82",
-                "cGL": "",
-                "cCC1": "",
-                "cCC2": "",
-                "iNoReception": "335871",
-            },
-            {
-                "cCodeProduit": "AIR00273",
-                "cDescription": "MRFCP.1/4.1/4 Flow regulator",
-                "dQuantite": "10",
-                "dCoutUnitaire": "8.82",
-                "cGL": "",
-                "cCC1": "",
-                "cCC2": "",
-                "iNoReception": "335871",
-            },
-        ],
-    },
-    {
-        "cNoFourn": "RE3DIS",
-        "cNoFacture": "INV-77120",
-        "dDateFacture": "2026-09-20",
-        "cNoCommAch": "",
-        "cDevise": "CAD",
-        "cStatut": "Draft",
-        "cSource": "ERP",
-        "dTransport": "0.00",
-        "dTotalTPS": "22.50",
-        "dTotalTVP": "44.89",
-        "lines": [
-            {
-                "cCodeProduit": "SIGN",
-                "cDescription": "Trade show banners",
-                "dQuantite": "3",
-                "dCoutUnitaire": "150.00",
-                "cGL": "5960",
-                "cCC1": "100",
-                "cCC2": "400",
-                "iNoReception": "",
-            },
-        ],
-    },
 ]
 
 
@@ -191,12 +106,26 @@ def _blueprint(
 
 def register(app: Flask, c: Container, seed: dict) -> None:
     supplier_name = c.get("suppliers").name_of
+    references = c.get("references")
+
+    def company_currency() -> str:
+        """The currency of the company (Administration > System settings, company profile): CAD when none."""
+        if "company_profile" not in c:  # registered by Sales, after Purchasing
+            return "CAD"
+        return text(c.get("company_profile").get().get("cCurrency")).upper() or "CAD"
+
     numbering = c.register("numbering", DocumentNumbering())
-    pos = c.register("purchase_orders", PurchaseOrderService(supplier_name, numbering))
-    recs = c.register("receptions", ReceptionService(supplier_name))
-    billing = c.register("billing", BillingService())
-    invs = c.register("invoices", InvoiceService(supplier_name, billing, numbering, recs))
-    entry = c.register("reception_stock", ReceptionStockService(recs, lambda: c.get("stock"), current_username))
+    pos = c.register("purchase_orders", PurchaseOrderService(supplier_name, numbering, references))
+    recs = c.register("receptions", ReceptionService(supplier_name, pos, company_currency))
+    billing = c.register("billing", BillingService(company_currency))
+    invs = c.register("invoices", InvoiceService(supplier_name, billing, numbering, recs, company_currency))
+    entry = c.register(
+        "reception_stock", ReceptionStockService(recs, lambda: c.get("stock"), current_username, company_currency)
+    )
+    # A PO a reception or an invoice refers to is not deleted (nor its quantities changed); a supplier with
+    # purchasing documents is not deleted
+    references.register("purchase_order", repository.po_referenced)
+    references.register("supplier", repository.supplier_used)
     if "accounting_check" in c:  # the GL account and cost center of the lines typed on the screens
         recs.check_lines = invs.check_lines = c.get("accounting_check").lines
     app.register_blueprint(_blueprint(pos, recs, invs, entry))
@@ -210,13 +139,14 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     # Seed: the PowerWARE lists of the dataset; the invoices are computed now with the seed suppliers' names
     names = {s["cCode"].upper(): s["cName"] for s in seed["supplier_terms_data"]}
     seed_invoices = InvoiceService.prepare_seed(
-        seed.get("seed_invoices", SAMPLE_INVOICES), lambda code: names.get(str(code).strip().upper(), "")
+        seed.get("seed_invoices", []), lambda code: names.get(str(code).strip().upper(), "")
     )
     lifecycle = c.get("lifecycle")
     lifecycle.add_dataset(
         {"po_details": seed["po_details"], "unbilled_po": seed["unbilled_po"]},
         lambda d: repository.po_replace_all(d.get("po_details", []), d.get("unbilled_po", [])),
         repository.po_clear,
+        repository.has_documents,
     )
     lifecycle.add_dataset(
         {"receiving_details": seed["receiving_details"], "unbilled_receiving": seed["unbilled_receiving"]},

@@ -33,6 +33,92 @@ def test_powerware_services_need_the_key_when_set(anon, client):
     assert client.get(url).status_code == 200
 
 
+def test_powerware_services_are_closed_without_a_key(anon, monkeypatch):
+    """docs/decisions/0005: no ERP_API_KEY, no access (ERP_POWERWARE_OPEN=1 is the explicit opt-out)."""
+    url = PW + "/getSupplierTerm.p?COMPANY=MA2"
+    monkeypatch.delenv("ERP_API_KEY")
+    monkeypatch.delenv("ERP_POWERWARE_OPEN", raising=False)
+    assert anon.get(url).status_code == 401
+    monkeypatch.setenv("ERP_POWERWARE_OPEN", "1")
+    assert anon.get(url).status_code == 200
+
+
+def test_a_logged_in_session_does_not_open_the_powerware_services(admin, monkeypatch):
+    monkeypatch.delenv("ERP_API_KEY")
+    assert admin.get(PW + "/getSupplierTerm.p?COMPANY=MA2").status_code == 401
+
+
+def test_api_key_is_refused_on_the_administrator_routes(client):
+    assert client.get("/api/suppliers").status_code == 200
+    assert client.post("/api/gl-accounts", json={"cCode": "8801", "cDesc": "Key"}).status_code == 201
+    for method, url in (
+        ("get", "/api/users"),
+        ("get", "/api/roles"),
+        ("get", "/api/admin/backup"),
+        ("post", "/api/admin/backup/run"),
+        ("get", "/api/audit"),
+        ("get", "/api/privacy/policy"),
+        ("put", "/api/admin/company"),
+        ("post", "/api/reset"),
+        ("post", "/api/clear"),
+    ):
+        r = getattr(client, method)(url, json={}) if method != "get" else client.get(url)
+        assert r.status_code == 403, (method, url, r.status_code)
+        assert r.get_json() == {"error": "forbidden"}
+
+
+def _without_csrf_header(c):
+    c.environ_base.pop("HTTP_X_REQUESTED_WITH", None)
+    return c
+
+
+def test_a_change_with_the_session_cookie_needs_the_header_of_the_screens(admin):
+    _without_csrf_header(admin)
+    body = {"cCode": "8802", "cDesc": "Csrf"}
+    r = admin.post("/api/gl-accounts", json=body)
+    assert r.status_code == 403 and r.get_json() == {"error": "csrf"}
+    assert admin.get("/api/gl-accounts/8802").status_code == 404  # nothing saved; reads are not checked
+    assert admin.post("/api/gl-accounts", json=body, headers={"Origin": "http://evil.example"}).status_code == 403
+    assert admin.post("/api/gl-accounts", json=body, headers={"X-Requested-With": "XMLHttpRequest"}).status_code == 403
+    assert admin.post("/api/gl-accounts", json=body, headers={"X-Requested-With": "PowerERP"}).status_code == 201
+
+
+def test_a_same_origin_change_passes_the_csrf_check(admin):
+    _without_csrf_header(admin)
+    r = admin.post("/api/gl-accounts", json={"cCode": "8803", "cDesc": "O"}, headers={"Origin": "http://localhost"})
+    assert r.status_code == 201
+    r = admin.put(
+        "/api/gl-accounts/8803", json={"cCode": "8803", "cDesc": "R"}, headers={"Referer": "http://localhost/#gl"}
+    )
+    assert r.status_code == 200
+    assert admin.delete("/api/gl-accounts/8803", headers={"Origin": "null"}).status_code == 403
+
+
+def test_api_key_calls_and_login_are_not_csrf_checked(app, client):
+    assert (
+        _without_csrf_header(client).post("/api/gl-accounts", json={"cCode": "8804", "cDesc": "K"}).status_code == 201
+    )
+    c = _without_csrf_header(app.test_client())
+    assert c.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}).status_code == 200
+
+
+def test_request_bodies_are_limited(app, admin, monkeypatch):
+    assert app.config["MAX_CONTENT_LENGTH"] == 10 * 1024 * 1024
+    monkeypatch.setitem(app.config, "MAX_CONTENT_LENGTH", 200)
+    r = admin.post("/api/gl-accounts", json={"cCode": "8805", "cDesc": "x" * 500})
+    assert r.status_code == 413 and r.get_json() == {"error": "too_large"}
+
+
+def test_max_content_length_setting(monkeypatch):
+    from powererp.factory import max_content_length
+
+    monkeypatch.setenv("ERP_MAX_CONTENT_LENGTH", "2048")
+    assert max_content_length() == 2048
+    for bad in ("abc", "0", "-5", ""):
+        monkeypatch.setenv("ERP_MAX_CONTENT_LENGTH", bad)
+        assert max_content_length() == 10 * 1024 * 1024
+
+
 def test_login_ok_and_me(admin):
     me = admin.get("/api/auth/me").get_json()
     assert me["username"] == "admin" and me["role"] == "ADMIN" and me["isAdmin"] is True
@@ -51,12 +137,12 @@ def test_logout(admin):
 
 def test_admin_creates_user_and_user_cannot_manage_users(admin, app):
     name = _name()
-    r = admin.post("/api/users", json={"username": name, "name": "Test", "role": "user", "password": "secret1"})
+    r = admin.post("/api/users", json={"username": name, "name": "Test", "role": "user", "password": "Secret-123"})
     assert r.status_code == 201
     assert "password_hash" not in r.get_json()
 
     u = app.test_client()
-    assert u.post("/api/auth/login", json={"username": name, "password": "secret1"}).status_code == 200
+    assert u.post("/api/auth/login", json={"username": name, "password": "Secret-123"}).status_code == 200
     assert u.get("/api/suppliers").status_code == 200
     assert u.get("/api/users").status_code == 403
 
@@ -73,20 +159,20 @@ def test_user_rules(admin):
     }
     assert (
         admin.post(
-            "/api/users", json={"username": name, "name": "T", "role": "boss", "password": "secret1"}
+            "/api/users", json={"username": name, "name": "T", "role": "boss", "password": "Secret-123"}
         ).status_code
         == 400
     )
-    assert admin.post("/api/users", json={"username": name, "name": "T", "password": "secret1"}).status_code == 201
-    dup = admin.post("/api/users", json={"username": name.upper(), "name": "T", "password": "secret1"})
+    assert admin.post("/api/users", json={"username": name, "name": "T", "password": "Secret-123"}).status_code == 201
+    dup = admin.post("/api/users", json={"username": name.upper(), "name": "T", "password": "Secret-123"})
     assert dup.status_code == 409
 
 
 def test_inactive_user_cannot_login(admin, app):
     name = _name()
-    uid = admin.post("/api/users", json={"username": name, "name": "T", "password": "secret1"}).get_json()["id"]
+    uid = admin.post("/api/users", json={"username": name, "name": "T", "password": "Secret-123"}).get_json()["id"]
     assert admin.put(f"/api/users/{uid}", json={"name": "T", "active": False}).status_code == 200
-    r = app.test_client().post("/api/auth/login", json={"username": name, "password": "secret1"})
+    r = app.test_client().post("/api/auth/login", json={"username": name, "password": "Secret-123"})
     assert r.status_code == 401
 
 
@@ -99,16 +185,16 @@ def test_cannot_delete_self_or_last_admin(admin):
 
 def test_change_own_password(admin, app):
     name = _name()
-    admin.post("/api/users", json={"username": name, "name": "T", "password": "secret1"})
+    admin.post("/api/users", json={"username": name, "name": "T", "password": "Secret-123"})
     u = app.test_client()
-    u.post("/api/auth/login", json={"username": name, "password": "secret1"})
+    u.post("/api/auth/login", json={"username": name, "password": "Secret-123"})
     assert (
-        u.post("/api/auth/password", json={"current": "bad", "password": "secret2"}).get_json()["error"]
+        u.post("/api/auth/password", json={"current": "bad", "password": "Secret-456"}).get_json()["error"]
         == "bad_password"
     )
-    assert u.post("/api/auth/password", json={"current": "secret1", "password": "secret2"}).status_code == 200
+    assert u.post("/api/auth/password", json={"current": "Secret-123", "password": "Secret-456"}).status_code == 200
     u.post("/api/auth/logout")
-    assert u.post("/api/auth/login", json={"username": name, "password": "secret2"}).status_code == 200
+    assert u.post("/api/auth/login", json={"username": name, "password": "Secret-456"}).status_code == 200
 
 
 def test_admin_password_from_env_works(anon):

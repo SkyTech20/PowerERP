@@ -1,7 +1,7 @@
 """Access control: the screens a role can be given, their actions, and the permission each API route needs.
 
 A permission is "<screen>:<action>", e.g. "sales.invoices:post". The screens are the entries of the menu
-(static/js/menu.js, same keys); the tabs of a screen share its permissions. Every screen has "view"; most also
+(MENU in static/js/routes.js, same keys); the tabs of a screen share its permissions. Every screen has "view"; most also
 have "create", "edit" and "delete"; some have their own actions (post, print, credit, approve, create_po).
 
 Each API route (Flask endpoint) is classified here:
@@ -44,6 +44,16 @@ def _recipe_action(args: Mapping[str, str]) -> str:
     if action == "submit":
         return "edit"
     return "approve"  # approve, reject, obsolete, default (and unknown ones: 404 for whoever may approve)
+
+
+# POST /api/production-orders/<no>/<action>: completing, closing and reopening an order are actions of their own;
+# release / unrelease / cancel (and unknown ones: 404 for whoever may release) stay "release". Migration 0037 gave the
+# three new actions to every role that had "release", so nobody lost an ability.
+ORDER_ACTIONS = {"complete": "complete", "close": "close", "reopen": "reopen"}
+
+
+def _order_action(args: Mapping[str, str]) -> str:
+    return ORDER_ACTIONS.get(args.get("action", ""), "release")
 
 
 SCREENS: tuple[Screen, ...] = (
@@ -138,12 +148,12 @@ SCREENS: tuple[Screen, ...] = (
     Screen(
         "prod.orders",
         "prod",
-        actions=(*CRUD, "release", "report"),
+        actions=(*CRUD, "release", "complete", "close", "reopen", "report"),
         routes={
             "production.production_orders": "crud",
             "production.production_order": "crud",
             "production.production_order_calc": "view",
-            "production.production_order_action": "release",
+            "production.production_order_action": _order_action,
             "production.production_order_issue_check": "view",
             "production.production_order_floor": "report",
             "production.production_order_steps": "view",
@@ -219,6 +229,7 @@ SCREENS: tuple[Screen, ...] = (
         routes={
             "quality.nonconformances": "crud",
             "quality.nonconformance": "crud",
+            # close and reopen: reopening undoes a closing, so it takes the same right ("close"), on purpose
             "quality.nonconformance_action": "close",
         },
     ),

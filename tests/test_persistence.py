@@ -106,8 +106,9 @@ def test_reload_from_old_json_dataset(app, client):
     assert client.get("/api/summary").get_json()["glAccounts"] == 1
 
 
-def test_restart_keeps_the_changes(client, app):
-    """A restart on a database seeded with the same dataset keeps the data; another dataset re-seeds it."""
+def test_restart_keeps_the_changes(client, app, monkeypatch):
+    """A restart on a database seeded with the same dataset keeps the data; another dataset keeps it too, unless
+    a new ERP_RESEED token (docs/decisions/0006)."""
     from powererp.factory import _seed_or_migrate
     from powererp.seed.demo import DemoData
 
@@ -118,6 +119,10 @@ def test_restart_keeps_the_changes(client, app):
     _seed_or_migrate(c, demo)  # what create_app does when the ERP starts again
     assert _sql("SELECT description FROM gl_accounts WHERE code = '7777'") == [("Kept",)]
     db.set_setting("dataset", "older-dataset")
+    _seed_or_migrate(c, demo)
+    assert _sql("SELECT description FROM gl_accounts WHERE code = '7777'") == [("Kept",)]
+    assert db.get_setting("dataset") == "older-dataset"
+    monkeypatch.setenv("ERP_RESEED", "1")
     _seed_or_migrate(c, demo)
     assert _sql("SELECT description FROM gl_accounts WHERE code = '7777'") == []
     assert db.get_setting("dataset") == demo.name

@@ -18,7 +18,7 @@ def world():
     refs = {k: memory(v, keys=keys.get(k, ("cCode",))).get for k, v in LISTS.items()}
     recipes = RecipeService(memory([], keys=("cProduct", "cRevision")), refs, ReferenceRegistry())
     who = {"name": "marie", "admin": True}
-    flow = RecipeFlow(recipes, lambda: who["name"], lambda: who["admin"])
+    flow = RecipeFlow(recipes, lambda: who["name"], lambda: who["admin"], lambda: who["admin"])
     recipes.create(BREAD)
     return recipes, flow, who
 

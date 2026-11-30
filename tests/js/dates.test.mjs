@@ -1,6 +1,6 @@
 // The date filters (static/js/core.js: dateComplete, onDateFilter): checks that need no browser.
 // Run from the PowerERP folder (the CI runs the same):
-//   node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs
+//   node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import test, { mock } from "node:test";

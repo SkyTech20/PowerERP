@@ -1,7 +1,6 @@
 /* PowerERP: General ledger, suppliers, purchasing, invoices and users: list / form definitions. */
-import { CURRENCIES, api, esc, fmtDateTime, lang, money, num, roleName, sourceBadge, statusBadge, t, yesNo } from "../core.js";
+import { CURRENCIES, api, esc, fmtDateTime, lang, localDate, money, num, roleName, sourceBadge, statusBadge, t, yesNo } from "../core.js";
 import { RES } from "../registry.js";
-import { route } from "../router.js";
 import { setPrefill } from "../state.js";
 
 // General ledger: the type of an account, the descriptions in the language of the screen (English: else French)
@@ -34,7 +33,8 @@ const recStock = {
         + `${p.field && p.field !== "lines" ? " — " + esc(t(REC_FIELD_LABEL[p.field] || p.field)) : ""}${p.detail ? " — " + esc(p.detail) : ""}</li>`).join("")}</ul></div>`
       : check ? `<div class="alert success">${esc(t("rec.stock.ready"))}</div>` : "";
     const warnings = check && check.warnings.length
-      ? `<div class="alert">${check.warnings.map((w) => esc(t("rec.warn." + w.code))).join("<br>")}</div>` : "";
+      ? `<div class="alert">${check.warnings.map((w) => esc((w.iLine ? `${t("rec.stock.line")} ${w.iLine}${w.cProduct ? " (" + w.cProduct + ")" : ""}: ` : "")
+        + t("rec.warn." + w.code, { d: w.detail || "" }))).join("<br>")}</div>` : "";
     const head = (cols) => `<thead><tr>${cols.map(([l, n]) => `<th${n ? ' class="num"' : ""}>${esc(t(l))}</th>`).join("")}</tr></thead>`;
     let body;
     if (check) {
@@ -60,7 +60,7 @@ const recStock = {
 // The label of a field named in a problem
 const REC_FIELD_LABEL = {
   Entrepot: "f.Entrepot", CodeArticle: "f.CodeArticle", QuantiteRecue: "f.QuantiteRecue", cLocation: "f.rec.cLocation",
-  cLot: "f.rec.cLot", dExpiry: "f.rec.dExpiry", cSerial: "f.rec.cSerial",
+  cLot: "f.rec.cLot", dExpiry: "f.rec.dExpiry", cSerial: "f.rec.cSerial", dTauxChange: "f.dTauxChange",
 };
 
 Object.assign(RES, {
@@ -155,7 +155,7 @@ Object.assign(RES, {
       { f: "dTotalFacture", l: "f.dTotalFacture", num: true, fmt: (v, r) => esc(money(v, r.cDevise)) },
       { f: "cStatut", l: "f.cStatut", fmt: statusBadge }, { f: "cSource", l: "f.cSource", fmt: sourceBadge },
     ],
-    defaults: () => ({ cDevise: "CAD", cStatut: "Draft", dDateFacture: new Date().toISOString().slice(0, 10), dTransport: "0.00", dTotalTPS: "0.00", dTotalTVP: "0.00", lines: [{ dQuantite: "1" }] }),
+    defaults: () => ({ cDevise: "CAD", cStatut: "Draft", dDateFacture: localDate(), dTransport: "0.00", dTotalTPS: "0.00", dTotalTVP: "0.00", lines: [{ dQuantite: "1" }] }),
     sections: [{ t: "common.general", fields: [
       { f: "cNoFourn", l: "f.cNoFourn", req: true, lookup: "suppliers", fill: "cNomFourn" },
       { f: "cNomFourn", l: "f.cNomFourn", readonly: true, span: 2 },
@@ -188,7 +188,7 @@ Object.assign(RES, {
       { f: "dTotalAmount", l: "f.dTotalAmount", num: true, fmt: (v) => esc(money(v)) },
       { f: "lBlanketOrder", l: "f.lBlanketOrder", fmt: yesNo }, { f: "lUnbilled", l: "f.lUnbilled", fmt: yesNo },
     ],
-    defaults: () => ({ COMPANY: "MA2", dCreationDate: new Date().toISOString().slice(0, 10), lUnbilled: true, lBlanketOrder: false, dFreight: "0.00", dGST: "0.00", dPST: "0.00", lines: [{ cUnique: "1", dQuantity: "1" }] }),
+    defaults: () => ({ COMPANY: "MA2", dCreationDate: localDate(), lUnbilled: true, lBlanketOrder: false, dFreight: "0.00", dGST: "0.00", dPST: "0.00", lines: [{ cUnique: "1", dQuantity: "1" }] }),
     sections: [{ t: "common.general", fields: [
       { f: "cPO", l: "f.cPO", req: true, key: true },
       { f: "dCreationDate", l: "f.dCreationDate", type: "date" },
@@ -230,7 +230,7 @@ Object.assign(RES, {
     ],
     locked: (m) => !!m.lStockPosted,
     badge: (m, isNew) => (isNew ? "" : recBadge(m.lStockPosted)),
-    defaults: () => ({ COMPANY: "MA2", DateReception: new Date().toISOString().slice(0, 10), Statut: "Reçu", Entrepot: "ENT-01", Devise: "CAD", lUnbilled: true, Transport: "0.00", TPS: "0.00", TVQ: "0.00", lines: [] }),
+    defaults: () => ({ COMPANY: "MA2", DateReception: localDate(), Statut: "Reçu", Entrepot: "ENT-01", Devise: "CAD", lUnbilled: true, Transport: "0.00", TPS: "0.00", TVQ: "0.00", lines: [] }),
     sections: [{ t: "common.general", fields: [
       { f: "NoReception", l: "f.NoReception", req: true, key: true, inputmode: "numeric" },
       { f: "DateReception", l: "f.DateReception", req: true, type: "date" },
@@ -241,6 +241,7 @@ Object.assign(RES, {
       { f: "Entrepot", l: "f.Entrepot", lookup: "warehouses" },
       { f: "ResponsableReception", l: "f.ResponsableReception" },
       { f: "Devise", l: "f.Devise", type: "select", options: CURRENCIES.map((c) => [c, c]), raw: true },
+      { f: "dTauxChange", l: "f.dTauxChange", type: "number", help: "f.dTauxChange.help" },
       { f: "lUnbilled", l: "f.lUnbilled", type: "check", help: "f.lUnbilled.help" },
       { f: "Commentaires", l: "f.Commentaires", type: "textarea", span: 4 },
       { f: "dStockPosted", l: "f.dStockPosted", readonly: true, show: (m) => !!m.lStockPosted },

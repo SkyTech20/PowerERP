@@ -3,6 +3,7 @@
 import pytest
 
 from powererp.core.errors import AppError
+from powererp.core.values import round_half_up
 from powererp.modules.common.registry import ReferenceRegistry
 from powererp.modules.production.recipes import RecipeService, parse_predecessors, prepare_demo
 from tests.unit.helpers import memory
@@ -203,7 +204,8 @@ def test_explode(svc):
     assert mix["dCost"] == round(10 / 60 * 60 + 20 / 60 * 60, 2)
     assert (pack["dRunMin"], pack["dCost"]) == (40, round((10 + 40) / 60 * 30 * 2, 2))  # labour x crew of 2
     assert e["outputs"][0]["dQty"] == 8
-    assert e["dUnitCost"] == round(e["dTotalCost"] * 0.9 / 400, 4)  # the by-product carries 10 % of the cost
+    # the by-product carries 10 % of the cost (rounded half up, docs/decisions/0004)
+    assert e["dUnitCost"] == float(round_half_up(e["dTotalCost"] * 0.9 / 400, 4))
     # the product weighs 900, the mixer takes up to 800
     assert e["warnings"] == [
         {"iOpSeq": 10, "cResource": "PET1", "cAttribute": "poids", "dValue": 900, "dMin": "", "dMax": "800"}

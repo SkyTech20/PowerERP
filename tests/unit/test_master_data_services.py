@@ -25,8 +25,9 @@ def test_supplier_create_update_and_lookups():
     assert s.update("ACME", {"cName": "Acme inc.", "cCode": "OTHER"})["cCode"] == "ACME"
     assert s.name_of("acme") == "Acme inc." and s.name_of("") == "" and s.name_of("nope") == ""
     assert s.terms_lookup() == ([{"code": "N30", "label": "Net 30"}], 200)  # distinct terms
+    assert s.get("acme")["cCode"] == "ACME"  # a code ignores case, like everywhere in the ERP (review L19)
     with pytest.raises(NotFound):
-        s.get("acme")  # a screen URL must match the code exactly
+        s.get("nope")
 
 
 def test_gl_accounts():

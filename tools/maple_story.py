@@ -56,6 +56,8 @@ class Story:
     def __init__(self, app):
         self.app = app
         self.client = app.test_client()
+        # the header of the screens (static/js/core.js api()): changes made with the session cookie need it (CSRF)
+        self.client.environ_base["HTTP_X_REQUESTED_WITH"] = "PowerERP"
         self.now = ""
 
     @contextmanager

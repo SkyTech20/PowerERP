@@ -1,7 +1,8 @@
 /* PowerERP: Hash router: the URL -> the screen. */
 import { $, esc, t } from "./core.js";
-import { canOn, renderSidebar } from "./menu.js";
+import { renderSidebar } from "./menu.js";
 import { RES } from "./registry.js";
+import { canOn, currentPath, routeOf } from "./routes.js";
 import { accountView } from "./screens/account.js";
 import { auditView } from "./screens/audit.js";
 import { backupView } from "./screens/backups.js";
@@ -17,43 +18,11 @@ import { replenishmentView } from "./screens/replenishment.js";
 import { traceabilityView } from "./screens/traceability.js";
 import { roleFormView, rolesListView } from "./screens/roles.js";
 import { settingsView } from "./screens/settings.js";
-import { can, isAdmin, setView } from "./state.js";
-import { TABSETS } from "./views.js";
+import { can, isAdmin, navSeq, nextNav, setView } from "./state.js";
 
 // ------------------------------------------------------------------ Router
-export function currentPath() {
-  const h = location.hash.replace(/^#/, "");
-  return h ? (h.startsWith("/") ? h : "/" + h) : "/";
-}
-
-// Menu entries that open the first screen of a tab set
-export const ALIASES = { "/gl": "gl", "/admin/taxes": "taxcodes" };
-export const routeOf = (path) => {
-  const norm = "/" + path.split("/").filter(Boolean).join("/");
-  if (ALIASES[norm]) return { key: ALIASES[norm], rest: [] };
-  const key = Object.keys(RES).filter((k) => norm === RES[k].route || norm.startsWith(RES[k].route + "/"))
-    .sort((a, b) => RES[b].route.length - RES[a].route.length)[0];
-  return key ? { key, rest: norm.slice(RES[key].route.length).split("/").filter(Boolean) } : null;
-};
-// May the user open this path (a link to another screen, e.g. the product of a stock line)?
-export function canOpen(path) {
-  const parts = path.replace(/^#/, "").split("/").filter(Boolean);
-  if (parts.join("/") === "inv/replenishment") return can("inv.replenishment");
-  if (parts.slice(0, 2).join("/") === "prod/traceability") return can("prod.traceability");
-  if (parts.join("/") === "qa/lots") return can("qa.lots");
-  if (parts.join("/") === "rep/scor") return can("rep.scor");
-  const hit = routeOf(parts.join("/"));
-  return !hit || canOn(RES[hit.key]);
-}
-export function activeMenuRoute(path) {
-  if (path.startsWith("/prod/traceability")) return "/prod/traceability";
-  if (path === "/qa/lots") return "/qa/lots";
-  if (path === "/rep/scor") return "/rep/scor";
-  const hit = routeOf(path);
-  if (!hit) return path;
-  const R = RES[hit.key];
-  return R.menu || (R.tabset ? RES[TABSETS[R.tabset][0][0]].menu || RES[TABSETS[R.tabset][0][0]].route : R.route);
-}
+// The routes and the permission helpers are in routes.js (no import cycle); re-exported for the older importers.
+export { ALIASES, activeMenuRoute, canOpen, currentPath, routeOf } from "./routes.js";
 
 export function resolve(path) {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
@@ -83,19 +52,22 @@ export function resolve(path) {
   return formView(hit.key, hit.rest.join("/"));
 }
 
-export let navToken = 0;
+// Each navigation bumps navSeq (state.js) before the screen is created: the screen keeps that value (navGuard), and
+// an answer of the previous screen that arrives later is not rendered over this one. Neither is this one's answer
+// (or its error) once the user has moved on again.
 export async function route() {
-  const token = ++navToken;
+  const token = nextNav();
   renderSidebar();
   const v = resolve(currentPath());
   $("#view").innerHTML = `<div class="empty">${esc(t("common.loading"))}</div>`;
   try {
     await v.load();
-    if (token !== navToken) return;
+    if (token !== navSeq) return;
     setView(v);
     v.render();
     window.scrollTo(0, 0);
   } catch (e) {
+    if (token !== navSeq) return; // a failure of a screen the user already left
     $("#view").innerHTML = `<div class="card"><div class="empty">${esc(t("err.generic"))}</div></div>`;
   }
 }

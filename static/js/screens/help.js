@@ -3,7 +3,8 @@
    #/help/<code>      the page of the item's screen, scrolled to the item (sales.invoices.post)
    The server sends only the screens and items the user's role may see. */
 import { $, $$, api, enc, esc, lang, t } from "../core.js";
-import { MENU } from "../menu.js";
+import { MENU } from "../routes.js";
+import { debouncer, navGuard, onLeave } from "../state.js";
 
 const INTRO = "_intro";
 const moduleOf = (screen) => (screen.startsWith("_") ? "_" : screen.split(".")[0]);
@@ -81,8 +82,13 @@ export function cardsHtml(toc) {
 }
 
 let spy = null; // the observer that follows the section on screen
+const stopSpy = () => { if (spy) { spy.disconnect(); spy = null; } };
 export function helpView(code) {
-  let toc = null, page = null, loadedLang = "", query = "", results = null, timer = null;
+  let toc = null, page = null, loadedLang = "", query = "", results = null;
+  let searchSeq = 0; // the latest search: an older answer that arrives later is dropped
+  const live = navGuard(); // false once the user has moved to another screen
+  const debounce = debouncer(live);
+  onLeave(stopSpy); // the headings it observes leave the page with the screen
   const target = code || INTRO;
   async function load() {
     loadedLang = lang;
@@ -110,7 +116,7 @@ export function helpView(code) {
     return itemsHtml(page.items.slice(1));
   }
   function follow() { // the section on screen is the active one of the contents
-    if (spy) spy.disconnect();
+    stopSpy();
     const links = $$("[data-toc]");
     if (!links.length || typeof IntersectionObserver === "undefined") return;
     spy = new IntersectionObserver((entries) => {
@@ -120,7 +126,8 @@ export function helpView(code) {
     $$(".help-h2[id]").forEach((h) => spy.observe(h));
   }
   function render() {
-    if (loadedLang !== lang) { load().then(render); return; } // the language was switched
+    if (!live()) return; // an answer that arrived once the user had moved to another screen
+    if (loadedLang !== lang) { load().then(render, () => {}); return; } // the language was switched
     $("#view").innerHTML = `<div class="help-layout">
         <nav class="help-toc" aria-label="${esc(t("help.contents"))}">${tocHtml(toc, page.screen)}</nav>
         <div class="help-main">
@@ -133,10 +140,14 @@ export function helpView(code) {
       </div>`;
     const input = $("#helpSearch");
     input.addEventListener("input", () => {
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        query = input.value.trim();
-        results = query ? await api(`help/search?q=${enc(query)}&lang=${lang}`) : null;
+      debounce(async () => {
+        const n = ++searchSeq;
+        const q = input.value.trim();
+        let res = null;
+        try { res = q ? await api(`help/search?q=${enc(q)}&lang=${lang}`) : null; } catch (e) { return; }
+        if (n !== searchSeq || !live()) return; // a newer search is on its way, or the user left the screen
+        query = q;
+        results = res;
         const at = input.selectionStart;
         render();
         window.scrollTo(0, 0);

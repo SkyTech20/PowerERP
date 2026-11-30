@@ -79,6 +79,7 @@ RECIPE_STATUS = ("draft", "in_review", "approved", "obsolete")
 PROCESS_TYPES = ("discrete", "batch", "continuous")
 ISSUE_METHODS = ("manual", "backflush", "pick")
 OUTPUT_KINDS = ("coproduct", "byproduct")
+OUTPUT_ROLES = ("main", "coproduct", "byproduct")  # what a lot made by an order is (docs/decisions/0010)
 STEP_KINDS = ("instruction", "material_add", "parameter", "measure", "check", "timer", "output", "signature")
 STEP_DATA_TYPES = ("number", "text", "yes_no", "list", "photo")
 STEP_ON_FAIL = ("block", "warn", "hold_lot")
@@ -408,6 +409,7 @@ RECIPE = {
     "cChangeReason": "s",  # P10: why this version (shown in the history and the comparison)
     "dEffectiveFrom": "date",
     "dEffectiveTo": "date",
+    "lStrictIssue": "b",  # report refused while a lot-controlled material is not issued (else a warning)
 }
 # changed by the approval flow (P10), not by an edit
 RECIPE_EXTRA = {
@@ -522,7 +524,8 @@ PRODUCTION_ORDER_EXTRA = {
     "dActOperationCost": "d",  # the estimated operation cost for the quantity made (no labour reporting yet)
     "dActCost": "d",
     "dActUnitCost": "d",
-    "dVariance": "d",  # actual cost - estimated unit cost x quantity made
+    "dVariance": "d",  # actual cost - estimated cost of the whole order x made / quantity (decision 0010)
+    "dReportedCost": "d",  # the cost the reports took so far, before its split between the outputs (0010)
 }
 ORDER_MATERIAL = {  # the materials of the recipe for the quantity of the order, in stock units
     "iSeq": "i",
@@ -593,14 +596,26 @@ ORDER_OUTPUT = {  # M3b: the product made, put into the stock: the lots made
     "iMovement": "i",
     "dDate": "date",
     "cUser": "s",
-    "dQty": "d",  # in the unit of the recipe (the stock unit of the product)
+    "dQty": "d",  # in the stock unit of the product made
     "cUOM": "s",
     "cWarehouse": "s",
     "cLocation": "s",
     "cLot": "s",
     "dExpiry": "date",
-    "dUnitCost": "d",  # the estimated unit cost of the order
+    "dUnitCost": "d",  # its share of the actual cost of the order, per stock unit
     "dValue": "d",
+    "cProduct": "s",  # the product made: the order's, or a co-product / by-product of the recipe
+    "cKind": OUTPUT_ROLES,
+}
+ORDER_COPRODUCT = {  # the co-products and by-products of the recipe for the quantity of the order (0010)
+    "cProduct": "s",
+    "cKind": OUTPUT_KINDS,
+    "cDescFR": "s",
+    "cDescEN": "s",
+    "dQtyPlanned": "d",  # in the stock unit of the co-product
+    "cUOM": "s",
+    "dCostPct": "d",  # its share of the cost of the order
+    "dQtyDone": "d",
 }
 
 # ---------------------------------------------------------------- sales (V1): company profile and customers
@@ -623,6 +638,7 @@ COMPANY_PROFILE = {  # one row (cCode MAIN): the header of the invoices; the GST
     "cInvoiceNoteEN": "s",
     "iInvoiceStart": "i",  # the invoice numbers start at (V4: never below it; 0 = 1)
     "cLogo": "s",  # the logo printed on the documents: a PNG data URL ("" = none), set by its own endpoint
+    "cCurrency": "s",  # the company's currency (ISO code, CAD by default): costs and stock values (decision 0007)
 }
 CUSTOMER = {
     "cCode": "s",
@@ -711,6 +727,7 @@ SALES_INVOICE_EXTRA = {
     "dPosted": "ts",  # V4: posted (the stock went out, the invoice number given, no more changes)
     "cPostedBy": "s",
     "dCost": "d",  # cost of the goods sold (the value of the stock movements)
+    "snapshot": "json",  # posted: what was printed of the customer, the company and the taxes (decision 0017)
 }
 SALES_INVOICE_LINE = {
     "cProduct": "s",
@@ -819,7 +836,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "operations": {"cRunFormat": "min_per_unit", "iCrew": 1, "lReportingPoint": True, "lActive": True},
     "setup_matrices": {"cScope": "work_center", "lActive": True},
     "product_mfg": {"cMakeBuy": "make", "cTraceLevel": "lot"},
-    "company_profile": {"cCode": "MAIN", "cProvince": "QC", "cCountry": "CA"},
+    "company_profile": {"cCode": "MAIN", "cProvince": "QC", "cCountry": "CA", "cCurrency": "CAD"},
     "gl_accounts": {"cType": "expense", "lActive": True},
     "cost_centers": {"lActive": True},
     "price_lists": {"lActive": True},

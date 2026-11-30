@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import weakref
 from collections import deque
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
 
 from flask import Blueprint, Flask, jsonify, request
 
+from powererp import database
 from powererp import schemas as S
 from powererp.container import Container
 from powererp.core.errors import AppError
@@ -72,7 +76,24 @@ class UnitConversionService(CrudService):
     def __init__(self, repo: Store, units: UnitService):
         super().__init__(repo, S.UOM_CONVERSION, S.DEFAULTS["uom_conversions"])
         self.units = units
+        self.on_change: Callable[[], None] = lambda: None  # the UnitConverter forgets its cached conversions
         units.references.register("uom", self.uses)
+
+    # The UnitConverter forgets its cached conversions once the change is written (not before: a conversion read
+    # between the check and the write would be cached again with the old value)
+    def create(self, payload: Row) -> Row:
+        row = super().create(payload)
+        self.on_change()
+        return row
+
+    def update(self, key_values: Iterable[str], payload: Row) -> Row:
+        row = super().update(key_values, payload)
+        self.on_change()
+        return row
+
+    def delete(self, key_values: Iterable[str]) -> None:
+        super().delete(key_values)
+        self.on_change()
 
     def uses(self, code: str) -> bool:
         c = code.upper()
@@ -106,6 +127,12 @@ class UnitConversionService(CrudService):
         return {"iUnits": units, "iConversions": conversions}
 
 
+def _edge(graph: dict[str, dict[str, float]], x: str, y: str, f: float) -> None:
+    if f > 0 and x != y:
+        graph.setdefault(x, {})[y] = f
+        graph.setdefault(y, {})[x] = 1 / f
+
+
 class UnitConverter:
     """How many units of `to` make one unit of `from`, for a product or in general. The conversions of the
     product (its packaging: 1 BAG = 25 KG) come first, then the general ones; a chain is followed
@@ -113,6 +140,28 @@ class UnitConverter:
 
     def __init__(self, conversions: UnitConversionService):
         self.conversions = conversions
+        # the general conversions, read once per transaction (an invoice converts every line, a price list every
+        # price line): request session -> graph; dropped when a conversion is saved or deleted
+        self._graphs: weakref.WeakKeyDictionary[Any, dict[str, dict[str, float]]] = weakref.WeakKeyDictionary()
+        conversions.on_change = self.forget
+
+    def forget(self) -> None:
+        self._graphs = weakref.WeakKeyDictionary()
+
+    def _general(self) -> dict[str, dict[str, float]]:
+        try:
+            session: Any = database.current()
+        except RuntimeError:  # no request (unit tests on memory repositories): read every time
+            session = None
+        if session is not None and session in self._graphs:
+            return self._graphs[session]
+        graph: dict[str, dict[str, float]] = {}
+        for r in self.conversions.repo.all(lines=False):
+            if r["lActive"]:
+                _edge(graph, r["cFromUOM"].upper(), r["cToUOM"].upper(), number(r["dFactor"]))
+        if session is not None:
+            self._graphs[session] = graph
+        return graph
 
     def factor(self, from_uom: str, to_uom: str, product: Row | None = None) -> float | None:
         a, b = text(from_uom).upper(), text(to_uom).upper()
@@ -120,19 +169,10 @@ class UnitConverter:
             return None
         if a == b:
             return 1.0
-        graph: dict[str, dict[str, float]] = {}
-
-        def edge(x: str, y: str, f: float) -> None:
-            if f > 0 and x != y:
-                graph.setdefault(x, {})[y] = f
-                graph.setdefault(y, {})[x] = 1 / f
-
-        for r in self.conversions.repo.all(lines=False):
-            if r["lActive"]:
-                edge(r["cFromUOM"].upper(), r["cToUOM"].upper(), number(r["dFactor"]))
+        graph = {k: dict(v) for k, v in self._general().items()}
         stock = text((product or {}).get("cStockUOM")).upper()
         for c in (product or {}).get("conversions", []) if stock else []:
-            edge(text(c["cUOM"]).upper(), stock, number(c["dFactor"]))  # the product's own win (set last)
+            _edge(graph, text(c["cUOM"]).upper(), stock, number(c["dFactor"]))  # the product's own win (set last)
         seen, todo = {a: 1.0}, deque([a])
         while todo:
             x = todo.popleft()
@@ -150,12 +190,7 @@ class UnitConverter:
         stock = text(product.get("cStockUOM")).upper()
         if not stock:
             return []
-        graph: dict[str, set[str]] = {}
-        for r in self.conversions.repo.all(lines=False):
-            if r["lActive"] and number(r["dFactor"]) > 0:
-                a, b = r["cFromUOM"].upper(), r["cToUOM"].upper()
-                graph.setdefault(a, set()).add(b)
-                graph.setdefault(b, set()).add(a)
+        graph: dict[str, set[str]] = {x: set(ys) for x, ys in self._general().items()}
         for c in product.get("conversions", []):
             u = text(c["cUOM"]).upper()
             if u and number(c["dFactor"]) > 0:
@@ -195,6 +230,15 @@ class CategoryService(CrudService):
                 raise AppError("invalid_ref", "cParent")
             if self.find(parent) is None:
                 raise AppError("unknown_ref", "cParent")
+            # never a cycle: the category cannot be a parent, grandparent... of its own parent
+            parents = {text(r["cCode"]).upper(): text(r.get("cParent")).upper() for r in self.repo.all(lines=False)}
+            seen: set[str] = set()
+            code = parent.upper()
+            while code and code not in seen:
+                if code == row["cCode"].upper():
+                    raise AppError("category_cycle", "cParent")
+                seen.add(code)
+                code = parents.get(code, "")
 
     def before_delete(self, row: Row) -> None:
         self.references.check("category", row["cCode"])
@@ -203,7 +247,9 @@ class CategoryService(CrudService):
 def register(app: Flask, c: Container, seed: dict) -> None:
     units = c.register("units", UnitService(store("uoms"), c.get("references")))
     conversions = c.register("unit_conversions", UnitConversionService(store("uom_conversions"), units))
-    c.register("unit_converter", UnitConverter(conversions))
+    converter = c.register("unit_converter", UnitConverter(conversions))
+    c.get("lifecycle").on_clear(converter.forget)  # the conversions loaded again (reset, restore): read them again
+    c.get("lifecycle").after_load(lambda _data: converter.forget())
     categories = c.register("categories", CategoryService(store("product_categories"), c.get("references")))
     bp = Blueprint("catalog", __name__)
     register_crud_routes(bp, "uom", "uom", units, ("cCode", "cDescFR", "cDescEN"))
@@ -225,12 +271,12 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     app.register_blueprint(bp)
     c.get("lookups").register("uom", label_lookup(units, DESC_FR, DESC_EN))
 
-    def product_units():
+    def product_units(args: Mapping[str, str]) -> tuple[list[dict], int]:
         """The units of one product (?product=): those that convert to its stock unit, the sales unit first."""
-        prod = c.get("products").find(request.args.get("product", ""))
+        prod = c.get("products").find(args.get("product", ""))
         if prod is None:
             return [], 200
-        en = (request.args.get("lang") or "fr") == "en"
+        en = (args.get("lang") or "fr") == "en"
         rows = []
         for code in c.get("unit_converter").units_of(prod):
             u = units.find(code) or {"cCode": code}

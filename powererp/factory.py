@@ -9,9 +9,12 @@ through the services they get from the container, never through module-level sta
 
 from __future__ import annotations
 
+import logging
+import os
 from pathlib import Path
 
 from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import database, settings
 from .container import Container
@@ -39,15 +42,47 @@ from .modules.common.registry import ReferenceRegistry
 from .seed.demo import SCENARIOS, DemoData
 
 ROOT = Path(__file__).resolve().parent.parent
+logger = logging.getLogger(__name__)
+
+DEFAULT_MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MB: the largest request body (ERP_MAX_CONTENT_LENGTH, bytes)
+
+
+def max_content_length() -> int:
+    """ERP_MAX_CONTENT_LENGTH (bytes), else 10 MB; a value that is not a positive number is ignored."""
+    try:
+        value = int(os.environ.get("ERP_MAX_CONTENT_LENGTH", "") or DEFAULT_MAX_CONTENT_LENGTH)
+    except ValueError:
+        value = DEFAULT_MAX_CONTENT_LENGTH
+    return value if value > 0 else DEFAULT_MAX_CONTENT_LENGTH
+
+
+def trusted_proxies() -> int:
+    """ERP_TRUSTED_PROXIES: how many reverse proxies (nginx, a load balancer) stand before the ERP, else 0. With N > 0
+    the caller's address (audit log, login throttle) is taken from the last N hops of X-Forwarded-For (ProxyFix);
+    with 0 that header is ignored, since a client could write any address in it (docs/decisions/0014)."""
+    try:
+        return max(0, int(os.environ.get("ERP_TRUSTED_PROXIES", "") or 0))
+    except ValueError:
+        return 0
 
 
 def create_app(database_url: str | None = None, dataset: str | None = None) -> Flask:
     app = Flask("powererp", root_path=str(ROOT))
+    app.config["MAX_CONTENT_LENGTH"] = max_content_length()  # larger bodies: 413
+    if trusted_proxies():
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxies())  # type: ignore[method-assign]
     c = Container()
     app.extensions["powererp"] = c
     register_error_handlers(app)
 
-    c.register("database_url", settings.init(database_url))
+    c.register("database_url", settings.init(database_url))  # migrations, under the start-up lock
+    # secret key, first administrator and seed: one process at a time (gunicorn workers, two containers)
+    with database.startup_lock():
+        _build(app, c, dataset)
+    return app
+
+
+def _build(app: Flask, c: Container, dataset: str | None) -> None:
     audit.register(app, c)  # the audit trail (its hook runs after the commit of each request)
     auth.register(app, c)  # login, users, access control
     # the scenario chosen when the demo data was last reset (System settings), else the one the database was
@@ -56,13 +91,18 @@ def create_app(database_url: str | None = None, dataset: str | None = None) -> F
     _register_modules(app, c, demo)
     c.get("lookups").register("roles", auth.role_lookup(c.get("roles")))
     c.get("lifecycle").after_load(c.get("roles").load_demo)  # the example roles of the demo
-    admin.register(app)  # Administration > Backups
+    admin.register(app, c)  # Administration > Backups (BackupService "backups")
     privacy.register(app, c)  # Administration > Personal data (Quebec Law 25)
     manual.register(app, c)  # the help: manual of the screens (help/)
     database.init_app(app)  # one transaction per request
-    c.get("lifecycle").scenarios(demo.scenario, SCENARIOS, lambda scenario: _switch(c, dataset, scenario))
+    c.get("lifecycle").scenarios(
+        demo.scenario,
+        SCENARIOS,
+        lambda scenario: _switch(c, dataset, scenario),
+        stored=lambda: settings.get_setting("demo_scenario"),
+        rebuild=lambda scenario: demo_snapshot(dataset, scenario),
+    )
     _seed_or_migrate(c, demo)
-    return app
 
 
 def seeded_scenario() -> str:
@@ -99,27 +139,59 @@ def demo_snapshot(dataset: str | None, scenario: str) -> dict:
 
 
 def _switch(c: Container, dataset: str | None, scenario: str) -> None:
-    """Reset the demo data with another scenario, and keep it for the next starts."""
+    """Reset the demo data with another scenario, and keep it for the next starts (called by the admin "reset
+    demo" action: the settings are written in the transaction of that request)."""
     c.get("lifecycle").replace_snapshot(demo_snapshot(dataset, scenario))
     settings.set_setting("demo_scenario", scenario)
     settings.set_setting("dataset", DemoData.load(dataset, scenario).name)
 
 
+def reseed_requested() -> str:
+    """ERP_RESEED: a token ("2026-11-29-a"...) that asks for one re-seed; "", "0" or "off": none."""
+    token = os.environ.get("ERP_RESEED", "").strip()
+    return "" if token.lower() in ("", "0", "off", "false", "no") else token
+
+
 def _seed_or_migrate(c: Container, demo: DemoData) -> None:
-    """An empty database (or another dataset) gets the demo data; data of an older database kept as JSON
-    (legacy_datasets) is moved into the tables once. A database already seeded with this dataset keeps its data
-    on restart (changes made in the ERP are not lost; System settings > Reset demo data restores the demo)."""
+    """The start-up never replaces business data (docs/decisions/0006):
+    - a database already seeded with this dataset keeps its data on restart;
+    - the demo data is loaded only when every table of the demo is empty (a new database), or once for each new
+      ERP_RESEED token (the token used is saved in the setting reseed_token: a variable left set re-seeds once, not
+      at every start); a database holding data seeded from another dataset (ERP_DATASET / ERP_SCENARIO changed)
+      keeps it, with one warning in the log per dataset asked: System settings > Reset demo data (administrators)
+      or a new ERP_RESEED token switches;
+    - data of an older database kept as JSON (legacy_datasets) is moved into the tables, and only the documents
+      moved are removed (seeding never drops them).
+    Everything in one transaction: the seed, the move of the JSON documents and the settings."""
     lifecycle = c.get("lifecycle")
-    stored = settings.load_datasets()
-    same = settings.get_setting("dataset") == demo.name
-    if same and not stored:
-        return
     with database.unit_of_work():
-        if stored and same:
+        stored = settings.load_datasets()
+        seeded_with = settings.get_setting("dataset")
+        token = reseed_requested()
+        reseed = bool(token) and token != settings.get_setting("reseed_token")
+        if token and not reseed:
+            logger.info("PowerERP: ERP_RESEED=%s was already applied; the data is kept (remove the variable)", token)
+        if seeded_with != demo.name or reseed:
+            if not reseed and lifecycle.has_data():
+                if settings.get_setting("dataset_kept_for") != demo.name:  # once per dataset asked, not every start
+                    logger.warning(
+                        "PowerERP: the database holds data (seeded with %r); the dataset %r is not loaded over it. "
+                        "Use System settings > Reset demo data, or start once with ERP_RESEED=<new token>.",
+                        seeded_with,
+                        demo.name,
+                    )
+                    settings.set_setting("dataset_kept_for", demo.name)
+            else:
+                if reseed:
+                    logger.warning(
+                        "PowerERP: ERP_RESEED=%s: THE DEMO DATA %r REPLACES EVERY TABLE OF THE DEMO (once for this "
+                        "token)",
+                        token,
+                        demo.name,
+                    )
+                    settings.set_setting("reseed_token", token)
+                lifecycle.seed()
+                settings.set_setting("dataset", demo.name)
+        if stored:
             lifecycle.load(stored)
-            moved = [k for k in lifecycle.keys() if k in stored]
-        else:
-            lifecycle.seed()
-            moved = lifecycle.keys()
-    settings.drop_datasets(moved)
-    settings.set_setting("dataset", demo.name)
+            settings.drop_datasets([k for k in lifecycle.keys() if k in stored])

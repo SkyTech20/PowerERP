@@ -5,12 +5,12 @@
 
 [tool.black]
 line-length = 120
-target-version = ["py310"]
+target-version = ["py312"]
 extend-exclude = "migrations/versions"
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py312"
 extend-exclude = ["migrations/versions", ".venv"]
 
 [tool.ruff.lint]
@@ -29,7 +29,7 @@ ignore = [
 known-first-party = ["powererp"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.12"
 files = ["powererp"]
 ignore_missing_imports = true
 check_untyped_defs = true

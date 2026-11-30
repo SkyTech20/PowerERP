@@ -4,6 +4,8 @@ import { RES } from "./registry.js";
 
 // ------------------------------------------------------------------ Views
 export const listState = {};
+// On logout: the next user starts with fresh lists (no search, page or filter of the previous one)
+export function clearListState() { Object.keys(listState).forEach((k) => delete listState[k]); }
 
 export function pageHead(title, sub, actions, crumbs) {
   return `<div class="page-head"><div>${crumbs ? `<div class="crumbs">${crumbs}</div>` : ""}<h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div>

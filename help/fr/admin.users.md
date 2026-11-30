@@ -42,7 +42,7 @@ Décoché : l'utilisateur ne peut plus se connecter. Le dernier administrateur a
 
 ### Nouveau mot de passe {#admin.users.password}
 
-Au moins 6 caractères. Obligatoire pour un nouvel utilisateur. En modification, laissez vide pour garder le mot de passe actuel. Chaque utilisateur peut aussi changer son propre mot de passe dans **Mon compte**.
+Au moins 10 caractères, ni le nom d'utilisateur ni un seul caractère répété. Obligatoire pour un nouvel utilisateur. En modification, laissez vide pour garder le mot de passe actuel. Chaque utilisateur peut aussi changer son propre mot de passe dans **Mon compte**.
 
 ## Quand un changement compte {#admin.users.when}
 

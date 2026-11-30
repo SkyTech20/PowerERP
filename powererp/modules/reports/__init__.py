@@ -9,6 +9,7 @@ from flask import Blueprint, Flask, jsonify, request
 
 from powererp.container import Container
 
+from . import repository
 from .kpi import KpiService
 
 
@@ -22,13 +23,14 @@ def register(app: Flask, c: Container) -> None:
         "kpi",
         KpiService(
             {
-                "invoices": optional("sales_invoices", lambda s: s.list(), []),
+                "invoices": optional("sales_invoices", lambda s: s.headers(), []),
                 "orders": optional("production_orders", lambda s: s.list(), []),
                 "receptions": optional("receptions", lambda s: s.list(), []),
                 "ncs": optional("nonconformances", lambda s: s.list(), []),
                 "lot_statuses": optional("lot_status", lambda s: s.statuses(), {}),
                 "balances": lambda: c.get("stock").balances(),
-                "movements": lambda: c.get("stock").ledger.all(),
+                "movements_between": repository.movements_between,  # the period only, filtered by the database
+                "last_out": repository.last_out,
                 "products": lambda: c.get("stock").products_repo.all(lines=False),
                 "unit_cost": lambda prod: c.get("stock").unit_cost(prod),
             }

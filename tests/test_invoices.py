@@ -68,5 +68,8 @@ def test_update_and_delete_invoice(client):
         json=_inv(cStatut="Posted", lines=[{"cCodeProduit": "A", "dQuantite": "1", "dCoutUnitaire": "5"}]),
     ).get_json()
     assert upd["cStatut"] == "Posted" and upd["dTotalFacture"] == "5.00"
-    assert client.delete(f"/api/invoices/{inv['id']}").status_code == 200
-    assert client.get(f"/api/invoices/{inv['id']}").status_code == 404
+    # posted: no longer deleted (decision 0008); a draft is
+    assert client.delete(f"/api/invoices/{inv['id']}").status_code == 409
+    draft = client.post("/api/invoices", json=_inv(cNoFacture="DEL-1")).get_json()
+    assert client.delete(f"/api/invoices/{draft['id']}").status_code == 200
+    assert client.get(f"/api/invoices/{draft['id']}").status_code == 404

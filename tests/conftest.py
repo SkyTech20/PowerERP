@@ -61,11 +61,26 @@ os.environ.pop("ERP_COOKIE_SECURE", None)
 os.environ["ERP_SCENARIO"] = "manufacturing"  # the tests start with the manufacturing demo (maple is the default)
 
 
+def _client_class():
+    from flask.testing import FlaskClient
+
+    class ScreenClient(FlaskClient):
+        """A test client that sends the X-Requested-With header of the screens (static/js/core.js api()): the
+        changes made with the session cookie need it (CSRF). Remove it from environ_base to test without."""
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.environ_base["HTTP_X_REQUESTED_WITH"] = "PowerERP"
+
+    return ScreenClient
+
+
 @pytest.fixture(scope="session")
 def app():
     import app as erp_app  # noqa: E402  (needs the environment above)
 
     erp_app.app.config.update(TESTING=True)
+    erp_app.app.test_client_class = _client_class()
     return erp_app.app
 
 
@@ -133,8 +148,8 @@ class DemoSnapshot:
 
 @pytest.fixture(scope="session")
 def demo_snapshot(app):
-    c = app.test_client()
-    c.environ_base["HTTP_X_API_KEY"] = API_KEY
+    c = app.test_client()  # /api/reset is for a logged-in administrator (the API key is refused there)
+    assert c.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}).status_code == 200
     assert c.post("/api/reset").status_code == 200
     snap = DemoSnapshot(TEST_DATABASE_URL)
     snap.take()

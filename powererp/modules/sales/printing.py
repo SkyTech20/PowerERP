@@ -19,7 +19,7 @@ import re
 from datetime import date, timedelta
 from typing import Any
 
-from powererp.core.values import number
+from powererp.core.values import number, round_half_up, unit_cost
 
 Row = dict[str, Any]
 
@@ -96,8 +96,8 @@ TEXTS: dict[str, dict[str, str]] = {
 
 
 def money(v: Any, lang: str) -> str:
-    """1234.5 -> "1 234,50 $" (fr) / "$1,234.50" (en)."""
-    n = round(number(v), 2)
+    """1234.5 -> "1 234,50 $" (fr) / "$1,234.50" (en), rounded half up (docs/decisions/0004)."""
+    n = round_half_up(v, 2)
     s = f"{abs(n):,.2f}"
     sign = "-" if n < 0 else ""
     if lang == "fr":
@@ -111,6 +111,18 @@ def decimal(v: Any, lang: str, places: int | None = None) -> str:
     s = f"{n:,.{places}f}" if places is not None else f"{n:,.6f}".rstrip("0").rstrip(".")
     if lang == "fr":
         return s.replace(",", " ").replace(".", ",")
+    return s
+
+
+def price(v: Any, lang: str) -> str:
+    """A unit price as it was calculated: 2 to 4 decimals (unit_cost: "1.2346", "2.00"), the decimal comma in fr."""
+    s = unit_cost(v)
+    whole, _, decimals = s.partition(".")
+    sign = "-" if whole.startswith("-") else ""
+    whole = f"{int(whole.lstrip('-') or 0):,}"
+    s = f"{sign}{whole}.{decimals}"
+    if lang == "fr":
+        return s.replace(",", " ").replace(".", ",")
     return s
 
 
@@ -159,9 +171,9 @@ def context(
             "cDescription": ln["cDescription"],
             "qty": decimal(ln["dQty"], lang),
             "cUOM": ln["cUOM"],
-            "price": decimal(ln["dPrice"], lang, 2),
+            "price": price(ln["dPrice"], lang),
             "discount": decimal(ln["dDiscountPct"], lang) if number(ln["dDiscountPct"]) else "",
-            "net": decimal(ln["dNetPrice"], lang, 2),
+            "net": price(ln["dNetPrice"], lang),
             "amount": money(ln["dAmount"], lang),
             "taxGroup": ln.get("cTaxGroup", "") if ln.get("cTaxGroup") != inv.get("cTaxGroup") else "",
             "lots": by_line.get(i, []),

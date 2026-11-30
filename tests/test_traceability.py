@@ -5,9 +5,10 @@ import io
 
 import pytest
 from conftest import new_reception
+from test_production_floor import day
 
 URL = "/api/production-orders"
-DAY = "2026-12-01"
+DAY = day()  # the shop floor posts on today (docs/decisions/0012)
 
 
 def _move(client, prod, loc, lot, exp, qty, cost):
@@ -98,7 +99,7 @@ def test_lookups_and_unknown_lot(client, made):
     products = {r["code"] for r in client.get("/api/lookups/traced_products?all=1").get_json()}
     assert {"FARINE-T55", "PAIN-BL-675", "LEVURE"} <= products and "SAC-PAIN" not in products
     lots = client.get("/api/lookups/trace_lots?product=PAIN-BL-675").get_json()
-    assert [(r["code"], r["label"]) for r in lots] == [("MO1", "2026-12-08 · 155")]
+    assert [(r["code"], r["label"]) for r in lots] == [("MO1", f"{day(7)} · 155")]
     r = client.get("/api/traceability?product=PAIN-BL-675&lot=NOPE")
     assert r.status_code == 404 and r.get_json()["error"] == "unknown_lot"
     assert client.get("/api/traceability?product=PAIN-BL-675").status_code == 404
@@ -128,12 +129,12 @@ def test_export_is_a_spreadsheet(client, made):
     assert client.get("/api/traceability/export?product=FARINE-T55&lot=X").status_code == 404
 
 
-def test_export_has_the_company_logo_above_the_summary(client, made):
+def test_export_has_the_company_logo_above_the_summary(client, admin, made):
     from openpyxl import load_workbook
 
     from tests.test_company_logo import data_url
 
-    assert client.put("/api/admin/company/logo", json={"cLogo": data_url(size=(600, 150))}).status_code == 200
+    assert admin.put("/api/admin/company/logo", json={"cLogo": data_url(size=(600, 150))}).status_code == 200
     r = client.get("/api/traceability/export?product=FARINE-T55&lot=F-REC&lang=en")
     wb = load_workbook(io.BytesIO(r.data))
     ws = wb["Summary"]

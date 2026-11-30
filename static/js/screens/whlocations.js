@@ -1,7 +1,7 @@
 /* PowerERP: the Locations tab of a warehouse (Inventory > Warehouses): its locations, a new one, and
    Generate locations (every aisle x rack x level x bin of the ranges typed, coded zone-aisle-rack-level-bin). */
 import { $, $$, api, enc, esc, t, toast } from "../core.js";
-import { canOn } from "../menu.js";
+import { canOn } from "../routes.js";
 import { RES } from "../registry.js";
 import { setPrefill } from "../state.js";
 
