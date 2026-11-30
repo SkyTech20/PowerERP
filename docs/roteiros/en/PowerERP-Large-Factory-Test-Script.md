@@ -378,7 +378,7 @@ One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Pref
 | PO-1002 | SUCRES-LAUR | SUCRE 500 KG × 1.10; PECTINE 10 KG × 18.00 | $730.00 |
 | PO-1003 | EMBAL-QC | POT-250 1200 × 0.38; COUV-63 1200 × 0.09; ETIQ-CONF 1200 × 0.04; SACHET-200 600 × 0.12 | $684.00 |
 
-**Purchasing > Receptions** (today's date, *Warehouse* MP). On each line type the *Location* and the *Supplier lot*; leave *Lot* (Automatic), *Expiry*, *GL*, *CC1* and *CC2* empty: the ERP proposes the lot and expiry on **Check**, and the account comes from the product.
+**Purchasing > Receptions** (today's date, *Warehouse* MP). On each line type the *Location* and the *Supplier lot*; leave *Lot* (Automatic), *Expiry*, *GL*, *CC1* and *CC2* empty: the ERP proposes the lot and expiry on **Check**.
 
 | Reception | PO | Lines (location, supplier lot) |
 |---|---|---|

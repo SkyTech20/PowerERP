@@ -378,7 +378,7 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 | PO-1002 | SUCRES-LAUR | SUCRE 500 KG × 1,10; PECTINE 10 KG × 18,00 | 730,00 $ |
 | PO-1003 | EMBAL-QC | POT-250 1200 × 0,38; COUV-63 1200 × 0,09; ETIQ-CONF 1200 × 0,04; SACHET-200 600 × 0,12 | 684,00 $ |
 
-**Purchasing > Receptions** (data de hoje, *Warehouse* MP). Em cada linha digite a *Location* e o *Supplier lot*; deixe *Lot* (Automatic), *Expiry*, *GL*, *CC1* e *CC2* vazios: o ERP propõe lote e validade no **Check**, e a conta vem do produto.
+**Purchasing > Receptions** (data de hoje, *Warehouse* MP). Em cada linha digite a *Location* e o *Supplier lot*; deixe *Lot* (Automatic), *Expiry*, *GL*, *CC1* e *CC2* vazios: o ERP propõe lote e validade no **Check**.
 
 | Reception | PO | Linhas (location, lote do fornecedor) |
 |---|---|---|
