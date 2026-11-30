@@ -21,6 +21,12 @@ location -> the Locations tab of its warehouse). Users expected Save to close th
 - Hand-written screens: Roles (`screens/roles.js`) follows the same rule: a new role opens (its users and history
   tabs exist once it is saved, and a role copied from another is usually adjusted next), an edit goes back to the
   list of the roles. Settings, backups and privacy are single pages with no list: they stay.
+- A form opened from another screen goes back there, not to its list: the opener calls
+  `setReturnTo({ key, route, tab })` (`state.js`) just before it navigates, and the next form of that resource
+  takes it as its `home()` and tab (read once; the router clears it after every navigation, and a reload
+  loses it: the form then returns to its list). Used by the Manufacturing tab of a product: the manufacturing data
+  (`productmfg`) opened from it, new or existing, returns to the product on that tab. Opened from the menu, it
+  returns to its list as before.
 
 ## Rejected alternatives
 - A hard-coded list of resources in `form.js`: a new resource would have to change the generic form.

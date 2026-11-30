@@ -94,6 +94,23 @@ export function roundText(v, places = 2) {
   return roundDecimal(s, places);
 }
 export const roundHalfUp = (v, places = 2) => Number(roundText(v, places));
+// A decimal field (name starting with "d": dPrice1, dQty...) as shown in its input once left: the number typed, with at
+// least 2 decimals and the separator of the language ("0,38" -> "0.38" in English, "4.2" -> "4,20" in French);
+// extra decimals are kept ("0.1234"), trailing zeros after the 2nd dropped ("0.3800" -> "0.38"); no grouping of the
+// thousands (the text stays easy to edit). Empty stays empty; a text without a digit is left as typed (the server
+// says it is not a number).
+export function decimalShown(v) {
+  const raw = v == null ? "" : String(v).trim();
+  const s = decimalText(raw, "");
+  if (!s) return raw;
+  const neg = s.startsWith("-");
+  const [ip, fp = ""] = s.replace("-", "").split(".");
+  const whole = ip.replace(/^0+(?=\d)/, "") || "0";
+  const frac = fp.replace(/0+$/, "").padEnd(2, "0");
+  const zero = !/[1-9]/.test(whole + frac);
+  return (neg && !zero ? "-" : "") + whole + (lang === "fr" ? "," : ".") + frac;
+}
+export const isDecimalField = (f) => typeof f === "string" && /^d[A-Z]/.test(f);
 // Amount/quantity inputs: drop anything that is not a digit, separator or minus ("$", spaces, letters).
 export const numOnly = (el) => {
   const v = el.value, c = v.replace(/[^\d.,-]/g, "");

@@ -267,6 +267,8 @@ input[readonly] { background: var(--surface-2); color: var(--muted); }
 table.grid.lines tr.diff td { background: #fff8e6; }
 .lines input[type=checkbox] { width: 16px; height: 16px; }
 .lines select { padding: 5px 7px; font-size: 13px; }
+/* a lookup in a line shows "code — description": wide enough to read it; the column grows and .table-wrap scrolls */
+.lines select[data-lookup] { min-width: 220px; }
 .notice { border-color: #b7e3c8; background: #f1fbf5; }
 .notice .card-body { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sim-result { margin-top: 14px; }

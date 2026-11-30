@@ -58,7 +58,8 @@ class LookupRegistry(dict):
 
 
 def label_lookup(service, fr_fields: tuple[str, ...], en_fields: tuple[str, ...] | None = None, keep=None, limit=200):
-    """A lookup of a master file: code + label in the language asked (args lang=fr|en, French by default)."""
+    """A lookup of a master file: code + label in the language asked (args lang=fr|en, French by default).
+    The fields of a language are tried in order: the first one filled is the label (cDescEN, else cDescFR)."""
     en_fields = en_fields or fr_fields
 
     def fn(args: Mapping[str, str] | None = None) -> tuple[list[dict], int]:
@@ -67,7 +68,7 @@ def label_lookup(service, fr_fields: tuple[str, ...], en_fields: tuple[str, ...]
         for r in service.repo.all(lines=False):
             if keep and not keep(r):
                 continue
-            rows.append({"code": r["cCode"], "label": " · ".join(text(r.get(f)) for f in fields if text(r.get(f)))})
+            rows.append({"code": r["cCode"], "label": next((text(r.get(f)) for f in fields if text(r.get(f))), "")})
         return rows, limit
 
     return fn

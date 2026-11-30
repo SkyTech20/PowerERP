@@ -123,3 +123,20 @@ test("localDate: the day in the user's time zone, not the UTC one", () => {
   assert.equal(C.localDaysAgo(0, late), "2026-11-29");
   assert.match(C.localDate(), /^\d{4}-\d{2}-\d{2}$/);
 });
+
+test("decimalShown: a decimal field left shows at least 2 decimals, with the separator of the language", () => {
+  try {
+    C.setLangValue("en");
+    const en = [["0,38", "0.38"], ["4.2", "4.20"], ["12", "12.00"], ["0.3800", "0.38"], ["0.1234", "0.1234"], ["007.5", "7.50"],
+      ["-0", "0.00"], ["-1,5", "-1.50"], ["$1,234.5", "1234.50"], ["", ""], [null, ""], ["abc", "abc"], [" 3 ", "3.00"]];
+    for (const [typed, shown] of en) assert.equal(C.decimalShown(typed), shown, String(typed));
+    C.setLangValue("fr");
+    assert.equal(C.decimalShown("0.38"), "0,38");
+    assert.equal(C.decimalShown("4,2"), "4,20");
+    assert.equal(C.decimalShown(C.decimalShown("1234.5")), "1234,50"); // shown again: the same text
+  } finally {
+    C.setLangValue("en");
+  }
+  assert.ok(C.isDecimalField("dPrice1") && C.isDecimalField("dQty"));
+  assert.ok(!C.isDecimalField("iSeq") && !C.isDecimalField("cCode") && !C.isDecimalField("date") && !C.isDecimalField(undefined));
+});

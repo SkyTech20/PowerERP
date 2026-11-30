@@ -1,7 +1,7 @@
 /* PowerERP: Production: list / form definitions. P1: the reference lists of the shop floor; P2: calendars. */
-import { $, $$, api, enc, esc, fmtDateTime, lang, localDate, money, numOnly, onDateFilter, t, toast, yesNo } from "../core.js";
+import { $, $$, api, enc, esc, fmtDateTime, lang, localDate, money, num, numOnly, onDateFilter, t, toast, yesNo } from "../core.js";
 import { RES } from "../registry.js";
-import { can } from "../state.js";
+import { can, setReturnTo } from "../state.js";
 import { descCol, dl, newWith, optBadge, opts, today } from "./inventory.js";
 
 export const DOWNTIME_GROUPS = ["breakdown", "setup", "minor_stop", "reduced_speed", "no_material", "no_operator", "quality", "planned", "other"];
@@ -49,7 +49,7 @@ Object.assign(RES, {
 export const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 const weekdayOpts = WEEKDAYS.map((d) => [String(d), "mfg.wd." + d]);
 // 2250 -> "37.5 h" / "37,5 h"
-export const hours = (min) => `${new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: 2 }).format((Number(min) || 0) / 60)} h`;
+export const hours = (min) => `${new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: 2 }).format(num(min) / 60)} h`;
 const monday = (iso) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return localDate(d); }; // local date (decision 0016)
 const dayName = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(lang === "fr" ? "fr-CA" : "en-CA", { weekday: "long", day: "numeric", month: "long" });
 
@@ -252,8 +252,8 @@ Object.assign(RES, {
 
 // ------------------------------------------------------------------ P5: standard operations
 export const RUN_FORMATS = ["min_per_unit", "units_per_hour", "min_per_lot"];
-const fmtNum = (v) => new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: 2 }).format(Number(v) || 0);
-const minutesText = (m) => `${fmtNum(m)} min${Number(m) >= 60 ? ` (${hours(m)})` : ""}`;
+const fmtNum = (v) => new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: 2 }).format(num(v)); // num(): the text may use a comma ("5,00" in French)
+const minutesText = (m) => `${fmtNum(m)} min${num(m) >= 60 ? ` (${hours(m)})` : ""}`;
 
 // Time of a quantity, at the standard or on a resource (its speed and the efficiency of its work center)
 const timeCalculator = {
@@ -422,7 +422,9 @@ Object.assign(RES, {
   },
 });
 
-// The "Manufacturing" tab of the product screen (Inventory > Products): a summary and a link to the data above
+// The "Manufacturing" tab of the product screen (Inventory > Products): a summary and a link to the data above;
+// the form opened from there goes back to this tab of the product (Cancel, Save, Delete)
+const backToProduct = (m) => setReturnTo({ key: "productmfg", route: RES.products.route + "/" + enc(m.cCode), tab: "mfg" });
 if (RES.products) {
   RES.products.formTabs = [...RES.products.formTabs, ["mfg", "mfg.pm.tab"]];
   RES.products.panels = [...(RES.products.panels || []), {
@@ -432,6 +434,7 @@ if (RES.products) {
     bind: (m) => {
       api(`product-mfg/${enc(m.cCode)}`).then((r) => {
         $("#pmAction").innerHTML = `<a class="btn small" href="#/prod/items/${enc(m.cCode)}">${esc(t("mfg.pm.edit"))} →</a>`;
+        $("#pmAction a").addEventListener("click", () => backToProduct(m));
         const row = (l, v) => `<tr><td>${esc(t(l))}</td><td>${v}</td></tr>`;
         $("#pmSummary").innerHTML = `<table class="grid"><tbody>
           ${row("mfg.f.cMakeBuy", esc(t("mfg.o.mb." + r.cMakeBuy)) + (r.lPhantom ? ` <span class="badge">${esc(t("mfg.f.lPhantom"))}</span>` : ""))}
@@ -443,7 +446,7 @@ if (RES.products) {
       }).catch(() => {
         $("#pmSummary").innerHTML = `<div class="empty">${esc(t("mfg.pm.none"))}</div>`;
         $("#pmAction").innerHTML = `<button class="btn small" id="pmAdd">＋ ${esc(t("mfg.pm.add"))}</button>`;
-        $("#pmAdd").addEventListener("click", () => newWith("productmfg", { cProduct: m.cCode }));
+        $("#pmAdd").addEventListener("click", () => { backToProduct(m); newWith("productmfg", { cProduct: m.cCode }); });
       });
     },
   }];
@@ -760,7 +763,7 @@ export const ORDER_STATUS = ["draft", "released", "in_progress", "completed", "c
 const ORDER_BADGE = { draft: "Draft", released: "Approved", in_progress: "SkyAI", completed: "Posted", closed: "Paid", cancelled: "no" };
 const orderBadge = (v) => (v ? `<span class="badge ${ORDER_BADGE[v] || ""}">${esc(t("prod.ord.status." + v))}</span>` : "");
 const qtyUom = (v, u) => `${esc(fmtNum(v))} ${esc(u || "")}`;
-const money4 = (v) => new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(Number(v) || 0);
+const money4 = (v) => new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(num(v));
 
 // What the server recalculates after a change: another product takes its own recipe (and its default warehouse)
 export function prepareOrderRecalc(m, field) {
@@ -1029,7 +1032,7 @@ const stepsPanel = {
         ${s.cCondition ? `<div class="muted">${esc(t("mfg.st.onlyIf", { c: s.cCondition }))}</div>` : ""}
         ${stepText(s) ? `<p>${esc(stepText(s))}</p>` : ""}
         ${s.cKind === "timer" ? `<p>⏱️ ${esc(minutesText(s.dDurationMin))}</p>` : ""}
-        ${s.cFrequency !== "once" ? `<div class="muted">${esc(t("mfg.o.fq." + s.cFrequency))}${Number(s.dFrequencyValue) ? " " + esc(fmtNum(s.dFrequencyValue)) : ""}</div>` : ""}
+        ${s.cFrequency !== "once" ? `<div class="muted">${esc(t("mfg.o.fq." + s.cFrequency))}${num(s.dFrequencyValue) ? " " + esc(fmtNum(s.dFrequencyValue)) : ""}</div>` : ""}
         ${s.lBlocking ? `<div class="alert error">⛔ ${esc(t("prod.st.blocking"))}</div>` : ""}
         ${recs.length ? `<ul class="st-records">${recs.slice().reverse().map(recordLine).join("")}</ul>` : ""}
         ${form}</div>`;

@@ -1,10 +1,10 @@
 /* PowerERP: Generic form screen of a resource (create / edit). */
-import { $, $$, api, enc, esc, money, num, numOnly, sourceBadge, supplierTaxes, t, toast } from "../core.js";
+import { $, $$, api, decimalShown, enc, esc, isDecimalField, money, num, numOnly, sourceBadge, supplierTaxes, t, toast } from "../core.js";
 import { bindLookup, lookupOptions, lookupRows } from "../lookups.js";
 import { decorateHelp, helpButton } from "../helpui.js";
 import { canOn } from "../routes.js";
 import { RES } from "../registry.js";
-import { clearLookups, formTab, navGuard, prefill, setFormTab, setPrefill } from "../state.js";
+import { clearLookups, formTab, navGuard, prefill, returnTo, setFormTab, setPrefill, setReturnTo } from "../state.js";
 import { listRoute, pageHead, tabLabel } from "../views.js";
 
 // Where a successful Save goes (docs/decisions/0022): back to the list (home: the list, or the parent of a child),
@@ -51,6 +51,10 @@ export function formView(key, id) {
   // R.formTabs: sections shown as tabs; the screen that opened the form may ask for one (setFormTab)
   let activeTab = R.formTabs ? (R.formTabs.some(([k]) => k === formTab) ? formTab : R.formTabs[0][0]) : null;
   setFormTab(null);
+  // opened from another screen (setReturnTo): Back / Cancel / Save / Delete go back there, on its tab
+  const opener = returnTo && returnTo.key === key ? returnTo : null;
+  setReturnTo(null);
+  const homeTab = opener ? opener.tab : R.parentTab;
   let refreshers = []; // lookups whose list depends on other fields
   const picked = {}; // grid with a detail -> index of the line shown in its panel
   let lineError = null; // { key, i, f, code }: the line (and its field) refused on save
@@ -66,7 +70,8 @@ export function formView(key, id) {
   const touchRows = () => { if (pending) pending.rows = true; };
 
   const cur = () => (R.currency ? R.currency(model) : "CAD");
-  const home = () => (R.parent && model && R.parent(model)) || listRoute(R); // where Back / Cancel / Delete go
+  // where Back / Cancel / Save / Delete go: the screen that opened the form, the parent of a child, or the list
+  const home = () => (opener && opener.route) || (R.parent && model && R.parent(model)) || listRoute(R);
   // The key fields of the record from its address (cWarehouse, cCode of a location): Back of a record not found
   // still goes to its parent (the location's warehouse)
   const keyModel = () => {
@@ -134,7 +139,8 @@ export function formView(key, id) {
       const type = ["date", "time", "password", "email"].includes(fd.type) ? fd.type : "text";
       const auto = fd.type === "password" ? 'autocomplete="new-password"' : fd.autocomplete ? `autocomplete="${fd.autocomplete}"` : "";
       const mode = fd.type === "number" ? 'inputmode="decimal" style="text-align:right"' : fd.inputmode ? `inputmode="${fd.inputmode}"` : "";
-      const shown = ro && fd.fmt ? fd.fmt(v) : v; // fmt: how a read-only value is shown (e.g. a date and time)
+      // fmt: how a read-only value is shown (e.g. a date and time); a decimal field with its decimals (decimalShown)
+      const shown = ro && fd.fmt ? fd.fmt(v) : fd.type === "number" && !fd.int && isDecimalField(fd.f) ? decimalShown(v) : v;
       input = `<input type="${type}" id="f-${fd.f}" data-f="${fd.f}" value="${esc(shown)}" ${ro ? "readonly" : ""} ${auto} ${mode}>`;
     }
     const warn = R.warnings ? `<span class="warn" data-warn="${fd.f}" hidden></span>` : "";
@@ -164,7 +170,7 @@ export function formView(key, id) {
       return `<select data-lf="${c.f}" ${ro ? "disabled" : ""} ${aria}>${c.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ln[c.f] == null ? "" : ln[c.f]) === ov ? "selected" : ""}>${esc(c.rawOpt ? ol : t(ol))}</option>`).join("")}</select>`;
     }
     if (c.lookup && !ro) return `<select data-lf="${c.f}" data-lookup="${c.lookup}" ${aria}>${lookupOptions([], ln[c.f])}</select>`;
-    return `<input type="${c.type === "date" || c.type === "time" ? c.type : "text"}" data-lf="${c.f}" value="${esc(ln[c.f])}" ${c.n ? 'inputmode="decimal" data-num="1" style="text-align:right"' : ""} ${c.ph && !ro ? `placeholder="${esc(t(c.ph))}"` : ""} ${ro ? "readonly" : ""} ${aria}>`;
+    return `<input type="${c.type === "date" || c.type === "time" ? c.type : "text"}" data-lf="${c.f}" value="${esc(c.n && isDecimalField(c.f) ? decimalShown(ln[c.f]) : ln[c.f])}" ${c.n ? 'inputmode="decimal" data-num="1" style="text-align:right"' : ""} ${c.ph && !ro ? `placeholder="${esc(t(c.ph))}"` : ""} ${ro ? "readonly" : ""} ${aria}>`;
   }
 
   // A field of the line shown in the panel of a grid with a detail
@@ -191,7 +197,8 @@ export function formView(key, id) {
       input = `<textarea id="${id}" data-lf="${fd.f}" rows="2" ${ro ? "readonly" : ""}>${esc(v)}</textarea>`;
     } else {
       const mode = fd.type === "number" ? 'inputmode="decimal" data-num="1" style="text-align:right"' : "";
-      input = `<input type="text" id="${id}" data-lf="${fd.f}" value="${esc(v)}" ${ro ? "readonly" : ""} ${mode}>`;
+      const shown = fd.type === "number" && !fd.int && isDecimalField(fd.f) ? decimalShown(v) : v;
+      input = `<input type="text" id="${id}" data-lf="${fd.f}" value="${esc(shown)}" ${ro ? "readonly" : ""} ${mode}>`;
     }
     return `<div class="${cls}">${label}${input}${help}${err}</div>`;
   }
@@ -251,8 +258,11 @@ export function formView(key, id) {
     const isTax = (f) => R.tax && (f === R.tax.tps || f === R.tax.tvq);
     const sub = (model.lines || []).reduce((s, l) => s + R.lines.amount(l), 0);
     const total = sub + T.extras.reduce((s, f) => s + num(model[f]), 0);
+    // drawn again on every key: the field being typed in keeps its text, the others show their decimals
+    const typing = document.activeElement && document.activeElement.id;
+    const shown = (f) => (typing === "t-" + f ? model[f] : decimalShown(model[f]));
     return `<table><tr><td>${esc(t("f." + T.sub))}</td><td>${esc(money(sub, cur()))}</td></tr>
-      ${T.extras.map((f) => `<tr><td><label for="t-${f}">${esc(t("f." + f))}</label></td><td><input type="text" id="t-${f}" data-f="${f}" inputmode="decimal" value="${esc(model[f])}" ${isTax(f) ? "readonly" : ""}></td></tr>`).join("")}
+      ${T.extras.map((f) => `<tr><td><label for="t-${f}">${esc(t("f." + f))}</label></td><td><input type="text" id="t-${f}" data-f="${f}" inputmode="decimal" value="${esc(shown(f))}" ${isTax(f) ? "readonly" : ""}></td></tr>`).join("")}
       <tr class="grand"><td>${esc(t("f." + T.total))}</td><td>${esc(money(total, cur()))}</td></tr></table>
       ${R.tax ? `<p class="help tax-note">${esc(t("common.taxAuto"))}</p>` : ""}`;
   }
@@ -276,7 +286,13 @@ export function formView(key, id) {
   }
 
   function bindTotals() {
-    $$("#totals input[data-f]").forEach((el) => el.addEventListener("input", () => { model[el.dataset.f] = numOnly(el); touch(el.dataset.f); taxLive = true; refreshAmounts(); }));
+    $$("#totals input[data-f]").forEach((el) => {
+      const save = () => { model[el.dataset.f] = numOnly(el); touch(el.dataset.f); taxLive = true; refreshAmounts(); };
+      el.addEventListener("input", save);
+      // leaving the field: the same number, only shown with its decimals; the totals are not drawn again here
+      // (that would replace the field while the focus moves on to the next one)
+      el.addEventListener("change", () => formatDecimal(el, () => { model[el.dataset.f] = numOnly(el); touch(el.dataset.f); }));
+    });
   }
 
   async function fillFromPo(po) {
@@ -297,9 +313,9 @@ export function formView(key, id) {
   function render() {
     if (!live()) return; // an answer that arrived once the user had moved to another screen
     if (missing) {
-      const back = (R.parent && R.parent(keyModel())) || listRoute(R);
+      const back = (opener && opener.route) || (R.parent && R.parent(keyModel())) || listRoute(R);
       $("#view").innerHTML = pageHead(t(R.one), "", `<a class="btn" href="#${back}" data-home>← ${esc(t("common.back"))}</a>`) + `<div class="card"><div class="empty">${esc(t("common.notFound"))}</div></div>`;
-      if (R.parentTab) $$("[data-home]").forEach((a) => a.addEventListener("click", () => setFormTab(R.parentTab)));
+      if (homeTab) $$("[data-home]").forEach((a) => a.addEventListener("click", () => setFormTab(homeTab)));
       return;
     }
     // read-only: the record says so (e.g. a posted invoice), or the role may not change it
@@ -343,7 +359,7 @@ export function formView(key, id) {
       .map(([k, l]) => `<a href="#" role="tab" data-ftab="${k}" class="${k === activeTab ? "active" : ""}">${esc(t(l))}${tabHasError(k) ? ' <span class="req">●</span>' : ""}</a>`).join("")}</div>` : "";
     $("#view").innerHTML = pageHead(title, R.sub2 ? R.sub2(model, isNew) : "", actions, crumbs)
       + tabBar + `<form id="form" novalidate>${sections}${lines}</form>${panel}`;
-    if (R.parentTab) $$("[data-home]").forEach((a) => a.addEventListener("click", () => setFormTab(R.parentTab)));
+    if (homeTab) $$("[data-home]").forEach((a) => a.addEventListener("click", () => setFormTab(homeTab)));
     $$("[data-ftab]").forEach((a) => a.addEventListener("click", (e) => {
       e.preventDefault();
       activeTab = a.dataset.ftab;
@@ -357,6 +373,15 @@ export function formView(key, id) {
     shownPanels.forEach((P) => P.bind && P.bind(model, panelCtx));
     decorateHelp(R);
     if (R.tax && model[R.tax.supplier]) loadSupplierTax(model[R.tax.supplier]);
+  }
+
+  // A decimal input left (change): shown with its decimals (decimalShown) and saved as shown, before the other
+  // change handlers (recalc, rerender) run
+  function formatDecimal(el, save) {
+    const shown = decimalShown(el.value);
+    if (shown === el.value) return;
+    el.value = shown;
+    save();
   }
 
   function bind() {
@@ -374,6 +399,7 @@ export function formView(key, id) {
         if (fd.rerender) render(); else refresh();
       };
       el.addEventListener(fd.type === "check" || el.tagName === "SELECT" ? "change" : "input", update);
+      if (fd.type === "number" && !fd.int && isDecimalField(fd.f)) el.addEventListener("change", () => formatDecimal(el, update));
       if (fd.recalc && !(fd.lookup && !fd.free && el.tagName === "SELECT")) el.addEventListener("change", () => recalc(fd.f, null));
       if (fd.lookup && fd.free) {
         let rows = [];
@@ -456,7 +482,9 @@ export function formView(key, id) {
             if (fd.rerender) render(); else relabel();
           });
         } else {
-          el.addEventListener("input", () => { ln[fd.f] = el.dataset.num ? numOnly(el) : el.value; touchLine(key, ln, fd.f); relabel(); });
+          const onInput = () => { ln[fd.f] = el.dataset.num ? numOnly(el) : el.value; touchLine(key, ln, fd.f); relabel(); };
+          el.addEventListener("input", onInput);
+          if (el.dataset.num && !fd.int && isDecimalField(fd.f)) el.addEventListener("change", () => formatDecimal(el, onInput));
           if (fd.rerender) el.addEventListener("change", render);
         }
       });
@@ -495,7 +523,9 @@ export function formView(key, id) {
         if (el.type === "checkbox" || el.tagName === "SELECT") {
           el.addEventListener("change", () => { ln[el.dataset.lf] = el.type === "checkbox" ? el.checked : el.value; touchLine(key, ln, el.dataset.lf); });
         } else {
-          el.addEventListener("input", () => { ln[el.dataset.lf] = el.dataset.num ? numOnly(el) : el.value; touchLine(key, ln, el.dataset.lf); taxLive = true; refreshAmounts(); });
+          const onInput = () => { ln[el.dataset.lf] = el.dataset.num ? numOnly(el) : el.value; touchLine(key, ln, el.dataset.lf); taxLive = true; refreshAmounts(); };
+          el.addEventListener("input", onInput);
+          if (el.dataset.num && !col.int && isDecimalField(el.dataset.lf)) el.addEventListener("change", () => formatDecimal(el, onInput));
         }
         if (col.recalc && !el.dataset.lookup) el.addEventListener("change", () => recalc(el.dataset.lf, ln));
         if (el.dataset.lookup) {
@@ -604,7 +634,7 @@ export function formView(key, id) {
         location.hash = "#" + R.route + "/" + String(R.id(saved)).split("/").map(enc).join("/");
       } else {
         model = saved; // home() of a child (a location) is its parent, from the record saved
-        if (R.parentTab) setFormTab(R.parentTab);
+        if (homeTab) setFormTab(homeTab);
         location.hash = "#" + home();
       }
     } catch (e) {
@@ -622,7 +652,7 @@ export function formView(key, id) {
       await api(apiPath(), { method: "DELETE" });
       toast(t("common.deleted"), "success");
       if (!live()) return;
-      if (R.parentTab) setFormTab(R.parentTab);
+      if (homeTab) setFormTab(homeTab);
       location.hash = "#" + home();
     } catch (e) {
       if (!live()) return;
