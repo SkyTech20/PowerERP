@@ -8,6 +8,7 @@ import pytest
 
 from powererp.core import permissions as P
 from powererp.core.errors import AppError
+from powererp.core.values import today_date
 from powererp.modules.common.registry import ReferenceRegistry
 from powererp.modules.production.calendar import CalendarExceptionService, CalendarService
 from powererp.modules.production.floor import ShopFloorService
@@ -20,7 +21,7 @@ from tests.unit.helpers import Numbering, memory
 from tests.unit.test_production_orders import MFG, PRODUCTS, WAREHOUSES, Stock
 from tests.unit.test_production_recipes import BREAD, LISTS
 
-TODAY = date.today()
+TODAY = today_date()  # the business day (docs/decisions/0019), not the machine's
 
 
 def day(n: int = 0) -> str:

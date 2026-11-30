@@ -7,14 +7,15 @@ from decimal import Decimal
 import pytest
 
 from powererp.container import container_of
-from powererp.core.values import round_half_up
+from powererp.core.values import round_half_up, today_date
 
 URL = "/api/production-orders"
 
 
 def day(n: int = 0) -> str:
-    """Today + n days: the shop floor posts on today (or back to the release), never in the future (0012)."""
-    return (date.today() + timedelta(days=n)).isoformat()
+    """The business day + n days (not the machine's day: docs/decisions/0019). The shop floor posts on the business
+    day (or back to the release), never later (0012)."""
+    return (today_date() + timedelta(days=n)).isoformat()
 
 
 STOCK = [  # product, location, lot, expiry, qty, cost
