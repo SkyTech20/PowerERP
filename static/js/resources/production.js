@@ -1,5 +1,5 @@
 /* PowerERP: Production: list / form definitions. P1: the reference lists of the shop floor; P2: calendars. */
-import { $, $$, api, enc, esc, fmtDateTime, lang, money, numOnly, t, toast, yesNo } from "../core.js";
+import { $, $$, api, enc, esc, fmtDateTime, lang, localDate, money, numOnly, onDateFilter, t, toast, yesNo } from "../core.js";
 import { RES } from "../registry.js";
 import { can } from "../state.js";
 import { descCol, dl, newWith, optBadge, opts, today } from "./inventory.js";
@@ -50,7 +50,7 @@ export const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 const weekdayOpts = WEEKDAYS.map((d) => [String(d), "mfg.wd." + d]);
 // 2250 -> "37.5 h" / "37,5 h"
 export const hours = (min) => `${new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: 2 }).format((Number(min) || 0) / 60)} h`;
-const monday = (iso) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+const monday = (iso) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return localDate(d); }; // local date (decision 0016)
 const dayName = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(lang === "fr" ? "fr-CA" : "en-CA", { weekday: "long", day: "numeric", month: "long" });
 
 // The available time of a week, day by day (calendar, work center and resource screens). extra(r) adds rows after the total.
@@ -60,19 +60,24 @@ function weekPreview(url, extra = () => "") {
       <div class="card-body"><div class="form-grid"><div class="field"><label for="calWeek">${esc(t("mfg.cal.weekOf"))}</label><input type="date" id="calWeek" data-help-f="week" value="${monday(today())}"></div></div>
       <div id="calPreview"></div></div></div>`,
     bind: (m) => {
+      const out = $("#calPreview");
+      let seq = 0; // the latest week asked: an older answer that comes back late (or once the form is gone) is dropped
       const run = async () => {
+        const n = ++seq;
+        if (!out.isConnected) return;
         const from = monday($("#calWeek").value || today());
         const to = new Date(from + "T12:00:00"); to.setDate(to.getDate() + 6);
         try {
-          const r = await api(`${url(m)}?from=${from}&to=${to.toISOString().slice(0, 10)}`);
-          $("#calPreview").innerHTML = `<table class="grid"><thead><tr><th>${esc(t("mfg.cal.day"))}</th><th>${esc(t("mfg.cal.shifts"))}</th><th class="num">${esc(t("mfg.cal.available"))}</th></tr></thead><tbody>
+          const r = await api(`${url(m)}?from=${from}&to=${localDate(to)}`);
+          if (n !== seq || !out.isConnected) return;
+          out.innerHTML = `<table class="grid"><thead><tr><th>${esc(t("mfg.cal.day"))}</th><th>${esc(t("mfg.cal.shifts"))}</th><th class="num">${esc(t("mfg.cal.available"))}</th></tr></thead><tbody>
             ${r.days.map((d) => `<tr><td>${esc(dayName(d.dDate))}</td><td>${d.shifts.map((s) => `${s.cShift === "*" ? "" : esc(s.cShift) + " "}${esc(s.cStart)}–${esc(s.cEnd)}`).join(" · ")}
               ${d.cException ? ` <span class="badge ${d.lClosed ? "no" : ""}">${esc(lang === "fr" ? d.cException : d.cExceptionEN)}</span>` : ""}
               ${d.iDowntimeMinutes ? ` <span class="badge no">− ${esc(hours(d.iDowntimeMinutes))} ${esc(t("mfg.res.plannedStop"))}</span>` : ""}</td><td class="num">${esc(hours(d.iMinutes))}</td></tr>`).join("")}
             <tr class="total-row"><td colspan="2">${esc(t("mfg.cal.total"))}</td><td class="num">${esc(hours(r.iMinutes))}</td></tr>${extra(r)}</tbody></table>`;
-        } catch (e) { $("#calPreview").innerHTML = ""; }
+        } catch (e) { if (n === seq && out.isConnected) out.innerHTML = ""; }
       };
-      $("#calWeek").addEventListener("change", run);
+      onDateFilter($("#calWeek"), () => run());
       run();
     },
   };
@@ -697,6 +702,7 @@ Object.assign(RES, {
         { f: "dBaseQty", l: "mfg.f.dBaseQty", type: "number", req: true }, { f: "cUOM", l: "mfg.f.cUOM", lookup: "uom" },
         { f: "dMinBatch", l: "mfg.f.dMinBatch", type: "number" }, { f: "dMaxBatch", l: "mfg.f.dMaxBatch", type: "number", help: "mfg.f.dMaxBatch.help" },
         { f: "dYieldPct", l: "mfg.f.dYieldPct", type: "number", help: "mfg.f.dYieldPct.help" },
+        { f: "lStrictIssue", l: "mfg.f.lStrictIssue", type: "check", help: "mfg.f.lStrictIssue.help" },
       ] },
       { tab: "gen", t: "mfg.f.cNotes", fields: [{ f: "cNotes", l: "mfg.f.cNotes", type: "textarea", span: 4 }] },
     ],
@@ -810,6 +816,22 @@ const orderOperations = {
   },
 };
 
+// The co-products and by-products of the recipe for the quantity of the order (docs/decisions/0010)
+const orderCoproducts = {
+  onNew: true,
+  html: (m) => {
+    const rows = m.coproducts || [];
+    if (!rows.length) return "";
+    const made = m.cStatus !== "draft" && m.cStatus !== "released";
+    return `<div class="card"><div class="card-head"><h2>${esc(t("prod.ord.coproducts"))}</h2><span class="help muted">${esc(t("prod.ord.coproducts.help"))}</span></div>
+      <div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("mfg.f.cProduct"))}</th><th>${esc(t("f.cDescription"))}</th><th>${esc(t("mfg.f.cKind"))}</th>
+        <th class="num">${esc(t("prod.ord.planned"))}</th>${made ? `<th class="num">${esc(t("prod.ord.doneQty"))}</th>` : ""}<th class="num">${esc(t("prod.ord.costShare"))}</th></tr></thead><tbody>
+        ${rows.map((c) => `<tr><td>${esc(c.cProduct)}</td><td>${esc(dl(c, "cDesc"))}</td><td><span class="badge">${esc(t("mfg.o.out." + c.cKind))}</span></td>
+          <td class="num">${qtyUom(c.dQtyPlanned, c.cUOM)}</td>${made ? `<td class="num">${qtyUom(c.dQtyDone, c.cUOM)}</td>` : ""}<td class="num">${esc(fmtNum(c.dCostPct))} %</td></tr>`).join("")}
+      </tbody></table></div></div>`;
+  },
+};
+
 // Who changed the status of the order, when, and why
 const orderHistory = {
   html: (m) => `<div class="card"><div class="card-head"><h2>${esc(t("prod.ord.history"))}</h2></div><div class="table-wrap"><table class="grid"><thead><tr>
@@ -842,7 +864,7 @@ const floorPanel = {
         <div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("mfg.f.cComponent"))}</th><th>${esc(t("f.cDescription"))}</th><th>${esc(t("mfg.f.cIssueMethod"))}</th>
           <th class="num">${esc(t("prod.ord.required"))}</th><th class="num">${esc(t("prod.ord.issued"))}</th><th class="num">${esc(t("prod.fl.left"))}</th><th class="num">${esc(t("prod.fl.toIssue"))}</th></tr></thead>
           <tbody>${rows}</tbody></table></div>
-        <div class="form-grid" style="margin-top:10px"><div class="field"><label for="flIssueDate">${esc(t("prod.fl.date"))}</label><input type="date" id="flIssueDate" data-help-f="floor.issueDate" value="${esc(today())}"></div></div>
+        <div class="form-grid" style="margin-top:10px"><div class="field"><label for="flIssueDate">${esc(t("prod.fl.date"))}</label><input type="date" id="flIssueDate" data-help-f="floor.issueDate" value="${esc(today())}" max="${esc(today())}" min="${esc(String(m.dReleased || "").slice(0, 10))}"><span class="help">${esc(t("prod.fl.dateRule"))}</span></div></div>
         <div style="display:flex;gap:8px;margin:10px 0"><button type="button" class="btn" id="flCheck">${esc(t("prod.fl.showLots"))}</button><button type="button" class="btn primary" id="flIssue">${esc(t("prod.fl.issueBtn"))}</button></div>
         <div id="flLots"></div>
         <h3 style="margin-top:18px">2. ${esc(t("prod.fl.report"))}</h3><p class="help muted">${esc(t("prod.fl.report.help"))}</p>
@@ -851,7 +873,7 @@ const floorPanel = {
           <div class="field"><label for="flLot">${esc(t("f.mv.cLot"))}</label><input type="text" id="flLot" data-help-f="floor.reportLot" placeholder="${esc(t("prod.fl.autoLot", { lot: m.cLot || "MO" + m.iNo }))}"></div>
           <div class="field"><label for="flExpiry">${esc(t("f.mv.dExpiry"))}</label><input type="date" id="flExpiry" data-help-f="floor.reportExpiry"><span class="help">${esc(t("prod.fl.autoExpiry"))}</span></div>
           <div class="field"><label for="flLoc">${esc(t("f.mv.cLocation"))}</label><select id="flLoc" data-help-f="floor.reportLocation"><option value="">${esc(t("prod.fl.autoLocation"))}</option></select></div>
-          <div class="field"><label for="flDate">${esc(t("prod.fl.date"))}</label><input type="date" id="flDate" data-help-f="floor.reportDate" value="${esc(today())}"></div>
+          <div class="field"><label for="flDate">${esc(t("prod.fl.date"))}</label><input type="date" id="flDate" data-help-f="floor.reportDate" value="${esc(today())}" max="${esc(today())}" min="${esc(String(m.dReleased || "").slice(0, 10))}"><span class="help">${esc(t("prod.fl.dateRule"))}</span></div>
         </div>
         ${(m.shopSteps?.blocking || []).length ? `<div class="alert error" style="margin-top:10px">⛔ ${esc(t("prod.st.blocked"))} ${esc(m.shopSteps.blocking.join(", "))}</div>` : ""}
         <div style="margin-top:10px"><button type="button" class="btn primary" id="flReport">${esc(t("prod.fl.reportBtn"))}</button></div>
@@ -880,8 +902,11 @@ const floorPanel = {
     const run = (btn, step, payload, done) => $(btn).addEventListener("click", async () => {
       $(btn).disabled = true;
       try {
-        ctx.reload(await api(ctx.path + "/" + step, { method: "POST", body: payload() }));
+        const r = await api(ctx.path + "/" + step, { method: "POST", body: payload() });
+        ctx.reload(r);
         toast(t(done), "success");
+        // a report with lot-controlled materials not issued: the genealogy of the lot made misses them
+        if ((r.warnings || []).length) toast(t("prod.fl.notIssued", { c: r.warnings.map((w) => w.cComponent).join(", ") }), "error");
       } catch (e) { $(btn).disabled = false; ctx.error(e); }
     });
     run("#flIssue", "issue", body, "prod.fl.issued");
@@ -897,9 +922,9 @@ const lotsPanel = {
     if (!outs.length && !ins.length) return "";
     const back = onFloor(m) && can("prod.orders", "report");
     return `<div class="card"><div class="card-head"><h2>${esc(t("prod.fl.lots"))}</h2><span class="help muted">${esc(t("prod.fl.lots.help"))}</span></div><div class="card-body">
-      <h3>${esc(t("prod.fl.made"))}</h3>${outs.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("prod.fl.date"))}</th><th>${esc(t("f.mv.cLot"))}</th><th>${esc(t("f.mv.dExpiry"))}</th>
+      <h3>${esc(t("prod.fl.made"))}</h3>${outs.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("prod.fl.date"))}</th><th>${esc(t("mfg.f.cProduct"))}</th><th>${esc(t("f.mv.cLot"))}</th><th>${esc(t("f.mv.dExpiry"))}</th>
         <th>${esc(t("f.mv.cLocation"))}</th><th class="num">${esc(t("mfg.op.qty"))}</th><th class="num">${esc(t("mfg.rc.unitCost"))}</th><th class="num">${esc(t("prod.fl.value"))}</th><th>${esc(t("prod.fl.movement"))}</th><th>${esc(t("mfg.ap.who"))}</th></tr></thead><tbody>
-        ${outs.map((o) => `<tr><td>${esc(o.dDate)}</td><td><b>${esc(o.cLot)}</b></td><td>${esc(o.dExpiry || "")}</td><td>${esc(o.cLocation)}</td><td class="num">${qtyUom(o.dQty, o.cUOM)}</td>
+        ${outs.map((o) => `<tr><td>${esc(o.dDate)}</td><td>${esc(o.cProduct || m.cProduct)}${o.cKind && o.cKind !== "main" ? ` <span class="badge">${esc(t("mfg.o.out." + o.cKind))}</span>` : ""}</td><td><b>${esc(o.cLot)}</b></td><td>${esc(o.dExpiry || "")}</td><td>${esc(o.cLocation)}</td><td class="num">${qtyUom(o.dQty, o.cUOM)}</td>
           <td class="num">${esc(money4(o.dUnitCost))}</td><td class="num">${esc(money(o.dValue))}</td><td>${mvLink(o.iMovement)}</td><td>${esc(o.cUser)}</td></tr>`).join("")}</tbody></table></div>`
         : `<p class="help">${esc(t("prod.fl.noneMade"))}</p>`}
       <h3>${esc(t("prod.fl.used"))}</h3>${ins.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("prod.fl.date"))}</th><th>${esc(t("prod.fl.kind"))}</th><th>${esc(t("mfg.f.cComponent"))}</th>
@@ -1090,7 +1115,7 @@ Object.assign(RES, {
       { f: "cProduct", l: "mfg.f.cProduct", lookup: "made_products" },
       { f: "cWarehouse", l: "prod.ord.f.cWarehouse", lookup: "warehouses" },
     ],
-    defaults: () => ({ cStatus: "draft", dStart: today(), dQty: "", materials: [], operations: [], history: [] }),
+    defaults: () => ({ cStatus: "draft", dStart: today(), dQty: "", materials: [], operations: [], coproducts: [], history: [] }),
     // only a draft is changed; the other statuses are read, and changed through their actions
     locked: (m, isNew) => !isNew && m.cStatus !== "draft",
     badge: (m, isNew) => (isNew ? "" : orderBadge(m.cStatus)),
@@ -1102,11 +1127,11 @@ Object.assign(RES, {
         run: move("unrelease", "prod.ord.why") },
       { id: "cancel", l: "prod.ord.cancel", perm: "release", show: (m, isNew) => !isNew && ["draft", "released"].includes(m.cStatus), done: "prod.ord.cancelled",
         run: move("cancel", "prod.ord.cancelWhy") },
-      { id: "complete", l: "prod.ord.complete", perm: "release", primary: true, show: (m, isNew) => !isNew && m.cStatus === "in_progress", confirm: "prod.ord.complete.confirm", done: "prod.ord.completed",
+      { id: "complete", l: "prod.ord.complete", perm: "complete", primary: true, show: (m, isNew) => !isNew && m.cStatus === "in_progress", confirm: "prod.ord.complete.confirm", done: "prod.ord.completed",
         run: move("complete") },
-      { id: "reopen", l: "prod.ord.reopen", perm: "release", show: (m, isNew) => !isNew && m.cStatus === "completed", done: "prod.ord.reopened",
+      { id: "reopen", l: "prod.ord.reopen", perm: "reopen", show: (m, isNew) => !isNew && m.cStatus === "completed", done: "prod.ord.reopened",
         run: move("reopen", "prod.ord.why") },
-      { id: "close", l: "prod.ord.close", perm: "release", primary: true, show: (m, isNew) => !isNew && m.cStatus === "completed", confirm: "prod.ord.close.confirm", done: "prod.ord.closed",
+      { id: "close", l: "prod.ord.close", perm: "close", primary: true, show: (m, isNew) => !isNew && m.cStatus === "completed", confirm: "prod.ord.close.confirm", done: "prod.ord.closed",
         run: move("close") },
     ],
     sections: [
@@ -1134,6 +1159,6 @@ Object.assign(RES, {
       ] },
     ],
     panel: orderMaterials,
-    panels: [stepsPanel, floorPanel, lotsPanel, actualPanel, orderOperations, orderHistory],
+    panels: [orderCoproducts, stepsPanel, floorPanel, lotsPanel, actualPanel, orderOperations, orderHistory],
   },
 });

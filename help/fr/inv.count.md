@@ -49,7 +49,7 @@ Valeur totale des ajustements faits par l'inventaire (positive : stock trouvé, 
 
 ## Feuille de décompte {#inv.count.lines}
 
-Une ligne par produit, emplacement, lot et numéro de série en stock. Les lignes avec un écart sont mises en évidence.
+Une ligne par produit, emplacement, lot et numéro de série en stock. Les lignes avec un écart sont mises en évidence. Un même produit, emplacement, lot et numéro de série ne peut être qu'une fois sur la feuille.
 
 ### Produit {#inv.count.lines.cProduct}
 
@@ -91,7 +91,7 @@ Brouillons seulement. Refait la feuille à partir du stock actuel, après une co
 
 ### Reporter l'inventaire {#inv.count.post}
 
-Demande une confirmation, puis fait un mouvement *Inventaire* pour chaque ligne comptée dont la quantité diffère du stock à ce moment. Tout ou rien : chaque mouvement est vérifié avant que le premier soit reporté. L'inventaire passe ensuite en lecture seule. Au moins une ligne doit avoir une quantité comptée.
+Demande une confirmation, puis fait un mouvement *Inventaire* pour chaque ligne comptée dont la quantité diffère du stock à ce moment. Tout ou rien : chaque mouvement est vérifié avant que le premier soit reporté. L'inventaire passe ensuite en lecture seule. Au moins une ligne doit avoir une quantité comptée. Une quantité comptée sous la quantité réservée est reportée et signalée par un avertissement : les réservations de ce stock dépassent alors le stock.
 
 ### Supprimer {#inv.count.delete}
 

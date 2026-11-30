@@ -42,6 +42,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from powererp import schemas as S  # noqa: E402
+from powererp.core.values import round_half_up  # noqa: E402
 
 OUT = ROOT / "data" / "maple"
 WH = "PLANT"
@@ -51,6 +52,11 @@ STORY_KEYS = ("inv_products", "inv_movements", "prod_orders", "qa_lot_status", "
 
 def money(v: float) -> str:
     return f"{v:.2f}"
+
+
+def tax(v: float, rate: float) -> float:
+    """A tax of an amount, rounded half up to the cent like the ERP (docs/decisions/0004)."""
+    return float(round_half_up(v * rate, 2))
 
 
 def num(v: float) -> str:
@@ -478,11 +484,9 @@ def build_purchases(prods: dict[str, dict]):
                     "dOrderDate": ordered,
                     "dSubTotal": money(sub_po),
                     "dFreight": "0.00",
-                    "dGST": money(round(sub_po * 0.05 + 1e-9, 2) if tax else 0),
-                    "dPST": money(round(sub_po * 0.09975 + 1e-9, 2) if tax else 0),
-                    "dTotalAmount": money(
-                        sub_po + (round(sub_po * 0.05 + 1e-9, 2) + round(sub_po * 0.09975 + 1e-9, 2) if tax else 0)
-                    ),
+                    "dGST": money(tax(sub_po, 0.05) if tax else 0),
+                    "dPST": money(tax(sub_po, 0.09975) if tax else 0),
+                    "dTotalAmount": money(sub_po + (tax(sub_po, 0.05) + tax(sub_po, 0.09975) if tax else 0)),
                 },
                 "ttPOdetail": [
                     {
@@ -509,8 +513,8 @@ def build_purchases(prods: dict[str, dict]):
                 }
             )
             continue
-        gst = round(sub * 0.05 + 1e-9, 2) if tax else 0.0
-        qst = round(sub * 0.09975 + 1e-9, 2) if tax else 0.0
+        gst = tax(sub, 0.05) if tax else 0.0
+        qst = tax(sub, 0.09975) if tax else 0.0
         rec = str(900100 + n)
         articles = []
         for i, (code, q, r, extra) in enumerate(got, 1):

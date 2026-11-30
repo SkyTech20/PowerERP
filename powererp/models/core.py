@@ -97,6 +97,9 @@ class User(Base):
     # lockout: failed logins in a row, and the account refused until locked_until (Administration > Users unlocks)
     failed_logins: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # sessions: the login cookie keeps this number; a password change, a logout or a deactivation adds 1, which ends
+    # every session of the user (docs/decisions/0014)
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class AuditEvent(Base):

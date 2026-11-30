@@ -15,20 +15,23 @@ action of the step applies:
 A step with a second signature (and a signature step) needs another user, with their password; a step with a
 required role is signed by a user of that role (the second signer when there is one, else the operator; an
 administrator may always). A step with a condition ("TEMP_PATE < 24") applies only when the last value of that
-parameter matches. Frequency: once; per lot (one record within limits for each lot made); every N units (one per N
-units made); every N minutes (as often as needed, at least once).
+parameter matches. Frequency: once; per lot (one record within limits for each lot made: the last record of each
+lot counts, a lot whose last record is a deviation keeps the step in deviation); every N units (one per N units
+made); every N minutes (as often as needed, at least once).
+
+Completing an order needs every required step that applies done (docs/decisions/0011): check_complete().
+Recording reads the order locked first (docs/decisions/0003), so two operators recording at the same time both keep
+their record.
 """
 
 from __future__ import annotations
 
-import copy
 import math
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
 from powererp.core.errors import AppError
-from powererp.core.values import number, text
+from powererp.core.values import now, number, text
 
 from .steps import VALUED, check_value, condition_met
 
@@ -85,13 +88,15 @@ class StepRecordService:
             applies = condition_met(s.get("cCondition", ""), values)
             needed = self._needed(s, order)
             if s.get("cFrequency") == "per_lot":
-                good = len({text(r.get("cLot")).upper() for r in mine if r["lOk"]})
+                last = self._last_per_lot(mine, order)
+                good = sum(1 for r in last.values() if r["lOk"])
+                bad = any(not r["lOk"] for r in last.values())
             else:
                 good = sum(1 for r in mine if r["lOk"])
-            last = mine[-1] if mine else None
+                bad = bool(mine) and not mine[-1]["lOk"]
             if not applies and not mine:
                 state = "skipped"
-            elif last is not None and not last["lOk"]:
+            elif bad:
                 state = "deviation"
             elif good >= needed:
                 state = "done"
@@ -117,6 +122,21 @@ class StepRecordService:
         }
 
     @staticmethod
+    def _last_per_lot(mine: Rows, order: Row) -> dict[str, Row]:
+        """A per-lot step: the last record of each lot the order made. A record without a lot (made before the lot
+        existed) counts for every lot until that lot has a record of its own; a record of a lot the order did not make
+        counts for none. Before any lot is made, the last record counts."""
+        lots = sorted({text(o.get("cLot")).upper() for o in order.get("outputs", []) if text(o.get("cLot"))})
+        if not lots:
+            return {"": mine[-1]} if mine else {}
+        out: dict[str, Row] = {}
+        for lot in lots:
+            relevant = [r for r in mine if text(r.get("cLot")).upper() in (lot, "")]
+            if relevant:
+                out[lot] = relevant[-1]
+        return out
+
+    @staticmethod
     def _label(s: Row) -> str:
         return f"{s['iOpSeq']}/{s['iStep']} {text(s.get('cTitleEN')) or text(s.get('cTitleFR'))}"
 
@@ -126,10 +146,20 @@ class StepRecordService:
         if blocking:
             raise AppError("step_blocked", status=409, detail=", ".join(blocking))
 
+    def check_complete(self, order: Row) -> None:
+        """Refuse completing while a required step that applies is not done (docs/decisions/0011)."""
+        missing = [
+            self._label(s)
+            for s in self.board(order)["steps"]
+            if s.get("lRequired") and s["cState"] not in ("done", "skipped")
+        ]
+        if missing:
+            raise AppError("steps_missing", status=409, detail=", ".join(missing))
+
     # ---------------------------------------------------------- record
     def record(self, no: int, payload: Row) -> Row:
         """{iOpSeq, iStep, cValue, cComment, cLot, cSecondUser, cSecondPassword}: the step done."""
-        order = copy.deepcopy(self.orders.get(no))
+        order = self.orders.lock(no)  # the status and the records are read on the locked copy
         if order["cStatus"] not in FLOOR:
             raise AppError("invalid_status", status=409, detail=order["cStatus"])
         key = (int(number(payload.get("iOpSeq"))), int(number(payload.get("iStep"))))
@@ -168,7 +198,7 @@ class StepRecordService:
         lot = text(payload.get("cLot")) or (order.get("cLot") or "")
         rec = {
             "iSeq": max((int(r.get("iSeq") or 0) for r in records), default=0) + 1,
-            "dAt": datetime.now().isoformat(timespec="seconds"),
+            "dAt": now(),
             "cUser": operator["username"],
             "iOpSeq": key[0],
             "iStep": key[1],
@@ -201,31 +231,40 @@ class StepRecordService:
                 }
             ]
             if result["action"] == "hold_lot":
-                lots = [rec["cLot"]] if rec["cLot"] else [o["cLot"] for o in order.get("outputs", []) if o.get("cLot")]
-                for lt in dict.fromkeys(lots):
-                    self._hold(order, lt, rec)
+                made = [
+                    (text(o.get("cProduct")) or order["cProduct"], o["cLot"])
+                    for o in order.get("outputs", [])
+                    if o.get("cLot")
+                ]
+                if rec["cLot"]:  # the lot of the record: the main product's, and the co-products' of the same lot
+                    made = [x for x in made if x[1].upper() == rec["cLot"].upper()] or [
+                        (order["cProduct"], rec["cLot"])
+                    ]
+                for product, lt in dict.fromkeys(made):
+                    self._hold(order, product, lt, rec)
         self.orders.repo.update(order, [order["iNo"]])
         return self.orders.view(order)
 
     # ---------------------------------------------------------- holding the lots
-    def _hold(self, order: Row, lot: str, rec: Row) -> None:
+    def _hold(self, order: Row, product: str, lot: str, rec: Row) -> None:
         get = self.deps.get("lots")
         lots = get() if get else None
-        if lots is None or not lot or lots.status_of(order["cProduct"], lot) != "released":
+        if lots is None or not lot or lots.status_of(product, lot) != "released":
             return
         title = rec["cTitleEN"] or rec["cTitleFR"]
         reason = (
             f"Order {order['iNo']}, step {rec['iOpSeq']}/{rec['iStep']} {title}: {rec['cValue']} {rec['cUOM']}".strip()
         )
-        lots.change(order["cProduct"], lot, "on_hold", reason[:300])
+        lots.change(product, lot, "on_hold", reason[:300])
 
-    def hold_new_lot(self, order: Row, lot: str) -> None:
-        """A lot reported after a "hold the lot" deviation of the order (recorded before the lot existed) is held."""
+    def hold_new_lot(self, order: Row, lot: str, product: str = "") -> None:
+        """A lot reported after a "hold the lot" deviation of the order (recorded before the lot existed) is held:
+        the main product's, and the co-products' and by-products' made with it."""
         for rec in order.get("records", []):
             if (
                 not rec["lOk"]
                 and rec["cAction"] == "hold_lot"
                 and (not rec["cLot"] or rec["cLot"].upper() == lot.upper())
             ):
-                self._hold(order, lot, rec)
+                self._hold(order, product or order["cProduct"], lot, rec)
                 return

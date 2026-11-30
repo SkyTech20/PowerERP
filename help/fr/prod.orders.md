@@ -170,11 +170,13 @@ La quantité de chaque matière à sortir, dans son unité de stock. Elle commen
 
 ### Date (sortie) {#prod.orders.floor.issueDate}
 
-La date des mouvements de stock. Elle décide aussi quels lots sont expirés.
+La date des mouvements de stock : aujourd'hui, ou un jour passé jusqu'au lancement de l'ordre ; jamais dans le futur. L'expiration des lots pris est toujours vérifiée à la date d'aujourd'hui, quelle que soit la date tapée.
 
 ### 2. Déclarer la production {#prod.orders.floor.report}
 
-Met la quantité fabriquée dans le stock de l'entrepôt de l'ordre, au coût unitaire estimé de l'ordre. Les matières en consommation auto sortent en même temps, pour cette quantité (requis × quantité déclarée / quantité de l'ordre). On peut déclarer plusieurs fois (par exemple une fois par quart).
+Met la quantité fabriquée dans le stock de l'entrepôt de l'ordre. Les matières en consommation auto sortent en même temps, pour cette quantité (requis × quantité déclarée / quantité de l'ordre). Les [coproduits et sous-produits](#prod.orders.coproducts) de la recette entrent avec elle, avec le même lot. La déclaration met en stock le coût réel de l'ordre (matières sorties + opérations pour la quantité fabriquée, pour la part de l'ordre fabriquée), partagé selon la part du coût de chaque produit. On peut déclarer plusieurs fois (par exemple une fois par quart).
+
+Une matière suivie par lot qui n'a pas du tout été sortie donne un avertissement (le lot fabriqué ne la montrerait pas dans sa généalogie) ; la déclaration est refusée quand la recette le demande (*Sortir les matières suivies par lot avant de déclarer*).
 
 ### Quantité fabriquée {#prod.orders.floor.reportQty}
 
@@ -194,7 +196,11 @@ Où le produit entre dans l'entrepôt. *Automatique* : l'emplacement par défaut
 
 ### Date (déclaration) {#prod.orders.floor.reportDate}
 
-La date des mouvements de stock ; l'expiration est comptée à partir d'elle.
+La date des mouvements de stock (aujourd'hui, ou jusqu'au lancement de l'ordre ; jamais dans le futur) ; l'expiration du lot fabriqué est comptée à partir d'elle.
+
+## Coproduits et sous-produits {#prod.orders.coproducts}
+
+Ce que la recette fabrique avec le produit (par exemple de la chapelure avec le pain), pour la quantité de l'ordre, dans leur unité de stock : prévu, fabriqué, et la part du coût que chacun prend. Ils entrent en stock à chaque déclaration, en proportion de la quantité déclarée, avec le lot de la déclaration (produit suivi par lot), leur propre durée de conservation et leur emplacement par défaut. Leurs lots se tracent comme ceux du produit (Production > Lots et traçabilité).
 
 ## Lots fabriqués et lots utilisés {#prod.orders.lots}
 
@@ -206,7 +212,7 @@ Sur un lot utilisé, remet en stock une quantité qui n'a pas été consommée :
 
 ## Coût réel {#prod.orders.actual}
 
-Affiché une fois que le stock a bougé : la valeur des matières sorties (moins les retours), le coût estimé des opérations pour la quantité fabriquée (la main-d'œuvre n'est pas encore déclarée), le coût réel et le coût réel par unité, le coût estimé pour la quantité fabriquée et l'**écart** (réel − estimé : rouge quand l'ordre a coûté plus). Il est gardé tel quel à la fermeture de l'ordre.
+Affiché une fois que le stock a bougé : la valeur des matières sorties (moins les retours), le coût estimé des opérations pour la quantité fabriquée (la main-d'œuvre n'est pas encore déclarée), le coût réel et le coût réel par unité (la part du produit, sans ses coproduits), le coût estimé pour la quantité fabriquée et l'**écart** (réel − coût estimé de tout l'ordre pour la quantité fabriquée, coproduits compris : rouge quand l'ordre a coûté plus). Il est gardé tel quel à la fermeture de l'ordre.
 
 ## Opérations et coût {#prod.orders.operations}
 
@@ -236,15 +242,15 @@ Ordres brouillons ou lancés, tant que rien n'a été sorti ni produit. L'ordre 
 
 ### Terminer {#prod.orders.complete}
 
-Ordres en cours avec une quantité fabriquée. La production est finie : plus rien ne peut être sorti ni déclaré. Refusé tant qu'une étape critique qui bloque est hors limites (voir [Étapes de la recette](#prod.orders.steps)). Demande la permission *Lancer*.
+Ordres en cours avec une quantité fabriquée. La production est finie : plus rien ne peut être sorti ni déclaré. Refusé tant qu'une étape critique qui bloque est hors limites, et tant qu'une étape obligatoire de la recette qui s'applique n'est pas faite (voir [Étapes de la recette](#prod.orders.steps)). Demande la permission *Terminer*.
 
 ### Rouvrir {#prod.orders.reopen}
 
-Ordres terminés : de nouveau en cours, pour sortir ou déclarer plus. Vous pouvez donner une raison.
+Ordres terminés : de nouveau en cours, pour sortir ou déclarer plus. Vous pouvez donner une raison. Demande la permission *Rouvrir*.
 
 ### Fermer {#prod.orders.close}
 
-Ordres terminés. Garde le coût réel et l'écart ; l'ordre ne peut plus changer. Demande la permission *Lancer*.
+Ordres terminés. Garde le coût réel et l'écart ; l'ordre ne peut plus changer. Demande la permission *Fermer*.
 
 ### Supprimer {#prod.orders.delete}
 

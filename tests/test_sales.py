@@ -95,9 +95,9 @@ def test_company_profile(app, admin):
     assert admin.put("/api/admin/company", json={"cName": ""}).get_json()["field"] == "cName"
     assert admin.put("/api/admin/company", json={"cEmail": "x"}).get_json()["error"] == "invalid_email"
 
-    admin.post("/api/users", json={"username": "sam", "name": "Sam", "password": "secret1", "role": "user"})
+    admin.post("/api/users", json={"username": "sam", "name": "Sam", "password": "Sam-secret-2026", "role": "user"})
     c = app.test_client()
-    assert c.post("/api/auth/login", json={"username": "sam", "password": "secret1"}).status_code == 200
+    assert c.post("/api/auth/login", json={"username": "sam", "password": "Sam-secret-2026"}).status_code == 200
     assert c.get("/api/company").status_code == 200  # every user reads it (the invoices print it)
     assert c.put("/api/admin/company", json={"cName": "Hack"}).status_code == 403
 

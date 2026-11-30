@@ -46,11 +46,11 @@ def test_lookups_follow_the_language_and_skip_inactive(client):
     assert fr["BAKE"] == "Cuisson" and en["BAKE"].startswith("Baking") and "PAINT" not in fr
 
 
-def test_reset_and_clear(client):
+def test_reset_and_clear(client, admin):
     client.delete("/api/scrap-reasons/DIM")
-    client.post("/api/clear")
+    admin.post("/api/clear")
     assert client.get("/api/capabilities").get_json()["total"] == 0
-    client.post("/api/reset")
+    admin.post("/api/reset")
     assert client.get("/api/scrap-reasons/DIM").status_code == 200
 
 
@@ -459,7 +459,7 @@ def test_demo_versions_and_current_recipe(client):
     assert client.get("/api/products/LAP-14I7/recipe").status_code == 404
 
 
-def test_approval_flow(client):
+def test_approval_flow(client, admin):
     url = "/api/recipes/PAIN-BL-675"
     assert client.put(f"{url}/B", json={"cNotes": "x"}).status_code == 400  # in review: frozen
     r = client.post(f"{url}/B/reject", json={})
@@ -468,8 +468,10 @@ def test_approval_flow(client):
     assert r["cStatus"] == "draft" and r["history"][-1]["cComment"].startswith("Trop peu")
     assert client.put(f"{url}/B", json={"cNotes": "corrigé"}).status_code == 200  # a draft is edited
     assert client.post(f"{url}/B/submit", json={}).get_json()["cStatus"] == "in_review"
-    r = client.post(f"{url}/B/approve", json={"cComment": "OK qualité"}).get_json()
-    assert (r["cStatus"], r["lDefault"], r["cApprovedBy"]) == ("approved", True, "api")
+    r = client.post(f"{url}/B/approve", json={})  # four eyes: who submitted does not approve (the API key neither)
+    assert (r.status_code, r.get_json()["error"]) == (403, "self_approval")
+    r = admin.post(f"{url}/B/approve", json={"cComment": "OK qualité"}).get_json()
+    assert (r["cStatus"], r["lDefault"], r["cApprovedBy"]) == ("approved", True, "admin")
     assert client.get(f"{url}/A").get_json()["lDefault"] is False  # B is now the default
     assert client.get("/api/products/PAIN-BL-675/recipe").get_json()["cRevision"] == "B"
     assert client.post(f"{url}/A/default", json={}).get_json()["lDefault"] is True
@@ -481,12 +483,12 @@ def test_approval_flow(client):
     assert client.post(f"{url}/B/fly", json={}).status_code == 404
 
 
-def test_only_roles_with_approve_approve(app, client):
+def test_only_roles_with_approve_approve(app, admin):
     c = app.test_client()
-    client.post(
-        "/api/users", json={"username": "op1", "name": "Op", "role": "user", "password": "secret1", "active": True}
+    admin.post(
+        "/api/users", json={"username": "op1", "name": "Op", "role": "user", "password": "Secret-123", "active": True}
     )
-    assert c.post("/api/auth/login", json={"username": "op1", "password": "secret1"}).status_code == 200
+    assert c.post("/api/auth/login", json={"username": "op1", "password": "Secret-123"}).status_code == 200
     url = "/api/recipes/PAIN-BL-675/B"
     assert c.post(f"{url}/approve", json={}).status_code == 403
     assert c.post(f"{url}/reject", json={"cComment": "x"}).status_code == 403

@@ -3,8 +3,8 @@ import { $, $$, api, enc, esc, fmtDateTime, fmtInt, lang, t, toast } from "../co
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { dl, qtyFmt } from "../resources/inventory.js";
 import { LOT_STATUSES, lotBadge } from "../resources/quality.js";
-import { canOpen } from "../router.js";
-import { can } from "../state.js";
+import { canOpen } from "../routes.js";
+import { can, debouncer, navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
 const SCREEN = "qa.lots";
@@ -18,12 +18,26 @@ export function lotsView() {
   let history = [];
   let error = "";
   let pick = ""; // the new status chosen in the change form (kept when the reason is missing)
+  let reason = ""; // the reason typed in the change form (kept when the server refuses the change)
+  let saving = false; // a change of status is out: its button is disabled, a second click (or Enter) does nothing
+  let seq = 0; // the latest load: an older answer that arrives later is dropped (decision 0002)
+  const live = navGuard(); // false once the user has moved to another screen
+  const debounce = debouncer(live);
   const query = () => Object.entries(st).filter(([, v]) => v).map(([k, v]) => `${k}=${enc(v)}`).join("&");
   return {
     async load() {
-      [data, products] = await Promise.all([api("lot-status?" + query()), api("lookups/lot_products?all=1&lang=" + lang)]);
+      const n = ++seq;
+      let r;
+      try { r = await Promise.all([api("lot-status?" + query()), api("lookups/lot_products?all=1&lang=" + lang)]); } catch (e) {
+        if (n !== seq || !live()) return false; // a stale failure: a newer load is on its way
+        throw e;
+      }
+      if (n !== seq || !live()) return false;
+      [data, products] = r;
+      return true;
     },
     render() {
+      if (!live()) return;
       const mayChange = can(SCREEN, "change");
       const c = data.counts;
       const kpi = (s) => `<button type="button" class="card kpi qa-kpi ${st.status === s ? "on" : ""}" data-kpi="${s}"><div class="label">${lotBadge(s)}</div>
@@ -50,8 +64,8 @@ export function lotsView() {
         const choices = LOT_STATUSES.filter((s) => s !== r.cStatus);
         return main + `<tr class="qa-detail"><td colspan="6"><div class="qa-change">
           <label>${esc(t("qa.lots.newStatus"))} <select id="qaNew" data-help-f="newStatus">${choices.map((s) => opt(s, t("qa.lot." + s), pick)).join("")}</select></label>
-          <label class="qa-reason">${esc(t("qa.lots.reason"))} <input type="text" id="qaReason" data-help-f="reason" maxlength="300" placeholder="${esc(t("qa.lots.reason.ph"))}"></label>
-          <button type="button" class="btn primary" id="qaSave">${esc(t("common.save"))}</button> <button type="button" class="btn" id="qaCancel">${esc(t("common.cancel"))}</button>
+          <label class="qa-reason">${esc(t("qa.lots.reason"))} <input type="text" id="qaReason" data-help-f="reason" maxlength="300" placeholder="${esc(t("qa.lots.reason.ph"))}" value="${esc(reason)}"></label>
+          <button type="button" class="btn primary" id="qaSave" ${saving ? "disabled" : ""}>${esc(t("common.save"))}</button> <button type="button" class="btn" id="qaCancel">${esc(t("common.cancel"))}</button>
           <p class="help muted">${esc(t("qa.lots.change.help"))}</p>
           ${error ? `<div class="alert error">${esc(error)}</div>` : ""}</div></td></tr>`;
       }).join("");
@@ -70,16 +84,20 @@ export function lotsView() {
       this.bind();
     },
     bind() {
-      const reload = async () => { open = { key: "", mode: "" }; error = ""; await this.load(); this.render(); };
+      // true when the answer was rendered (false: stale, or the user left the screen)
+      const reload = async () => {
+        open = { key: "", mode: "" }; error = "";
+        if (!(await this.load())) return false;
+        this.render();
+        return true;
+      };
       const on = (id, f) => $(id).addEventListener("change", async (e) => { st[f] = e.target.value; await reload(); });
       on("#qaStatus", "status"); on("#qaProduct", "product");
       $$("[data-kpi]").forEach((b) => b.addEventListener("click", async () => { st.status = st.status === b.dataset.kpi ? "" : b.dataset.kpi; await reload(); }));
-      let timer = null;
       $("#qaQ").addEventListener("input", (e) => {
-        clearTimeout(timer);
-        timer = setTimeout(async () => {
+        debounce(async () => {
           st.q = e.target.value;
-          await reload();
+          if (!(await reload())) return;
           const q = $("#qaQ"); q.focus(); q.setSelectionRange(q.value.length, q.value.length);
         }, 350);
       });
@@ -89,6 +107,7 @@ export function lotsView() {
         open = open.key === k && open.mode === "change" ? { key: "", mode: "" } : { key: k, mode: "change" };
         error = "";
         pick = "";
+        reason = "";
         this.render();
         if ($("#qaReason")) $("#qaReason").focus();
       }));
@@ -96,23 +115,36 @@ export function lotsView() {
         const k = b.dataset.history;
         if (open.key === k && open.mode === "history") { open = { key: "", mode: "" }; this.render(); return; }
         const r = find(k);
-        history = (await api(`lot-status/${enc(r.cProduct)}/${enc(r.cLot)}`)).history;
+        let h;
+        try { h = (await api(`lot-status/${enc(r.cProduct)}/${enc(r.cLot)}`)).history; } catch (e) {
+          if (live()) toast(t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic"), "error");
+          return;
+        }
+        if (!live()) return;
+        history = h;
         open = { key: k, mode: "history" };
         this.render();
       }));
       if ($("#qaCancel")) $("#qaCancel").addEventListener("click", () => { open = { key: "", mode: "" }; error = ""; this.render(); });
       if ($("#qaSave")) {
         const save = async () => {
+          if (saving) return;
           const r = find(open.key);
           const status = $("#qaNew").value;
           pick = status;
-          const reason = $("#qaReason").value.trim();
-          if (!reason) { error = t("qa.lots.reason.required"); this.render(); $("#qaReason").focus(); return; }
+          reason = $("#qaReason").value;
+          const why = reason.trim();
+          if (!why) { error = t("qa.lots.reason.required"); this.render(); $("#qaReason").focus(); return; }
+          saving = true;
+          $("#qaSave").disabled = true;
           try {
-            await api(`lot-status/${enc(r.cProduct)}/${enc(r.cLot)}`, { method: "POST", body: { cStatus: status, cReason: reason } });
+            await api(`lot-status/${enc(r.cProduct)}/${enc(r.cLot)}`, { method: "POST", body: { cStatus: status, cReason: why } });
+            saving = false;
+            reason = "";
             toast(t("qa.lots.changed", { lot: r.cLot, s: t("qa.lot." + status) }), "success");
             await reload();
           } catch (e) {
+            saving = false;
             error = t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic");
             this.render();
           }

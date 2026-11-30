@@ -34,9 +34,7 @@ def pick_policy(prod: Row) -> str:
 def received_dates(stock: Any, products: set[str]) -> Received:
     """Per balance key: (first received date, its movement no, last received date, its movement no)."""
     out: Received = {}
-    for m in stock.ledger.all():
-        if m["cProduct"].upper() not in products:
-            continue
+    for m in stock.ledger.of_products(products):  # the movements of these products only (one query)
         for wh, loc, dq, _dr in effects(m):
             if dq <= 0:
                 continue

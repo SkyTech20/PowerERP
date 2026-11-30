@@ -28,7 +28,6 @@ from flask import Blueprint, Flask, Response, jsonify, render_template, request
 from powererp.container import Container
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import json_payload
-from powererp.core.pagination import paginate_request
 from powererp.core.security import current_username
 from powererp.modules.common.crud import register_crud_routes
 from powererp.modules.common.registry import label_lookup
@@ -39,6 +38,7 @@ from .company import CompanyProfileService
 from .customers import CustomerService
 from .invoices import CREDIT_PREFIX, CREDIT_SEQUENCE, DRAFT_SEQUENCE, INVOICE_SEQUENCE, SalesInvoiceService
 from .pricing import PriceListService, PriceResolver
+from .repository import InvoiceRepository
 
 SEARCH = ("cCode", "cName", "cLegalName", "cCity", "cEmail")
 DESC_FR, DESC_EN = ("cDescFR",), ("cDescEN", "cDescFR")
@@ -105,7 +105,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     lookups = c.get("lookups")
     lookups.register("customers", label_lookup(customers, ("cName",), keep=lambda r: r.get("lActive")))
     lookups.register("customer_terms", customers.terms_lookup)
-    lookups.register("customer_addresses", lambda: customers.addresses_lookup(request.args.get("customer", "")))
+    lookups.register("customer_addresses", lambda args: customers.addresses_lookup(args.get("customer", "")))
     lookups.register(
         "sellable_products",
         label_lookup(products, DESC_FR, DESC_EN, keep=lambda r: r.get("lSellable") and r.get("cStatus") == "active"),
@@ -135,22 +135,23 @@ def _register_invoices(
         "unit_factor": c.get("unit_converter").factor,
         "held_lots": lambda: c.get("lot_status").held() if "lot_status" in c else set(),  # quality: lots not released
         "invoice_start": lambda: c.get("company_profile").get().get("iInvoiceStart") or 0,
+        # the snapshot of a posted invoice (what it printed, docs/decisions/0017)
+        "company": lambda: c.get("company_profile").view(),
+        "tax_codes": lambda: c.get("tax_codes").list(),
     }
     numbering = c.get("numbering")
     invoices = c.register(
         "sales_invoices",
-        SalesInvoiceService(store("sales_invoices"), refs, numbering, current_username, c.get("references")),
+        SalesInvoiceService(InvoiceRepository(), refs, numbering, current_username, c.get("references")),
     )
 
     # The stock card links a sales movement (its document number is the invoice / credit note number) to its invoice
-    c.get("stock").document_ids["SO"] = lambda: {
-        i["cInvoiceNo"]: i["iNo"] for i in invoices.repo.all(lines=False) if i.get("cInvoiceNo")
-    }
+    c.get("stock").document_ids["SO"] = invoices.repo.document_ids
 
     @bp.route("/api/sales-invoices", methods=["GET", "POST"])
     def sales_invoices():
         if request.method == "GET":
-            return jsonify(paginate_request([invoices.view(i, full=False) for i in invoices.list()], INVOICE_SEARCH))
+            return jsonify(invoices.page(request.args, INVOICE_SEARCH))
         return jsonify(invoices.create(json_payload())), 201
 
     @bp.route("/api/sales-invoices/<int:no>", methods=["GET", "PUT", "DELETE"])
@@ -175,13 +176,10 @@ def _register_invoices(
     @bp.route("/api/sales-invoices/<int:no>/print")
     def sales_invoice_print(no):
         inv = invoices.get(no)
-        customer = customers.find(inv["cCustomer"])
-        ship_to = customers.ship_to(customer, inv["cShipTo"]) if customer and inv["cShipTo"] else None
-        codes = {t["cCode"].upper(): t for t in c.get("tax_codes").list()}
+        company, customer, ship_to, codes = invoices.print_sources(inv)  # a posted one: what it printed then
         lang = (request.args.get("lang") or inv.get("cLang") or "fr").lower()
-        profile = c.get("company_profile")
-        ctx = printing.context(inv, profile.view(), customer, ship_to, codes, lang)
-        ctx["logo"] = profile.logo_url()
+        ctx = printing.context(inv, company, customer, ship_to, codes, lang)
+        ctx["logo"] = c.get("company_profile").logo_url()
         return render_template("sales_invoice.html", **ctx)
 
     @bp.route("/api/sales-invoices/<int:no>/check", methods=["POST"])

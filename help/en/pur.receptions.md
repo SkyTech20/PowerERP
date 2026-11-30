@@ -28,7 +28,7 @@ Day the goods arrived. Required. Today by default.
 
 ### PO number {#pur.receptions.NoBonCommande}
 
-The purchase order received. Required. Choosing it fills the supplier (when empty) and, when the reception has no lines yet, one line per line of the order, with the quantity received equal to the quantity ordered.
+The purchase order received. Required: it must exist, and the supplier of the reception must be the one of the order. Choosing it fills the supplier (when empty) and, when the reception has no lines yet, one line per line of the order, with the quantity received equal to the quantity ordered.
 
 ### Status {#pur.receptions.Statut}
 
@@ -52,7 +52,11 @@ Who received the goods. Free text.
 
 ### Currency {#pur.receptions.Devise}
 
-*CAD*, *USD* or *EUR*: the currency of the amounts.
+*CAD*, *USD* or *EUR*: the currency of the amounts. A reception in another currency than the company's (**Administration > System settings**, Currency) needs its exchange rate to go into the stock.
+
+### Exchange rate {#pur.receptions.dTauxChange}
+
+The company currency for 1 unit of the reception's currency, for example `1.365` when 1 USD = 1.365 CAD. Required to put a reception in another currency into the stock: its unit costs go into the stock converted (average cost, last cost and stock value in the company currency). Empty for a reception in the company currency.
 
 ### Not invoiced yet {#pur.receptions.lUnbilled}
 
@@ -94,7 +98,7 @@ Quantity really received, in stock units. It is taken off the quantity on order,
 
 ### Unit cost {#pur.receptions.lines.PrixUnitaire}
 
-Price of one unit. It is the cost of the stock received, and it updates the average cost and the last cost of the product. Amounts in another currency than CAD are taken as CAD (Check warns about it).
+Price of one unit, in the currency of the reception. It is the cost of the stock received, and it updates the average cost and the last cost of the product; in another currency than the company's it is converted with the exchange rate.
 
 ### Supplier lot {#pur.receptions.lines.cSupplierLot}
 
@@ -152,7 +156,7 @@ Saves the reception. It does not put anything in stock yet.
 
 ### Check {#pur.receptions.check}
 
-Saves, then shows *What goes into the stock*: for each line the quantity, location, lot, supplier lot, expiry and serial number that will be used, or why the line is skipped (no item, product not stocked, nothing received). Above it, *Ready* or *To fix before putting in stock* with the problems: for example an item that is not in the products, a serial number missing, a blocked location, a location that already holds another lot. Nothing is changed.
+Saves, then shows *What goes into the stock*: for each line the quantity, location, lot, supplier lot, expiry and serial number that will be used, or why the line is skipped (no item, product not stocked, nothing received). Above it, *Ready* or *To fix before putting in stock* with the problems: for example an item that is not in the products, a serial number missing, a blocked location, a location that already holds another lot. Warnings (it can still be put in stock): a product that is not on the purchase order, a quantity above what the order still waits for, the conversion of another currency. Nothing is changed.
 
 ### Put in stock {#pur.receptions.post}
 

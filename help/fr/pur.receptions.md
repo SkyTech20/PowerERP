@@ -28,7 +28,7 @@ Jour où les marchandises sont arrivées. Obligatoire. Aujourd'hui par défaut.
 
 ### No de BC {#pur.receptions.NoBonCommande}
 
-Le bon de commande reçu. Obligatoire. Le choisir remplit le fournisseur (s'il est vide) et, quand la réception n'a pas encore de lignes, une ligne par ligne de la commande, avec la quantité reçue égale à la quantité commandée.
+Le bon de commande reçu : il doit exister, et le fournisseur de la réception doit être celui de la commande. Obligatoire. Le choisir remplit le fournisseur (s'il est vide) et, quand la réception n'a pas encore de lignes, une ligne par ligne de la commande, avec la quantité reçue égale à la quantité commandée.
 
 ### Statut {#pur.receptions.Statut}
 
@@ -52,7 +52,11 @@ Qui a reçu les marchandises. Texte libre.
 
 ### Devise {#pur.receptions.Devise}
 
-*CAD*, *USD* ou *EUR* : la devise des montants.
+*CAD*, *USD* ou *EUR* : la devise des montants. Une réception dans une autre devise que celle de l'entreprise (**Administration > Paramètres du système**, Devise) a besoin de son taux de change pour entrer en stock.
+
+### Taux de change {#pur.receptions.dTauxChange}
+
+La devise de l'entreprise pour 1 unité de la devise de la réception, par exemple `1,365` quand 1 USD = 1,365 CAD. Requis pour entrer en stock une réception dans une autre devise : ses coûts unitaires entrent dans le stock convertis (coût moyen, dernier coût et valeur du stock dans la devise de l'entreprise). Vide pour une réception dans la devise de l'entreprise.
 
 ### Non facturé {#pur.receptions.lUnbilled}
 
@@ -94,7 +98,7 @@ Quantité vraiment reçue, en unités de stock. Elle est retirée de la quantit�
 
 ### Coût unitaire {#pur.receptions.lines.PrixUnitaire}
 
-Prix d'une unité. C'est le coût du stock reçu ; il met à jour le coût moyen et le dernier coût du produit. Des montants dans une autre devise que le CAD sont pris comme des CAD (Vérifier le signale).
+Prix d'une unité, dans la devise de la réception. C'est le coût du stock reçu ; il met à jour le coût moyen et le dernier coût du produit ; dans une autre devise que celle de l'entreprise, il est converti avec le taux de change.
 
 ### Lot fournisseur {#pur.receptions.lines.cSupplierLot}
 

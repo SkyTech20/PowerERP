@@ -43,6 +43,8 @@ Comment le lot est entré :
 
 Seules les matières gérées par lot sont suivies : une matière sortie sans lot (par exemple une farine non suivie par lot) n'apparaît pas.
 
+Un lot fabriqué comme coproduit ou sous-produit d'un ordre le dit ; un lot atteint une deuxième fois dans l'arbre est montré une fois en entier, puis marqué *voir plus haut*.
+
 ## Utilisations (un pas en avant) {#prod.traceability.uses}
 
 Les ordres de fabrication qui ont utilisé le lot (moins ce qui a été retourné), la quantité utilisée et les lots qu'ils ont fabriqués ; chaque lot fabriqué est suivi en avant de la même façon. *Rien de déclaré encore* veut dire que l'ordre a utilisé le lot mais n'a pas encore déclaré de production.

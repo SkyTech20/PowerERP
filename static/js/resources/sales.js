@@ -1,6 +1,6 @@
 /* PowerERP: Sales: list / form definitions. V1: the customers (ship-to addresses and contacts); V2: the price lists,
    and the price check of a customer; V3: the invoices (drafts, calculated by the server as they are typed). */
-import { $, api, enc, esc, lang, money, num, t, yesNo } from "../core.js";
+import { $, api, enc, esc, lang, money, num, onDateFilter, t, yesNo } from "../core.js";
 import { lookupOptions, lookupRows } from "../lookups.js";
 import { RES } from "../registry.js";
 import { dl, opts, today } from "./inventory.js";
@@ -39,12 +39,16 @@ const priceCheck = {
       sel.innerHTML = lookupOptions(rows, rows.length ? rows[0].code : "");
       run();
     });
+    const out = $("#pcResult");
+    let seq = 0; // the latest check: an older answer that comes back late (or once the form is gone) is dropped
     const run = async () => {
-      const out = $("#pcResult");
+      const n = ++seq;
+      if (!out.isConnected) return;
       if (!sel.value) { out.innerHTML = ""; return; }
       const q = `customer=${enc(m.cCode)}&product=${enc(sel.value)}&qty=${enc($("#pcQty").value)}&uom=${enc($("#pcUom").value)}&date=${enc($("#pcDate").value)}`;
       try {
         const r = await api("pricing?" + q);
+        if (n !== seq || !out.isConnected) return;
         out.innerHTML = `<table class="grid"><tbody>
           <tr><td>${esc(t("sales.check.listPriceRow"))}</td><td class="num">${esc(price(r.dListPrice))}</td><td class="muted">${esc(t("sales.check.per", { u: r.cUOM }))}</td></tr>
           <tr><td>${esc(t("sales.check.price"))}</td><td class="num">${esc(price(r.dPrice))}</td><td>${esc(priceSource(r))}</td></tr>
@@ -52,10 +56,12 @@ const priceCheck = {
           <tr class="total-row"><td>${esc(t("sales.check.net"))}</td><td class="num">${esc(price(r.dNetPrice))}</td><td>${r.lBelowMinPrice ? `<span class="badge no">${esc(t("sales.check.belowMin", { p: price(r.dMinPrice) }))}</span>` : ""}${r.lNoPrice ? `<span class="badge no">${esc(t("sales.check.noPrice"))}</span>` : ""}</td></tr>
         </tbody></table>`;
       } catch (err) {
+        if (n !== seq || !out.isConnected) return;
         out.innerHTML = `<p class="help">${esc(t("err." + err.code) !== "err." + err.code ? t("err." + err.code) : t("err.generic"))}</p>`;
       }
     };
-    ["#pcProduct", "#pcQty", "#pcUom", "#pcDate"].forEach((s) => $(s).addEventListener("change", run));
+    ["#pcProduct", "#pcQty", "#pcUom"].forEach((s) => $(s).addEventListener("change", run));
+    onDateFilter($("#pcDate"), () => run());
   },
 };
 

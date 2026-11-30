@@ -9,27 +9,30 @@ A recipe = product + revision, with:
 The steps of each operation ("the recipe step by step", P9) are in steps.py; the approval flow and versions
 come in P10.
 
-explode(): the recipe for a quantity: materials scaled (with scrap and yield), the time of each operation
-(on its resource, with the speed and the efficiency), the estimated cost, and warnings when a product attribute
-is outside the limits of the resource (width, weight...).
+explode(): the recipe for a quantity: materials scaled (with scrap, the yield of the recipe and the yields of the
+operations from the one that uses them to the last one), the time of each operation for the units started there
+(on its resource, with the speed and the efficiency), the estimated cost, the co-products and by-products for the
+quantity, and warnings when a product attribute is outside the limits of the resource (width, weight...).
+Quantities that leave the stock keep the stock's precision (4 decimals; a positive need never becomes 0).
 """
 
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 from typing import Any, cast
 
 from powererp import schemas as S
 from powererp.core.errors import AppError
 from powererp.core.http import require
-from powererp.core.values import number, text
+from powererp.core.values import number, round_half_up, text, to_decimal
 from powererp.modules.common.crud import CrudService
 from powererp.modules.common.forms import Row
 from powererp.modules.common.registry import ReferenceRegistry
 from powererp.store import Store
 
 from .operations import run_minutes
-from .steps import validate_steps
+from .steps import check_value, validate_steps
 
 # fields an operation takes from its standard operation when they are left empty
 FROM_STANDARD = (
@@ -54,6 +57,23 @@ def parse_predecessors(value: str) -> list[int]:
             except ValueError:
                 raise AppError("invalid_predecessors", "operations", detail=value) from None
     return out
+
+
+STOCK_PLACES = 4  # the stock keeps 4 decimals (powererp.core.values.quantity)
+
+
+def stock_round(value: Any) -> Decimal:
+    """A stock quantity at the precision of the stock (4 decimals, half up). A positive quantity never rounds to 0:
+    it becomes the smallest one the stock keeps (0.0001), so a pinch of an ingredient is still issued and traced."""
+    d = round_half_up(value, STOCK_PLACES)
+    if d == 0 and to_decimal(value) > 0:
+        return Decimal(1).scaleb(-STOCK_PLACES)
+    return d
+
+
+def _r(value: Any, places: int) -> float:
+    """A figure of the explosion rounded half up (powererp.core.values), as the number the API returns."""
+    return float(round_half_up(value, places))
 
 
 def product_cost(prod: Row) -> float:
@@ -114,10 +134,17 @@ class RecipeService(CrudService):
         convert = self.refs.get("unit_factor")
         return convert(uom, stock, prod) if convert else None
 
-    def _check_unit(self, uom: str, prod: Row, field: str, where: str = "") -> None:
-        if self._factor(uom, prod) is None:
+    def stock_factor(self, uom: str, prod: Row, field: str = "cUOM", where: str = "") -> float:
+        """Stock units of the product in one `uom`; AppError("no_conversion", field) when there is none (a unit
+        changed since the recipe was saved): a quantity is never taken as 1 for 1 by mistake."""
+        factor = self._factor(uom, prod)
+        if factor is None or factor <= 0:
             detail = f"{uom} -> {prod.get('cStockUOM', '')}"
             raise AppError("no_conversion", field, detail=f"{where}: {detail}" if where else detail)
+        return factor
+
+    def _check_unit(self, uom: str, prod: Row, field: str, where: str = "") -> None:
+        self.stock_factor(uom, prod, field, where)
 
     # ---------------------------------------------------------- rules
     def validate(self, row: Row, is_new: bool) -> None:
@@ -285,6 +312,7 @@ class RecipeService(CrudService):
 
     def _check_outputs(self, row: Row) -> None:
         total = 0.0
+        seen: set[str] = set()
         for i, o in enumerate(row.get("outputs", []), 1):
             prod = self.refs["products"](o["cProduct"])
             if prod is None:
@@ -292,6 +320,9 @@ class RecipeService(CrudService):
             if prod["cCode"] == row["cProduct"]:
                 raise AppError("component_is_product", "outputs", detail=f"line {i}")
             o["cProduct"] = prod["cCode"]
+            if prod["cCode"].upper() in seen:  # one line per co-product: its lots and its cost share are one
+                raise AppError("duplicate", "outputs", detail=f"line {i}: {prod['cCode']}")
+            seen.add(prod["cCode"].upper())
             o["cUOM"] = o["cUOM"] or prod.get("cStockUOM", "")
             self._check_unit(o["cUOM"], prod, "outputs", f"line {i}")
             if number(o["dQtyPer"]) <= 0:
@@ -313,6 +344,45 @@ class RecipeService(CrudService):
             "iOperations": len(row.get("operations", [])),
             "iSteps": len(row.get("steps", [])),
         }
+
+    # ---------------------------------------------------------- shop floor and lookups
+    def check_step(self, product: str, revision: str, op_seq: Any, step: Any, value: Any) -> Row:
+        """A value against the limits of a step of the recipe (what the shop floor shows as it is typed)."""
+        recipe = self.get(product, revision)
+        found = next(
+            (s for s in recipe.get("steps", []) if str(s["iOpSeq"]) == text(op_seq) and str(s["iStep"]) == text(step)),
+            None,
+        )
+        if found is None:
+            raise AppError("unknown_ref", "iStep")
+        return check_value(found, value)
+
+    def made_products(self, fields: tuple[str, ...] = ("cDescFR",)) -> list[Row]:
+        """The products that have an approved recipe (what an order can make): {code, label}."""
+        codes = sorted({r["cProduct"].upper() for r in self.repo.all(lines=False) if r["cStatus"] == "approved"})
+        rows = []
+        for code in codes:
+            p = self.refs["products"](code)
+            if p:
+                rows.append({"code": p["cCode"], "label": next((p[f] for f in fields if p.get(f)), "")})
+        return rows
+
+    def approved_revisions(self, product: str, fields: tuple[str, ...] = ("cDescFR",)) -> list[Row]:
+        """The approved revisions of a product (the recipe an order can be made from); the default one has a star."""
+        code = text(product).upper()
+        rows = [
+            {
+                "code": r["cRevision"],
+                "label": " ".join(
+                    x
+                    for x in (next((r[f] for f in fields if r.get(f)), ""), "\u2605" if r.get("lDefault") else "")
+                    if x
+                ),
+            }
+            for r in self.repo.all(lines=False)
+            if r["cProduct"].upper() == code and r["cStatus"] == "approved"
+        ]
+        return sorted(rows, key=lambda r: r["code"])
 
     # ---------------------------------------------------------- explosion
     @staticmethod
@@ -337,6 +407,17 @@ class RecipeService(CrudService):
                 )
         return out
 
+    def _good_share(self, ops: list[Row]) -> dict[int, float]:
+        """Operation -> the share of the units started there that come out good at the end: its yield x the
+        yields of the operations after it (in operation order). A loss at an operation is made up by starting more
+        units there, so the materials it (and the operations before it) uses and their run time grow with it."""
+        out: dict[int, float] = {}
+        acc = 1.0
+        for op in sorted(ops, key=lambda o: o["iOpSeq"], reverse=True):
+            acc *= (number(op["dYieldPct"]) or 100) / 100
+            out[op["iOpSeq"]] = acc
+        return out
+
     def explode(self, product: str, revision: str, qty: float) -> Row:
         """The recipe for `qty` of the product: materials, operations (time on their resource), cost, warnings."""
         r = self.get(product, revision)
@@ -344,16 +425,23 @@ class RecipeService(CrudService):
             raise AppError("positive", "qty")
         base = number(r["dBaseQty"]) or 1
         yield_factor = (number(r["dYieldPct"]) or 100) / 100
-        factor = qty / base / yield_factor  # what to start with for qty good units
         max_batch = number(r["dMaxBatch"])
         batches = math.ceil(qty / max_batch - 1e-9) if max_batch > 0 else 1
+        good = self._good_share(r.get("operations", []))
+        first = min(good) if good else 0
+
+        def started(op_seq: int) -> float:
+            """The units to start at this operation (0 = the first one) for qty good units at the end."""
+            return qty / yield_factor / good.get(op_seq or first, good.get(first, 1.0))
+
         warnings: list[Row] = []
         materials, mat_cost = [], 0.0
         for m in r.get("materials", []):
             comp = self.refs["products"](m["cComponent"]) or {}
             per = number(m["dQtyPer"])
-            need = (per * batches if m["lFixedQty"] else per * factor) * (1 + number(m["dScrapPct"]) / 100)
-            to_stock = self._factor(m["cUOM"], comp) or 1.0  # the cost is per stock unit
+            scaled = per * started(m["iOpSeq"]) / base
+            need = (per * batches if m["lFixedQty"] else scaled) * (1 + number(m["dScrapPct"]) / 100)
+            to_stock = self.stock_factor(m["cUOM"], comp, "materials", f"{m['cComponent']}")  # cost per stock unit
             unit_cost = product_cost(comp) * to_stock
             cost = need * unit_cost
             mat_cost += cost
@@ -365,12 +453,12 @@ class RecipeService(CrudService):
                     "cDescEN": comp.get("cDescEN", ""),
                     "cUOM": m["cUOM"],
                     "iOpSeq": m["iOpSeq"],
-                    "dQty": round(need, 4),
-                    "dStockQty": round(need * to_stock, 6),  # what leaves the stock
+                    "dQty": _r(need, STOCK_PLACES),
+                    "dStockQty": float(stock_round(need * to_stock)),  # what leaves the stock
                     "cStockUOM": comp.get("cStockUOM", ""),
-                    "dUnitCost": round(unit_cost, 6),
+                    "dUnitCost": _r(unit_cost, 6),
                     "dStockUnitCost": product_cost(comp),
-                    "dCost": round(cost, 2),
+                    "dCost": _r(cost, 2),
                 }
             )
         attrs = {
@@ -390,10 +478,14 @@ class RecipeService(CrudService):
             speed = number(res["dSpeedFactor"]) if res else 1.0
             eff = number((wc or {}).get("dEfficiencyPct")) or 100
             setup = number(op["dSetupMin"])
+            units = started(op["iOpSeq"])  # the run time is for the units started at the operation
+            # a batch (dMaxBatch) is counted in good units of the recipe: min_per_lot runs once per batch (iBatches)
+            run_qty = qty if op["cRunFormat"] == "min_per_lot" else units
             run = (
                 0.0
                 if op["lSubcontract"]
-                else run_minutes(op["cRunFormat"], number(op["dRunValue"]), qty, max_batch) / ((speed or 1) * eff / 100)
+                else run_minutes(op["cRunFormat"], number(op["dRunValue"]), run_qty, max_batch)
+                / ((speed or 1) * eff / 100)
             )
             cost = 0.0
             if wc:
@@ -403,7 +495,7 @@ class RecipeService(CrudService):
                 rates += run / 60 * (number(wc["dRunRateHr"]) + number(wc["dBurdenRateHr"]))
                 cost = rates * people
             if op["lSubcontract"]:
-                cost += qty * number(op["dSubcontractCost"])
+                cost += units * number(op["dSubcontractCost"])
             op_cost += cost
             total_min += setup + run
             operations.append(
@@ -413,15 +505,29 @@ class RecipeService(CrudService):
                     "cDescFR": op["cDescFR"],
                     "cDescEN": op["cDescEN"],
                     "cWhere": where,
-                    "dSetupMin": round(setup, 2),
-                    "dRunMin": round(run, 2),
+                    "dSetupMin": _r(setup, 2),
+                    "dRunMin": _r(run, 2),
                     "dWaitMin": number(op["dMinWaitMin"]),
-                    "dCost": round(cost, 2),
+                    "dCost": _r(cost, 2),
                 }
             )
             warnings += self._attribute_warnings(op["iOpSeq"], res, attrs)
         total = mat_cost + op_cost
-        outputs = [{**o, "dQty": round(number(o["dQtyPer"]) * qty / base, 4)} for o in r.get("outputs", [])]
+        outputs = []
+        for o in r.get("outputs", []):
+            prod = self.refs["products"](o["cProduct"]) or {}
+            made = number(o["dQtyPer"]) * qty / base
+            to_stock = self.stock_factor(o["cUOM"], prod, "outputs", o["cProduct"])
+            outputs.append(
+                {
+                    **o,
+                    "cDescFR": prod.get("cDescFR", ""),
+                    "cDescEN": prod.get("cDescEN", ""),
+                    "dQty": _r(made, STOCK_PLACES),
+                    "dStockQty": float(stock_round(made * to_stock)),
+                    "cStockUOM": prod.get("cStockUOM", ""),
+                }
+            )
         main_share = 1 - sum(number(o["dCostPct"]) for o in r.get("outputs", [])) / 100
         return {
             "cProduct": r["cProduct"],
@@ -432,11 +538,12 @@ class RecipeService(CrudService):
             "materials": materials,
             "operations": operations,
             "outputs": outputs,
-            "dMaterialCost": round(mat_cost, 2),
-            "dOperationCost": round(op_cost, 2),
-            "dTotalCost": round(total, 2),
-            "dUnitCost": round(total * main_share / qty, 4),
-            "dTotalMin": round(total_min, 2),
+            "dMaterialCost": _r(mat_cost, 2),
+            "dOperationCost": _r(op_cost, 2),
+            "dTotalCost": _r(total, 2),
+            "dMainShare": main_share,
+            "dUnitCost": _r(total * main_share / qty, 4),
+            "dTotalMin": _r(total_min, 2),
             "warnings": warnings,
         }
 

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+from typing import Any
+
 from powererp import schemas as S
 from powererp.core.errors import AppError
 from powererp.core.http import require
-from powererp.core.values import amount, number, quantity, today
+from powererp.core.values import amount, number, quantity, round_half_up, text, to_decimal, today
 from powererp.modules.common.crud import CrudService
 from powererp.modules.common.forms import Row
 from powererp.modules.common.registry import ReferenceRegistry
@@ -31,6 +34,15 @@ class TaxCodeService(CrudService):
     def __init__(self, repo: Store, references: ReferenceRegistry):
         super().__init__(repo, S.TAX_CODE, S.DEFAULTS["tax_codes"])
         self.references = references
+        references.register("gl_account", self.uses_gl_account)
+
+    def uses_gl_account(self, code: str) -> bool:
+        """A GL account is the account of the tax collected or recoverable of a tax code."""
+        c = text(code).upper()
+        return bool(c) and any(
+            c in (text(t.get("cGLCollected")).upper(), text(t.get("cGLRecoverable")).upper())
+            for t in self.repo.all(lines=False)
+        )
 
     def keep_line(self, line: Row) -> bool:
         return bool(line["dRate"] != "" or line["dStartDate"])
@@ -89,27 +101,40 @@ class TaxGroupService(CrudService):
 
 class TaxCalculator:
     """Taxes of an amount for a tax group at a date. A compound tax is calculated on the amount plus the taxes
-    before it (tax on tax); groups that are not "taxable" (exempt, zero-rated) charge nothing."""
+    before it (tax on tax); groups that are not "taxable" (exempt, zero-rated) charge nothing. Amounts in Decimal,
+    each tax rounded half up to the cent (docs/decisions/0004).
+
+    A tax of a taxable group without a rate at that date (or a code that no longer exists) is never charged as 0
+    silently: strict=True raises AppError("no_tax_rate", "lines", detail="GROUP: CODE date"); otherwise the result
+    lists it in "warnings" (the preview of a screen) and charges nothing for it (docs/decisions/0013)."""
 
     def __init__(self, codes: TaxCodeService, groups: TaxGroupService):
         self.codes = codes
         self.groups = groups
 
-    def calc(self, group_code: str, base_amount: float, on: str | None = None) -> Row | None:
+    def calc(self, group_code: str, base_amount: Any, on: str | None = None, strict: bool = False) -> Row | None:
         group = self.groups.find(group_code)
         if group is None:
             return None
         on = on or today()
-        out, total = [], 0.0
+        base_amount = round_half_up(base_amount, 2)
+        out: list[Row] = []
+        warnings: list[str] = []
+        total = Decimal(0)
         if group.get("cTreatment") == "taxable":
             for ln in sorted(group.get("lines", []), key=lambda ln: ln["iSeq"]):
                 tax = self.codes.find(ln["cTaxCode"])
                 rate = rate_on(tax, on) if tax else None
                 if tax is None or rate is None:
+                    missing = f"{group['cCode']}: {ln['cTaxCode']} {on}"
+                    if strict:
+                        raise AppError("no_tax_rate", "lines", detail=missing)
+                    warnings.append(missing)
                     continue
-                base = base_amount + (total if ln.get("lCompound") else 0.0)
-                value = round(base * rate / 100 + 1e-9, 2)
+                base = base_amount + (total if ln.get("lCompound") else Decimal(0))
+                value = round_half_up(base * to_decimal(rate) / 100, 2)
                 total += value
+                recoverable = to_decimal(tax.get("dRecoverablePct")) if text(tax.get("dRecoverablePct")) else 100
                 out.append(
                     {
                         "cTaxCode": tax["cCode"],
@@ -119,10 +144,10 @@ class TaxCalculator:
                         "dTax": amount(value),
                         "cGLCollected": tax.get("cGLCollected", ""),
                         "cGLRecoverable": tax.get("cGLRecoverable", ""),
-                        "dRecoverable": amount(value * number(tax.get("dRecoverablePct") or 100) / 100),
+                        "dRecoverable": amount(value * to_decimal(recoverable) / 100),
                     }
                 )
-        return {
+        result: Row = {
             "cTaxGroup": group["cCode"],
             "cTreatment": group.get("cTreatment"),
             "dDate": on,
@@ -131,3 +156,6 @@ class TaxCalculator:
             "dTotalTax": amount(total),
             "dTotal": amount(base_amount + total),
         }
+        if warnings:
+            result["warnings"] = warnings
+        return result

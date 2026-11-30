@@ -86,3 +86,27 @@ def test_a_used_tax_code_cannot_be_deleted(services):
     _, groups, _, _ = services
     with pytest.raises(AppError):
         groups.delete(["QC"])
+
+
+def test_taxes_are_rounded_half_up_in_decimal(services):
+    _, _, calc, _ = services
+    # 0.10 x 5 % = 0.005: half away from zero, the same for a credit (docs/decisions/0004)
+    assert calc.calc("QC", "0.10", "2026-01-01")["taxes"][0]["dTax"] == "0.01"
+    assert calc.calc("QC", "-0.10", "2026-01-01")["taxes"][0]["dTax"] == "-0.01"
+    assert calc.calc("QC", 2.675, "2026-01-01")["dAmount"] == "2.68"
+
+
+def test_a_tax_without_a_rate_is_never_charged_as_zero_silently(services):
+    _, _, calc, _ = services
+    res = calc.calc("QC", 100, "2010-01-01")  # TVQ has no rate before 2012
+    assert [t["cTaxCode"] for t in res["taxes"]] == ["TPS"] and res["warnings"] == ["QC: TVQ 2010-01-01"]
+    with pytest.raises(AppError) as e:
+        calc.calc("QC", 100, "2010-01-01", strict=True)
+    assert (e.value.code, e.value.field, e.value.detail) == ("no_tax_rate", "lines", "QC: TVQ 2010-01-01")
+    assert "warnings" not in calc.calc("QC", 100, "2026-01-01", strict=True)
+
+
+def test_a_gl_account_of_a_tax_code_is_in_use(services):
+    codes, _, _, refs = services
+    codes.update(["TPS"], {"cGLCollected": "2310"})
+    assert refs.is_used("gl_account", "2310") and not refs.is_used("gl_account", "9999")

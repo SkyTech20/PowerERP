@@ -301,11 +301,11 @@ def test_lookups_and_persistence(client):
     assert rows[0][0] == "CLAV-SF" and float(rows[0][1]) == 3
 
 
-def test_reset_and_clear(client):
+def test_reset_and_clear(client, admin):
     mv(client, dQty="3")
-    client.post("/api/clear")
+    admin.post("/api/clear")
     assert client.get("/api/products").get_json()["total"] == 0
-    client.post("/api/reset")
+    admin.post("/api/reset")
     assert stock(client, "CLAV-SF") == 12
 
 
@@ -340,7 +340,7 @@ def test_purchase_and_sales_units_need_a_conversion(client):
     assert r.status_code == 400 and r.get_json()["error"] == "no_conversion" and r.get_json()["field"] == "cPurchaseUOM"
 
 
-def test_unit_conversions(client):
+def test_unit_conversions(client, admin):
     # the demo data has the general conversions; the reverse is deduced, through a chain if needed
     assert client.get("/api/uom-conversions/KG/G").get_json()["dFactor"] == "1000"
     assert client.get("/api/uom-conversions/factor?from=LB&to=G").get_json()["dFactor"] == pytest.approx(453.59237)
@@ -365,7 +365,7 @@ def test_unit_conversions(client):
     bad = client.put(f"/api/products/{prod['cCode']}", json={"conversions": [{"cUOM": stock, "dFactor": "2"}]})
     assert bad.get_json()["error"] == "same_unit"
     # after "Clear all data", the standard units and conversions can be added again in one click
-    client.post("/api/clear")
+    admin.post("/api/clear")
     assert client.get("/api/uom-conversions").get_json()["total"] == 0
     added = client.post("/api/uom-conversions/standard").get_json()
     assert added["iUnits"] >= 10 and added["iConversions"] >= 8

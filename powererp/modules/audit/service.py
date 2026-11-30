@@ -5,26 +5,31 @@ request fails, and is never changed afterwards):
 - security: login_ok, login_failed, locked (the account is locked after too many failed logins), login_locked
   (a login refused while locked), unlocked (by the administrator), logout, password_changed, password_failed,
   signature_ok / signature_failed (the second signature of a shop floor step, checked with the password),
-  access_denied (a call refused by the role);
+  access_denied (a call refused by the role); and the reads of sensitive data: backup_downloaded, audit_exported,
+  privacy_viewed / privacy_exported (a person's file, Law 25);
 - change: every call that changes data (POST / PUT / PATCH / DELETE answered with a success), with the screen of the
   permission it needs, the action (create, edit, delete, post, release...), the record and what was sent
   (passwords and secrets masked, long values cut). The calls that only read or calculate (their permission is the
   view of the screen: calc, check, preview) are not changes and are not kept.
 The administrator reads it in Administration > Audit log (filters by date, user, kind, event, screen, text) and
-exports it to a spreadsheet.
+exports it to a spreadsheet (texts that a spreadsheet would run as a formula are written as text: core.spreadsheet).
+The failed logins / signatures of the log are also what the login throttle counts per address (count_since).
 """
 
 from __future__ import annotations
 
 import io
 import json
-from datetime import date, datetime, timedelta, timezone
+import re
+from collections.abc import Iterable
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Select, Text, cast, func, or_, select
 
 from powererp import database
 from powererp.core import permissions
+from powererp.core.spreadsheet import row as sheet_row
 from powererp.core.values import text
 from powererp.models import AuditEvent
 
@@ -42,8 +47,13 @@ SECURITY_EVENTS = (
     "signature_ok",
     "signature_failed",
     "access_denied",
+    "backup_downloaded",
+    "audit_exported",
+    "privacy_viewed",
+    "privacy_exported",
 )
-SECRET_KEYS = ("password", "current", "secret", "token", "apikey", "api_key")
+SECRET_KEYS = ("password", "passwd", "pwd", "current", "secret", "token", "apikey", "api_key")
+SECRET_WORDS = {"pin"}  # a whole word of the key only ("cPin", "pin_code"; not "shipping")
 MAX_VALUE = 300  # characters kept of one value sent
 MAX_ITEMS = 50  # lines kept of a list sent
 RECORD_KEYS = ("iNo", "cInvoiceNo", "cPO", "NoReception", "cCode", "cProduct", "username", "id")
@@ -75,16 +85,21 @@ NOT_CHANGES = {
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
+
+
+def _secret(key: Any) -> bool:
+    k = str(key)
+    if any(s in k.lower() for s in SECRET_KEYS):
+        return True
+    words = re.findall(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])", k)
+    return any(w.lower() in SECRET_WORDS for w in words)
 
 
 def mask(value: Any, depth: int = 0) -> Any:
     """What was sent, fit to keep: secrets masked, long texts and lists cut."""
     if isinstance(value, dict):
-        return {
-            k: ("***" if any(s in str(k).lower() for s in SECRET_KEYS) and v else mask(v, depth + 1))
-            for k, v in list(value.items())[:MAX_ITEMS]
-        }
+        return {k: ("***" if _secret(k) and v else mask(v, depth + 1)) for k, v in list(value.items())[:MAX_ITEMS]}
     if isinstance(value, list):
         out = [mask(v, depth + 1) for v in value[:MAX_ITEMS]]
         return out + ([f"... {len(value) - MAX_ITEMS} more"] if len(value) > MAX_ITEMS else [])
@@ -109,7 +124,20 @@ def screen_action(endpoint: str | None, method: str, args: dict) -> tuple[str, s
         return screen, action or perm
     if endpoint in permissions.OPEN_ENDPOINTS:
         return None
-    return endpoint.split(".")[0], action or permissions.METHOD_ACTION.get(method, "edit")  # e.g. PowerWARE
+    module = endpoint.split(".")[0]
+    # the web services SkyAI calls (/cgi-bin/): "api" (PowerERP web services), never the internal blueprint name;
+    # the rows kept before under "powerware" are not rewritten: they are read as "api" (screen_name)
+    module = MODULE_NAMES.get(module, module)
+    return module, action or permissions.METHOD_ACTION.get(method, "edit")
+
+
+# Internal blueprint name -> the module recorded in the audit trail
+MODULE_NAMES = {"powerware": "api"}
+
+
+def screen_name(screen: str) -> str:
+    """The screen of a row as shown (the rows recorded before under an internal name: their module's name)."""
+    return MODULE_NAMES.get(screen, screen)
 
 
 def record_of(args: dict, answer: Any) -> str:
@@ -138,22 +166,43 @@ class AuditService:
         status: int = 0,
         ip: str = "",
         details: dict | None = None,
+        own_transaction: bool = True,
     ) -> None:
-        """Keep one event (own transaction)."""
+        """Keep one event, in its own transaction (kept even when the request fails); own_transaction=False writes
+        it in the request's transaction (kept only with the change it describes, e.g. an anonymization)."""
+        event_row = AuditEvent(
+            username=username[:80],
+            kind=kind,
+            event=event[:40],
+            screen=screen[:60],
+            method=method,
+            path=path[:500],
+            record=record[:200],
+            status=status,
+            ip=ip[:64],
+            details=json.loads(json.dumps(mask(details or {}), default=str)),
+        )
+        if not own_transaction:
+            database.current().add(event_row)
+            return
         with database.session_scope() as s:
-            s.add(
-                AuditEvent(
-                    username=username[:80],
-                    kind=kind,
-                    event=event[:40],
-                    screen=screen[:60],
-                    method=method,
-                    path=path[:500],
-                    record=record[:200],
-                    status=status,
-                    ip=ip[:64],
-                    details=json.loads(json.dumps(mask(details or {}), default=str)),
+            s.add(event_row)
+
+    def count_since(self, events: Iterable[str], ip: str, since: datetime) -> int:
+        """The security events of these kinds from this address since then (the login throttle)."""
+        with database.session_scope() as s:
+            return int(
+                s.scalar(
+                    select(func.count())
+                    .select_from(AuditEvent)
+                    .where(
+                        AuditEvent.at >= since,
+                        AuditEvent.kind == "security",
+                        AuditEvent.event.in_(list(events)),
+                        AuditEvent.ip == ip[:64],
+                    )
                 )
+                or 0
             )
 
     # ---------------------------------------------------------------- reading
@@ -162,9 +211,9 @@ class AuditService:
         q = select(AuditEvent)
         start, end = _day(f.get("from")), _day(f.get("to"))
         if start:
-            q = q.where(AuditEvent.at >= datetime.combine(start, datetime.min.time(), timezone.utc))
+            q = q.where(AuditEvent.at >= datetime.combine(start, datetime.min.time(), UTC))
         if end:
-            q = q.where(AuditEvent.at < datetime.combine(end + timedelta(days=1), datetime.min.time(), timezone.utc))
+            q = q.where(AuditEvent.at < datetime.combine(end + timedelta(days=1), datetime.min.time(), UTC))
         if text(f.get("user")):
             q = q.where(func.lower(AuditEvent.username) == text(f["user"]).lower())
         if text(f.get("kind")) in KINDS:
@@ -172,7 +221,8 @@ class AuditService:
         if text(f.get("event")):
             q = q.where(AuditEvent.event == text(f["event"]))
         if text(f.get("screen")):
-            q = q.where(AuditEvent.screen == text(f["screen"]))
+            names = {text(f["screen"])} | {old for old, new in MODULE_NAMES.items() if new == text(f["screen"])}
+            q = q.where(AuditEvent.screen.in_(sorted(names)))
         if text(f.get("q")):
             like = f"%{text(f['q']).lower()}%"
             q = q.where(
@@ -255,19 +305,21 @@ class AuditService:
         with database.session_scope() as s:
             for e in s.scalars(q):
                 ws.append(
-                    [
-                        e.at.astimezone(timezone.utc).replace(tzinfo=None),
-                        e.username,
-                        e.kind,
-                        e.event,
-                        e.screen,
-                        e.method,
-                        e.path,
-                        e.record,
-                        e.status,
-                        e.ip,
-                        json.dumps(e.details, ensure_ascii=False) if e.details else "",
-                    ]
+                    sheet_row(
+                        [
+                            e.at.astimezone(UTC).replace(tzinfo=None),
+                            e.username,
+                            e.kind,
+                            e.event,
+                            screen_name(e.screen),
+                            e.method,
+                            e.path,
+                            e.record,
+                            e.status,
+                            e.ip,
+                            json.dumps(e.details, ensure_ascii=False) if e.details else "",
+                        ]
+                    )
                 )
         for col, width in zip("ABCDEFGHIJK", (20, 16, 10, 16, 20, 8, 40, 20, 8, 16, 80), strict=True):
             ws.column_dimensions[col].width = width
@@ -280,11 +332,11 @@ class AuditService:
 def view(e: AuditEvent) -> Row:
     return {
         "id": e.id,
-        "at": e.at.astimezone(timezone.utc).isoformat(timespec="seconds"),
+        "at": e.at.astimezone(UTC).isoformat(timespec="seconds"),
         "username": e.username,
         "kind": e.kind,
         "event": e.event,
-        "screen": e.screen,
+        "screen": screen_name(e.screen),
         "method": e.method,
         "path": e.path,
         "record": e.record,

@@ -13,6 +13,7 @@ Usage: python tools/make_sample_invoices.py   (needs reportlab; same output ever
 """
 
 import json
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from reportlab.lib.colors import HexColor, black, white
@@ -36,12 +37,17 @@ def m(v):
     return f"{v:.2f}"
 
 
+def _tax(s, rate):
+    """Rounded half up to the cent, in decimal (docs/decisions/0004: the rule of the ERP)."""
+    return float((Decimal(str(s)) * Decimal(rate)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 def tps(s):
-    return round(s * 0.05 + 1e-9, 2)
+    return _tax(s, "0.05")
 
 
 def tvq(s):
-    return round(s * 0.09975 + 1e-9, 2)
+    return _tax(s, "0.09975")
 
 
 def money(v):  # Québec format: 1 250,00 $

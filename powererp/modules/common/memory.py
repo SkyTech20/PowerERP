@@ -30,15 +30,20 @@ class MemoryRepository:
     def get(self, *values, ci: bool = True) -> Row | None:
         return next((copy.deepcopy(r) for r in self.rows if self._match(r, values, ci)), None)
 
+    def get_for_update(self, *values, ci: bool = True) -> Row | None:
+        """get(): nothing to lock in memory (one thread)."""
+        return self.get(*values, ci=ci)
+
     def insert(self, row: Row) -> Row:
         self.rows.append(copy.deepcopy(row))
         return row
 
     def update(self, row: Row, key_values=None) -> Row:
+        """Like Store.update: the fields (and child lists) present in `row` replace the stored ones, the others stay."""
         keys = key_values if key_values is not None else [row.get(k) for k in self.keys]
         for i, r in enumerate(self.rows):
             if self._match(r, keys):
-                self.rows[i] = copy.deepcopy(row)
+                self.rows[i] = copy.deepcopy({**r, **row})
                 return row
         raise KeyError(keys)
 

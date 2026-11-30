@@ -1,8 +1,10 @@
 /* PowerERP: Login screen, language, entering the app. */
 import { $, I18N, api, lang, setLangValue, setUnauthorizedHandler, t } from "./core.js";
 import { applyStaticI18n, renderSidebar } from "./menu.js";
+import { closeHelpPanel } from "./helpui.js";
 import { route } from "./router.js";
-import { setUser, setView, user, view } from "./state.js";
+import { clearLookups, nextNav, setUser, setView, user, view } from "./state.js";
+import { clearListState } from "./views.js";
 
 // ------------------------------------------------------------------ Login
 export function setLang(l, remember) {
@@ -24,9 +26,15 @@ export function showUser() {
   $("#userLink").title = t("acc.title");
 }
 
+// Also what a 401 does: nothing of the previous session stays on the page or in memory for the next user
 export function showLogin() {
+  nextNav(); // the screen shown is left: its pending answers are dropped, its timers and observers stopped
   setUser(null);
   setView(null);
+  $("#view").innerHTML = "";
+  closeHelpPanel();
+  clearListState();
+  clearLookups();
   document.body.classList.add("logged-out");
   $("#login").hidden = false;
   $("#loginError").hidden = true;
@@ -55,7 +63,8 @@ $("#loginForm").addEventListener("submit", async (e) => {
   try {
     enterApp(await api("auth/login", { method: "POST", body: { username, password }, noAuthRedirect: true }));
   } catch (ex) {
-    err.textContent = ex.code === "locked" ? t("auth.locked", { n: ex.detail || "15" }) : t(ex.code === "bad_login" ? "auth.bad" : "err.generic");
+    const known = { bad_login: "auth.bad", too_many_attempts: "auth.throttled" };
+    err.textContent = ex.code === "locked" ? t("auth.locked", { n: ex.detail || "15" }) : t(known[ex.code] || "err.generic");
     err.hidden = false;
     $("#loginPass").select();
   }

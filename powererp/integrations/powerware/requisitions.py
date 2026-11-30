@@ -2,18 +2,19 @@
 
 SkyAI chooses the supplier of each item itself (from its own purchase history) and calls apCreatePO.p once per
 supplier after the approval. Calling it again for the same requisition and supplier returns the existing PO.
-JSON in and out; same protection as the other PowerWARE services (X-API-Key when ERP_API_KEY is set).
+JSON in and out; same protection as the other PowerERP web services (PowerWARE-compatible format): the X-API-Key
+header when ERP_API_KEY is set. The taxes are rounded half up in Decimal (docs/decisions/0004).
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import Any
 
 from flask import Blueprint, jsonify, request
 
-from powererp.core.values import number
+from powererp.core.values import amount, number, round_half_up, to_decimal
+from powererp.core.values import today as business_today
 
 logger = logging.getLogger(__name__)
 
@@ -62,13 +63,13 @@ class RequisitionService:
                     "cProductcode": code or f"REQ-{i}",
                     "cProductDesc": str(ln.get("description") or ""),
                     "dQuantity": ln.get("quantity") or 1,
-                    "dUnitCost": f"{unit:.2f}",
+                    "dUnitCost": amount(unit),
                 }
             )
-        sub = sum(number(ln["dQuantity"]) * number(ln["dUnitCost"]) for ln in lines)
-        gst = round(sub * GST_RATE + 1e-9, 2) if supplier.get("cNoTPS") else 0.0
-        pst = round(sub * QST_RATE + 1e-9, 2) if supplier.get("cNoTVQ") else 0.0
-        today = datetime.now().strftime("%Y-%m-%d")
+        sub = sum((to_decimal(ln["dQuantity"]) * to_decimal(ln["dUnitCost"]) for ln in lines), to_decimal(0))
+        gst = float(round_half_up(sub * to_decimal(GST_RATE), 2)) if supplier.get("cNoTPS") else 0.0
+        pst = float(round_half_up(sub * to_decimal(QST_RATE), 2)) if supplier.get("cNoTVQ") else 0.0
+        today = business_today()
         buyer = str(p.get("buyerCode") or supplier.get("cCodeAch") or "")
         cpo = self.pos.next_number(FIRST_PO)
         view = self.pos.save(

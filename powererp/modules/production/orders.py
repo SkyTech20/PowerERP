@@ -1,36 +1,44 @@
 """Production orders (M3a): what to make, how much, where and when, from an approved recipe.
 
 An order is created as a draft: product, quantity (in the unit of the recipe), warehouse, start and due dates. Its
-recipe is the version given (cRevision), else the one new orders use on the start date (the default approved
-recipe valid that day, RecipeFlow.current). The materials (in stock units), the operations (time on their resource)
-and the estimated cost are the recipe exploded for the quantity (RecipeService.explode), and are calculated again
-on every change while the order is a draft.
+recipe is the version given (cRevision: approved and valid on the start date), else the one new orders use on the
+start date (the default approved recipe valid that day, RecipeFlow.current). The materials (in stock units), the
+operations (time on their resource), the co-products and by-products (coproducts, in their stock units) and the
+estimated cost are the recipe exploded for the quantity (RecipeService.explode), and are calculated again on every
+change while the order is a draft. A quantity below the minimum batch of the recipe is refused.
 
 Life of an order:
     draft --release--> released --(first issue or report, floor.py)--> in_progress --complete--> completed --close--> closed
     draft / released --cancel--> cancelled     released --unrelease--> draft     completed --reopen--> in_progress
 Only a draft is changed or deleted. Releasing checks the recipe again (still approved) and freezes the order; the
 availability of each material in the warehouse is shown on the order (shortages warn, they do not block). Once the
-stock has moved for the order it can no longer go back to draft or be cancelled. Completing needs a quantity made.
-Every change of status is written to the order's history (who, when, comment).
+stock has moved for the order it can no longer go back to draft or be cancelled. Completing needs a quantity made and
+every required step of the recipe that applies done (docs/decisions/0011). Every change of status is written to the
+order's history (who, when, comment). Every write reads the order locked first (SELECT ... FOR UPDATE,
+docs/decisions/0003) and checks its status on that copy.
 
 The stock moves on the shop floor (M3b, floor.py): the materials issued and the product made are stock movements
 (document PROD, the order number). The actual cost (materials issued + the estimated operations for the quantity
-made) is shown against the estimate, and kept on the order when it is closed.
+made) is shown against the estimate for the quantity made (every output of the recipe, co-products included, so a
+co-product's share is no false overrun), and kept on the order when it is closed.
 """
 
 from __future__ import annotations
 
 import copy
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from powererp import schemas as S
 from powererp.core.errors import AppError, NotFound
-from powererp.core.values import amount, number, quantity, text, unit_cost
+from powererp.core.values import amount, now, number, quantity, text, to_decimal, today, unit_cost
+from powererp.core.values import today as business_today
 from powererp.modules.common.forms import RecordForm
 from powererp.modules.common.registry import ReferenceRegistry
+
+from .recipe_flow import valid_on
 
 Row = dict[str, Any]
 SEQUENCE = "PROD_ORDER"
@@ -48,20 +56,50 @@ MOVES = {
 UNMOVED = ("release", "unrelease", "cancel")  # only while the stock has not moved for the order
 
 
+def with_output_products(order: Row) -> Row:
+    """The order with the product and kind of each lot made filled in (a lot of a saved file or a seed written before
+    0037 has none: it is the order's product, the main one). The traceability reads them by (product, lot)."""
+    for out in order.get("outputs", []):
+        out["cProduct"] = text(out.get("cProduct")) or order.get("cProduct", "")
+        out["cKind"] = text(out.get("cKind")) or "main"
+    return order
+
+
+class LoadedOrders:
+    """The orders repository as the data life cycle (demo seed, reset, older files) loads it: outputs completed."""
+
+    def __init__(self, repo: Any):
+        self.repo = repo
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.repo, name)
+
+    def replace_all(self, rows: list[Row]) -> None:
+        self.repo.replace_all([with_output_products(copy.deepcopy(r)) for r in rows])
+
+
+def main_share(order: Row) -> Decimal:
+    """The share of the cost of the order the main product carries: 1 - the cost shares of its co-products."""
+    return 1 - sum((to_decimal(c.get("dCostPct")) for c in order.get("coproducts", [])), Decimal(0)) / 100
+
+
 def actuals(order: Row) -> Row:
     """The actual cost of an order so far: the materials issued (net of returns) and the estimated operation cost
-    for the quantity made; the variance against the estimated unit cost x the quantity made."""
-    done = number(order.get("dQtyDone"))
-    qty = number(order.get("dQty"))
-    material = sum(number(i["dValue"]) for i in order.get("issues", []))
-    operation = number(order.get("dEstOperationCost")) * done / qty if qty > EPS else 0.0
+    for the quantity made. The variance is against the estimated cost of the whole order for the quantity made
+    (main product, co-products and by-products together: they are made in proportion); the actual unit cost is the
+    main product's share of the actual cost per unit made."""
+    done = to_decimal(order.get("dQtyDone"))
+    qty = to_decimal(order.get("dQty"))
+    material = sum((to_decimal(i["dValue"]) for i in order.get("issues", [])), Decimal(0))
+    operation = to_decimal(order.get("dEstOperationCost")) * done / qty if qty > 0 else Decimal(0)
     total = material + operation
+    made = done > 0
     return {
         "dActMaterialCost": amount(material),
         "dActOperationCost": amount(operation),
         "dActCost": amount(total),
-        "dActUnitCost": unit_cost(total / done) if done > EPS else "",
-        "dVariance": amount(total - number(order.get("dEstUnitCost")) * done) if done > EPS else "",
+        "dActUnitCost": unit_cost(total * main_share(order) / done) if made else "",
+        "dVariance": amount(total - to_decimal(order.get("dEstCost")) * done / qty) if made and qty > 0 else "",
     }
 
 
@@ -75,7 +113,7 @@ class ProductionOrderService:
         references: ReferenceRegistry,
     ):
         """refs: products (find), product_mfg (find), warehouses (find), recipes (RecipeService),
-        current_recipe (RecipeFlow.current), stock (StockService, for the availability)."""
+        current_recipe (RecipeFlow.current), stock (StockService, for the availability), held_lots (optional)."""
         self.repo = repo
         self.refs = refs
         self.numbering = numbering
@@ -92,7 +130,9 @@ class ProductionOrderService:
     def _uses_product(self, code: str) -> bool:
         cu = code.upper()
         return any(
-            r["cProduct"].upper() == cu or any(m["cComponent"].upper() == cu for m in r.get("materials", []))
+            r["cProduct"].upper() == cu
+            or any(m["cComponent"].upper() == cu for m in r.get("materials", []))
+            or any(text(x.get("cProduct")).upper() == cu for x in r.get("coproducts", []) + r.get("outputs", []))
             for r in self.repo.all()
         )
 
@@ -106,12 +146,24 @@ class ProductionOrderService:
             raise NotFound()
         return order
 
+    def lock(self, no: int) -> Row:
+        """The order read with its row locked until the end of the request (docs/decisions/0003): the first step of
+        every write of an order (status change, edit, issue, return, report, step record). A second request on the
+        same order waits here, then reads what the first one wrote."""
+        get = getattr(self.repo, "get_for_update", None) or self.repo.get  # memory repositories: no lock needed
+        order = get(no)
+        if order is None:
+            raise NotFound()
+        for key in ("materials", "operations", "history", "issues", "outputs", "records", "coproducts"):
+            order.setdefault(key, [])
+        return order
+
     @staticmethod
     def summary(order: Row) -> Row:
         out = {
             k: v
             for k, v in order.items()
-            if k not in ("materials", "operations", "history", "issues", "outputs", "records")
+            if k not in ("materials", "operations", "history", "issues", "outputs", "records", "coproducts")
         }
         out["iMaterials"] = len(order.get("materials", []))
         out["iOperations"] = len(order.get("operations", []))
@@ -138,7 +190,7 @@ class ProductionOrderService:
     def _available(self) -> dict[tuple[str, str], float]:
         """Available stock (on hand - reserved) by product and warehouse; expired lots and the lots that are not
         released (quality) do not count."""
-        today = date.today().isoformat()
+        today = business_today()
         held = self.refs.get("held_lots", set)()
         out: dict[tuple[str, str], float] = {}
         for (p, w, _loc, lot, _serial), b in self.refs["stock"]().balances().items():
@@ -175,6 +227,7 @@ class ProductionOrderService:
                 "history": [],
                 "issues": [],
                 "outputs": [],
+                "coproducts": [],
                 "dCompleted": "",
                 "cCompletedBy": "",
                 "dClosed": "",
@@ -184,6 +237,7 @@ class ProductionOrderService:
                 "dActCost": "",
                 "dActUnitCost": "",
                 "dVariance": "",
+                "dReportedCost": "",
             }
         )
         return order
@@ -202,7 +256,7 @@ class ProductionOrderService:
         if mfg.get("cMakeBuy", "make") == "buy":
             raise AppError("not_made", "cProduct")
         if not order["dStart"]:
-            order["dStart"] = date.today().isoformat()
+            order["dStart"] = today()
         if order["dDue"] and order["dDue"] < order["dStart"]:
             raise AppError("end_before_start", "dDue")
         recipe = self._recipe(order)
@@ -212,6 +266,11 @@ class ProductionOrderService:
         if qty <= 0:
             raise AppError("positive" if text(order["dQty"]) else "required", "dQty")
         order["dQty"] = quantity(qty)
+        min_batch = number(recipe.get("dMinBatch"))
+        if min_batch > 0 and qty < min_batch - EPS:
+            raise AppError(
+                "below_min_batch", "dQty", detail=f"{quantity(min_batch)} {text(recipe.get('cUOM'))}".strip()
+            )
         wh_code = text(order["cWarehouse"]) or text(prod.get("cDefaultWarehouse"))
         wh = self.refs["warehouses"](wh_code) if wh_code else None
         if wh is None:
@@ -251,6 +310,20 @@ class ProductionOrderService:
             }
             for op in e["operations"]
         ]
+        done = {text(c["cProduct"]).upper(): c.get("dQtyDone") for c in order.get("coproducts", [])}
+        order["coproducts"] = [
+            {
+                "cProduct": o["cProduct"],
+                "cKind": o["cKind"],
+                "cDescFR": o["cDescFR"],
+                "cDescEN": o["cDescEN"],
+                "dQtyPlanned": quantity(o["dStockQty"]),
+                "cUOM": o["cStockUOM"] or o["cUOM"],
+                "dCostPct": text(o.get("dCostPct")) or "0",
+                "dQtyDone": done.get(o["cProduct"].upper()) or "0",
+            }
+            for o in e["outputs"]
+        ]
         order["cUOM"] = e["cUOM"]
         order["dEstMaterialCost"] = amount(e["dMaterialCost"])
         order["dEstOperationCost"] = amount(e["dOperationCost"])
@@ -268,6 +341,9 @@ class ProductionOrderService:
                 raise AppError("unknown_ref", "cRevision")
             if recipe["cStatus"] != "approved":
                 raise AppError("no_approved_recipe", "cRevision", detail=f"{recipe['cRevision']}: {recipe['cStatus']}")
+            if not valid_on(recipe, order["dStart"]):  # the same date test as the version chosen for the order
+                span = f"{text(recipe.get('dEffectiveFrom')) or '...'} - {text(recipe.get('dEffectiveTo')) or '...'}"
+                raise AppError("recipe_not_valid", "cRevision", detail=f"{recipe['cRevision']}: {span}")
         else:
             recipe = self.refs["current_recipe"](order["cProduct"], date.fromisoformat(order["dStart"]))
             if recipe is None:
@@ -284,8 +360,8 @@ class ProductionOrderService:
         return self.view(self.calc(order, base_qty=True))
 
     # ---------------------------------------------------------- write
-    def draft(self, no: int) -> Row:
-        order = self.get(no)
+    def draft(self, no: int, lock: bool = False) -> Row:
+        order = self.lock(no) if lock else self.get(no)
         if order["cStatus"] != "draft":
             raise AppError("invalid_status", status=409, detail=order["cStatus"])
         return order
@@ -300,19 +376,19 @@ class ProductionOrderService:
         return self.view(order)
 
     def update(self, no: int, payload: Row) -> Row:
-        current = self.draft(no)
+        current = self.draft(no, lock=True)
         order = self.calc(self.form.apply(copy.deepcopy(current), payload, skip=("iNo",)))
         self.repo.update(order, [current["iNo"]])
         return self.view(order)
 
     def delete(self, no: int) -> None:
-        self.repo.delete(self.draft(no))
+        self.repo.delete(self.draft(no, lock=True))
 
     def move(self, no: int, action: str, comment: str = "") -> Row:
         """release / unrelease / cancel / complete / reopen / close (see the module's docstring)."""
         if action not in MOVES:
             raise AppError("not_found", status=404)
-        order = copy.deepcopy(self.get(no))
+        order = self.lock(no)  # the status is checked on the locked copy (docs/decisions/0003)
         sources, target = MOVES[action]
         if order["cStatus"] not in sources:
             raise AppError("invalid_status", status=409, detail=f"{order['cStatus']} -> {target}")
@@ -323,6 +399,7 @@ class ProductionOrderService:
             raise AppError("nothing_made", status=409)
         if action == "complete" and self.records is not None:
             self.records.check_not_blocked(order)  # a critical "block" step out of its limits
+            self.records.check_complete(order)  # every required step that applies is done (0011)
         if action == "release":
             self.calc(order)  # the recipe is checked again (still approved) and the quantities recalculated
             order["dReleased"] = self._now()
@@ -355,4 +432,4 @@ class ProductionOrderService:
 
     @staticmethod
     def _now() -> str:
-        return datetime.now().isoformat(timespec="seconds")
+        return now()

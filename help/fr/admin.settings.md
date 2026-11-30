@@ -69,6 +69,10 @@ Le numéro d'entreprise du Québec, imprimé à côté des numéros de taxes.
 
 Le premier numéro de facture. Vide ou 0 commence à 1. Avec 1001, la prochaine facture comptabilisée reçoit 1001. Ne compte que pour la suite : les factures déjà comptabilisées ne sont pas renumérotées.
 
+### Devise (coûts et stock) {#admin.settings.cCurrency}
+
+La devise de l'entreprise, un code de 3 lettres (CAD par défaut). Les coûts et les valeurs du stock sont dans cette devise : une réception dans une autre devise a besoin de son taux de change pour entrer en stock.
+
 ### Note de facture (français) {#admin.settings.cInvoiceNoteFR}
 
 Texte au bas de la facture pour les clients francophones (par exemple les conditions de paiement, les coordonnées bancaires, un remerciement).

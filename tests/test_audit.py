@@ -8,7 +8,7 @@ import pytest
 from conftest import ADMIN_PASSWORD
 
 
-def _user(admin, password="secret1", role="USER"):
+def _user(admin, password="Secret-123", role="USER"):
     name = "u" + uuid.uuid4().hex[:8]
     r = admin.post("/api/users", json={"username": name, "name": name, "role": role, "password": password})
     assert r.status_code == 201, r.get_json()
@@ -25,13 +25,13 @@ def test_logins_good_and_bad_are_kept(app, admin):
     c = app.test_client()
     assert c.post("/api/auth/login", json={"username": u["username"], "password": "nope"}).status_code == 401
     assert c.post("/api/auth/login", json={"username": "ghost", "password": "x"}).status_code == 401
-    assert c.post("/api/auth/login", json={"username": u["username"], "password": "secret1"}).status_code == 200
+    assert c.post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"}).status_code == 200
     assert c.post("/api/auth/logout").status_code == 200
     mine = [(e["event"], e["details"].get("reason")) for e in _events(admin, kind="security", user=u["username"])]
     assert mine == [("logout", None), ("login_ok", None), ("login_failed", "bad_password")]  # newest first
     ghost = _events(admin, user="ghost")[0]
     assert (ghost["event"], ghost["details"]["reason"], ghost["ip"]) == ("login_failed", "unknown_user", "127.0.0.1")
-    assert all("nope" not in str(e) and "secret1" not in str(e) for e in _events(admin))  # never a password
+    assert all("nope" not in str(e) and "Secret-123" not in str(e) for e in _events(admin))  # never a password
 
 
 def test_lockout_after_failed_logins_and_unlock(app, admin, monkeypatch):
@@ -42,16 +42,19 @@ def test_lockout_after_failed_logins_and_unlock(app, admin, monkeypatch):
     bad = {"username": u["username"], "password": "wrong1"}
     assert [c.post("/api/auth/login", json=bad).status_code for _ in range(2)] == [401, 401]
     r = c.post("/api/auth/login", json=bad)
+    # the attempt that locks answers like any wrong password (docs/decisions/0014: no account enumeration)
+    assert (r.status_code, r.get_json()) == (401, {"error": "bad_login"})
+    assert c.post("/api/auth/login", json=bad).get_json() == {"error": "bad_login"}  # locked, wrong password
+    # locked: even the right password is refused; only the right password learns that the account is locked
+    good = {"username": u["username"], "password": "Secret-123"}
+    r = c.post("/api/auth/login", json=good)
     assert (r.status_code, r.get_json()["error"], r.get_json()["detail"]) == (423, "locked", "10")
-    # locked: even the right password is refused
-    good = {"username": u["username"], "password": "secret1"}
-    assert c.post("/api/auth/login", json=good).status_code == 423
     row = admin.get(f"/api/users/{u['id']}").get_json()
     assert row["locked"] is True and row["locked_until"]
     listed = [x for x in admin.get("/api/users?size=500").get_json()["items"] if x["id"] == u["id"]][0]
     assert listed["locked"] is True
     events = [e["event"] for e in _events(admin, user=u["username"])]
-    assert events[:3] == ["login_locked", "locked", "login_failed"]
+    assert events[:4] == ["login_locked", "login_failed", "locked", "login_failed"]
     # the administrator unlocks: the user logs in again at once
     r = admin.post(f"/api/users/{u['id']}/unlock")
     assert r.status_code == 200 and r.get_json()["locked"] is False and r.get_json()["failed_logins"] == 0
@@ -65,7 +68,7 @@ def test_a_good_login_forgets_the_failed_ones(app, admin, monkeypatch):
     u = _user(admin)
     c = app.test_client()
     bad = {"username": u["username"], "password": "wrong1"}
-    good = {"username": u["username"], "password": "secret1"}
+    good = {"username": u["username"], "password": "Secret-123"}
     assert c.post("/api/auth/login", json=bad).status_code == 401
     assert c.post("/api/auth/login", json=good).status_code == 200
     assert c.post("/api/auth/login", json=bad).status_code == 401  # 1 in a row again: not locked
@@ -97,18 +100,18 @@ def test_changes_are_kept_reads_and_calculations_are_not(client, admin):
 
 
 def test_actions_and_secrets(app, admin):
-    u = _user(admin, password="secret1")
+    u = _user(admin, password="Secret-123")
     events = _events(admin, kind="change", screen="admin.users")
     created = [e for e in events if e["record"] == u["username"]][0]
     assert created["event"] == "create" and created["details"]["sent"]["password"] == "***"
     c = app.test_client()
-    c.post("/api/auth/login", json={"username": u["username"], "password": "secret1"})
-    assert c.post("/api/auth/password", json={"current": "bad", "password": "secret2"}).status_code == 400
-    assert c.post("/api/auth/password", json={"current": "secret1", "password": "secret2"}).status_code == 200
+    c.post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"})
+    assert c.post("/api/auth/password", json={"current": "bad", "password": "Secret-456"}).status_code == 400
+    assert c.post("/api/auth/password", json={"current": "Secret-123", "password": "Secret-456"}).status_code == 200
     mine = [e["event"] for e in _events(admin, user=u["username"])]
     assert mine[:2] == ["password_changed", "password_failed"]
     # an action of a document: its name is the event
-    o = admin.post("/api/production-orders", json={"cProduct": "PAIN-BL-675", "dQty": "10"}).get_json()
+    o = admin.post("/api/production-orders", json={"cProduct": "PAIN-BL-675", "dQty": "100"}).get_json()
     admin.post(f"/api/production-orders/{o['iNo']}/release", json={"cComment": "go"})
     rel = _events(admin, screen="prod.orders", event="release")[0]
     assert (rel["record"], rel["username"], rel["details"]["sent"]) == (str(o["iNo"]), "admin", {"cComment": "go"})
@@ -118,7 +121,7 @@ def test_access_denied_is_a_security_event(app, admin):
     u = _user(admin)
     admin.put(f"/api/users/{u['id']}", json={**u, "role": "SALES"})
     c = app.test_client()
-    c.post("/api/auth/login", json={"username": u["username"], "password": "secret1"})
+    c.post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"})
     assert c.get("/api/audit").status_code == 403
     assert c.delete("/api/suppliers/TECBUR").status_code == 403
     denied = _events(admin, event="access_denied", user=u["username"])
@@ -153,3 +156,15 @@ def test_mask_cuts_long_values(value, kept):
         "cPassword": "***",
         "empty_password": "",
     }
+
+
+def test_export_never_runs_a_formula_and_is_kept(app, admin):
+    """H3: a user name typed as a formula is written as text; M12: the export itself is a security event."""
+    from openpyxl import load_workbook
+
+    app.test_client().post("/api/auth/login", json={"username": "=1+2", "password": "x"})
+    r = admin.get("/api/audit/export?user==1%2B2")
+    ws = load_workbook(io.BytesIO(r.data)).active
+    assert ws["B2"].value == "'=1+2" and ws["D2"].value == "login_failed"
+    [e] = _events(admin, event="audit_exported")
+    assert (e["username"], e["details"]["filters"]) == ("admin", {"user": "=1+2"})

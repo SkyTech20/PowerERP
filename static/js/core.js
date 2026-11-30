@@ -12,10 +12,12 @@ try {
 } catch (e) { /* storage unavailable */ }
 if (!I18N[lang]) lang = "en";
 
+// {name} is replaced by vars.name, every time it appears; the value is inserted as is (a function replacer: "$&"
+// or "$1" in a value is not a replacement pattern). A {name} with no value is left as it is.
 export function t(key, vars) {
-  let s = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
-  if (vars) Object.keys(vars).forEach((k) => { s = s.replace("{" + k + "}", vars[k]); });
-  return s;
+  const s = (I18N[lang] && I18N[lang][key]) || (I18N.en && I18N.en[key]) || key;
+  if (!vars) return s;
+  return s.replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));
 }
 
 // A role's name: the built-in ones are translated, the others show their code.
@@ -24,7 +26,74 @@ export const roleName = (code) => (t("role." + code) === "role." + code ? String
 export function esc(v) {
   return String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
-export const num = (v) => { const n = parseFloat(String(v == null ? "" : v).replace(",", ".")); return isNaN(n) ? 0 : n; };
+// Typed numbers are read as the server reads them (decimal_text in powererp/core/values.py, decision 0004):
+// 1. every character other than the digits, "," "." and "-" is dropped ("$12.50", "12,50 $", "1 234.5");
+// 2. negative when it starts with "-" (any other "-" is dropped);
+// 3. both "," and ".": the last one is the decimal separator, the other groups thousands ("1.234,56", "1,234.56");
+// 4. only ",": one comma is the decimal separator ("1,5" -> 1.5), several group thousands ("1,234,567");
+//    so "1,234" is 1.234, as on the server;
+// 5. several "." and no ",": the last one is the decimal separator;
+// 6. no digit left: `def`.
+export function decimalText(v, def = "0") {
+  let s = (v == null ? "" : typeof v === "boolean" ? String(v) : String(v).trim()).replace(/[^\d,.-]/g, "");
+  const neg = s.startsWith("-");
+  s = s.replace(/-/g, "");
+  if (s.includes(",") && s.includes(".")) {
+    // every comma becomes a point, as on the server ("1.234,5,6" -> "1234.5.6" -> rule 5 -> "12345.6")
+    s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(/,/g, ".") : s.replace(/,/g, "");
+  } else if (s.includes(",")) {
+    s = s.split(",").length === 2 ? s.replace(",", ".") : s.replace(/,/g, "");
+  }
+  if (s.split(".").length > 2) {
+    const cut = s.lastIndexOf(".");
+    s = s.slice(0, cut).replace(/\./g, "") + s.slice(cut);
+  }
+  if (!/\d/.test(s)) return def;
+  return (neg ? "-" : "") + s;
+}
+// A typed amount (or a number) as a number; 0 when there is none
+export const num = (v) => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+  const n = parseFloat(decimalText(v, ""));
+  return Number.isFinite(n) ? n : 0;
+};
+// v rounded to `places` decimals, half away from zero, as text ("0.13" for 0.125, "-0.13" for -0.125), the same as
+// round_half_up on the server: a typed text is rounded on its exact decimal digits; a number is first rounded to
+// 8 decimals, which absorbs the binary error of a computed value (0.7 * 0.15 = 0.10499999999999998 gives "0.11").
+// A zero result is never "-0.00".
+// a decimal text ("-12.345", ".5", "1.") rounded half away from zero to `places` decimals
+function roundDecimal(s, places) {
+  const neg = s.startsWith("-");
+  const [ip, fp = ""] = s.replace("-", "").split(".");
+  const frac = fp.padEnd(places + 1, "0");
+  let digits = BigInt((ip || "0") + frac.slice(0, places)); // the value * 10^places, truncated
+  if (Number(frac[places]) >= 5) digits += 1n; // half (or more) of the last kept digit: away from zero
+  let out = digits.toString().padStart(places + 1, "0");
+  if (places > 0) out = out.slice(0, -places) + "." + out.slice(-places);
+  return (neg && digits !== 0n ? "-" : "") + out;
+}
+// the text of a positive number without an exponent, the same digits: "1e+21" -> "1000000000000000000000",
+// "1.5e-7" -> "0.00000015" (what Decimal(repr(v)) holds on the server)
+function plainDigits(r) {
+  const m = /^(\d+)(?:\.(\d*))?e([+-]\d+)$/i.exec(r);
+  if (!m) return r;
+  const digits = m[1] + (m[2] || ""), point = m[1].length + Number(m[3]);
+  if (point <= 0) return "0." + "0".repeat(-point) + digits;
+  if (point >= digits.length) return digits + "0".repeat(point - digits.length);
+  return digits.slice(0, point) + "." + digits.slice(point);
+}
+export function roundText(v, places = 2) {
+  let s;
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) return roundDecimal("0", places);
+    // String(v) is the shortest text of the number, the same as Python's repr(): the server's Decimal(repr(v))
+    s = roundDecimal((v < 0 ? "-" : "") + plainDigits(String(Math.abs(v))), 8);
+  } else {
+    s = decimalText(v, "0");
+  }
+  return roundDecimal(s, places);
+}
+export const roundHalfUp = (v, places = 2) => Number(roundText(v, places));
 // Amount/quantity inputs: drop anything that is not a digit, separator or minus ("$", spaces, letters).
 export const numOnly = (el) => {
   const v = el.value, c = v.replace(/[^\d.,-]/g, "");
@@ -37,12 +106,18 @@ export const numOnly = (el) => {
 };
 export function money(v, cur) {
   try {
-    return new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { style: "currency", currency: cur || "CAD" }).format(num(v));
-  } catch (e) { return num(v).toFixed(2) + " " + (cur || ""); }
+    // rounded half up first (as the server does), then only formatted: Intl would round 1.005 down (its binary value)
+    return new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { style: "currency", currency: cur || "CAD" }).format(roundHalfUp(v, 2));
+  } catch (e) { return roundText(v, 2) + " " + (cur || ""); }
 }
 // Quebec sales taxes, charged when the supplier has the matching registration number.
 export const TAX_RATES = { tps: 0.05, tvq: 0.09975 };
-export const round2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+export const round2 = (v) => roundHalfUp(v, 2);
+// The TPS / TVQ of a base amount, as text with 2 decimals; a tax the supplier is not registered for is "0.00".
+export const supplierTaxes = (base, info) => ({
+  tps: info && info.tps ? roundText(num(base) * TAX_RATES.tps, 2) : "0.00",
+  tvq: info && info.tvq ? roundText(num(base) * TAX_RATES.tvq, 2) : "0.00",
+});
 export const fmtInt = (v) => new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA").format(v || 0);
 
 // ------------------------------------------------------------------ API
@@ -50,7 +125,8 @@ export async function api(path, opts) {
   opts = opts || {};
   const res = await fetch(API + path, {
     method: opts.method || "GET",
-    headers: opts.body ? { "Content-Type": "application/json" } : {},
+    // X-Requested-With: the server refuses a change sent with the session cookie without it (CSRF)
+    headers: Object.assign({ "X-Requested-With": "PowerERP" }, opts.body ? { "Content-Type": "application/json" } : {}),
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   let data = null;
@@ -81,6 +157,12 @@ export const sourceBadge = (v) => `<span class="badge ${esc(v)}">${esc(t("source
 export const enc = encodeURIComponent;
 
 export const CURRENCIES = ["CAD", "USD", "EUR"];
+
+// A day as YYYY-MM-DD in the user's time zone (toISOString gives the UTC day: tomorrow in Quebec after 19:00 / 20:00)
+const pad2 = (n) => String(n).padStart(2, "0");
+export const localDate = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+// The day n days before today (n = 0: today), local
+export const localDaysAgo = (n, from = new Date()) => { const d = new Date(from); d.setDate(d.getDate() - n); return localDate(d); };
 
 export function fmtDateTime(v) {
   if (!v) return "—";

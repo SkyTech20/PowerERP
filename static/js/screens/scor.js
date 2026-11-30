@@ -1,11 +1,12 @@
 /* PowerERP: Reports > Supply chain indicators (step 7 of the SCOR / ISO plan). The figures of a period, grouped by
    the SCOR performance attributes (reliability, responsiveness, cost, assets), then the lots, the stock by product,
    the nonconformances and the deviations behind them. Read only. */
-import { $, $$, api, enc, esc, fmtDateTime, fmtInt, lang, money, onDateFilter, reloadKeepingFocus, renderKeepingFocus, t } from "../core.js";
+import { $, $$, api, enc, esc, fmtDateTime, fmtInt, lang, localDate, localDaysAgo, money, onDateFilter, reloadKeepingFocus, renderKeepingFocus, t } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { dl, qtyFmt } from "../resources/inventory.js";
 import { lotBadge } from "../resources/quality.js";
-import { canOpen } from "../router.js";
+import { canOpen } from "../routes.js";
+import { navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
 const SCREEN = "rep.scor";
@@ -20,8 +21,8 @@ const LINKS = {
   days_supply: "/inv/valuation", held_value: "/qa/lots", expiring_value: "/inv/stock",
 };
 const nf = (digits) => new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: digits, minimumFractionDigits: digits });
-const iso = (d) => d.toISOString().slice(0, 10);
-const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n + 1); return iso(d); };
+// local days (toISOString would give the UTC day): a period of n days ending today
+const daysAgo = (n) => localDaysAgo(n - 1);
 
 export function fmtKpi(k) {
   if (k.value === null || k.value === undefined) return "—";
@@ -56,27 +57,29 @@ export function kpiMeta(k) {
 }
 
 export function scorView() {
-  const st = { preset: "90", from: daysAgo(90), to: iso(new Date()), horizon: "30" };
+  const st = { preset: "90", from: daysAgo(90), to: localDate(), horizon: "30" };
   let data = null;
   let error = "";
   let seq = 0; // the latest load: an older answer that arrives later is dropped
+  const live = navGuard(); // false once the user has moved to another screen
   const query = () => `from=${enc(st.from)}&to=${enc(st.to)}&horizon=${enc(st.horizon)}`;
   return {
     async load() {
       const n = ++seq;
       try {
         const r = await api("kpi/scor?" + query());
-        if (n !== seq) return false;
+        if (n !== seq || !live()) return false;
         data = r;
         error = "";
       } catch (e) {
-        if (n !== seq) return false;
+        if (n !== seq || !live()) return false;
         error = t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic");
         if (!data) throw e;
       }
       return true;
     },
     render() {
+      if (!live()) return;
       const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
       const card = (k) => {
         const link = LINKS[k.key] && canOpen(LINKS[k.key]) ? LINKS[k.key] : "";
@@ -109,7 +112,7 @@ export function scorView() {
       const reload = (focus) => reloadKeepingFocus(focus, () => this.load(), () => this.render());
       $("#scPreset").addEventListener("change", async (e) => {
         st.preset = e.target.value;
-        const today = iso(new Date());
+        const today = localDate();
         if (st.preset === "year") Object.assign(st, { from: today.slice(0, 4) + "-01-01", to: today });
         else if (st.preset !== "custom") Object.assign(st, { from: daysAgo(Number(st.preset)), to: today });
         if (st.preset !== "custom") await reload(); else this.render();

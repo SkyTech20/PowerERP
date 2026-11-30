@@ -9,5 +9,16 @@ db/
 *.db
 .pytest_cache/
 backups/
+# the generated first administrator password (powererp/modules/auth/service.py)
+instance/
 .coverage
 htmlcov/
+
+# A client's real data (the "full" dataset): kept on the developer's PC only, never in git (docs/decisions/0015)
+/data/suppliers.json
+/data/purchase_orders.json
+/data/receptions.json
+/data/gl_accounts.json
+/data/cost_centers.json
+# database dumps can hold real data too
+*.dump

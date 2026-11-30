@@ -1,19 +1,41 @@
-"""PowerWARE XML: the documents SkyAI reads (dsGLCC, dsSupplier, dsPO, dsPOdetail, dsReceiving...) and the
-dsInput / dsOutput of the invoice services. Same formats as the real PowerWARE web services and the SkyAI mock API
-(copied from mock-apis/skyai-api/app.py so both answer exactly the same way)."""
+"""The XML of the PowerERP web services (PowerWARE-compatible format): the documents SkyAI reads (dsGLCC,
+dsSupplier, dsPO, dsPOdetail, dsReceiving...) and the dsInput / dsOutput of the invoice services. Same formats as
+the real PowerWARE web services and the SkyAI mock API (copied from mock-apis/skyai-api/app.py so both answer
+exactly the same way). The dsInput is parsed with defusedxml; the text sent back never holds a character XML 1.0
+forbids."""
 
+import re
 import xml.etree.ElementTree as ET
-from xml.dom import minidom
 from xml.sax.saxutils import escape
 
+from defusedxml import ElementTree as SafeET
+from defusedxml import minidom
 from flask import Response
+
+# The characters XML 1.0 forbids (control characters other than tab, new line and carriage return, lone surrogates,
+# U+FFFE / U+FFFF): one of them in a description would make the whole document unreadable for SkyAI.
+_FORBIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def xml_text(s):
+    """A value as XML text: str() of it without the characters XML 1.0 forbids (not escaped)."""
+    return "" if s is None else _FORBIDDEN.sub("", str(s))
 
 
 def xml_escape(s):
-    """Escape &, <, > so XML is well-formed (e.g. 'Santé & Sécurité' -> 'Santé &amp; Sécurité', 'R&D' -> 'R&amp;D')."""
+    """Escape &, <, > so XML is well-formed (e.g. 'Santé & Sécurité' -> 'Santé &amp; Sécurité', 'R&D' -> 'R&amp;D'),
+    and drop the characters XML 1.0 forbids (control characters)."""
     if s is None:
         return ""
-    return escape(str(s))  # xml.sax.saxutils.escape handles &, <, >
+    return escape(xml_text(s))  # xml.sax.saxutils.escape handles &, <, >
+
+
+def xml_int(v):
+    """An integer element (iTypePO...): the number only, 0 when it is not one (never raw text)."""
+    try:
+        return str(int(str(v).strip() or 0))
+    except (TypeError, ValueError):
+        return "0"
 
 
 def create_gl_xml_response(ttgl_list, ttcc_list):
@@ -66,8 +88,8 @@ def create_supplier_xml_response(data):
         c_code_ach = xml_escape(supplier.get("cCodeAch", ""))
         c_desc_ach = xml_escape(supplier.get("cDescAch", ""))
         c_dept_sauv = xml_escape(supplier.get("cDeptSauv", ""))
-        i_type_po = supplier.get("iTypePO", 0)
-        i_statut_ach = supplier.get("iStatutAch", 0)
+        i_type_po = xml_int(supplier.get("iTypePO", 0))
+        i_statut_ach = xml_int(supplier.get("iStatutAch", 0))
         xml_content += f"""    <ttSupplier>
         <cCode>{c_code}</cCode>
         <cName>{c_name}</cName>
@@ -101,7 +123,7 @@ def build_dspo_xml(ttpo_list):
         ttpo = ET.SubElement(root, "ttPO")
         for key in ("cPO", "dCreationDate", "cSupplierName", "cSupplierCode"):
             elem = ET.SubElement(ttpo, key)
-            elem.text = str(item.get(key, "") or "")
+            elem.text = xml_text(item.get(key, "") or "")
         blanket = item.get("lBlanketOrder", False)
         blanket_elem = ET.SubElement(ttpo, "lBlanketOrder")
         blanket_elem.text = "true" if blanket in (True, "true", "True", 1, "1") else "false"
@@ -227,10 +249,10 @@ def dict_to_xml(data, root_name="response"):
                         add_element(element, k, v)
                 else:
                     element = ET.SubElement(parent, key)
-                    element.text = str(item)
+                    element.text = xml_text(item)
         else:
             element = ET.SubElement(parent, key)
-            element.text = str(value) if value is not None else ""
+            element.text = xml_text(value)
 
     if isinstance(data, list):
         for item in data:
@@ -435,7 +457,7 @@ def _local(elem):
 
 def parse_dsinput(body):
     """Parse a dsInput XML body into (header dict, list of line dicts)."""
-    root = ET.fromstring(body)
+    root = SafeET.fromstring(body)  # defusedxml: entities, DTDs and external references are refused
     hd = next((e for e in root.iter() if _local(e) == "ttInputHD"), None)
     if hd is None:
         raise ValueError("ttInputHD manquant")

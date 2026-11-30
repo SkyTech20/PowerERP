@@ -107,7 +107,7 @@ def test_a_held_material_is_not_issued_to_a_production_order(client):
     flour = next(m for m in o["materials"] if m["cComponent"] == "FARINE-T55")
     assert float(flour["dAvailable"]) == 0  # the held flour is not available
     assert client.post(f"/api/production-orders/{o['iNo']}/release", json={}).status_code == 200
-    r = client.post(f"/api/production-orders/{o['iNo']}/issue/check", json={"dDate": DAY})
+    r = client.post(f"/api/production-orders/{o['iNo']}/issue/check", json={})  # today (0012)
     problems = {p["cComponent"]: p["code"] for p in r.get_json()["problems"]}
     assert problems["FARINE-T55"] == "insufficient_released"
 

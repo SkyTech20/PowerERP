@@ -73,7 +73,11 @@ La plus grande quantité fabriquée d'un coup : un ordre plus grand est divisé 
 
 ### Rendement % {#prod.recipes.dYieldPct}
 
-Production bonne pour les matières, de 1 à 100 : 98 = 2 % de matières en plus. Vide = 100.
+Production bonne pour les matières, de 1 à 100 : 98 = 2 % de matières en plus. Vide = 100. Le rendement de chaque opération s'y ajoute : les matières d'une opération (et son temps de marche) sont pour les unités lancées à cette opération, une perte plus loin se compense en lançant plus.
+
+### Sortir les matières suivies par lot avant de déclarer {#prod.recipes.lStrictIssue}
+
+Coché : la déclaration de production est refusée tant qu'une matière suivie par lot (hors consommation automatique) n'a pas du tout été sortie : la généalogie de chaque lot fabriqué est complète. Décoché : la déclaration passe, avec un avertissement qui nomme les matières manquantes.
 
 ## Notes {#prod.recipes.notes}
 

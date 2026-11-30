@@ -31,7 +31,7 @@ def login(app, admin):
         code = f"R{count['n']}"
         _role(code, perms)
         name = f"u{count['n']}"
-        r = admin.post("/api/users", json={"username": name, "name": name, "role": code, "password": "secret1"})
+        r = admin.post("/api/users", json={"username": name, "name": name, "role": code, "password": "Secret-123"})
         assert r.status_code == 201, r.get_json()
         if not active:  # a role switched off after its users were given it
             from powererp import database
@@ -40,7 +40,7 @@ def login(app, admin):
             with database.session_scope() as s:
                 s.get(Role, code).active = False
         c = app.test_client()
-        r = c.post("/api/auth/login", json={"username": name, "password": "secret1"})
+        r = c.post("/api/auth/login", json={"username": name, "password": "Secret-123"})
         assert r.status_code == 200 and r.get_json()["permissions"] == P.clean(perms) or not active
         return c
 
@@ -62,8 +62,10 @@ def test_rules_name_existing_routes(app):
 
 
 def test_screens_are_menu_entries():
-    menu = (ROOT / "static/js/menu.js").read_text(encoding="utf-8")
+    # the menu entries live in static/js/routes.js (the leaf module, decision 0016); menu.js only draws them
+    menu = (ROOT / "static/js/routes.js").read_text(encoding="utf-8")
     keys = set(re.findall(r'k: "([\w.]+)", route:', menu))
+    assert keys, "no menu entry found in static/js/routes.js"
     assert sorted(s.key for s in P.SCREENS if s.key not in keys) == []
 
 
@@ -162,26 +164,27 @@ def test_inactive_role_gives_no_access(login):
     assert c.get("/api/auth/me").get_json()["permissions"] == []
 
 
-def test_api_key_keeps_full_access(client):
-    assert client.get("/api/users").status_code == 200
+def test_api_key_opens_every_route_but_the_administrator_ones(client):
+    """docs/decisions/0005: the API key (SkyAI, scripts) is refused on ADMIN_ENDPOINTS."""
     assert client.get("/api/purchase-orders").status_code == 200
+    assert client.get("/api/users").status_code == 403
 
 
 # ------------------------------------------------------------------ users and roles
 def test_user_role_must_exist(admin):
-    r = admin.post("/api/users", json={"username": "rx", "name": "R", "role": "user", "password": "secret1"})
+    r = admin.post("/api/users", json={"username": "rx", "name": "R", "role": "user", "password": "Secret-123"})
     assert r.status_code == 201 and r.get_json()["role"] == "USER"  # written as stored
-    r = admin.post("/api/users", json={"username": "ry", "name": "R", "role": "BOSS", "password": "secret1"})
+    r = admin.post("/api/users", json={"username": "ry", "name": "R", "role": "BOSS", "password": "Secret-123"})
     assert r.status_code == 400 and r.get_json()["field"] == "role"
     _role("OFF", [], active=False)
-    r = admin.post("/api/users", json={"username": "rz", "name": "R", "role": "OFF", "password": "secret1"})
+    r = admin.post("/api/users", json={"username": "rz", "name": "R", "role": "OFF", "password": "Secret-123"})
     assert r.status_code == 400
 
 
 def test_another_admin_role_keeps_the_last_admin_rule(admin):
     _role("BOSS", [], is_admin=True)
     me = admin.get("/api/auth/me").get_json()
-    r = admin.post("/api/users", json={"username": "boss", "name": "B", "role": "BOSS", "password": "secret1"})
+    r = admin.post("/api/users", json={"username": "boss", "name": "B", "role": "BOSS", "password": "Secret-123"})
     assert r.status_code == 201
     # another active administrator exists: the first one may become a plain user
     assert admin.put(f"/api/users/{me['id']}", json={"name": "Administrator", "role": "USER"}).status_code == 200
@@ -221,9 +224,9 @@ def test_role_create_edit_delete_with_history(admin, app):
     assert r.status_code == 200
     assert r.get_json()["permissions"] == ["ap.suppliers:view", "pur.po:view", "pur.po:create"]
 
-    admin.post("/api/users", json={"username": "bea", "name": "Bea", "role": "BUYER", "password": "secret1"})
+    admin.post("/api/users", json={"username": "bea", "name": "Bea", "role": "BUYER", "password": "Secret-123"})
     u = app.test_client()
-    u.post("/api/auth/login", json={"username": "bea", "password": "secret1"})
+    u.post("/api/auth/login", json={"username": "bea", "password": "Secret-123"})
     assert u.get("/api/suppliers").status_code == 200
     assert u.get("/api/roles").status_code == 403  # roles: administrator only
     assert admin.get("/api/roles/BUYER").get_json()["users"][0]["username"] == "bea"

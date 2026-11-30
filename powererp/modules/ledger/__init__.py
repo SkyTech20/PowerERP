@@ -3,12 +3,16 @@
 The two are independent: the account says what the amount is (type asset, liability, equity, revenue or expense),
 the cost center says which department (cCC1) or sub-department (cCC1 + cCC2) it is for. A purchase line names both
 (AccountingCheck); an account can require a cost center. Lookups gl, cc, cc1 (departments), cc2 (?cc1=: its
-sub-departments). Read by SkyAI through getGLaccounts.p (powererp.integrations / powerware_api).
+sub-departments). Read by SkyAI through getGLaccounts.p (the PowerERP web services, PowerWARE-compatible format:
+powererp.integrations.powerware). An account or a cost center still used (purchase lines, products, tax codes:
+the references "gl_account" / "cost_center") cannot be deleted (409 in_use).
 """
 
 from __future__ import annotations
 
-from flask import Blueprint, Flask, has_request_context, jsonify, request
+from collections.abc import Mapping
+
+from flask import Blueprint, Flask, jsonify, request
 
 from powererp import schemas as S
 from powererp.container import Container
@@ -17,15 +21,21 @@ from powererp.core.http import json_payload, require
 from powererp.core.pagination import paginate_request
 from powererp.core.values import text
 from powererp.modules.common.forms import RecordForm, Row
+from powererp.modules.common.registry import ReferenceRegistry
 from powererp.store import Store, store
+
+from . import repository
+
+Rows = list[Row]
 
 
 class GLAccountService:
     """GL accounts: what an amount is (bank, stock, supplier, sale, expense…). The code of a screen URL must match
     exactly; duplicates ignore case. Type empty on create: guessed from the first digit of the code (TYPE_OF_DIGIT)."""
 
-    def __init__(self, repo: Store):
+    def __init__(self, repo: Store, references: ReferenceRegistry | None = None):
         self.repo = repo
+        self.references = references or ReferenceRegistry()
         self.form = RecordForm(S.GL_ACCOUNT, S.DEFAULTS["gl_accounts"])
 
     def list(self) -> list[Row]:
@@ -64,10 +74,12 @@ class GLAccountService:
         return row
 
     def delete(self, code: str) -> None:
-        self.repo.delete(self.get(code))
+        row = self.get(code)
+        self.references.check("gl_account", row["cCode"])  # purchase lines, products, tax codes
+        self.repo.delete(row)
 
-    def lookup(self):
-        en = _english()
+    def lookup(self, args: Mapping[str, str] | None = None) -> tuple[Rows, int]:
+        en = _english(args)
         rows = [
             {"code": g["cCode"], "label": (g.get("cDescEN") if en else "") or g["cDesc"]}
             for g in self.repo.all()
@@ -80,8 +92,9 @@ class CostCenterService:
     """Cost centers: who / where the money is spent. A department (cCC1, cCC2 empty) and its sub-departments
     (cCC1 + cCC2); a sub-department needs its department. Not tied to the GL accounts: a purchase line names both."""
 
-    def __init__(self, repo: Store):
+    def __init__(self, repo: Store, references: ReferenceRegistry | None = None):
         self.repo = repo
+        self.references = references or ReferenceRegistry()
         self.form = RecordForm(S.COST_CENTER, S.DEFAULTS["cost_centers"])
 
     def list(self) -> list[Row]:
@@ -120,42 +133,47 @@ class CostCenterService:
         row = self.get(cc1, cc2)
         if not cc2 and any(c["cCC1"].upper() == cc1.upper() and c["cCC2"] for c in self.repo.all()):
             raise AppError("has_sub_departments", status=409)
+        self.references.check("cost_center", f"{row['cCC1']}/{row['cCC2']}")  # the purchase lines
         self.repo.delete(row)
 
-    def _label(self, c: Row) -> str:
-        return ((c.get("cDescEN") if _english() else "") or c["cDesc"]) if c else ""
+    @staticmethod
+    def _label(c: Row, en: bool) -> str:
+        return ((c.get("cDescEN") if en else "") or c["cDesc"]) if c else ""
 
-    def lookup(self):
+    def lookup(self, args: Mapping[str, str] | None = None) -> tuple[Rows, int]:
+        en = _english(args)
         rows = [
-            {"code": f'{c["cCC1"]}-{c["cCC2"]}' if c["cCC2"] else c["cCC1"], "label": self._label(c)}
+            {"code": f'{c["cCC1"]}-{c["cCC2"]}' if c["cCC2"] else c["cCC1"], "label": self._label(c, en)}
             for c in self.repo.all()
             if c.get("lActive", True)
         ]
         return rows, 20
 
-    def departments_lookup(self):
+    def departments_lookup(self, args: Mapping[str, str] | None = None) -> tuple[Rows, int]:
         """The departments (cCC1) of a purchase line."""
+        en = _english(args)
         rows = [
-            {"code": c["cCC1"], "label": self._label(c)}
+            {"code": c["cCC1"], "label": self._label(c, en)}
             for c in self.repo.all()
             if not c["cCC2"] and c.get("lActive", True)
         ]
         return rows, 50
 
-    def subs_lookup(self):
-        """The sub-departments (cCC2) of the department given (?cc1=) of a purchase line."""
-        cc1 = text(request.args.get("cc1")).upper() if has_request_context() else ""
+    def subs_lookup(self, args: Mapping[str, str] | None = None) -> tuple[Rows, int]:
+        """The sub-departments (cCC2) of the department given (args cc1, from ?cc1=) of a purchase line."""
+        cc1 = text((args or {}).get("cc1")).upper()
+        en = _english(args)
         rows = [
-            {"code": c["cCC2"], "label": self._label(c)}
+            {"code": c["cCC2"], "label": self._label(c, en)}
             for c in self.repo.all()
             if c["cCC2"] and c["cCC1"].upper() == cc1 and c.get("lActive", True)
         ]
         return rows, 200
 
 
-def _english() -> bool:
-    """Is the list asked in English (?lang=en)? French otherwise, and outside a request."""
-    return has_request_context() and request.args.get("lang") == "en"
+def _english(args: Mapping[str, str] | None) -> bool:
+    """Is the list asked in English (args lang=en, from ?lang=en)? French otherwise."""
+    return (args or {}).get("lang") == "en"
 
 
 def guess_type(code: str) -> str:
@@ -240,8 +258,11 @@ def _blueprint(accounts: GLAccountService, centers: CostCenterService) -> Bluepr
 
 
 def register(app: Flask, c: Container, seed: dict) -> None:
-    accounts = c.register("gl_accounts", GLAccountService(store("gl_accounts")))
-    centers = c.register("cost_centers", CostCenterService(store("cost_centers")))
+    references = c.get("references")
+    accounts = c.register("gl_accounts", GLAccountService(store("gl_accounts"), references))
+    centers = c.register("cost_centers", CostCenterService(store("cost_centers"), references))
+    references.register("gl_account", repository.gl_account_used)  # purchase lines, products
+    references.register("cost_center", lambda key: repository.cost_center_used(*key.split("/", 1)))
     app.register_blueprint(_blueprint(accounts, centers))
     c.register("accounting_check", AccountingCheck(accounts, centers))
     c.get("lookups").register("gl", accounts.lookup)

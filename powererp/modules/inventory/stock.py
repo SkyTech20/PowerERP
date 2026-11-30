@@ -1,21 +1,26 @@
-"""Stock rules: movements (checked, costed, posted), balances, stock and valuation lists, product figures."""
+"""Stock rules: movements (checked, costed, posted), balances, stock and valuation lists, product figures.
+
+Locks (docs/decisions/0003): a document that moves stock locks itself first, then all its products at once with
+lock_products() (sorted, the same order for every request), then checks and posts its movements. check() still
+locks the product of each movement (a lone movement, or a product the document did not announce).
+"""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from datetime import datetime
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from powererp import schemas as S
 from powererp.core.errors import AppError
 from powererp.core.security import current_username
-from powererp.core.values import amount, number, quantity, text, today, unit_cost
+from powererp.core.values import amount, now, number, quantity, text, to_decimal, today, unit_cost
 from powererp.modules.common.forms import RecordForm, Row
 
 from .costing import costing_of
 from .ledger import Balances, StockLedger, effects, with_staged
 
 PURCHASE_TYPES = ("IN",)
+EPS = 1e-9
 
 
 def increases_stock(m: Row) -> bool:
@@ -28,10 +33,10 @@ class StockService:
     def __init__(
         self,
         ledger: StockLedger,
-        products_repo,
-        warehouses_repo,
-        locations,
-        params_repo,
+        products_repo: Any,
+        warehouses_repo: Any,
+        locations: Any,
+        params_repo: Any,
         on_order: Callable[[str], float] = lambda code: 0.0,
         username: Callable[[], str] = current_username,
     ):
@@ -46,19 +51,54 @@ class StockService:
         # Other modules tell how to open their documents: doc type -> {document number: record id} (e.g. "SO":
         # the invoice / credit note numbers of the sales invoices)
         self.document_ids: dict[str, Callable[[], dict[str, Any]]] = {}
+        # set by the module: the date of the last posted count of a warehouse ("" = none); a manual movement may not
+        # be dated before it (the count fixed the stock of that day)
+        self.counted_until: Callable[[str], str] = lambda warehouse: ""
+
+    # ---------------------------------------------------------- master files (for the other modules)
+    def product(self, code: str) -> Row | None:
+        return self.products_repo.get(text(code)) if text(code) else None
+
+    def warehouse(self, code: str) -> Row | None:
+        return self.warehouses_repo.get(text(code)) if text(code) else None
+
+    def default_location(self, product: str, warehouse: str) -> str:
+        """The default location of a product in a warehouse (replenishment parameters), "" when none."""
+        par = self.params_repo.get(text(product), text(warehouse)) if text(product) and text(warehouse) else None
+        return text((par or {}).get("cDefaultLocation"))
+
+    def lock_products(self, codes: Iterable[str]) -> None:
+        """Lock every product a document is about to move, in one order (sorted): call it after locking the
+        document and before reading the stock (decision 0003: document, then products)."""
+        self.ledger.lock_many(codes)
+
+    def update_costs(self, code: str, avg: str, last: str | None = None) -> None:
+        """Write only the average (and last) cost of a product: the rest of the product is not rewritten, so an edit
+        of the product saved at the same time is not lost (and does not bring back an older cost)."""
+        changes: Row = {"cCode": code, "dAvgCost": avg}
+        if last is not None:
+            changes["dLastCost"] = last
+        self.products_repo.update(changes)
 
     # ---------------------------------------------------------- balances
-    def balances(self, staged=()) -> Balances:
+    def balances(self, staged: Iterable[Row] = ()) -> Balances:
         return with_staged(self.ledger.balances(), staged)
 
-    def product_totals(self, code: str, warehouse: str | None = None, bal: Balances | None = None):
-        bal = self.balances() if bal is None else bal
-        qty = res = 0.0
-        for (p, w, *_rest), b in bal.items():
-            if p == code.upper() and (warehouse is None or w == warehouse.upper()):
-                qty += b["qty"]
-                res += b["reserved"]
-        return qty, res
+    def product_totals(
+        self, code: str, warehouse: str | None = None, bal: Balances | None = None
+    ) -> tuple[float, float]:
+        """(on hand, reserved) of a product, in a warehouse or in all of them."""
+        if bal is not None:
+            qty = res = 0.0
+            for (p, w, *_rest), b in bal.items():
+                if p == code.upper() and (warehouse is None or w == warehouse.upper()):
+                    qty += b["qty"]
+                    res += b["reserved"]
+            return qty, res
+        per = self.ledger.totals().get(code.upper(), {})
+        if warehouse is not None:
+            return per.get(warehouse.upper(), (0.0, 0.0))
+        return sum(q for q, _r in per.values()), sum(r for _q, r in per.values())
 
     def quantity_at(self, warehouse: str, location: str) -> float:
         return sum(
@@ -67,24 +107,27 @@ class StockService:
             if w == warehouse.upper() and loc == location.upper()
         )
 
-    # ---------------------------------------------------------- uses (before deleting a master record)
-    def _movements(self) -> list[Row]:
-        return self.ledger.all()
+    def has_stock_at(self, warehouse: str, location: str) -> bool:
+        """Is there stock (any product) at this location of the warehouse ("" = no location)?"""
+        return any(
+            abs(b["qty"]) > EPS
+            for (_p, w, loc, *_x), b in self.balances().items()
+            if w == warehouse.upper() and loc == location.upper()
+        )
 
+    # ---------------------------------------------------------- uses (before deleting a master record)
     def product_used(self, code: str) -> bool:
-        return any(m["cProduct"].upper() == code.upper() for m in self._movements())
+        return self.ledger.used(product=code)
 
     def warehouse_used(self, code: str) -> bool:
-        cu = code.upper()
-        return any(m["cWarehouse"].upper() == cu or text(m.get("cWhTo")).upper() == cu for m in self._movements())
+        return self.ledger.used(warehouse=code)
 
     def location_used(self, warehouse: str, code: str) -> bool:
-        wh, loc = warehouse.upper(), code.upper()
-        return any(
-            (m["cWarehouse"].upper() == wh and text(m.get("cLocation")).upper() == loc)
-            or (text(m.get("cWhTo")).upper() == wh and text(m.get("cLocTo")).upper() == loc)
-            for m in self._movements()
-        )
+        return self.ledger.used(warehouse=warehouse, location=code)
+
+    def movements_of_document(self, doc_type: str, doc_no: str) -> list[Row]:
+        """The movements a document posted (e.g. REC 900107), with the product's description."""
+        return [self.view(m) for m in self.ledger.of_document(doc_type, doc_no)]
 
     # ---------------------------------------------------------- movements
     def movement_from(self, p: Row) -> Row:
@@ -97,7 +140,7 @@ class StockService:
         m["dQty"] = quantity(number(m["dQty"]))
         return m
 
-    def _place(self, m: Row, wf: str, lf: str):
+    def _place(self, m: Row, wf: str, lf: str) -> tuple[Row, Row | None]:
         wh = self.warehouses_repo.get(m.get(wf)) if text(m.get(wf)) else None
         if wh is None:
             raise AppError("required" if not m.get(wf) else "unknown_ref", wf)
@@ -115,7 +158,7 @@ class StockService:
             return wh, loc
         return wh, None
 
-    def check(self, m: Row, staged=()) -> Row:
+    def check(self, m: Row, staged: Sequence[Row] = ()) -> Row:
         """Validate a movement against the master files and the stock (balances + `staged` movements).
         Fills the codes' spelling; returns the product. Locks the product until the end of the transaction."""
         prod = self.products_repo.get(m["cProduct"]) if text(m["cProduct"]) else None
@@ -129,7 +172,7 @@ class StockService:
         q = number(m["dQty"])
         if m["cType"] in ("IN", "OUT", "TRF") and q <= 0:
             raise AppError("positive", "dQty")
-        if abs(q) < 1e-9:
+        if abs(q) < EPS:
             raise AppError("required", "dQty")
 
         wh, loc = self._place(m, "cWarehouse", "cLocation")
@@ -161,18 +204,21 @@ class StockService:
         )
         b = bal.get(key, {"qty": 0.0, "reserved": 0.0})
         decrease = -q if m["cType"] in ("ADJ", "CNT") and q < 0 else q if m["cType"] in ("OUT", "TRF") else 0
-        if decrease and b["qty"] - b["reserved"] - decrease < -1e-9 and not wh.get("lAllowNegative"):
-            raise AppError("insufficient_stock", "dQty", detail=quantity(b["qty"] - b["reserved"]))
+        # A count states what is on the shelf: it may go below the reserved quantity (the reservations are then
+        # over-committed, which the count reports), never below zero. The other decreases keep the reservations.
+        free = b["qty"] if m["cType"] == "CNT" else b["qty"] - b["reserved"]
+        if decrease and free - decrease < -EPS and not wh.get("lAllowNegative"):
+            raise AppError("insufficient_stock", "dQty", detail=quantity(free))
         if m["cType"] == "RSV":
-            if q > 0 and b["qty"] - b["reserved"] - q < -1e-9:
+            if q > 0 and b["qty"] - b["reserved"] - q < -EPS:
                 raise AppError("insufficient_stock", "dQty", detail=quantity(b["qty"] - b["reserved"]))
-            if q < 0 and b["reserved"] + q < -1e-9:
+            if q < 0 and b["reserved"] + q < -EPS:
                 raise AppError("insufficient_reserved", "dQty", detail=quantity(b["reserved"]))
         if (
             prod.get("lSerialControl")
             and increases_stock(m)
             and any(
-                k[0] == prod["cCode"].upper() and k[4] == text(m.get("cSerial")).upper() and v["qty"] > 1e-9
+                k[0] == prod["cCode"].upper() and k[4] == text(m.get("cSerial")).upper() and v["qty"] > EPS
                 for k, v in bal.items()
             )
         ):
@@ -182,10 +228,11 @@ class StockService:
         incoming = dest if m["cType"] == "TRF" else (wh, loc) if increases_stock(m) or m["cType"] == "IN" else None
         if incoming and incoming[1] is not None:
             iw, il = incoming
+            assert il is not None
             others = [
                 k
                 for k, v in bal.items()
-                if k[1] == iw["cCode"].upper() and k[2] == il["cCode"].upper() and v["qty"] > 1e-9
+                if k[1] == iw["cCode"].upper() and k[2] == il["cCode"].upper() and v["qty"] > EPS
             ]
             field = "cLocTo" if m["cType"] == "TRF" else "cLocation"
             if not il.get("lMixProducts", True) and any(k[0] != prod["cCode"].upper() for k in others):
@@ -202,36 +249,56 @@ class StockService:
         """Cost the movement (the product's costing) and add it to the ledger.
 
         The product is read again: a document checks all its lines first, so two lines of the same product would
-        otherwise cost the second one with the average before the first."""
+        otherwise cost the second one with the average before the first. Only its costs are written back
+        (update_costs): the stock never rewrites the rest of the product."""
         prod = self.products_repo.get(prod["cCode"]) or prod
-        q = number(m["dQty"])
+        q = to_decimal(m["dQty"])
         qty_before = self.product_totals(prod["cCode"])[0]
         costing = costing_of(prod)
-        avg = number(prod.get("dAvgCost"))
         if increases_stock(m):
             cost = costing.receipt_cost(prod, m)
-            costing.receive(prod, qty_before, q, cost, is_purchase=m["cType"] in PURCHASE_TYPES)
-            self.products_repo.update(prod)
+            purchase = m["cType"] in PURCHASE_TYPES
+            costing.receive(prod, qty_before, float(q), cost, is_purchase=purchase)
+            self.update_costs(prod["cCode"], prod["dAvgCost"], prod.get("dLastCost", "") if purchase else None)
             m["dUnitCost"] = unit_cost(cost)
-            m["dValue"] = amount(q * cost)
+            m["dValue"] = amount(q * to_decimal(cost))
         elif m["cType"] in ("OUT", "ADJ", "CNT"):
-            m["dUnitCost"] = unit_cost(avg)
-            m["dValue"] = amount(-abs(q) * avg)
+            # what goes out is valued at the cost that values the stock: the average, or the standard cost (std)
+            cost = costing.unit_cost(prod)
+            m["dUnitCost"] = unit_cost(cost)
+            m["dValue"] = amount(-abs(q) * to_decimal(cost))
         else:  # TRF, RSV: no change in value
-            m["dUnitCost"] = unit_cost(avg)
+            m["dUnitCost"] = unit_cost(costing.unit_cost(prod))
             m["dValue"] = "0.00"
         m["dAvgCostAfter"] = prod.get("dAvgCost", "")
         m["cUser"] = m.get("cUser") or self.username()
-        m["dCreated"] = datetime.now().isoformat(timespec="seconds")
+        m["dCreated"] = now()
         return self.ledger.append(m)
 
     def add(self, payload: Row, user: str | None = None) -> Row:
-        """Check, cost and post a movement from a payload (a screen, another module, the seed)."""
+        """Check, cost and post a movement from a payload (another module, the seed)."""
         m = self.movement_from(payload)
         prod = self.check(m)
         if user:
             m["cUser"] = user
         return self.post(m, prod)
+
+    def add_manual(self, payload: Row, may_reserve: bool = False) -> Row:
+        """A movement typed on the Stock movements screen (or sent to POST /api/stock-movements):
+        - its document type is always MAN (the documents post their own movements: REC, SO, CNT...);
+        - a reservation (RSV) only when the caller may reserve by hand (the sales and the production reserve
+          through their documents);
+        - not dated before the last posted count of its warehouse(s) (the count fixed the stock of that day: an
+          older movement would change a balance that was counted)."""
+        m = self.movement_from({**payload, "cDocType": "MAN"})
+        if m["cType"] == "RSV" and not may_reserve:
+            raise AppError("forbidden", "cType", 403)
+        day = text(m["dDate"])[:10]
+        for wf in ("cWarehouse", "cWhTo") if m["cType"] == "TRF" else ("cWarehouse",):  # cWhTo: transfers only
+            counted = self.counted_until(text(m.get(wf))) if text(m.get(wf)) else ""
+            if counted and day < counted:
+                raise AppError("before_count", "dDate", detail=counted)
+        return self.post(m, self.check(m))
 
     def view(self, m: Row, products: dict[str, Row] | None = None) -> Row:
         prod = (products or {}).get(m["cProduct"].upper()) if products is not None else None
@@ -261,12 +328,13 @@ class StockService:
 
     def stock_rows(self, include_zero: bool = False) -> list[Row]:
         rows = []
-        products = {p["cCode"].upper(): p for p in self.products_repo.all()}
+        products = {p["cCode"].upper(): p for p in self.products_repo.all(lines=False)}
+        places = self.locations.index()
         for b in self.balances().values():
-            if not include_zero and abs(b["qty"]) < 1e-9 and abs(b["reserved"]) < 1e-9:
+            if not include_zero and abs(b["qty"]) < EPS and abs(b["reserved"]) < EPS:
                 continue
             prod = products.get(b["cProduct"].upper(), {})
-            loc = self.locations.find_in(b["cWarehouse"], b["cLocation"]) if b["cLocation"] else None
+            loc = places.get((b["cWarehouse"].upper(), b["cLocation"].upper())) if b["cLocation"] else None
             rows.append(
                 {
                     "cProduct": b["cProduct"],
@@ -284,7 +352,7 @@ class StockService:
                     "dQtyReserved": quantity(b["reserved"]),
                     "dQtyAvailable": quantity(b["qty"] - b["reserved"]),
                     "cUOM": prod.get("cStockUOM", ""),
-                    "dValue": amount(b["qty"] * self.unit_cost(prod)) if prod else "0.00",
+                    "dValue": amount(to_decimal(b["qty"]) * to_decimal(self.unit_cost(prod))) if prod else "0.00",
                 }
             )
         rows.sort(key=lambda r: (r["cProduct"], r["cWarehouse"], r["cLocation"], r["cLot"], r["cSerial"]))
@@ -304,7 +372,9 @@ class StockService:
         """The stock card of one stock line (product + warehouse + location + lot + serial): every movement that
         changed it, in date order, with what came in, what went out and the balance after each one. Movements
         before `date_from` make the opening balance; reservations change the reserved quantity, not the balance.
-        `types` (movement codes) only hides rows: the balances always count every movement (decision 0001)."""
+        `types` (movement codes) only hides rows: the balances always count every movement (decision 0001).
+        The figures (on hand, reserved, available, expiry) are those at the end of the period: every movement up
+        to `date_to` (all of them without `date_to`), decision 0009."""
         wanted = list(dict.fromkeys(c for c in (text(t).upper() for t in types) if c))
         if any(c not in S.MOVE_TYPES for c in wanted):
             raise AppError("invalid_choice", "type")
@@ -312,24 +382,24 @@ class StockService:
         if prod is None:
             raise AppError("not_found", status=404)
         key = (prod["cCode"].upper(), text(warehouse).upper(), text(location).upper())
-        lot_u, serial_u = text(lot).upper(), text(serial).upper()
         hits: list[tuple[Row, float, float]] = []
-        for m in self.ledger.all():
-            if m["cProduct"].upper() != key[0] or text(m.get("cLot")).upper() != lot_u:
-                continue
-            if text(m.get("cSerial")).upper() != serial_u:
-                continue
+        for m in self.ledger.of_product(prod["cCode"], lot=text(lot), serial=text(serial)):
             for wh, loc, dq, dr in effects(m):
                 if (wh.upper(), text(loc).upper()) == key[1:]:
                     hits.append((m, dq, dr))
         hits.sort(key=lambda h: (text(h[0].get("dDate")), int(h[0].get("iNo") or 0)))
         ids = {t: fn() for t, fn in self.document_ids.items() if any(h[0].get("cDocType") == t for h in hits)}
-        balance = reserved = opening = opening_res = closing = 0.0
+        balance = reserved = opening = opening_res = closing = end_qty = end_res = 0.0
+        expiry = ""
         rows: list[Row] = []
         for m, dq, dr in hits:
+            day = text(m.get("dDate"))
             balance = round(balance + dq, 6)
             reserved = round(reserved + dr, 6)
-            day = text(m.get("dDate"))
+            if not date_to or day <= date_to:  # the figures at the end of the period
+                end_qty, end_res = balance, reserved
+                if dq > 0 and m.get("dExpiry"):
+                    expiry = text(m["dExpiry"])
             if date_from and day < date_from:
                 opening, opening_res, closing = balance, reserved, balance
                 continue
@@ -339,7 +409,7 @@ class StockService:
             if wanted and m["cType"] not in wanted:
                 continue
             doc_id = ids.get(text(m.get("cDocType")), {}).get(text(m.get("cDocNo")))
-            unit = number(m.get("dUnitCost"))
+            unit = to_decimal(m.get("dUnitCost"))
             rows.append(
                 {
                     "iNo": m["iNo"],
@@ -355,7 +425,7 @@ class StockService:
                     "dQtyReserved": quantity(dr) if dr else "",
                     "dBalance": quantity(balance),
                     "dUnitCost": m.get("dUnitCost", ""),
-                    "dValue": amount(dq * unit) if dq else "",
+                    "dValue": amount(to_decimal(dq) * unit) if dq else "",
                     "lTransfer": m["cType"] == "TRF",
                     "cFrom": (
                         (m["cWarehouse"] + (" / " + m["cLocation"] if m.get("cLocation") else ""))
@@ -367,10 +437,8 @@ class StockService:
                     ),
                 }
             )
-        b = self.balances().get((*key, lot_u, serial_u), {"qty": 0.0, "reserved": 0.0, "dExpiry": ""})
         place: Row = (self.locations.find_in(warehouse, location) if text(location) else None) or {}
         house: Row = (self.warehouses_repo.get(warehouse) if text(warehouse) else None) or {}
-        last = next((m for m, dq, _dr in reversed(hits) if dq > 0 and m.get("dExpiry")), None)
         return {
             "cProduct": prod["cCode"],
             "cDescFR": prod.get("cDescFR", ""),
@@ -381,16 +449,16 @@ class StockService:
             "cLocation": place.get("cCode", text(location)),
             "cLot": text(lot),
             "cSerial": text(serial),
-            "dExpiry": b.get("dExpiry") or (last or {}).get("dExpiry", ""),
+            "dExpiry": expiry,
             "lLotControl": bool(prod.get("lLotControl")),
             "dFrom": date_from,
             "dTo": date_to,
             "cTypes": wanted,
             "dOpening": quantity(opening),
             "dOpeningReserved": quantity(opening_res),
-            "dQtyOnHand": quantity(b["qty"]),
-            "dQtyReserved": quantity(b["reserved"]),
-            "dQtyAvailable": quantity(b["qty"] - b["reserved"]),
+            "dQtyOnHand": quantity(end_qty),
+            "dQtyReserved": quantity(end_res),
+            "dQtyAvailable": quantity(end_qty - end_res),
             "dClosing": quantity(closing),
             "items": rows,
         }
@@ -400,12 +468,13 @@ class StockService:
         for b in self.balances().values():
             k = (b["cProduct"].upper(), b["cWarehouse"].upper())
             per.setdefault(k, {"cProduct": b["cProduct"], "cWarehouse": b["cWarehouse"], "qty": 0.0})["qty"] += b["qty"]
+        products = {p["cCode"].upper(): p for p in self.products_repo.all(lines=False)}
         rows = []
         for v in per.values():
-            prod = self.products_repo.get(v["cProduct"]) or {}
-            cost = self.unit_cost(prod)
-            if abs(v["qty"]) < 1e-9:
+            if abs(v["qty"]) < EPS:
                 continue
+            prod = products.get(v["cProduct"].upper(), {})
+            cost = self.unit_cost(prod)
             rows.append(
                 {
                     "cProduct": v["cProduct"],
@@ -417,7 +486,7 @@ class StockService:
                     "dQtyOnHand": quantity(v["qty"]),
                     "cUOM": prod.get("cStockUOM", ""),
                     "dUnitCost": unit_cost(cost),
-                    "dValue": amount(v["qty"] * cost),
+                    "dValue": amount(to_decimal(v["qty"]) * to_decimal(cost)),
                     "cGLInventory": prod.get("cGLInventory", ""),
                 }
             )
@@ -450,7 +519,7 @@ class StockService:
                     "dQtyOnHand": quantity(s["qty"]),
                     "dQtyReserved": quantity(s["reserved"]),
                     "dQtyAvailable": quantity(s["qty"] - s["reserved"]),
-                    "dValue": amount(s["qty"] * cost),
+                    "dValue": amount(to_decimal(s["qty"]) * to_decimal(cost)),
                     "dReorderPoint": (par or {}).get("dReorderPoint", ""),
                 }
             )
@@ -464,7 +533,7 @@ class StockService:
                 "dQtyReserved": quantity(res),
                 "dQtyAvailable": quantity(qty - res),
                 "dQtyOnOrder": quantity(self.on_order(r["cCode"])),
-                "dStockValue": amount(qty * cost),
+                "dStockValue": amount(to_decimal(qty) * to_decimal(cost)),
                 "dMarginPct": f"{(price - cost) / price * 100:.1f}" if price and cost else "",
             }
         )

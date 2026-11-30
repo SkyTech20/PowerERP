@@ -69,6 +69,10 @@ The Quebec enterprise number, printed next to the tax numbers.
 
 The first invoice number. Empty or 0 starts at 1. With 1001, the next invoice posted gets 1001. It only counts from now on: invoices already posted are not renumbered.
 
+### Currency (costs and stock) {#admin.settings.cCurrency}
+
+The company's currency, a code of 3 letters (CAD by default). The costs and the stock values are in this currency: a reception in another currency needs its exchange rate to go into the stock.
+
 ### Invoice note (French) {#admin.settings.cInvoiceNoteFR}
 
 Text at the bottom of the invoice for French-speaking customers (for example payment conditions, bank details, thanks).

@@ -130,10 +130,10 @@ def login(app, admin):
             s.add(Role(code=code, desc_fr=code, desc_en=code, active=True, is_admin=False))
             s.flush()
             s.add_all(RolePermission(role_code=code, permission=p) for p in perms)
-        r = admin.post("/api/users", json={"username": name, "name": name, "role": code, "password": "secret1"})
+        r = admin.post("/api/users", json={"username": name, "name": name, "role": code, "password": "Secret-123"})
         assert r.status_code == 201, r.get_json()
         c = app.test_client()
-        assert c.post("/api/auth/login", json={"username": name, "password": "secret1"}).status_code == 200
+        assert c.post("/api/auth/login", json={"username": name, "password": "Secret-123"}).status_code == 200
         return c
 
     return make

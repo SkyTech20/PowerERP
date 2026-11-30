@@ -2,8 +2,8 @@
 import { $, api, enc, esc, fmtInt, lang, t, toast } from "../core.js";
 import { dl, qtyFmt } from "../resources/inventory.js";
 import { lotBadge } from "../resources/quality.js";
-import { canOpen } from "../router.js";
-import { can } from "../state.js";
+import { canOpen } from "../routes.js";
+import { can, navGuard } from "../state.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { pageHead } from "../views.js";
 
@@ -16,6 +16,9 @@ const link = (path, label) => (canOpen(path) ? `<a href="#${path}">${esc(label)}
 const orderLink = (no) => link(`/prod/orders/${enc(no)}`, `${t("prod.tr.order")} ${no}`);
 const mvLink = (no) => (no ? link(`/inv/movements/${enc(no)}`, String(no)) : "");
 const status = (s) => `<span class="badge">${esc(t("prod.ord.status." + s))}</span>`;
+// docs/decisions/0010: a lot made as a co-product / by-product says so; a lot shown above is a reference (no children)
+const asKind = (k) => (k && k !== "main" ? ` <span class="badge">${esc(t("prod.tr.as." + k))}</span>` : "");
+const refBadge = (n) => (n.lRef ? ` <span class="badge">${esc(t("prod.tr.ref"))}</span>` : "");
 const lotLabel = (n) => `<b>${esc(n.cProduct)}</b> ${esc(dl(n, "cDesc"))} · ${esc(t("prod.tr.lot"))} <b>${esc(n.cLot)}</b>${n.dExpiry ? ` · ${esc(t("prod.tr.expiry"))} ${esc(n.dExpiry)}` : ""}`;
 const table = (head, rows, empty) => (rows.length
   ? `<div class="table-wrap"><table class="grid"><thead><tr>${head.map(([l, c]) => `<th class="${c || ""}">${esc(t(l))}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
@@ -30,22 +33,22 @@ function originHtml(n) {
         ${sup ? ` · ${esc(t("prod.tr.supplier"))} <b>${esc(sup)}</b>` : ""}${s.cSupplierLot ? ` · ${esc(t("prod.tr.supplierLot"))} <b>${esc(s.cSupplierLot)}</b>` : ""}
         ${s.cPO ? ` · ${esc(t("prod.tr.po"))} ${esc(s.cPO)}` : ""} · ${qty(s.dQty, n.cUOM)}</li>`;
     }
-    if (s.cKind === "production") return `<li class="src">${esc(t("prod.tr.made"))} ${esc(s.dDate)} · ${orderLink(s.iOrder)} ${status(s.cStatus)} · ${qty(s.dQty, n.cUOM)}</li>`;
+    if (s.cKind === "production") return `<li class="src">${esc(t("prod.tr.made"))} ${esc(s.dDate)} · ${orderLink(s.iOrder)} ${status(s.cStatus)}${asKind(s.cOutputKind)} · ${qty(s.dQty, n.cUOM)}</li>`;
     return `<li class="src">${esc(t("prod.tr.otherIn"))} ${esc(s.dDate)} · ${esc(tOr("o.doc." + s.cDocType, s.cDocType))} ${esc(s.cDocNo || "")} · ${qty(s.dQty, n.cUOM)}</li>`;
   }).join("");
   const inputs = n.inputs.map((c) => `<li>${esc(t("prod.tr.usedIn", { q: `${qtyFmt(c.dQtyUsed)} ${c.cUOM}` }))} ${orderLink(c.iOrder)}: ${originHtml(c)}</li>`).join("");
   const none = !n.sources.length && !n.inputs.length ? `<li class="src muted">${esc(t("prod.tr.noOrigin"))}</li>` : "";
-  return `<div class="tr-node">${lotLabel(n)}${n.lLoop ? ` <span class="badge no">${esc(t("prod.tr.loop"))}</span>` : ""}</div><ul class="tr-tree">${src}${none}${inputs}</ul>`;
+  return `<div class="tr-node">${lotLabel(n)}${n.lLoop ? ` <span class="badge no">${esc(t("prod.tr.loop"))}</span>` : ""}${refBadge(n)}</div><ul class="tr-tree">${src}${none}${inputs}</ul>`;
 }
 
 // One step forward, then on: the orders that used the lot and the lots they made
 function usesHtml(n) {
   const orders = n.orders.map((o) => {
-    const outs = o.outputs.map((out) => `<li>${esc(t("prod.tr.madeQty", { q: `${qtyFmt(out.dQtyMade)} ${out.cUOM}` }))} ${usesHtml(out)}</li>`).join("");
+    const outs = o.outputs.map((out) => `<li>${esc(t("prod.tr.madeQty", { q: `${qtyFmt(out.dQtyMade)} ${out.cUOM}` }))}${asKind(out.cOutputKind)} ${usesHtml(out)}</li>`).join("");
     return `<li>${orderLink(o.iOrder)} ${status(o.cStatus)} ${esc(t("prod.tr.used", { q: `${qtyFmt(o.dQtyUsed)} ${n.cUOM}` }))}
       ${outs ? `<ul class="tr-tree">${outs}</ul>` : `<span class="muted"> · ${esc(t("prod.tr.nothingMade"))}</span>`}</li>`;
   }).join("");
-  return `<div class="tr-node">${lotLabel(n)}</div>${orders ? `<ul class="tr-tree">${orders}</ul>` : ""}`;
+  return `<div class="tr-node">${lotLabel(n)}${refBadge(n)}</div>${orders ? `<ul class="tr-tree">${orders}</ul>` : ""}`;
 }
 
 export function traceabilityView(product0, lot0) {
@@ -55,22 +58,24 @@ export function traceabilityView(product0, lot0) {
   let lot = lot0 || "";
   let data = null;
   let error = "";
-  const trace = async () => {
-    data = null;
-    error = "";
-    if (!product || !lot) return;
-    try {
-      data = await api(`traceability?product=${enc(product)}&lot=${enc(lot)}`);
-    } catch (e) { error = t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic"); }
+  let holding = false; // the hold of the recall's lots is out: its button is disabled, a second click does nothing
+  let seq = 0; // the latest pick (product, lot) or hold: an older answer that arrives later is dropped
+  const live = navGuard(); // false once the user has moved to another screen
+  const errText = (e) => (t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic"));
+  // the trace of a lot as { data, error } (nothing to trace until both are picked)
+  const fetchTrace = async (p, l) => {
+    if (!p || !l) return { data: null, error: "" };
+    try { return { data: await api(`traceability?product=${enc(p)}&lot=${enc(l)}`), error: "" }; } catch (e) { return { data: null, error: errText(e) }; }
   };
-  const loadLots = async () => { lots = product ? await api(`lookups/trace_lots?all=1&product=${enc(product)}`) : []; };
+  const fetchLots = async (p) => (p ? api(`lookups/trace_lots?all=1&product=${enc(p)}`) : []);
   return {
     async load() {
       products = await api("lookups/traced_products?all=1&lang=" + lang);
-      await loadLots();
-      await trace();
+      lots = await fetchLots(product);
+      ({ data, error } = await fetchTrace(product, lot));
     },
     render() {
+      if (!live()) return;
       const exportUrl = data ? `api/traceability/export?product=${enc(product)}&lot=${enc(lot)}&lang=${enc(lang)}` : "";
       const actions = helpButtonOf(SCREEN) + (data ? `<a class="btn" id="trExport" href="${exportUrl}" download>${esc(t("prod.tr.export"))}</a>` : "");
       $("#view").innerHTML = pageHead(t("prod.tr.title"), t("prod.tr.subtitle"), actions) + `
@@ -84,30 +89,71 @@ export function traceabilityView(product0, lot0) {
         ${data ? this.result(data) : `<div class="card"><div class="empty">${esc(t(products.length ? "prod.tr.start" : "prod.tr.noLots"))}</div></div>`}`;
       decorateScreen(SCREEN);
       $("#trProduct").addEventListener("change", async (e) => {
+        const n = ++seq;
         product = e.target.value; lot = ""; data = null; error = "";
-        await loadLots();
-        if (lots.length === 1) { lot = lots[0].code; await trace(); }
+        let ls = [];
+        try { ls = await fetchLots(product); } catch (err) { /* no lots to offer */ }
+        if (n !== seq || !live()) return; // another product was picked meanwhile, or the user left
+        lots = ls;
+        let tr = { data: null, error: "" };
+        if (lots.length === 1) {
+          lot = lots[0].code;
+          tr = await fetchTrace(product, lot);
+          if (n !== seq || !live()) return;
+        }
+        ({ data, error } = tr);
         this.go();
       });
-      $("#trLot").addEventListener("change", async (e) => { lot = e.target.value; await trace(); this.go(); });
+      $("#trLot").addEventListener("change", async (e) => {
+        const n = ++seq;
+        lot = e.target.value;
+        const tr = await fetchTrace(product, lot);
+        if (n !== seq || !live()) return;
+        ({ data, error } = tr);
+        this.go();
+      });
       if ($("#trExport")) $("#trExport").addEventListener("click", () => toast(t("prod.tr.exporting"), "success"));
       if ($("#trHold")) {
         const hold = async () => {
+          if (holding) return;
           const reason = $("#trHoldReason").value.trim();
           if (!reason) { toast(t("qa.lots.reason.required"), "error"); $("#trHoldReason").focus(); return; }
           const lots = data.recall.lots.filter((n) => n.cStatus === "released").map((n) => ({ cProduct: n.cProduct, cLot: n.cLot }));
+          const held = { product, lot }; // the lot traced when the hold was asked
+          holding = true;
+          $("#trHold").disabled = true;
+          let res;
           try {
-            const res = await api("lot-status/hold", { method: "POST", body: { lots, cReason: reason } });
-            toast(t("prod.tr.held", { n: res.changed.length }), "success");
-            await trace();
-            this.render();
-          } catch (e) { toast(t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic"), "error"); }
+            res = await api("lot-status/hold", { method: "POST", body: { lots, cReason: reason } });
+          } catch (e) {
+            holding = false;
+            if (!live()) return;
+            toast(errText(e), "error");
+            if ($("#trHold")) $("#trHold").disabled = false;
+            return;
+          }
+          toast(t("prod.tr.held", { n: res.changed.length }), "success");
+          if (!live()) { holding = false; return; }
+          // another product or lot was picked meanwhile: its own answer is on its way (and sets the address); the
+          // hold must not drop it by refreshing the old lot
+          if (product !== held.product || lot !== held.lot) {
+            holding = false;
+            if ($("#trHold")) $("#trHold").disabled = false;
+            return;
+          }
+          const n = ++seq;
+          const tr = await fetchTrace(product, lot);
+          holding = false; // the refreshed lot is drawn (or a newer pick is): Enter cannot send the hold twice meanwhile
+          if (n !== seq || !live()) return;
+          ({ data, error } = tr);
+          this.go(); // the address stays the one of the lot shown
         };
         $("#trHold").addEventListener("click", hold);
         $("#trHoldReason").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); hold(); } });
       }
     },
     go() {
+      if (!live()) return; // never rewrite the address of the screen the user moved to
       const path = "#/prod/traceability" + (product && lot ? `/${enc(product)}/${enc(lot)}` : "");
       if (location.hash !== path) history.replaceState(null, "", path);
       this.render();
@@ -126,7 +172,7 @@ export function traceabilityView(product0, lot0) {
       const lotsLink = can("qa.lots") ? ` · <a href="#/qa/lots">${esc(t("prod.tr.lotStatusLink"))}</a>` : "";
       const holdBox = free && can("qa.lots", "change")
         ? `<div class="tr-hold"><label>${esc(t("prod.tr.holdReason"))} <input type="text" id="trHoldReason" data-help-f="holdReason" maxlength="300" placeholder="${esc(t("prod.tr.holdReason.ph"))}"></label>
-          <button type="button" class="btn primary" id="trHold">${esc(t("prod.tr.hold", { n: free }))}</button></div>`
+          <button type="button" class="btn primary" id="trHold" ${holding ? "disabled" : ""}>${esc(t("prod.tr.hold", { n: free }))}</button></div>`
         : "";
       const statusCard = `<div class="card"><div class="card-body tr-status"><span>${esc(t("prod.tr.lotStatus"))} ${lotBadge(d.cStatus)}${lotsLink}</span>
         <span class="help muted">${esc(t(free ? "prod.tr.hold.help" : "prod.tr.allHeld"))}</span>${holdBox}</div></div>`;

@@ -20,7 +20,7 @@ from typing import Any
 from powererp import schemas as S
 from powererp.core.errors import AppError
 from powererp.core.http import require
-from powererp.core.values import number, text
+from powererp.core.values import number, round_half_up, text
 from powererp.modules.common.crud import CrudService
 from powererp.modules.common.forms import Row
 from powererp.modules.common.registry import ReferenceRegistry
@@ -43,7 +43,8 @@ class OperationService(CrudService):
     kind = "operation"
 
     def __init__(self, repo: Store, refs: dict[str, Any], references: ReferenceRegistry):
-        """refs: finders given by the container: work_centers, capabilities, suppliers."""
+        """refs: finders given by the container: work_centers, capabilities, suppliers; resource (get: 404 when
+        unknown) for the time on a resource."""
         super().__init__(repo, S.OPERATION, S.DEFAULTS["operations"])
         self.refs = refs
         self.references = references
@@ -107,8 +108,22 @@ class OperationService(CrudService):
         return {
             "cOperation": op["cCode"],
             "dQty": qty,
-            "dSetupMin": round(setup, 2),
-            "dRunMin": round(run, 2),
-            "dTotalMin": round(setup + run, 2),
-            "dLaborMin": round((setup + run) * max(op["iCrew"], 0), 2),
+            "dSetupMin": _r2(setup),
+            "dRunMin": _r2(run),
+            "dTotalMin": _r2(setup + run),
+            "dLaborMin": _r2((setup + run) * max(op["iCrew"], 0)),
         }
+
+    def time_on(self, code: str, qty: float, lot_size: float = 0, resource: str = "") -> Row:
+        """minutes() on a resource: its speed and the efficiency of its work center; the standard without one."""
+        speed, efficiency = 1.0, 100.0
+        if text(resource):
+            res = self.refs["resource"](resource)
+            wc = self.refs["work_centers"](res["cWorkCenter"]) or {}
+            speed = number(res.get("dSpeedFactor")) or 1.0
+            efficiency = number(wc.get("dEfficiencyPct")) or 100.0
+        return self.minutes(code, qty, lot_size, speed, efficiency)
+
+
+def _r2(value: float) -> float:
+    return float(round_half_up(value, 2))

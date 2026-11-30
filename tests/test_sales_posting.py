@@ -61,7 +61,7 @@ def test_invoice_numbers_start_at_the_company_setting(client, admin):
     assert client.post(f"/api/sales-invoices/{no}/post").get_json()["cInvoiceNo"] == "1001"
     no = draft(client, [{"cProduct": "TUBE-T8", "dQty": "1"}])
     assert client.post(f"/api/sales-invoices/{no}/post").get_json()["cInvoiceNo"] == "1002"
-    client.post("/api/reset")
+    admin.post("/api/reset")
     no = draft(client, [{"cProduct": "TUBE-T8", "dQty": "1"}])
     assert client.post(f"/api/sales-invoices/{no}/post").get_json()["cInvoiceNo"] == "1"
 

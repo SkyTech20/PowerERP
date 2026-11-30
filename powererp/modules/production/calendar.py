@@ -6,7 +6,12 @@ intervals given by `intervals()`. Rules:
 - a shift belongs to the day it starts (the night shift of Friday is Friday's);
 - the shifts of a calendar never overlap, also across midnight and from Sunday to Monday;
 - an exception replaces the week for its date: closed (holiday) or other hours (overtime, short day);
-  an exception of the calendar wins over one for every calendar ("*").
+  an exception of the calendar wins over one for every calendar ("*");
+- a closed day is closed from midnight: the night shift of the day before stops at midnight (its paid minutes in
+  proportion); the hours of an exception win over the part of the night shift before them that runs into them, so
+  no minute is counted twice.
+Times are the wall-clock time of the plant, naive datetimes, in the business time zone (ERP_TIMEZONE,
+powererp.core.values.today_date(), docs/decisions/0019); a shift is as long on the day the clocks change.
 """
 
 from __future__ import annotations
@@ -66,6 +71,33 @@ class Interval:
     start: datetime
     end: datetime
     minutes: int
+
+
+def _interval(day: date, shift: str, begin: datetime, finish: datetime, length: int, break_min: int) -> Interval:
+    """An interval cut to [begin, finish): its paid minutes in proportion of what is left of the shift."""
+    kept = max(int((finish - begin).total_seconds() // 60), 0)
+    paid = length - break_min if kept >= length else round((length - break_min) * kept / length)
+    return Interval(day, shift, begin, finish, max(paid, 0))
+
+
+def _without_overlaps(ivs: list[Interval], exceptions: dict[date, Row]) -> list[Interval]:
+    """Cut the part of an interval that another one already covers: an exception's hours win over a night shift of
+    the day before (the shift ends where the exception starts), otherwise the earlier interval keeps its time."""
+    out: list[Interval] = []
+    for iv in ivs:
+        if out and iv.start < out[-1].end:
+            prev = out[-1]
+            if iv.day in exceptions and prev.day not in exceptions:  # the exception wins: the shift before stops
+                length = int((prev.end - prev.start).total_seconds() // 60)
+                out[-1] = _interval(prev.day, prev.shift, prev.start, iv.start, length, length - prev.minutes)
+            else:
+                length = int((iv.end - iv.start).total_seconds() // 60)
+                cut = _interval(iv.day, iv.shift, prev.end, iv.end, length, length - iv.minutes)
+                if cut.end <= cut.start:
+                    continue
+                iv = cut
+        out.append(iv)
+    return [iv for iv in out if iv.end > iv.start]
 
 
 class CalendarService(CrudService):
@@ -138,7 +170,7 @@ class CalendarService(CrudService):
             raise AppError("invalid_range", "to")
         if (end - start).days >= MAX_DAYS:
             raise AppError("range_too_long", "to", detail=f"{MAX_DAYS} days")
-        exceptions = self._exceptions(cal["cCode"], start, end)
+        exceptions = self._exceptions(cal["cCode"], start, end + timedelta(days=1))
         out: list[Interval] = []
         d = start
         while d <= end:
@@ -148,12 +180,17 @@ class CalendarService(CrudService):
             else:
                 shifts = [s for s in cal.get("lines", []) if s["iWeekday"] == d.isoweekday()]
             midnight = datetime(d.year, d.month, d.day)
+            nxt = exceptions.get(d + timedelta(days=1))
+            next_midnight = midnight + timedelta(days=1)
             for s in shifts:
                 a, length = span(s["cStart"], s["cEnd"])
                 begin = midnight + timedelta(minutes=a)
-                out.append(Interval(d, s["cShift"], begin, begin + timedelta(minutes=length), length - s["iBreakMin"]))
+                finish = begin + timedelta(minutes=length)
+                if nxt is not None and nxt["lClosed"] and finish > next_midnight:
+                    finish = next_midnight  # the next day is closed from midnight
+                out.append(_interval(d, s["cShift"], begin, finish, length, s["iBreakMin"]))
             d += timedelta(days=1)
-        return sorted(out, key=lambda x: x.start)
+        return _without_overlaps(sorted(out, key=lambda x: x.start), exceptions)
 
     def availability(self, code: str, start: date, end: date) -> Row:
         """Minutes available per day (the preview of the screen)."""

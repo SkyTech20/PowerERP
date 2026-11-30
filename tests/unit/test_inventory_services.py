@@ -158,6 +158,9 @@ class Suppliers:
     def list(self):
         return [{"cCode": "LUM", "cName": "Lumen"}]
 
+    def find(self, code):
+        return next((s for s in self.list() if s["cCode"] == code), None)
+
 
 class PurchaseOrders:
     def __init__(self, on_order=0.0):
@@ -165,6 +168,9 @@ class PurchaseOrders:
 
     def quantity_on_order(self, code):
         return self.on_order
+
+    def quantities_on_order(self):
+        return {"P1": self.on_order}
 
 
 def converter(conversions=()):
@@ -245,3 +251,17 @@ def test_preferred_supplier():
     )
     assert preferred_supplier({"lines": [{"cSupplierCode": "A"}]})["cSupplierCode"] == "A"
     assert preferred_supplier({}) is None
+
+
+def test_a_po_is_refused_when_the_purchase_unit_has_no_conversion(stocked):
+    """A conversion deleted after the product was saved: the suggestions still show (factor 1), but a PO is never
+    created as if 1 case were 1 unit."""
+    products = stocked["repos"]["products"]
+    p1 = products.get("P1")
+    p1["conversions"] = []
+    products.update(p1)
+    service = replenishment(stocked)
+    assert service.purchase_factor(products.get("P1")) == 1.0
+    with pytest.raises(AppError) as e:
+        service.create_pos({"lines": [{"cProduct": "P1", "dPurchaseQty": "3"}]})
+    assert (e.value.code, e.value.field) == ("no_conversion", "lines")

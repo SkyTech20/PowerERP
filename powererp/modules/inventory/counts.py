@@ -1,14 +1,19 @@
-"""Physical / cycle counts: the sheet built from the stock, the counted quantities, the posting (all or nothing)."""
+"""Physical / cycle counts: the sheet built from the stock, the counted quantities, the posting (all or nothing).
+
+Posting locks the count (re-checked Draft on the locked copy), then every counted product (sorted), and only then
+reads the stock and computes the differences (decision 0003): a movement posted meanwhile is counted in.
+A line is one stock line: the same product, location, lot and serial number twice on a sheet is refused.
+"""
 
 from __future__ import annotations
 
 import copy
-from datetime import datetime
+from collections.abc import Callable
 from typing import Any
 
 from powererp import schemas as S
 from powererp.core.errors import AppError, NotFound
-from powererp.core.values import amount, number, quantity, text, today
+from powererp.core.values import amount, now, number, quantity, text, to_decimal, today
 from powererp.modules.common.forms import RecordForm
 
 from .masters import must_exist
@@ -17,7 +22,7 @@ Row = dict[str, Any]
 
 
 class CountService:
-    def __init__(self, repo, stock, warehouses_repo, numbering, username):
+    def __init__(self, repo: Any, stock: Any, warehouses_repo: Any, numbering: Any, username: Callable[[], str]):
         self.repo = repo
         self.stock = stock  # StockService
         self.warehouses_repo = warehouses_repo
@@ -50,10 +55,23 @@ class CountService:
         return c
 
     def draft(self, no: int) -> Row:
-        c = self.get(no)
+        """The count, locked until the end of the request, while it is a draft (409 once posted)."""
+        c = self.repo.get_for_update(no)
+        if c is None:
+            raise NotFound()
         if c["cStatus"] != "Draft":
             raise AppError("posted", status=409)
         return c
+
+    def last_posted(self, warehouse: str) -> str:
+        """The date of the last posted count of a warehouse ("" = none): the stock of that day was counted."""
+        wh = text(warehouse).upper()
+        days = [
+            text(c.get("dDate"))[:10]
+            for c in self.repo.all(lines=False)
+            if c.get("cStatus") == "Posted" and text(c.get("cWarehouse")).upper() == wh
+        ]
+        return max(days, default="")
 
     def generate(self, c: Row) -> None:
         """Fill the sheet with the current balances of the warehouse (optionally only some locations / products).
@@ -96,18 +114,26 @@ class CountService:
         if "lines" not in p:
             return
         lines = []
+        seen: dict[tuple[str, str, str, str], int] = {}
         for i, ln in enumerate(p.get("lines") or [], 1):
             if not isinstance(ln, dict):
                 continue
             row = self.line_form.apply(self.line_form.blank(), ln)
             if not row["cProduct"]:
                 continue
+            if row["dQtyCounted"] != "" and number(row["dQtyCounted"]) < 0:
+                raise AppError("negative", "lines", detail=f"line {i}: {row['cProduct']}")
             prod = self.stock.products_repo.get(row["cProduct"])
             if prod is None:
                 raise AppError("unknown_ref", "lines", detail=f"line {i}: {row['cProduct']}")
             row["cProduct"] = prod["cCode"]
             row["cDescFR"] = prod.get("cDescFR", "")
             row["cLocation"] = row["cLocation"].upper()
+            k4 = (prod["cCode"].upper(), row["cLocation"], row["cLot"].upper(), row["cSerial"].upper())
+            if k4 in seen:  # two lines of one stock line: posting would count it twice
+                where = " ".join(x for x in (prod["cCode"], row["cLocation"], row["cLot"], row["cSerial"]) if x)
+                raise AppError("duplicate", "lines", detail=f"line {i} = line {seen[k4]}: {where}")
+            seen[k4] = i
             if not row["dQtyExpected"]:
                 k = (
                     prod["cCode"].upper(),
@@ -148,13 +174,17 @@ class CountService:
 
     def post(self, no: int) -> Row:
         """One CNT movement per counted line whose quantity differs from the stock now. Lines without a counted
-        quantity are ignored. All or nothing: every movement is checked before the first one is posted."""
-        c = self.draft(no)
+        quantity are ignored. All or nothing: every movement is checked before the first one is posted.
+        A counted quantity below what is reserved is posted (the shelf is what it is) and reported in `warnings`
+        (code reserved_above_stock): the reservations of that stock line are over-committed."""
+        c = self.draft(no)  # locked: a second post waits here, then sees Posted
         counted = [ln for ln in c.get("lines", []) if ln.get("dQtyCounted", "") != ""]
         if not counted:
             raise AppError("nothing_counted", "lines")
+        self.stock.lock_products(ln["cProduct"] for ln in counted)  # then the products, before reading the stock
         bal = self.stock.balances()
         staged: list[tuple[Row, Row]] = []
+        warnings: list[Row] = []
         for i, ln in enumerate(counted, 1):
             k = (
                 ln["cProduct"].upper(),
@@ -163,10 +193,20 @@ class CountService:
                 ln["cLot"].upper(),
                 ln["cSerial"].upper(),
             )
-            now = bal.get(k, {"qty": 0.0})["qty"]
-            diff = round(number(ln["dQtyCounted"]) - now, 6)
-            ln["dQtyExpected"] = quantity(now)
+            b = bal.get(k, {"qty": 0.0, "reserved": 0.0})
+            on_hand = b["qty"]
+            diff = round(number(ln["dQtyCounted"]) - on_hand, 6)
+            ln["dQtyExpected"] = quantity(on_hand)
             ln["dDiff"] = quantity(diff)
+            if number(ln["dQtyCounted"]) < b["reserved"] - 1e-9:
+                warnings.append(
+                    {
+                        "iLine": i,
+                        "cProduct": ln["cProduct"],
+                        "code": "reserved_above_stock",
+                        "detail": quantity(b["reserved"]),
+                    }
+                )
             if abs(diff) < 1e-9:
                 continue
             m = self.stock.movement_from(
@@ -191,18 +231,18 @@ class CountService:
                     e.code, "lines", e.status, detail=f"line {i}: {ln['cProduct']} {ln['cLocation']}".strip()
                 ) from None
             staged.append((m, prod))
-        posted, value = [], 0.0
+        posted, value = [], to_decimal(0)
         for m, prod in staged:
             done = self.stock.post(m, prod)
             posted.append(done["iNo"])
-            value += number(done["dValue"])
+            value += to_decimal(done["dValue"])
         c.update(
             {
                 "cStatus": "Posted",
-                "dPosted": datetime.now().isoformat(timespec="seconds"),
+                "dPosted": now(),
                 "movements": posted,
                 "dValueDiff": amount(value),
             }
         )
         self.repo.update(c)
-        return c
+        return {**c, "warnings": warnings}

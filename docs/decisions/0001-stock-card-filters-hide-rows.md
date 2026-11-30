@@ -1,6 +1,7 @@
 # 0001 - Stock card filters hide rows, balances always count every movement
 
 - **Status:** Accepted
+- **Clarified by:** 0009 (the figures on hand / reserved / available are those at the end of the period)
 - **Date:** 2026-11-28
 - **Decided by:** user (requirement), orchestrator (API format)
 

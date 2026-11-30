@@ -2,6 +2,7 @@
    anonymize it; the person in charge, where the data is hosted and the retention rule. */
 import { $, $$, api, enc, esc, fmtDateTime, fmtInt, lang, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { debouncer, navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
 const SCREEN = "admin.privacy";
@@ -28,10 +29,14 @@ export function privacyView() {
   let policy = {};
   let due = { months: 0, before: "", items: [] };
   let busy = false;
+  let searchSeq = 0; // the latest search: an older answer that arrives later is dropped
+  const live = navGuard(); // false once the user has moved to another screen
+  const debounce = debouncer(live);
   const loadDue = async () => { due = await api("privacy/retention"); };
   return {
     async load() { [policy, due] = await Promise.all([api("privacy/policy"), api("privacy/retention")]); },
     render() {
+      if (!live()) return;
       const results = st.items == null ? `<p class="help">${esc(t("pv.search.help"))}</p>`
         : !st.items.length ? `<div class="empty">${esc(t("pv.none"))}</div>`
         : `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("pv.name"))}</th><th>${esc(t("pv.kind"))}</th>
@@ -91,13 +96,19 @@ export function privacyView() {
       </div></div>`;
     },
     bind() {
-      let timer = null;
       $("#pvQ").addEventListener("input", (e) => {
-        clearTimeout(timer);
-        timer = setTimeout(async () => {
-          st.q = e.target.value.trim();
+        debounce(async () => {
+          const n = ++searchSeq;
+          const typed = e.target.value.trim();
+          let items = null;
+          try { items = typed.length >= 2 ? (await api("privacy/search?q=" + enc(typed))).items : null; } catch (err) {
+            if (n === searchSeq && live()) toast(errorText(err), "error");
+            return;
+          }
+          if (n !== searchSeq || !live()) return; // a newer search is on its way, or the user left the screen
+          st.q = typed;
           st.open = null; st.file = null;
-          st.items = st.q.length >= 2 ? (await api("privacy/search?q=" + enc(st.q))).items : null;
+          st.items = items;
           this.render();
           const q = $("#pvQ"); q.focus(); q.setSelectionRange(q.value.length, q.value.length);
         }, 300);
@@ -106,11 +117,13 @@ export function privacyView() {
         const i = Number(b.dataset.open);
         const p = st.items[i];
         try {
-          st.file = await api(`privacy/${enc(p.kind)}/${enc(p.ref)}`);
+          const file = await api(`privacy/${enc(p.kind)}/${enc(p.ref)}`);
+          if (!live()) return;
+          st.file = file;
           st.open = i;
           this.render();
           $("#pvFile").scrollIntoView({ behavior: "smooth", block: "start" });
-        } catch (err) { toast(errorText(err), "error"); }
+        } catch (err) { if (live()) toast(errorText(err), "error"); }
       }));
       const anon = $("#pvAnon");
       if (anon) anon.addEventListener("click", async () => {

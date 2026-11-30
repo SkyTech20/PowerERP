@@ -35,7 +35,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.12"
 
       # pip cache: every run reads it, only main saves it (pull requests do not keep a copy each)
       - name: Restore pip cache
@@ -43,8 +43,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/pip
-          key: pip-${{ runner.os }}-py3.10-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
-          restore-keys: pip-${{ runner.os }}-py3.10-
+          key: pip-${{ runner.os }}-py3.12-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
+          restore-keys: pip-${{ runner.os }}-py3.12-
 
       - name: Install dependencies
         run: |
@@ -64,10 +64,22 @@ jobs:
           black --check .
           mypy
 
+      # The migrations on the empty CI database: every head, then down to nothing and up again (each downgrade()
+      # works), then `alembic check`: the models (powererp/models) and the migrations describe the same schema.
+      # tests/conftest.py empties the database again before the tests.
+      - name: Migrations (upgrade, downgrade round trip, alembic check)
+        env:
+          DATABASE_URL: postgresql+psycopg://powererp:powererp@localhost:5432/powererp_test
+        run: |
+          alembic upgrade heads
+          alembic downgrade base
+          alembic upgrade heads
+          alembic check
+
       # tests/conftest.py empties the PostgreSQL test database, migrates it and starts the ERP with the demo dataset.
       - name: Run tests
         run: python -m pytest -q --cov=powererp --cov-report=term
 
-      # the screen definitions (static/js/resources), checked without a browser
+      # the screen definitions (static/js/resources) and the shared front-end helpers, checked without a browser
       - name: Run front-end checks
-        run: node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs
+        run: node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs

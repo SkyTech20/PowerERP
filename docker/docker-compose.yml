@@ -29,21 +29,36 @@ services:
   erp:
     build:
       context: ..
-      dockerfile: ${ERP_DOCKERFILE:-Dockerfile}  # Dockerfile.demo: only the fictitious data of data/demo
+      dockerfile: ${ERP_DOCKERFILE:-Dockerfile}  # Dockerfile.demo: the same image with ERP_DATASET=demo
     image: ${ERP_IMAGE:-powererp:latest}
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://powererp:${ERP_DB_PASSWORD}@db:5432/powererp
       ERP_ADMIN_USER: ${ERP_ADMIN_USER:-admin}
+      ERP_TIMEZONE: ${ERP_TIMEZONE:-America/Toronto}  # the business dates (docs/decisions/0019)
+      TZ: ${ERP_TIMEZONE:-America/Toronto}
       ERP_ADMIN_PASSWORD: ${ERP_ADMIN_PASSWORD:?set ERP_ADMIN_PASSWORD in docker/.env}
       ERP_SECRET_KEY: ${ERP_SECRET_KEY:-}
-      ERP_COOKIE_SECURE: ${ERP_COOKIE_SECURE:-0}
-      ERP_API_KEY: ${ERP_API_KEY:-}
+      ERP_TRUSTED_PROXIES: ${ERP_TRUSTED_PROXIES:-1}  # nginx before the ERP; 0 without a proxy
+      ERP_LOGIN_IP_ATTEMPTS: ${ERP_LOGIN_IP_ATTEMPTS:-20}  # failed logins from one address before 429 (0: off)
+      ERP_LOGIN_IP_MINUTES: ${ERP_LOGIN_IP_MINUTES:-10}
+      ERP_COOKIE_SECURE: ${ERP_COOKIE_SECURE:-1}  # a server is reached over HTTPS (nginx); 0 only over plain HTTP
+      ERP_API_KEY: ${ERP_API_KEY:-}  # required by the PowerERP web services (/cgi-bin/): empty, they answer 401
+      ERP_POWERWARE_OPEN: ${ERP_POWERWARE_OPEN:-0}  # 1: open to anyone without a key (local development only)
+      ERP_MAX_CONTENT_LENGTH: ${ERP_MAX_CONTENT_LENGTH:-10485760}
+      ERP_RESEED: ${ERP_RESEED:-0}
       ERP_DATASET: ${ERP_DATASET:-default}
       BACKUP_SCHEDULER: ${BACKUP_SCHEDULER:-1}
+      # gunicorn (gunicorn.conf.py): worker processes, threads per worker, seconds before a silent worker restarts
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-4}
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
     volumes:
-      # Administration > Backups writes to /app/backups (the default folder of the screen)
+      # Administration > Backups writes to /app/backups (the default folder of the screen). The ERP runs as
+      # uid 10001: the folder of the server must be writable by it (sudo chown 10001:10001 backups)
       - ${ERP_BACKUP_DIR:-./backups}:/app/backups
+      # instance/initial-admin-password.txt: only written when ERP_ADMIN_PASSWORD is empty (it is required here)
+      - erp-instance:/app/instance
     ports:
       - "${ERP_BIND:-127.0.0.1}:${ERP_PORT:-5050}:5050"
     depends_on:
@@ -58,3 +73,4 @@ services:
 
 volumes:
   pgdata:
+  erp-instance:

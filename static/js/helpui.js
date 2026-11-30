@@ -8,7 +8,7 @@
                                e.g. sales.customers.check.cProduct, admin.roles.cCode
    <base> is the screen (menu key); for the other tabs of a tab set, <screen>.<resource>, e.g. admin.taxes.taxgroups. */
 import { $, $$, api, enc, esc, lang, t, toast } from "./core.js";
-import { menuItemOf } from "./menu.js";
+import { menuItemOf } from "./routes.js";
 import { RES } from "./registry.js";
 import { helpLink, itemsHtml } from "./screens/help.js";
 import { user } from "./state.js";

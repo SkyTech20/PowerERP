@@ -1,15 +1,20 @@
 """Traceability of a lot (step 3 of the SCOR / ISO plan): where it comes from, where it went, and what a recall must reach.
 
 From the stock movements (every movement keeps its document: REC reception, PROD production order, SO sales invoice,
-MAN / CNT / INV adjustments) and the lots the production orders used and made (M3b):
+MAN / CNT / INV adjustments) and the lots the production orders used and made (M3b), co-products and by-products
+included (docs/decisions/0010: a lot made by an order may be of the order's product or of a co-product):
 - origin (one step back, then on): the receptions of the lot (supplier, supplier lot, PO) and, for a lot made here,
   the lots of the materials each production order used, followed back the same way down to the suppliers;
-- uses (one step forward, then on): the production orders that used the lot and the lots they made, followed
-  forward the same way;
+- uses (one step forward, then on): the production orders that used the lot and the lots they made (the main
+  product and its co-products / by-products), followed forward the same way;
 - recall: for the lot and every lot made from it (directly or not): the customers it was sold to (invoice, date,
   quantity, less what came back on a credit note), the stock still on hand (warehouse, location) and the orders
   still open that use or make one of them;
 - timeline: every stock movement of the lot.
+A lot reached twice in a tree is shown in full once; the next times it is a reference (lRef, no children), and a lot
+reached again inside its own branch is a loop (lLoop): the trees stay as big as the genealogy, never exponential.
+Everything is read by lot, as the trace goes (breadth first): the data of a TraceData (repository.py, indexed
+queries), or, without one, the lists of the services (memory, tests).
 export() writes the same as a spreadsheet (.xlsx: Summary, Origin, Uses, Customers, Stock, Movements).
 Nothing is changed: this only reads.
 """
@@ -18,10 +23,11 @@ from __future__ import annotations
 
 import io
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
-from powererp.core.errors import AppError
+from powererp.core import spreadsheet
+from powererp.core.errors import AppError, NotFound
 from powererp.core.values import number, quantity, text
 
 Row = dict[str, Any]
@@ -36,22 +42,152 @@ def key(product: Any, lot: Any) -> Key:
     return text(product).upper(), text(lot).upper()
 
 
+def output_key(order: Row, out: Row) -> Key:
+    """The (product, lot) of a lot an order made: its product (a co-product), else the order's."""
+    return key(text(out.get("cProduct")) or order["cProduct"], out.get("cLot"))
+
+
+class MemoryTraceData:
+    """The questions of TraceData answered from the lists of the services (memory repositories, unit tests)."""
+
+    def __init__(self, get: Callable[[str], Any]):
+        self._get = get
+
+    def _moves(self) -> Rows:
+        return list(self._get("stock").ledger.all())
+
+    def movements(self, keys: Iterable[Key]) -> Rows:
+        want = set(keys)
+        return [m for m in self._moves() if text(m.get("cLot")) and key(m["cProduct"], m["cLot"]) in want]
+
+    def lot_products(self) -> list[str]:
+        seen: dict[str, str] = {}
+        for m in self._moves():
+            if text(m.get("cLot")):
+                seen.setdefault(m["cProduct"].upper(), m["cProduct"])
+        return [seen[k] for k in sorted(seen)]
+
+    def product_lots(self, product: str) -> Rows:
+        p = text(product).upper()
+        seen: dict[str, Row] = {}
+        for m in self._moves():
+            if m["cProduct"].upper() == p and text(m.get("cLot")):
+                row = seen.setdefault(m["cLot"].upper(), {"cLot": m["cLot"], "dExpiry": ""})
+                exp = text(m.get("dExpiry"))[:10]
+                if exp and (not row["dExpiry"] or exp < row["dExpiry"]):
+                    row["dExpiry"] = exp
+        return [seen[k] for k in sorted(seen)]
+
+    def _orders(self) -> Rows:
+        return list(self._get("orders").repo.all())
+
+    def orders_making(self, keys: Iterable[Key]) -> Rows:
+        want = set(keys)
+        return [o for o in self._orders() if any(output_key(o, out) in want for out in o.get("outputs", []))]
+
+    def orders_using(self, keys: Iterable[Key]) -> Rows:
+        want = set(keys)
+        return [
+            o for o in self._orders() if any(key(i["cComponent"], i.get("cLot")) in want for i in o.get("issues", []))
+        ]
+
+    def sold(self, movement_nos: Iterable[int]) -> dict[int, Row]:
+        nos = {int(n) for n in movement_nos if n}
+        out: dict[int, Row] = {}
+        try:
+            invoices = self._get("invoices").repo.all()
+        except KeyError:  # no sales module
+            return out
+        for inv in invoices:
+            if inv.get("cStatus") != "posted":
+                continue
+            for a in inv.get("allocations", []):
+                if a.get("iMovement") and int(a["iMovement"]) in nos:
+                    out[int(a["iMovement"])] = inv
+        return out
+
+
+class _Context:
+    """What one trace reads, loaded lot by lot as the trace reaches it, and kept for the rest of the trace."""
+
+    def __init__(self, data: Any, find: Callable[[str], Row | None]):
+        self.data = data
+        self.find = find
+        self._moves: dict[Key, Rows] = {}
+        self._made_by: dict[Key, list[tuple[Row, Row]]] = {}
+        self._used_by: dict[Key, list[tuple[Row, float]]] = {}
+        self._products: dict[str, Row] = {}
+        self.lot_name: dict[Key, str] = {}
+        self.receptions: dict[str, Row] = {}
+        self.sold: dict[int, Row] = {}
+
+    def product(self, code: str) -> Row:
+        if code not in self._products:
+            self._products[code] = self.find(code) or {}
+        return self._products[code]
+
+    def load(self, keys: Iterable[Key]) -> None:
+        """Read the movements and the orders of the lots not read yet (one query each for all of them)."""
+        new = sorted({k for k in keys if k not in self._moves})
+        if not new:
+            return
+        for k in new:
+            self._moves[k] = []
+            self._made_by[k] = []
+            self._used_by[k] = []
+        for m in sorted(self.data.movements(new), key=lambda m: int(m.get("iNo") or 0)):
+            k = key(m["cProduct"], m["cLot"])
+            if k in self._moves:
+                self._moves[k].append(m)
+                self.lot_name.setdefault(k, m["cLot"])
+        wanted = set(new)
+        for o in self.data.orders_making(new):
+            for out in o.get("outputs", []):
+                ok = output_key(o, out)
+                if text(out.get("cLot")) and ok in wanted:
+                    self._made_by[ok].append((o, out))
+        for o in self.data.orders_using(new):
+            net: dict[Key, float] = defaultdict(float)
+            for i in o.get("issues", []):
+                if text(i.get("cLot")):
+                    net[key(i["cComponent"], i["cLot"])] += number(i["dQty"])
+            for k, q in net.items():
+                if k in wanted and q > EPS:
+                    self._used_by[k].append((o, q))
+        self.sold.update(self.data.sold(m.get("iNo") for k in new for m in self._moves[k] if m["cDocType"] == "SO"))
+
+    def moves(self, k: Key) -> Rows:
+        self.load([k])
+        return self._moves[k]
+
+    def made_by(self, k: Key) -> list[tuple[Row, Row]]:
+        self.load([k])
+        return self._made_by[k]
+
+    def used_by(self, k: Key) -> list[tuple[Row, float]]:
+        self.load([k])
+        return self._used_by[k]
+
+
 class TraceService:
     def __init__(self, deps: dict[str, Callable[[], Any]]):
         """deps: stock, orders (ProductionOrderService), receptions (ReceptionService), invoices (sales), products (find),
-        lot_status (quality: the status of the lots); logo (optional: the company logo as PNG bytes, or None)."""
+        lot_status (quality: the status of the lots); data (optional: a TraceData, the indexed queries; without it
+        the lists of the services are read); logo (optional: the company logo as PNG bytes, or None)."""
         self.deps = deps
 
     def _get(self, name: str) -> Any:
         return self.deps[name]()
 
+    def _data(self) -> Any:
+        return self._get("data") if "data" in self.deps else MemoryTraceData(self._get)
+
     # ---------------------------------------------------------- lookups
     def products(self, fields: tuple[str, ...] = ("cDescFR",)) -> Rows:
         """The products that have lots in the stock (code, label = description; both descriptions for a change of language)."""
-        codes = sorted({m["cProduct"].upper() for m in self._get("stock").ledger.all() if text(m.get("cLot"))})
         find = self._get("products")
         rows = []
-        for code in codes:
+        for code in self._data().lot_products():
             p = find(code) or {"cCode": code}
             label = next((p[f] for f in fields if p.get(f)), "")
             rows.append(
@@ -67,37 +203,33 @@ class TraceService:
     def lots(self, product: str) -> Rows:
         """The lots of a product known to the stock (code = lot; label = expiry, on hand)."""
         p = text(product).upper()
-        seen: dict[str, Row] = {}
-        for m in self._get("stock").ledger.all():
-            if m["cProduct"].upper() == p and text(m.get("cLot")):
-                seen.setdefault(m["cLot"].upper(), {"code": m["cLot"], "dExpiry": text(m.get("dExpiry"))[:10]})
         on_hand: dict[str, float] = defaultdict(float)
         for (bp, _w, _l, lot, _s), b in self._get("stock").balances().items():
             if bp == p:
                 on_hand[lot] += b["qty"]
         rows = []
-        for k, r in sorted(seen.items()):
-            parts = [r["dExpiry"], quantity(on_hand.get(k, 0.0))]
-            rows.append({"code": r["code"], "label": " · ".join(x for x in parts if x)})
+        for r in self._data().product_lots(product):
+            parts = [r["dExpiry"], quantity(on_hand.get(r["cLot"].upper(), 0.0))]
+            rows.append({"code": r["cLot"], "label": " · ".join(x for x in parts if x)})
         return rows
 
     # ---------------------------------------------------------- trace
     def trace(self, product: str, lot: str) -> Row:
-        ctx = self._context()
+        ctx = _Context(self._data(), self._get("products"))
         k = key(product, lot)
-        if not text(lot) or k not in ctx["moves"]:
+        if not text(lot) or not ctx.moves(k):
             raise AppError("unknown_lot", "cLot", 404)
-        origin = self._origin(ctx, k, 0, set())
-        uses = self._uses(ctx, k, 0, set())
+        origin = self._origin(ctx, k, 0, set(), set())
+        uses = self._uses(ctx, k, 0, set(), set())
         reached = self._reached(ctx, k)
-        prod = ctx["product"](k[0])
+        prod = ctx.product(k[0])
         recall = self._recall(ctx, reached)
         statuses = self._statuses()
         for n in recall["lots"] + recall["stock"]:
             n["cStatus"] = statuses.get(key(n["cProduct"], n["cLot"]), "released")
         return {
             "cProduct": prod.get("cCode", k[0]),
-            "cLot": ctx["lot_name"].get(k, lot),
+            "cLot": ctx.lot_name.get(k, lot),
             "cStatus": statuses.get(k, "released"),
             "cDescFR": text(prod.get("cDescFR")),
             "cDescEN": text(prod.get("cDescEN")),
@@ -105,7 +237,7 @@ class TraceService:
             "origin": origin,
             "uses": uses,
             "recall": recall,
-            "movements": [self._movement(ctx, m) for m in ctx["moves"][k]],
+            "movements": [self._movement(ctx, m) for m in ctx.moves(k)],
         }
 
     def _statuses(self) -> dict[Key, str]:
@@ -115,66 +247,30 @@ class TraceService:
         except KeyError:  # no quality module
             return {}
 
-    def _context(self) -> Row:
-        """Everything the trace reads, indexed once."""
-        moves: dict[Key, Rows] = defaultdict(list)
-        lot_name: dict[Key, str] = {}
-        for m in self._get("stock").ledger.all():
-            if text(m.get("cLot")):
-                k = key(m["cProduct"], m["cLot"])
-                moves[k].append(m)
-                lot_name.setdefault(k, m["cLot"])
-        made_by: dict[Key, list[tuple[Row, Row]]] = defaultdict(list)
-        used_by: dict[Key, list[tuple[Row, float]]] = defaultdict(list)
-        orders = self._get("orders").repo.all()
-        for o in orders:
-            for out in o.get("outputs", []):
-                if text(out.get("cLot")):
-                    made_by[key(o["cProduct"], out["cLot"])].append((o, out))
-            net: dict[Key, float] = defaultdict(float)
-            for i in o.get("issues", []):
-                if text(i.get("cLot")):
-                    net[key(i["cComponent"], i["cLot"])] += number(i["dQty"])
-            for k, q in net.items():
-                if q > EPS:
-                    used_by[k].append((o, q))
-        cache: dict[str, Row] = {}
-
-        def product(code: str) -> Row:
-            if code not in cache:
-                cache[code] = self._get("products")(code) or {}
-            return cache[code]
-
-        return {
-            "moves": moves,
-            "lot_name": lot_name,
-            "made_by": made_by,
-            "used_by": used_by,
-            "orders": orders,
-            "product": product,
-            "sold": self._sold(),
-            "receptions": {},
-        }
-
-    def _node(self, ctx: Row, k: Key) -> Row:
-        prod = ctx["product"](k[0])
-        expiry = next((text(m.get("dExpiry"))[:10] for m in ctx["moves"].get(k, []) if text(m.get("dExpiry"))), "")
+    def _node(self, ctx: _Context, k: Key) -> Row:
+        prod = ctx.product(k[0])
+        expiry = next((text(m.get("dExpiry"))[:10] for m in ctx.moves(k) if text(m.get("dExpiry"))), "")
         return {
             "cProduct": prod.get("cCode", k[0]),
-            "cLot": ctx["lot_name"].get(k, k[1]),
+            "cLot": ctx.lot_name.get(k, k[1]),
             "cDescFR": text(prod.get("cDescFR")),
             "cDescEN": text(prod.get("cDescEN")),
             "cUOM": text(prod.get("cStockUOM")),
             "dExpiry": expiry,
         }
 
-    def _origin(self, ctx: Row, k: Key, depth: int, seen: set[Key]) -> Row:
+    def _origin(self, ctx: _Context, k: Key, depth: int, path: set[Key], shown: set[Key]) -> Row:
+        """path: the lots of this branch (a loop); shown: the lots already shown in full in the tree (a reference)."""
         node = {**self._node(ctx, k), "sources": [], "inputs": []}
-        if k in seen or depth > MAX_DEPTH:
+        if k in path or depth > MAX_DEPTH:
             node["lLoop"] = True
             return node
-        seen = seen | {k}
-        for m in ctx["moves"].get(k, []):
+        if k in shown:
+            node["lRef"] = True  # shown in full above: not again
+            return node
+        shown.add(k)
+        path = path | {k}
+        for m in ctx.moves(k):
             q = number(m["dQty"])
             if m["cDocType"] == "REC" and m["cType"] == "IN":
                 node["sources"].append(self._reception(ctx, k, m))
@@ -190,7 +286,9 @@ class TraceService:
                         "dQty": m["dQty"],
                     }
                 )
-        for o, out in ctx["made_by"].get(k, []):
+        made = ctx.made_by(k)
+        used: list[tuple[Row, dict[Key, float]]] = []
+        for o, out in made:
             node["sources"].append(
                 {
                     "cKind": "production",
@@ -198,26 +296,32 @@ class TraceService:
                     "dDate": text(out.get("dDate")),
                     "dQty": out["dQty"],
                     "cStatus": o["cStatus"],
+                    "cOutputKind": text(out.get("cKind")) or "main",
                 }
             )
-            used: dict[Key, float] = defaultdict(float)
+            if any(u["iNo"] == o["iNo"] for u, _i in used):
+                continue  # several reports of the lot by one order: its materials are listed once
+            inputs: dict[Key, float] = defaultdict(float)
             for i in o.get("issues", []):
                 if text(i.get("cLot")):
-                    used[key(i["cComponent"], i["cLot"])] += number(i["dQty"])
-            for ck, q in used.items():
+                    inputs[key(i["cComponent"], i["cLot"])] += number(i["dQty"])
+            used.append((o, inputs))
+        ctx.load(ck for _o, inputs in used for ck in inputs)  # the next level in one go
+        for o, inputs in used:
+            for ck, q in inputs.items():
                 if q > EPS:
-                    child = self._origin(ctx, ck, depth + 1, seen)
+                    child = self._origin(ctx, ck, depth + 1, path, shown)
                     node["inputs"].append({**child, "iOrder": o["iNo"], "dQtyUsed": quantity(q)})
         return node
 
-    def _reception(self, ctx: Row, k: Key, m: Row) -> Row:
+    def _reception(self, ctx: _Context, k: Key, m: Row) -> Row:
         no = text(m.get("cDocNo"))
-        if no not in ctx["receptions"]:
+        if no not in ctx.receptions:
             try:
-                ctx["receptions"][no] = self._get("receptions").get(no)
-            except Exception:  # a reception deleted since: the movement keeps what is needed
-                ctx["receptions"][no] = {}
-        rec = ctx["receptions"][no]
+                ctx.receptions[no] = self._get("receptions").get(no)
+            except (NotFound, AppError, LookupError):  # a reception deleted since: the movement keeps what is needed
+                ctx.receptions[no] = {}
+        rec = ctx.receptions[no] or {}
         line: Row = next(
             (ln for ln in rec.get("lines", []) if key(ln.get("CodeArticle"), ln.get("cLot")) == k),
             {},
@@ -233,17 +337,31 @@ class TraceService:
             "cPO": text(rec.get("NoBonCommande")),
         }
 
-    def _uses(self, ctx: Row, k: Key, depth: int, seen: set[Key]) -> Row:
+    @staticmethod
+    def _made(o: Row) -> list[tuple[Key, float, str]]:
+        """The lots an order made: (product, lot), quantity, kind (main, coproduct, byproduct)."""
+        made: dict[Key, float] = defaultdict(float)
+        kinds: dict[Key, str] = {}
+        for out in o.get("outputs", []):
+            if text(out.get("cLot")):
+                ok = output_key(o, out)
+                made[ok] += number(out["dQty"])
+                kinds.setdefault(ok, text(out.get("cKind")) or "main")
+        return [(k, q, kinds[k]) for k, q in made.items()]
+
+    def _uses(self, ctx: _Context, k: Key, depth: int, path: set[Key], shown: set[Key]) -> Row:
         node = {**self._node(ctx, k), "orders": []}
-        if k in seen or depth > MAX_DEPTH:
+        if k in path or depth > MAX_DEPTH:
             node["lLoop"] = True
             return node
-        seen = seen | {k}
-        for o, q in ctx["used_by"].get(k, []):
-            outputs: dict[Key, float] = defaultdict(float)
-            for out in o.get("outputs", []):
-                if text(out.get("cLot")):
-                    outputs[key(o["cProduct"], out["cLot"])] += number(out["dQty"])
+        if k in shown:
+            node["lRef"] = True
+            return node
+        shown.add(k)
+        path = path | {k}
+        orders = ctx.used_by(k)
+        ctx.load(ok for o, _q in orders for ok, _m, _kind in self._made(o))
+        for o, q in orders:
             node["orders"].append(
                 {
                     "iOrder": o["iNo"],
@@ -251,50 +369,42 @@ class TraceService:
                     "cProduct": o["cProduct"],
                     "dQtyUsed": quantity(q),
                     "outputs": [
-                        {**self._uses(ctx, ok, depth + 1, seen), "dQtyMade": quantity(oq)} for ok, oq in outputs.items()
+                        {**self._uses(ctx, ok, depth + 1, path, shown), "dQtyMade": quantity(oq), "cOutputKind": kind}
+                        for ok, oq, kind in self._made(o)
                     ],
                 }
             )
         return node
 
-    def _reached(self, ctx: Row, start: Key) -> list[Key]:
-        """The lot and every lot made from it, directly or not (breadth first)."""
-        out, todo = [start], [start]
-        while todo:
-            k = todo.pop(0)
-            for o, _q in ctx["used_by"].get(k, []):
-                for made in o.get("outputs", []):
-                    mk = key(o["cProduct"], made.get("cLot"))
-                    if made.get("cLot") and mk not in out:
-                        out.append(mk)
-                        todo.append(mk)
+    def _reached(self, ctx: _Context, start: Key) -> list[Key]:
+        """The lot and every lot made from it, directly or not (co-products included; breadth first, one level
+        of queries at a time)."""
+        out, level = [start], [start]
+        seen = {start}
+        while level:
+            ctx.load(level)
+            nxt: list[Key] = []
+            for k in level:
+                for o, _q in ctx.used_by(k):
+                    for mk, _m, _kind in self._made(o):
+                        if mk not in seen:
+                            seen.add(mk)
+                            out.append(mk)
+                            nxt.append(mk)
+            level = nxt
         return out
 
-    def _sold(self) -> dict[int, Row]:
-        """Stock movement no -> the posted sales document that moved it (invoice or credit note)."""
-        out: dict[int, Row] = {}
-        try:
-            invoices = self._get("invoices").repo.all()
-        except KeyError:  # no sales module
-            return out
-        for inv in invoices:
-            if inv.get("cStatus") != "posted":
-                continue
-            for a in inv.get("allocations", []):
-                if a.get("iMovement"):
-                    out[int(a["iMovement"])] = inv
-        return out
-
-    def _recall(self, ctx: Row, reached: list[Key]) -> Row:
+    def _recall(self, ctx: _Context, reached: list[Key]) -> Row:
         customers: Rows = []
         stock: Rows = []
         lots = set(reached)
+        ctx.load(reached)
         for k in reached:
             node = self._node(ctx, k)
-            for m in ctx["moves"].get(k, []):
+            for m in ctx.moves(k):
                 if m["cDocType"] != "SO":
                     continue
-                inv = ctx["sold"].get(int(m.get("iNo") or 0), {})
+                inv = ctx.sold.get(int(m.get("iNo") or 0), {})
                 back = m["cType"] == "ADJ"
                 customers.append(
                     {
@@ -318,15 +428,17 @@ class TraceService:
                         "dQty": quantity(b["qty"]),
                     }
                 )
-        orders = []
-        for o in ctx["orders"]:
-            if o["cStatus"] not in OPEN:
-                continue
-            touches = any(key(i["cComponent"], i.get("cLot")) in lots for i in o.get("issues", [])) or any(
-                key(o["cProduct"], out.get("cLot")) in lots for out in o.get("outputs", [])
-            )
-            if touches:
-                orders.append({"iOrder": o["iNo"], "cStatus": o["cStatus"], "cProduct": o["cProduct"]})
+        touching: dict[int, Row] = {}
+        for k in reached:
+            for o, _q in ctx.used_by(k):
+                touching[int(o["iNo"])] = o
+            for o, _out in ctx.made_by(k):
+                touching[int(o["iNo"])] = o
+        orders = [
+            {"iOrder": o["iNo"], "cStatus": o["cStatus"], "cProduct": o["cProduct"]}
+            for _no, o in sorted(touching.items())
+            if o["cStatus"] in OPEN
+        ]
         net: dict[str, float] = defaultdict(float)
         for c in customers:
             net[c["cCustomer"]] += number(c["dQty"])
@@ -339,8 +451,8 @@ class TraceService:
         }
 
     @staticmethod
-    def _movement(ctx: Row, m: Row) -> Row:
-        inv = ctx["sold"].get(int(m.get("iNo") or 0), {})
+    def _movement(ctx: _Context, m: Row) -> Row:
+        inv = ctx.sold.get(int(m.get("iNo") or 0), {})
         return {
             "iNo": m.get("iNo"),
             "dDate": text(m["dDate"])[:10],
@@ -423,6 +535,7 @@ class TraceService:
                             out["cProduct"],
                             out["cLot"],
                             number(out.get("dQtyMade")),
+                            L["kinds"].get(out.get("cOutputKind") or "main", "") if out.get("cLot") else "",
                         ]
                     )
                     if out.get("orders"):
@@ -494,7 +607,7 @@ class TraceService:
             for cell in ws[top + 1]:
                 cell.font = Font(bold=True)
             for r in rows:
-                ws.append(r)
+                ws.append(spreadsheet.row(r))  # a typed text never runs as a formula (0014)
             for i, h in enumerate(head, 1):
                 width = max([len(str(h))] + [len(str(r[i - 1])) for r in rows if i - 1 < len(r)])
                 ws.column_dimensions[ws.cell(1, i).column_letter].width = min(max(width + 2, 8), 50)
@@ -599,7 +712,9 @@ LABELS: dict[str, dict[str, Any]] = {
             "Product made",
             "Lot made",
             "Quantity made",
+            "Made as",
         ],
+        "kinds": {"main": "Product", "coproduct": "Co-product", "byproduct": "By-product"},
         "h_customers": [
             "Customer",
             "Name",
@@ -704,7 +819,9 @@ LABELS: dict[str, dict[str, Any]] = {
             "Produit fabriqué",
             "Lot fabriqué",
             "Quantité fabriquée",
+            "Fabriqué comme",
         ],
+        "kinds": {"main": "Produit", "coproduct": "Coproduit", "byproduct": "Sous-produit"},
         "h_customers": [
             "Client",
             "Nom",

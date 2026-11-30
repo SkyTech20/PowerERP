@@ -29,7 +29,7 @@ Le genre de mouvement : voir [Types de mouvement](#inv.movements.types). *Transf
 
 ### Date {#inv.movements.dDate}
 
-Date du mouvement. Obligatoire. Aujourd'hui par défaut.
+Date du mouvement. Obligatoire. Aujourd'hui par défaut. Pas dans le futur, ni avant le dernier inventaire reporté de l'entrepôt (l'inventaire a fixé le stock de ce jour-là).
 
 ### Produit {#inv.movements.cProduct}
 
@@ -93,7 +93,7 @@ Obligatoire sur une entrée quand le produit a *Date d'expiration* coché. Un lo
 
 ### Type de document {#inv.movements.cDocType}
 
-D'où vient le mouvement : *Manuel* (saisi ici), *BC*, *Réception*, *Facture*, *Commande client*, *Inventaire* ou *Production*. Les autres écrans le remplissent.
+D'où vient le mouvement : *Manuel* (saisi ici), *BC*, *Réception*, *Facture*, *Commande client*, *Inventaire* ou *Production*. Un mouvement saisi ici est toujours *Manuel* ; les autres écrans le remplissent. Une réservation saisie ici est réservée à un administrateur (les ventes et la production réservent par leurs documents).
 
 ### Numéro de document {#inv.movements.cDocNo}
 

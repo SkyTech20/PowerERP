@@ -31,7 +31,7 @@ def world():
     lists = {**LISTS, "products": PRODUCTS, "product_mfg": MFG}
     refs = {k: memory(v, keys=keys.get(k, ("cCode",))).get for k, v in lists.items()}
     recipes = RecipeService(memory([], keys=("cProduct", "cRevision")), refs, ReferenceRegistry())
-    flow = RecipeFlow(recipes, lambda: "marie", lambda: True)
+    flow = RecipeFlow(recipes, lambda: "marie", lambda: True, lambda: True)  # an administrator may self-approve
     recipes.create(BREAD)
     flow.submit("PAIN", "A")
     flow.approve("PAIN", "A")

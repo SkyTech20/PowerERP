@@ -4,4 +4,7 @@ psycopg[binary]==3.2.3
 alembic==1.14.0
 markdown-it-py==3.0.0
 openpyxl==3.1.5
+defusedxml==0.7.1  # the dsInput XML SkyAI sends (apInvoice*.p): no entities, no external references
 Pillow==11.3.0  # the company logo (resized to a PNG; openpyxl needs it to put images in a spreadsheet)
+tzdata==2026.6  # the time zones (ERP_TIMEZONE, docs/decisions/0019): Windows and slim images have none
+gunicorn==23.0.0; sys_platform != "win32"  # the WSGI server of the Docker images (gunicorn.conf.py); Linux / macOS only

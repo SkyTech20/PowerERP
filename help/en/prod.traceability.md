@@ -43,6 +43,8 @@ How the lot came in:
 
 Only the materials kept by lot are followed: a material issued without a lot (e.g. flour not tracked by lot) is not shown.
 
+A lot made as a co-product or a by-product of an order says so; a lot reached a second time in the tree is shown once in full, then marked *shown above*.
+
 ## Uses (one step forward) {#prod.traceability.uses}
 
 The production orders that used the lot (net of what was given back), the quantity used, and the lots they made; each lot made is followed forward the same way. *Nothing reported yet* means the order used the lot but has not reported any production.

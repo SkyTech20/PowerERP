@@ -15,11 +15,11 @@ from __future__ import annotations
 import copy
 from collections import defaultdict
 from collections.abc import Callable, Iterable
-from datetime import datetime
 from typing import Any
 
 from powererp import schemas as S
 from powererp.core.errors import AppError
+from powererp.core.values import now as business_now
 from powererp.core.values import quantity, text
 
 Row = dict[str, Any]
@@ -38,7 +38,7 @@ def key(product: Any, lot: Any) -> Key:
 
 
 class LotStatusService:
-    def __init__(self, repo: Any, refs: dict[str, Callable[[], Any]], username: Callable[[], str]):
+    def __init__(self, repo: Any, refs: dict[str, Callable[[], Any]], username: Callable[[], str]) -> None:
         """refs: stock (the StockService), products (find)."""
         self.repo = repo
         self.refs = refs
@@ -57,10 +57,16 @@ class LotStatusService:
         row = self.repo.get(product, lot) if text(lot) else None
         return row["cStatus"] if row else RELEASED
 
-    def _known(self) -> dict[Key, Row]:
-        """The lots the stock knows (a movement with a lot): name, expiry, product."""
+    def _known(self, product: str | None = None, lot: str | None = None) -> dict[Key, Row]:
+        """The lots the stock knows (a movement with a lot): name, expiry, product. Only the movements of a product
+        (or of one lot of it) are read when they are given."""
+        ledger = self.refs["stock"]().ledger
+        if product is not None and lot is not None:
+            moves = ledger.of_product(product, lot=lot) if text(lot) else []
+        else:
+            moves = ledger.with_lots(product)
         out: dict[Key, Row] = {}
-        for m in self.refs["stock"]().ledger.all():
+        for m in moves:
             if text(m.get("cLot")):
                 k = key(m["cProduct"], m["cLot"])
                 r = out.setdefault(k, {"cProduct": m["cProduct"], "cLot": m["cLot"], "dExpiry": ""})
@@ -127,7 +133,7 @@ class LotStatusService:
     def get(self, product: str, lot: str) -> Row:
         """One lot: its status, its stock and the history of its status."""
         k = key(product, lot)
-        known = self._known()
+        known = self._known(product, lot)
         status = self.repo.get(product, lot)
         if k not in known and status is None:
             raise AppError("unknown_lot", "cLot", 404)
@@ -145,14 +151,14 @@ class LotStatusService:
         if not reason:
             raise AppError("required", "cReason")
         k = key(product, lot)
-        known = self._known()
+        known = self._known(product, lot)
         current = self.repo.get(product, lot)
         if k not in known and current is None:
             raise AppError("unknown_lot", "cLot", 404)
         before = current["cStatus"] if current else RELEASED
         if before == status:
             raise AppError("same_status", "cStatus")
-        now = datetime.now().isoformat(timespec="seconds")
+        now = business_now()
         event = {"dAt": now, "cUser": self.username(), "cFrom": before, "cTo": status, "cReason": reason, "iNC": nc}
         if current is None:
             prod = self.refs["products"]()(k[0]) or {}
@@ -206,7 +212,7 @@ class LotStatusService:
         qty, _where = self._on_hand()
         statuses = self.statuses()
         rows = []
-        for k, r in sorted(self._known().items()):
+        for k, r in sorted(self._known(p).items() if p else []):
             if k[0] != p:
                 continue
             st = statuses.get(k, RELEASED)

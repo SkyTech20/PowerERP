@@ -1,12 +1,14 @@
 /* PowerERP: My account (change own password). */
 import { $, api, esc, roleName, t, toast } from "../core.js";
-import { user } from "../state.js";
+import { navGuard, user } from "../state.js";
 import { pageHead } from "../views.js";
 
 export function accountView() {
+  const live = navGuard(); // false once the user has moved to another screen
   return {
     async load() {},
     render() {
+      if (!live()) return;
       const f = (id, l, auto) => `<div class="field"><label for="${id}">${esc(t(l))}<span class="req">*</span></label><input type="password" id="${id}" autocomplete="${auto}"></div>`;
       $("#view").innerHTML = pageHead(t("acc.title"), `${user.name} (${user.username}) · ${roleName(user.role)}`) + `
         <form class="card" id="pwForm" novalidate><div class="card-head"><h2>${esc(t("acc.changePassword"))}</h2></div>

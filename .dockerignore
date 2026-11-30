@@ -1,6 +1,42 @@
+# Only what the images need is sent to the Docker build (docs/decisions/0015: no real data in an image)
 __pycache__/
 *.pyc
 .venv/
+venv/
 .git/
+.github/
+.claude/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 db/
 *.db
+*.dump
+
+# secrets
+.env
+**/.env
+docker/.env
+docker/*.env
+
+# backups, videos, invoice PDFs, generators and tests: not part of the ERP
+backups/
+docker/backups/
+Videos/
+demo-invoices/
+samples/
+tools/
+tests/
+docs/
+
+# a client's real data (the "full" dataset)
+data/suppliers.json
+data/purchase_orders.json
+data/receptions.json
+data/gl_accounts.json
+data/cost_centers.json
+
+# a generated first administrator password (instance/initial-admin-password.txt)
+instance/

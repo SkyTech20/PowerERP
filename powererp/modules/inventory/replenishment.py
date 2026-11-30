@@ -1,12 +1,19 @@
-"""Replenishment: what to order (reorder point, min / max, order quantity) and the purchase orders that follow."""
+"""Replenishment: what to order (reorder point, min / max, order quantity) and the purchase orders that follow.
+
+The list reads the products, the parameters, the quantities on order and the stock once each (no query per row).
+The taxes of a PO it creates are computed on the total of the lines that are taxed alike (the same purchase tax
+group, or the supplier's TPS / TVQ numbers), like the PO screen does on its subtotal: not line by line.
+"""
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 from powererp.core.errors import AppError
-from powererp.core.values import number, quantity, text, today, unit_cost
+from powererp.core.values import number, quantity, round_half_up, text, to_decimal, today, unit_cost
 
 Row = dict[str, Any]
 FIRST_PO = 500501
@@ -19,7 +26,16 @@ def preferred_supplier(prod: Row) -> Row | None:
 
 
 class ReplenishmentService:
-    def __init__(self, stock, params_repo, suppliers, purchase_orders, tax_calculator, username, unit_factor=None):
+    def __init__(
+        self,
+        stock: Any,
+        params_repo: Any,
+        suppliers: Any,
+        purchase_orders: Any,
+        tax_calculator: Any,
+        username: Callable[[], str],
+        unit_factor: Callable[..., float | None] | None = None,
+    ) -> None:
         self.stock = stock  # StockService
         self.params_repo = params_repo
         self.suppliers = suppliers
@@ -33,22 +49,26 @@ class ReplenishmentService:
         maximum (or the order quantity), rounded to the supplier minimum and to purchase units."""
         rows = []
         supplier_names = {s["cCode"]: s["cName"] for s in self.suppliers.list()}
-        bal = self.stock.balances()
         params = self.params_repo.all()
+        products = {p["cCode"].upper(): p for p in self.stock.products_repo.all()}
+        on_order = self.pos.quantities_on_order()  # every product at once
+        params_per_product: dict[str, list[Row]] = {}
+        for x in params:
+            params_per_product.setdefault(text(x["cProduct"]).upper(), []).append(x)
         for par in params:
             if not par.get("lActive", True):
                 continue
-            prod = self.stock.products_repo.get(par["cProduct"]) if text(par["cProduct"]) else None
+            prod = products.get(text(par["cProduct"]).upper())
             if not prod or prod.get("cStatus") != "active" or not prod.get("lPurchasable", True):
                 continue
-            qty, res = self.stock.product_totals(prod["cCode"], par["cWarehouse"], bal)
+            qty, res = self.stock.product_totals(prod["cCode"], par["cWarehouse"])
             avail = qty - res
             # Open POs are not by warehouse: they count for the product's default warehouse (or its only one)
-            params_of_prod = [x for x in params if x["cProduct"].upper() == prod["cCode"].upper()]
+            params_of_prod = params_per_product.get(prod["cCode"].upper(), [])
             home = prod.get("cDefaultWarehouse") or (
                 params_of_prod[0]["cWarehouse"] if len(params_of_prod) == 1 else ""
             )
-            ordered = self.pos.quantity_on_order(prod["cCode"]) if home.upper() == par["cWarehouse"].upper() else 0.0
+            ordered = on_order.get(prod["cCode"].upper(), 0.0) if home.upper() == par["cWarehouse"].upper() else 0.0
             projected = avail + ordered
             rop, mn, mx, oq = (
                 number(par.get(f)) if text(par.get(f)) else None
@@ -102,22 +122,33 @@ class ReplenishmentService:
         rows.sort(key=lambda r: (r["cSupplierCode"] or "~", r["cProduct"]))
         return rows
 
-    def purchase_factor(self, prod: Row) -> float:
-        """Stock units in one purchase unit of the product, from the unit conversions (1 when there is none)."""
+    def purchase_factor(self, prod: Row, strict: bool = False) -> float:
+        """Stock units in one purchase unit of the product, from the unit conversions (1 without a purchase unit).
+        A purchase unit without a conversion (the product's save refuses it; a conversion deleted since): 1 for the
+        suggestions (one product does not stop the screen), AppError("no_conversion") with strict=True (a PO)."""
         if self.unit_factor is None or not text(prod.get("cPurchaseUOM")):
             return 1.0
-        return self.unit_factor(prod["cPurchaseUOM"], prod.get("cStockUOM", ""), prod) or 1.0
+        factor = self.unit_factor(prod["cPurchaseUOM"], prod.get("cStockUOM", ""), prod)
+        if factor:
+            return float(factor)
+        if strict:
+            raise AppError(
+                "no_conversion", "lines", detail=f"{prod['cCode']}: {prod['cPurchaseUOM']} -> {prod.get('cStockUOM')}"
+            )
+        return 1.0
 
-    def po_taxes(self, prod: Row, supplier: Row, amount_: float, on: str) -> tuple[float, float]:
-        """TPS / TVQ of a PO line: the product's purchase tax group, else the supplier's TPS / TVQ numbers."""
-        res = self.taxes.calc(prod.get("cPurchaseTaxGroup"), amount_, on) if prod.get("cPurchaseTaxGroup") else None
+    def po_taxes(self, group: str, supplier: Row, amount_: Any, on: str) -> tuple[Decimal, Decimal]:
+        """TPS / TVQ of an amount (the lines of a PO taxed alike): the purchase tax group, else the supplier's TPS /
+        TVQ numbers (5 % / 9.975 %), rounded half up once on that amount."""
+        base = to_decimal(amount_)
+        res = self.taxes.calc(group, base, on) if group and self.taxes is not None else None
         if res is None:
             return (
-                round(amount_ * GST_RATE + 1e-9, 2) if supplier.get("cNoTPS") else 0.0,
-                round(amount_ * QST_RATE + 1e-9, 2) if supplier.get("cNoTVQ") else 0.0,
+                round_half_up(base * to_decimal(GST_RATE), 2) if supplier.get("cNoTPS") else Decimal(0),
+                round_half_up(base * to_decimal(QST_RATE), 2) if supplier.get("cNoTVQ") else Decimal(0),
             )
-        gst = sum(number(t["dTax"]) for t in res["taxes"] if t["cKind"] in ("gst", "hst"))
-        pst = sum(number(t["dTax"]) for t in res["taxes"] if t["cKind"] not in ("gst", "hst"))
+        gst = sum((to_decimal(t["dTax"]) for t in res["taxes"] if t["cKind"] in ("gst", "hst")), Decimal(0))
+        pst = sum((to_decimal(t["dTax"]) for t in res["taxes"] if t["cKind"] not in ("gst", "hst")), Decimal(0))
         return gst, pst
 
     def create_pos(self, p: Row) -> list[Row]:
@@ -137,7 +168,7 @@ class ReplenishmentService:
             if supplier is None:
                 raise AppError("no_supplier", "lines", detail=f"line {i}: {prod['cCode']}")
             item = next((x for x in prod.get("lines", []) if x["cSupplierCode"] == supplier["cCode"]), sup_line)
-            factor = self.purchase_factor(prod)
+            factor = self.purchase_factor(prod, strict=True)
             price = (
                 number(ln.get("dUnitCost"))
                 if text(ln.get("dUnitCost"))
@@ -152,7 +183,8 @@ class ReplenishmentService:
         on = today()
         created = []
         for code, (supplier, items) in groups.items():
-            po_lines, gst, pst = [], 0.0, 0.0
+            po_lines: list[Row] = []
+            taxed: dict[str, Decimal] = {}  # purchase tax group ("" = the supplier's numbers) -> amount of its lines
             for n, (prod, qty, price, pqty) in enumerate(items, 1):
                 desc = prod.get("cDescFR", "")
                 if prod.get("cPurchaseUOM") and prod.get("cPurchaseUOM") != prod.get("cStockUOM"):
@@ -166,7 +198,12 @@ class ReplenishmentService:
                         "dUnitCost": unit_cost(price),
                     }
                 )
-                g, s_ = self.po_taxes(prod, supplier, qty * price, on)
+                line_total = round_half_up(to_decimal(quantity(qty)) * to_decimal(unit_cost(price)), 2)
+                group = text(prod.get("cPurchaseTaxGroup"))
+                taxed[group] = taxed.get(group, Decimal(0)) + line_total
+            gst = pst = Decimal(0)
+            for group, total in taxed.items():
+                g, s_ = self.po_taxes(group, supplier, total, on)
                 gst, pst = gst + g, pst + s_
             cpo = self.pos.next_number(FIRST_PO)
             view = self.pos.save(
@@ -180,8 +217,8 @@ class ReplenishmentService:
                     "dOrderDate": on,
                     "dCreationDate": on,
                     "dFreight": 0,
-                    "dGST": gst,
-                    "dPST": pst,
+                    "dGST": str(gst),
+                    "dPST": str(pst),
                     "lines": po_lines,
                     "lUnbilled": True,
                 },

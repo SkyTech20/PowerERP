@@ -1,6 +1,6 @@
 /* PowerERP: Dashboard. */
 import { $, $$, api, esc, fmtInt, money, sourceBadge, statusBadge, t } from "../core.js";
-import { canOpen } from "../router.js";
+import { canOpen } from "../routes.js";
 import { pageHead } from "../views.js";
 
 // ---------- Dashboard

@@ -49,7 +49,7 @@ Total value of the adjustments made by the count (positive: stock found, negativ
 
 ## Count sheet {#inv.count.lines}
 
-One line per product, location, lot and serial number in stock. The lines with a difference are highlighted.
+One line per product, location, lot and serial number in stock. The lines with a difference are highlighted. A product, location, lot and serial number can be on the sheet once only.
 
 ### Product {#inv.count.lines.cProduct}
 
@@ -91,7 +91,7 @@ Drafts only. Rebuilds the sheet from the current stock, after a confirmation. Th
 
 ### Post the count {#inv.count.post}
 
-Asks for confirmation, then makes one *Count* movement for each counted line whose quantity differs from the stock at that moment. All or nothing: every movement is checked before the first is posted. The count is then read-only. At least one line must have a counted quantity.
+Asks for confirmation, then makes one *Count* movement for each counted line whose quantity differs from the stock at that moment. All or nothing: every movement is checked before the first is posted. The count is then read-only. At least one line must have a counted quantity. A counted quantity below what is reserved is posted and shown as a warning: the reservations of that stock are then more than the stock.
 
 ### Delete {#inv.count.delete}
 

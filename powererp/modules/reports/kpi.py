@@ -17,12 +17,13 @@ Responsiveness (RS)
 - prod_cycle: the days from release to completion, on average, of the orders completed in the period;
 - nc_close_days: the days from the creation to the closing of the nonconformances closed in the period.
 Cost (CO)
-- cost_variance: the actual cost against the estimated cost of the quantity made, of the orders closed in the period;
+- cost_variance: the actual cost against the estimated cost of the quantity made (the whole order: main product,
+  co-products and by-products, docs/decisions/0010), of the orders closed in the period;
 - gross_margin: (sales - cost of the goods sold) / sales, of the invoices posted in the period (credit notes subtract).
 Assets (AM)
 - inventory_value: the value of the stock today (quantity x unit cost of the product);
-- inventory_turns: the stock used in the period (value of the stock that went out for sales and production), per year,
-  / the value of the stock today;
+- inventory_turns: the stock used in the period (value of the stock that went out for sales and production, less
+  what the credit notes brought back), per year, / the value of the stock today;
 - days_supply: the value of the stock today / the value used per day in the period;
 - held_value: the value of the lots in stock that are not released (quality);
 - expiring_value: the value of the lots that expire within the horizon (30 days by default) or are already expired.
@@ -39,7 +40,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from powererp.core.errors import AppError
-from powererp.core.values import number, text
+from powererp.core.values import number, text, today_date
 
 Row = dict[str, Any]
 Rows = list[Row]
@@ -82,12 +83,28 @@ def kpi(key: str, value: float | None, unit: str, num: float | None = None, den:
     return {"key": key, "value": rounded, "unit": unit, "num": num, "den": den}
 
 
+def _order_variance(o: Row) -> tuple[float, float]:
+    """(estimated cost of the quantity made, actual - estimated) of a closed order, as the production order computes
+    it (production.orders.actuals, docs/decisions/0010): against the estimated cost of the whole order (main product,
+    co-products and by-products) x made / quantity, so a co-product's share is no false overrun. dEstUnitCost is the
+    main product's share only: it is the base only for an order without dEstCost / dQty (older rows)."""
+    done, qty = number(o.get("dQtyDone")), number(o.get("dQty"))
+    if text(o.get("dEstCost")) and qty > 0:
+        est = number(o.get("dEstCost")) * done / qty
+        if text(o.get("dActCost")):  # recomputed: an order closed before 0010 kept a variance against the main share
+            return est, number(o.get("dActCost")) - est
+        return est, number(o.get("dVariance"))
+    return number(o.get("dEstUnitCost")) * done, number(o.get("dVariance"))
+
+
 class KpiService:
     def __init__(self, deps: dict[str, Callable[..., Any]]):
         """deps (each a callable, read when asked): invoices() sales invoices, orders() production orders,
         receptions() receptions (with their lines), ncs() nonconformances, lot_statuses() {(PRODUCT, LOT): status},
         balances() stock balances, movements() stock movements, products() products, today() the date;
-        unit_cost(product) the unit cost of a product (not called: a function)."""
+        unit_cost(product) the unit cost of a product (not called: a function).
+        With a database: movements_between(from, to) the OUT / ADJ movements of the period and last_out()
+        {PRODUCT: last day out} are read instead of movements() (the whole ledger)."""
         self.deps = deps
 
     def _get(self, name: str, default: Any) -> Any:
@@ -96,7 +113,7 @@ class KpiService:
 
     # ---------------------------------------------------------- the period
     def period(self, args: Row) -> Row:
-        today = self._get("today", date.today())
+        today = self._get("today", today_date())
         to = _date(text(args.get("to")) or today.isoformat(), "to")
         start = _date(text(args.get("from")) or (to - timedelta(days=DAYS - 1)).isoformat(), "from")
         if start > to:
@@ -121,16 +138,17 @@ class KpiService:
         orders = self._get("orders", [])
         ncs = self._get("ncs", [])
         steps, deviations = self._steps(p, orders)
+        invoices = self._get("invoices", [])  # read once (headers are enough)
         return {
             "period": p,
             "reliability": [
-                self._perfect_order(p),
+                self._perfect_order(p, invoices),
                 *self._production_reliability(p, orders),
                 *self._suppliers(p, ncs),
                 steps,
             ],
             "responsiveness": [self._cycle(p, orders), self._nc_close(p, ncs)],
-            "cost": [self._variance(p, orders), self._margin(p)],
+            "cost": [self._variance(p, orders), self._margin(p, invoices)],
             "assets": stock["kpis"],
             "lots": stock["lots"],
             "products": stock["products"],
@@ -139,8 +157,8 @@ class KpiService:
         }
 
     # ---------------------------------------------------------- reliability
-    def _perfect_order(self, p: Row) -> Row:
-        invoices = [i for i in self._get("invoices", []) if i.get("cStatus") == "posted"]
+    def _perfect_order(self, p: Row, all_invoices: Rows) -> Row:
+        invoices = [i for i in all_invoices if i.get("cStatus") == "posted"]
         credited = {text(i.get("cOrigInvoice")).upper() for i in invoices if i.get("cType") == "credit"}
         mine = [i for i in invoices if i.get("cType") != "credit" and self._in(i.get("dDate"), p)]
         good = sum(1 for i in mine if text(i.get("cInvoiceNo")).upper() not in credited)
@@ -219,13 +237,16 @@ class KpiService:
     # ---------------------------------------------------------- cost
     def _variance(self, p: Row, orders: Rows) -> Row:
         closed = [o for o in orders if o.get("cStatus") == "closed" and self._in(o.get("dClosed"), p)]
-        est = sum(number(o.get("dEstUnitCost")) * number(o.get("dQtyDone")) for o in closed)
-        diff = sum(number(o.get("dVariance")) for o in closed)
+        est = diff = 0.0
+        for o in closed:
+            e, d = _order_variance(o)
+            est += e
+            diff += d
         return kpi("cost_variance", _ratio(diff, est), "pct", round(diff, 2), round(est, 2))
 
-    def _margin(self, p: Row) -> Row:
+    def _margin(self, p: Row, invoices: Rows) -> Row:
         sales = cogs = 0.0
-        for i in self._get("invoices", []):
+        for i in invoices:
             if i.get("cStatus") != "posted" or not self._in(i.get("dDate"), p):
                 continue
             sign = -1 if i.get("cType") == "credit" else 1
@@ -235,7 +256,7 @@ class KpiService:
 
     # ---------------------------------------------------------- assets: the stock today and what was used
     def _stock(self, p: Row, cost: dict[str, float]) -> Row:
-        today = self._get("today", date.today()).isoformat()
+        today = self._get("today", today_date()).isoformat()
         limit = (date.fromisoformat(today) + timedelta(days=p["horizon"])).isoformat()
         statuses = self._get("lot_statuses", {})
         products = {r["cCode"].upper(): r for r in self._get("products", [])}
@@ -265,16 +286,7 @@ class KpiService:
                 row["qty"] += qty
                 row["value"] += value
                 row["dExpiry"] = min((x for x in (row["dExpiry"], _day(b.get("dExpiry"))) if x), default="")
-        used: dict[str, float] = {}
-        last_out: dict[str, str] = {}
-        for m in self._get("movements", []):
-            if m.get("cType") != "OUT":
-                continue
-            code = text(m.get("cProduct")).upper()
-            day = _day(m.get("dDate"))
-            last_out[code] = max(last_out.get(code, ""), day)
-            if m.get("cDocType") in USED_DOCS and p["from"] <= day <= p["to"]:
-                used[code] = used.get(code, 0.0) + abs(number(m.get("dValue")))
+        used, last_out = self._used(p)
         total = sum(value_by.values())
         per_day = sum(used.values()) / p["days"]
 
@@ -340,6 +352,29 @@ class KpiService:
                 "slow": sum(1 for r in rows if r["dDaysSupply"] is None),
             },
         }
+
+    def _used(self, p: Row) -> tuple[dict[str, float], dict[str, str]]:
+        """The value used per product in the period (out for a sale or a production order, less what the credit
+        notes brought back: ADJ of document SO coming in) and the last day each product went out."""
+        between = self.deps.get("movements_between")
+        if between is not None:
+            moves = between(p["from"], p["to"])
+            last_out: dict[str, str] = dict(self._get("last_out", {}))
+        else:
+            moves, last_out = self._get("movements", []), {}
+        used: dict[str, float] = {}
+        for m in moves:
+            code = text(m.get("cProduct")).upper()
+            day = _day(m.get("dDate"))
+            if m.get("cType") == "OUT" and between is None:
+                last_out[code] = max(last_out.get(code, ""), day)
+            if not p["from"] <= day <= p["to"]:
+                continue
+            if m.get("cType") == "OUT" and m.get("cDocType") in USED_DOCS:
+                used[code] = used.get(code, 0.0) + abs(number(m.get("dValue")))
+            elif m.get("cType") == "ADJ" and m.get("cDocType") == "SO" and number(m.get("dQty")) > 0:
+                used[code] = used.get(code, 0.0) - abs(number(m.get("dValue")))  # a credit note: back in the stock
+        return {code: max(v, 0.0) for code, v in used.items()}, last_out
 
     # ---------------------------------------------------------- nonconformances
     def _nc_counts(self, p: Row, ncs: Rows) -> Row:

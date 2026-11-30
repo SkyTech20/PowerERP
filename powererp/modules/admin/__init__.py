@@ -4,54 +4,61 @@ Administration module: Backups (administrators only, see powererp.modules.auth).
   GET    /api/admin/backup                 settings, last result, next run and the backup files
   PUT    /api/admin/backup                 save the settings {enabled, intervalHours, path, keep}
   POST   /api/admin/backup/run             make a backup now
-  GET    /api/admin/backup/files/<name>    download a backup file
+  GET    /api/admin/backup/files/<name>    download a backup file (kept in the audit log: backup_downloaded)
 
-The work is in backup.py (pg_dump, rotation, scheduler).
+The work is in backup.py (BackupService, container "backups": pg_dump, rotation, scheduler).
 """
 
-from flask import Blueprint, jsonify, request, send_file
+from __future__ import annotations
 
-from . import backup
+from flask import Blueprint, Flask, jsonify, request, send_file
 
-bp = Blueprint("backup", __name__)
+from powererp import database, settings
+from powererp.container import Container
+from powererp.core.errors import AppError, NotFound
+from powererp.modules.audit import record_access
 
+from .backup import BackupError, BackupService
 
-def _state():
-    settings = backup.get_settings()
-    status = backup.get_status()
-    return {
-        "settings": settings,
-        "status": status,
-        "nextRun": backup.next_run(settings, status),
-        "files": backup.list_files(settings),
-    }
+__all__ = ["BackupError", "BackupService", "register"]
 
 
-@bp.route("/api/admin/backup", methods=["GET", "PUT"])
-def backup_settings():
-    if request.method == "PUT":
-        p = request.get_json(silent=True)
-        if not isinstance(p, dict):
-            return jsonify({"error": "invalid_body"}), 400
-        backup.save_settings(p)
-    return jsonify(_state())
+def _blueprint(backups: BackupService, c: Container) -> Blueprint:
+    bp = Blueprint("backup", __name__)
+
+    @bp.route("/api/admin/backup", methods=["GET", "PUT"])
+    def backup_settings():
+        if request.method == "PUT":
+            p = request.get_json(silent=True)
+            if not isinstance(p, dict):
+                raise AppError("invalid_body")
+            backups.save_settings(p)
+        return jsonify(backups.state())
+
+    @bp.route("/api/admin/backup/run", methods=["POST"])
+    def backup_run():
+        # pg_dump can run for an hour: end the request's transaction first (what the request read or wrote so far is
+        # committed), so no connection stays idle in a transaction holding locks (e.g. on settings, which would block
+        # the migrations of another container) and idle_in_transaction_session_timeout cannot fail a good backup.
+        # The backup reads its settings and writes its status in transactions of its own.
+        database.current().commit()
+        backups.run_backup("manual")
+        return jsonify(backups.state())
+
+    @bp.route("/api/admin/backup/files/<name>")
+    def backup_file(name):
+        path = backups.file_path(name)
+        if path is None:
+            raise NotFound()
+        record_access(c.get("audit"), "backup_downloaded", "admin.backups", name, size=path.stat().st_size)
+        return send_file(path.resolve(), as_attachment=True, download_name=name, mimetype="application/octet-stream")
+
+    return bp
 
 
-@bp.route("/api/admin/backup/run", methods=["POST"])
-def backup_run():
-    backup.run_backup("manual")
-    return jsonify(_state())
-
-
-@bp.route("/api/admin/backup/files/<name>")
-def backup_file(name):
-    path = backup.file_path(name)
-    if path is None:
-        return jsonify({"error": "not_found"}), 404
-    return send_file(path.resolve(), as_attachment=True, download_name=name, mimetype="application/octet-stream")
-
-
-def register(app):
-    app.register_blueprint(bp)
+def register(app: Flask, c: Container) -> BackupService:
+    backups = c.register("backups", BackupService(settings.get_setting, settings.set_setting))
+    app.register_blueprint(_blueprint(backups, c))
     if not app.config.get("TESTING"):
-        backup.start_scheduler()
+        backups.start_scheduler()
+    return backups

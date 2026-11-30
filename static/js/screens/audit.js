@@ -1,6 +1,7 @@
 /* PowerERP: Administration > Audit log. Who did what and when: logins, lockouts, refusals, and every change. */
-import { $, $$, api, enc, esc, fmtInt, lang, onDateFilter, reloadKeepingFocus, t } from "../core.js";
+import { $, $$, api, enc, esc, fmtInt, lang, localDaysAgo, onDateFilter, reloadKeepingFocus, t } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { debouncer, navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
 const SCREEN = "admin.audit";
@@ -11,28 +12,30 @@ const screenLabel = (s) => (s ? tOr("menu." + s, s) : "");
 // local date and time, the same short form in both languages: 2026-11-25 20:41:47
 const pad = (n) => String(n).padStart(2, "0");
 const when = (v) => { const d = new Date(v); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
-const isoDay = (d) => d.toISOString().slice(0, 10);
 
 export function auditView() {
-  const st = { from: isoDay(new Date(Date.now() - 6 * 86400000)), to: "", user: "", kind: "", event: "", q: "", page: 1 };
+  const st = { from: localDaysAgo(6), to: "", user: "", kind: "", event: "", q: "", page: 1 }; // the last 7 days, local
   let data = null;
   let lists = { users: [], events: { security: [], change: [] } };
   let open = null;
   let seq = 0; // the latest load: an older answer that arrives later is dropped
+  const live = navGuard(); // false once the user has moved to another screen
+  const debounce = debouncer(live);
   const query = (extra) => Object.entries({ ...st, size: 50, ...extra }).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${k}=${enc(v)}`).join("&");
   return {
     async load() {
       const n = ++seq;
       let r;
       try { r = await Promise.all([api("audit?" + query()), api("audit/filters")]); } catch (e) {
-        if (n !== seq) return false; // a stale failure: a newer load is on its way
+        if (n !== seq || !live()) return false; // a stale failure: a newer load is on its way
         throw e;
       }
-      if (n !== seq) return false;
+      if (n !== seq || !live()) return false;
       [data, lists] = r;
       return true;
     },
     render() {
+      if (!live()) return;
       const pages = Math.max(1, Math.ceil(data.total / data.size));
       const events = st.kind ? lists.events[st.kind] : [...lists.events.security, ...lists.events.change];
       const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
@@ -75,10 +78,8 @@ export function auditView() {
       onDateFilter($("#auFrom"), async (v, how) => { st.from = v; await reload(false, how.fromTimer && "#auFrom"); });
       onDateFilter($("#auTo"), async (v, how) => { st.to = v; await reload(false, how.fromTimer && "#auTo"); });
       on("#auUser", "user"); on("#auKind", "kind"); on("#auEvent", "event");
-      let timer = null;
       $("#auQ").addEventListener("input", (e) => {
-        clearTimeout(timer);
-        timer = setTimeout(async () => {
+        debounce(async () => {
           st.q = e.target.value;
           if (!(await reload())) return;
           const q = $("#auQ"); q.focus(); q.setSelectionRange(q.value.length, q.value.length);

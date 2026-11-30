@@ -1,12 +1,12 @@
 /* PowerERP: Products, taxes and inventory: list / form definitions. */
-import { $, CURRENCIES, api, enc, esc, fmtDateTime, lang, money, num, numOnly, statusBadge, t, yesNo } from "../core.js";
+import { $, CURRENCIES, api, enc, esc, fmtDateTime, lang, localDate, money, num, numOnly, onDateFilter, statusBadge, t, toast, yesNo } from "../core.js";
 import { RES } from "../registry.js";
-import { canOpen, route } from "../router.js";
+import { canOpen } from "../routes.js";
 import { setPrefill } from "../state.js";
 import { warehouseLocationsPanel } from "../screens/whlocations.js";
 
 // ------------------------------------------------------------------ Products, taxes and inventory
-export const today = () => new Date().toISOString().slice(0, 10);
+export const today = () => localDate(); // the local day, not the UTC one
 export const opts = (prefix, values) => values.map((v) => [v, prefix + v]);
 // FR / EN text of a record (cDescFR / cDescEN, cNameFR / cNameEN): the UI language, else French
 export const dl = (r, base) => (lang === "fr" ? r[base + "FR"] : r[base + "EN"] || r[base + "FR"]) || "";
@@ -89,17 +89,23 @@ Object.assign(RES, {
           <div class="field"><label for="simDate">${esc(t("tax.sim.date"))}</label><input type="date" id="simDate" data-help-f="sim.date" value="${today()}"></div>
         </div><div id="simResult" class="sim-result"></div></div></div>`,
       bind: (m) => {
+        // one request after a pause in the typing; an older answer that comes back late (or once the form is gone) is dropped
+        const out = $("#simResult");
+        let seq = 0, timer = null;
         const run = async () => {
+          const n = ++seq;
+          if (!out.isConnected) return;
           try {
             const r = await api(`tax-groups/${enc(m.cCode)}/calc?amount=${enc(num($("#simAmount").value))}&date=${enc($("#simDate").value)}`);
-            $("#simResult").innerHTML = `<table class="grid"><thead><tr><th>${esc(t("f.tax.cTaxCode"))}</th><th class="num">${esc(t("f.tax.dRate"))}</th><th class="num">${esc(t("tax.sim.base"))}</th><th class="num">${esc(t("tax.sim.tax"))}</th><th>${esc(t("f.tax.cGLCollected"))}</th><th>${esc(t("f.tax.cGLRecoverable"))}</th></tr></thead><tbody>
+            if (n !== seq || !out.isConnected) return;
+            out.innerHTML = `<table class="grid"><thead><tr><th>${esc(t("f.tax.cTaxCode"))}</th><th class="num">${esc(t("f.tax.dRate"))}</th><th class="num">${esc(t("tax.sim.base"))}</th><th class="num">${esc(t("tax.sim.tax"))}</th><th>${esc(t("f.tax.cGLCollected"))}</th><th>${esc(t("f.tax.cGLRecoverable"))}</th></tr></thead><tbody>
               ${r.taxes.map((x) => `<tr><td>${esc(x.cTaxCode)}</td><td class="num">${esc(qtyFmt(x.dRate))} %</td><td class="num">${esc(money(x.dBase))}</td><td class="num">${esc(money(x.dTax))}</td><td>${esc(x.cGLCollected)}</td><td>${esc(x.cGLRecoverable)}</td></tr>`).join("")
                 || `<tr><td colspan="6" class="muted">${esc(t("o.treat." + r.cTreatment))}</td></tr>`}
               <tr class="total-row"><td colspan="3">${esc(t("tax.sim.total"))}</td><td class="num">${esc(money(r.dTotalTax))}</td><td colspan="2" class="num">${esc(money(r.dTotal))}</td></tr></tbody></table>`;
-          } catch (e) { $("#simResult").innerHTML = ""; }
+          } catch (e) { if (n === seq && out.isConnected) out.innerHTML = ""; }
         };
-        $("#simAmount").addEventListener("input", (e) => { numOnly(e.target); run(); });
-        $("#simDate").addEventListener("change", run);
+        $("#simAmount").addEventListener("input", (e) => { numOnly(e.target); clearTimeout(timer); timer = setTimeout(run, 300); });
+        onDateFilter($("#simDate"), () => run());
         run();
       },
     },
@@ -402,7 +408,8 @@ Object.assign(RES, {
         { f: "cLot", l: "f.mv.cLot" }, { f: "cSerial", l: "f.mv.cSerial" }, { f: "dExpiry", l: "f.mv.dExpiry", type: "date" },
       ] },
       { t: "mv.reference", fields: [
-        { f: "cDocType", l: "f.mv.cDocType", type: "select", options: opts("o.doc.", DOC_TYPES) }, { f: "cDocNo", l: "f.mv.cDocNo" },
+        // a movement typed here is always a manual one (MAN): the documents post their own
+        { f: "cDocType", l: "f.mv.cDocType", type: "select", options: opts("o.doc.", DOC_TYPES), readonly: true }, { f: "cDocNo", l: "f.mv.cDocNo" },
         { f: "cReason", l: "f.mv.cReason", span: 2 }, { f: "cComment", l: "f.Commentaires", type: "textarea", span: 4 },
       ] },
     ],
@@ -443,7 +450,13 @@ Object.assign(RES, {
       { id: "generate", l: "cnt.generate", perm: "edit", show: (m, isNew) => !isNew && m.cStatus === "Draft", confirm: "cnt.generateConfirm",
         run: async (m, ctx) => { await api(ctx.path, { method: "PUT", body: m }); return api(ctx.path + "/generate", { method: "POST" }); } },
       { id: "post", l: "cnt.post", perm: "post", primary: true, show: (m, isNew) => !isNew && m.cStatus === "Draft", confirm: "cnt.postConfirm", done: "cnt.posted",
-        run: async (m, ctx) => { await api(ctx.path, { method: "PUT", body: m }); return api(ctx.path + "/post", { method: "POST" }); } },
+        run: async (m, ctx) => {
+          await api(ctx.path, { method: "PUT", body: m });
+          const res = await api(ctx.path + "/post", { method: "POST" });
+          // a counted quantity below what is reserved: posted, the reservations are over-committed
+          (res.warnings || []).forEach((w) => toast(t("cnt.warn." + w.code, { p: w.cProduct, d: w.detail }), "warning"));
+          return res;
+        } },
     ],
   },
   stock: {

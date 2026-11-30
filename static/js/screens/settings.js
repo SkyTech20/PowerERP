@@ -1,6 +1,7 @@
 /* PowerERP: Administration > System settings (administrators only): the company profile (with its logo) and the demo data. */
 import { $, $$, api, esc, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
 // The fields of the company profile (the header of the invoices): [field, label, span]
@@ -8,7 +9,7 @@ export const COMPANY_FIELDS = [
   ["cName", "sys.company.cName", 2], ["cLegalName", "sys.company.cLegalName", 2],
   ["cAddress1", "f.cAddress1", 2], ["cAddress2", "f.cAddress2", 2],
   ["cCity", "f.cCity", 1], ["cProvince", "f.cProvince", 1], ["cZipCode", "f.cZipCode", 1], ["cCountry", "f.cCountry", 1],
-  ["cPhone", "sys.company.cPhone", 1], ["cEmail", "sys.company.cEmail", 1], ["cWebsite", "sys.company.cWebsite", 1], ["cNEQ", "sys.company.cNEQ", 1], ["iInvoiceStart", "sys.company.iInvoiceStart", 1],
+  ["cPhone", "sys.company.cPhone", 1], ["cEmail", "sys.company.cEmail", 1], ["cWebsite", "sys.company.cWebsite", 1], ["cNEQ", "sys.company.cNEQ", 1], ["iInvoiceStart", "sys.company.iInvoiceStart", 1], ["cCurrency", "sys.company.cCurrency", 1],
   ["cInvoiceNoteFR", "sys.company.cInvoiceNoteFR", 2], ["cInvoiceNoteEN", "sys.company.cInvoiceNoteEN", 2],
 ];
 
@@ -33,7 +34,7 @@ const readDataUrl = (file) => new Promise((resolve, reject) => {
 
 function logoBlock(company) {
   const preview = company.lHasLogo
-    ? `<img id="logoPreview" src="/api/company/logo?v=${logoVersion}" alt="${esc(t("sys.company.logo"))}">`
+    ? `<img id="logoPreview" src="api/company/logo?v=${logoVersion}" alt="${esc(t("sys.company.logo"))}">`
     : `<span class="logo-empty">${esc(t("sys.company.noLogo"))}</span>`;
   return `<div class="logo-field"><label for="logoFile">${esc(t("sys.company.logo"))}</label>
     <div class="logo-row"><div class="logo-box">${preview}</div>
@@ -64,9 +65,11 @@ export function settingsView() {
   let demo = { scenario: "", scenarios: [] };
   let company = {};
   let busy = false;
+  const live = navGuard(); // false once the user has moved to another screen
   return {
     async load() { [demo, company] = await Promise.all([api("demo"), api("company")]); },
     render() {
+      if (!live()) return; // an answer that arrived once the user had moved to another screen
       const options = demo.scenarios.map((s) => `<option value="${esc(s)}"${s === demo.scenario ? " selected" : ""}>${esc(t("dash.scenario." + s))}</option>`).join("");
       $("#view").innerHTML = pageHead(t("sys.title"), t("sys.subtitle"), helpButtonOf(SCREEN)) + companyCard(company) + `
         <div class="card"><div class="card-head"><h2>${esc(t("dash.scenario"))}</h2></div>
@@ -78,12 +81,13 @@ export function settingsView() {
           <div class="card-body"><p class="help">${esc(t("sys.clear.help"))}</p>
           <button type="button" class="btn danger" id="clearBtn" ${busy ? "disabled" : ""}>🗑 ${esc(t("dash.clear"))}</button></div></div>`;
       const run = async (path, body, done) => {
+        if (busy) return;
         busy = true; this.render();
         try {
           const r = await api(path, { method: "POST", body });
           if (r && r.scenario) demo.scenario = r.scenario;
-          company = await api("company"); // each demo scenario has its own company profile
           toast(t(done), "success");
+          company = await api("company"); // each demo scenario has its own company profile
         } catch (err) { toast(errorText(err), "error"); }
         busy = false; this.render();
       };

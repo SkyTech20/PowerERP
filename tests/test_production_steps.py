@@ -4,7 +4,7 @@ kept, the corrective action of a deviation, a critical "block" step that stops t
 
 import pytest
 from conftest import ADMIN_PASSWORD
-from test_production_floor import _stock
+from test_production_floor import _stock, day
 
 URL = "/api/production-orders"
 CLEAN = (20, 10)  # check, critical, block, second signature
@@ -40,7 +40,7 @@ def test_the_board_lists_the_recipe_steps_and_a_draft_has_none(client, order):
     assert _step(board, WATER)["cState"] == "todo" and _step(board, COLD)["cState"] == "skipped"
     assert board["iRequired"] == 6 and board["iRequiredDone"] == 0 and board["blocking"] == []
     assert client.get(f"{URL}/{order}").get_json()["shopSteps"]["iRequired"] == 6
-    draft = client.post(URL, json={"cProduct": "PAIN-BL-675", "dQty": "10", "dStart": "2026-12-01"}).get_json()
+    draft = client.post(URL, json={"cProduct": "PAIN-BL-675", "dQty": "100", "dStart": "2026-12-01"}).get_json()
     assert "shopSteps" not in draft
     r = _record(client, draft["iNo"], WATER, "50")
     assert r.status_code == 409 and r.get_json()["error"] == "invalid_status"
@@ -106,11 +106,11 @@ def test_a_second_signature_needs_another_user_and_their_password(client, admin,
 def test_a_critical_block_step_stops_the_report_and_the_completion(client, order):
     o = _record(client, order, CLEAN, "no", **_sign(cComment="allergen residue: cleaned again")).get_json()
     assert o["shopSteps"]["blocking"] == ["20/10 Mixer clean (cleaning checked)"]
-    r = client.post(f"{URL}/{order}/report", json={"dQty": "100", "dDate": "2026-12-01"})
+    r = client.post(f"{URL}/{order}/report", json={"dQty": "100", "dDate": day()})
     assert r.status_code == 409 and r.get_json()["error"] == "step_blocked"
     # recorded again within its limits: the order goes on
     _record(client, order, CLEAN, "yes", **_sign())
-    assert client.post(f"{URL}/{order}/report", json={"dQty": "100", "dDate": "2026-12-01"}).status_code == 200
+    assert client.post(f"{URL}/{order}/report", json={"dQty": "100", "dDate": day()}).status_code == 200
     _record(client, order, CLEAN, "no", **_sign(cComment="checked again: not clean"))
     r = client.post(f"{URL}/{order}/complete", json={})
     assert r.status_code == 409 and r.get_json()["error"] == "step_blocked"
@@ -124,7 +124,7 @@ def test_a_hold_the_lot_deviation_holds_the_lot_made_even_later(client, order):
     # recorded before the lot exists: the lot reported afterwards is held
     o = _record(client, order, CORE, "85", cComment="oven door open, trays baked again").get_json()
     assert o["records"][-1]["cAction"] == "hold_lot"
-    client.post(f"{URL}/{order}/report", json={"dQty": "100", "dDate": "2026-12-01"})
+    client.post(f"{URL}/{order}/report", json={"dQty": "100", "dDate": day()})
     assert _lot_status(client, "MO1") == "on_hold"
     held = client.get("/api/lot-status/PAIN-BL-675/MO1").get_json()
     assert "Core temperature" in held["cReason"]
@@ -133,7 +133,7 @@ def test_a_hold_the_lot_deviation_holds_the_lot_made_even_later(client, order):
         client.post("/api/lot-status/PAIN-BL-675/MO1", json={"cStatus": "released", "cReason": "lab ok"}).status_code
         == 200
     )
-    client.post(f"{URL}/{order}/report", json={"dQty": "50", "dDate": "2026-12-01"})
+    client.post(f"{URL}/{order}/report", json={"dQty": "50", "dDate": day()})
     assert _lot_status(client, "MO1") == "released"
     # recorded once the lot exists: that lot is held at once; per lot, one good record per lot made
     o = _record(client, order, CORE, "80", cLot="MO1", cComment="probe again").get_json()

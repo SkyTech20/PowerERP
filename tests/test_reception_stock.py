@@ -116,10 +116,34 @@ def test_serial_numbers_one_line_each(client):
     assert [m["cSerial"] for m in moves] == ["SN-A1", "SN-A2"]
 
 
-def test_currency_other_than_cad_is_a_warning(client):
+def test_a_reception_in_another_currency_needs_its_rate(client):
+    """Decision 0007 (replaces "currency other than CAD is a warning"): no rate, no stock; with it, costs converted."""
     _rec(client, Devise="USD")
     res = client.post("/api/receptions/990201/check").get_json()
-    assert res["ok"] is True and [w["code"] for w in res["warnings"]] == ["currency_not_cad"]
+    assert res["ok"] is False and [p["code"] for p in res["problems"]] == ["exchange_rate_required"]
+    assert res["problems"][0]["field"] == "dTauxChange" and res["problems"][0]["detail"] == "USD"
+    r = client.post("/api/receptions/990201/post")
+    assert r.status_code == 400 and r.get_json()["error"] == "exchange_rate_required"
+    body = {**client.get("/api/receptions/990201").get_json(), "dTauxChange": "1.5"}
+    assert client.put("/api/receptions/990201", json=body).get_json()["dTauxChange"] == "1.5"
+    res = client.post("/api/receptions/990201/check").get_json()
+    assert res["ok"] is True and "currency_converted" in [w["code"] for w in res["warnings"]]
+    mon = next(e for e in res["entries"] if e["cProduct"] == "MON-27Q")
+    assert (mon["dPrice"], mon["dUnitCost"]) == ("250.00", "375.00")
+    moves = client.post("/api/receptions/990201/post").get_json()["movements"]
+    assert next(m for m in moves if m["cProduct"] == "MON-27Q")["dUnitCost"] == "375.00"
+    assert client.get("/api/products/MON-27Q").get_json()["dLastCost"] == "375.00"
+
+
+def test_a_reception_in_the_company_currency_needs_no_rate(client, admin):
+    company = admin.get("/api/company").get_json()
+    saved = admin.put("/api/admin/company", json={**company, "cCurrency": "usd"})
+    assert saved.status_code == 200 and saved.get_json()["cCurrency"] == "USD"
+    assert admin.put("/api/admin/company", json={**company, "cCurrency": "DOLLAR"}).get_json()["field"] == "cCurrency"
+    _rec(client, Devise="USD")
+    assert client.post("/api/receptions/990201/check").get_json()["ok"] is True
+    _rec(client, no="990202", Devise="CAD")  # now CAD is the foreign currency
+    assert client.post("/api/receptions/990202/check").get_json()["problems"][0]["code"] == "exchange_rate_required"
 
 
 def test_two_lines_of_the_same_product_keep_the_average(client):

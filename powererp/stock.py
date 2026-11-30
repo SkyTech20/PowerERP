@@ -5,7 +5,9 @@ against the stock, so two requests moving the same product run one after the oth
 stock left by the first (no negative stock from two simultaneous issues). The lock is released at commit.
 """
 
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date
+from typing import Any
 
 from sqlalchemy import delete, func, insert, select, text
 
@@ -25,17 +27,47 @@ DO UPDATE SET qty = stock_balances.qty + EXCLUDED.qty,
 )
 
 
-def lock_product(code):
+def lock_product(code: Any) -> None:
     """Serialize the movements of one product until the end of the transaction."""
     database.current().execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"stock:{company_id()}:{str(code).upper()}"}
     )
 
 
-def read():
+def lock_products(codes: Iterable[Any]) -> None:
+    """lock_product() of every code, once each, in one order (sorted, upper case) for every request: two documents
+    with the same products in another order wait for each other instead of deadlocking."""
+    for code in sorted({str(c).upper() for c in codes if str(c or "").strip()}):
+        lock_product(code)
+
+
+# The movement numbers come from a PostgreSQL sequence (migration 0035): nextval() takes no row lock, so a request
+# waiting for the lock of a product no longer holds the numbering of every other movement (doc_sequences did).
+# A number is never given twice; a transaction that rolls back leaves a gap, like every sequence.
+MOVEMENT_SEQUENCE = "stock_movement_no_seq"
+
+
+def next_movement_no() -> int:
+    return int(database.current().scalar(text(f"SELECT nextval('{MOVEMENT_SEQUENCE}')")))
+
+
+def set_next_movement_no(value: int) -> None:
+    """The next number given (after a reset or a load of movements): max(iNo) + 1, but never lower than the next
+    number the sequence would give. setval() is not undone by a rollback: lowering it in a request that fails later
+    (the old movements come back) would give numbers already used until past them."""
+    database.current().execute(
+        text(
+            f"SELECT setval('{MOVEMENT_SEQUENCE}', GREATEST(:v, "
+            f"(SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM {MOVEMENT_SEQUENCE})), false)"
+        ),
+        {"v": max(1, int(value))},
+    )
+
+
+def read() -> dict[tuple[str, ...], dict[str, Any]]:
     """{(PRODUCT, WAREHOUSE, LOCATION, LOT, SERIAL): {"cProduct", ..., "qty", "reserved", "dExpiry"}}."""
     rows = database.current().execute(select(t).where(t.c.company_id == company_id()).order_by(t.c.id)).mappings()
-    out = {}
+    out: dict[tuple[str, ...], dict[str, Any]] = {}
     for r in rows:
         key = (
             r["product"].upper(),
@@ -62,7 +94,7 @@ def _expiry(v):
     return date.fromisoformat(v) if v else None
 
 
-def apply(m, effects):
+def apply(m: Mapping[str, Any], effects: Iterable[tuple[str, str, float, float]]) -> None:
     """Add the effects [(warehouse, location, on-hand change, reserved change)] of movement m to the balances."""
     s = database.current()
     cid = company_id()
@@ -83,7 +115,10 @@ def apply(m, effects):
         )
 
 
-def rebuild(movements, effects_of):
+def rebuild(
+    movements: Iterable[dict[str, Any]],
+    effects_of: Callable[[dict[str, Any]], Iterable[tuple[str, str, float, float]]],
+) -> None:
     """Recalculate every balance from the movements (after a reset or a load of older data)."""
     clear()
     out: dict[tuple, dict] = {}
@@ -119,9 +154,11 @@ def rebuild(movements, effects_of):
         s.execute(insert(t).values(rows[i : i + 500]))
 
 
-def clear():
+def clear() -> None:
     database.current().execute(delete(t).where(t.c.company_id == company_id()))
 
 
-def count():
-    return database.current().scalar(select(func.count()).select_from(t).where(t.c.company_id == company_id()))
+def count() -> int:
+    return int(
+        database.current().scalar(select(func.count()).select_from(t).where(t.c.company_id == company_id())) or 0
+    )

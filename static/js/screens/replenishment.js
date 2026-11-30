@@ -1,8 +1,8 @@
 /* PowerERP: Inventory > Replenishment. */
 import { $, $$, api, enc, esc, fmtInt, lang, money, num, numOnly, t, toast } from "../core.js";
 import { dl, productLink, qtyFmt } from "../resources/inventory.js";
-import { canOpen } from "../router.js";
-import { can } from "../state.js";
+import { canOpen } from "../routes.js";
+import { can, navGuard } from "../state.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { pageHead } from "../views.js";
 
@@ -12,13 +12,26 @@ export function replenishmentView() {
   let wh = "";
   let whs = [];
   let created = null;
+  let busy = false; // the POs are being created: the button is disabled, a second click does nothing
+  let seq = 0; // the latest load: an older answer that arrives later is dropped (decision 0002)
+  const live = navGuard(); // false once the user has moved to another screen
   return {
     async load() {
-      whs = await api("lookups/warehouses?lang=" + lang);
-      data = await api("inventory/replenishment?size=500" + (wh ? "&f_cWarehouse=" + enc(wh) : ""));
-      data.items.forEach((r) => { r.pick = !!r.cSupplierCode; });
+      const n = ++seq;
+      let r;
+      try {
+        r = await Promise.all([api("lookups/warehouses?lang=" + lang), api("inventory/replenishment?size=500" + (wh ? "&f_cWarehouse=" + enc(wh) : ""))]);
+      } catch (e) {
+        if (n !== seq || !live()) return false; // a stale failure: a newer load is on its way
+        throw e;
+      }
+      if (n !== seq || !live()) return false;
+      [whs, data] = r;
+      data.items.forEach((x) => { x.pick = !!x.cSupplierCode; });
+      return true;
     },
     render() {
+      if (!live()) return; // an answer that arrived once the user had moved to another screen
       const rows = data.items.map((r, i) => `<tr data-i="${i}">
           <td><input type="checkbox" data-pick ${r.pick ? "checked" : ""} ${r.cSupplierCode ? "" : "disabled"} aria-label="${esc(t("rep.pick"))}"></td>
           <td>${canOpen(productLink(r)) ? `<a href="#${productLink(r)}">${esc(r.cProduct)}</a>` : esc(r.cProduct)}</td><td class="wrap">${esc(dl(r, "cDesc"))}</td><td>${esc(r.cWarehouse)}</td>
@@ -30,7 +43,7 @@ export function replenishmentView() {
           <td class="num">${esc(money(r.dUnitCost))}</td><td class="num" data-amt></td></tr>`).join("");
       const done = created ? `<div class="card notice"><div class="card-body">${esc(t("rep.created"))}
           ${created.map((p) => `<a class="btn small" href="#/po/${enc(p.cPO)}">${esc(p.cPO)} — ${esc(p.cSupplierName)} (${esc(money(p.dTotalAmount))})</a>`).join(" ")}</div></div>` : "";
-      $("#view").innerHTML = pageHead(t("rep.title"), t("rep.subtitle"), helpButtonOf("inv.replenishment") + (can("inv.replenishment", "create_po") ? `<button class="btn primary" id="createPo" ${data.items.length ? "" : "disabled"}>${esc(t("rep.createPo"))}</button>` : "")) + done + `
+      $("#view").innerHTML = pageHead(t("rep.title"), t("rep.subtitle"), helpButtonOf("inv.replenishment") + (can("inv.replenishment", "create_po") ? `<button class="btn primary" id="createPo" ${data.items.length && !busy ? "" : "disabled"}>${esc(t("rep.createPo"))}</button>` : "")) + done + `
         <div class="card"><div class="toolbar"><select id="repWh" style="width:auto"><option value="">${esc(t("f.inv.cWarehouse"))}: ${esc(t("common.all"))}</option>
             ${whs.map((w) => `<option value="${esc(w.code)}" ${w.code === wh ? "selected" : ""}>${esc(w.code)} — ${esc(w.label)}</option>`).join("")}</select>
             <span class="help muted">${esc(t("rep.help"))}</span><span class="count">${esc(t("common.records", { n: fmtInt(data.total) }))}</span></div>
@@ -56,20 +69,31 @@ export function replenishmentView() {
       });
       totals();
       decorateScreen("inv.replenishment");
-      $("#repWh").addEventListener("change", async (e) => { wh = e.target.value; created = null; await this.load(); this.render(); });
+      $("#repWh").addEventListener("change", async (e) => {
+        wh = e.target.value; created = null;
+        try { if (await this.load()) this.render(); } catch (err) { toast(t("err." + err.code) !== "err." + err.code ? t("err." + err.code) : t("err.generic"), "error"); }
+      });
       if ($("#createPo")) $("#createPo").addEventListener("click", async () => {
+        if (busy) return;
         // Quantity and cost in purchase units (e.g. cases): the PO lines are converted to stock units by the ERP
         const lines = data.items.filter((r) => r.pick && num(r.dPurchaseQty) > 0)
           .map((r) => ({ cProduct: r.cProduct, dPurchaseQty: r.dPurchaseQty, cSupplierCode: r.cSupplierCode, dUnitCost: r.dUnitCost }));
         if (!lines.length) { toast(t("rep.nothing"), "error"); return; }
         if (!confirm(t("rep.confirm", { n: lines.length }))) return;
+        busy = true;
+        $("#createPo").disabled = true;
         try {
           const res = await api("inventory/replenishment/po", { method: "POST", body: { cWarehouse: wh, lines } });
           created = res.purchaseOrders;
           toast(t("rep.createdToast", { n: created.length }), "success");
-          await this.load();
-          this.render();
-        } catch (e) { toast(t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic"), "error"); }
+          busy = false;
+          if (await this.load()) this.render();
+        } catch (e) {
+          busy = false;
+          if (!live()) return;
+          toast(t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic"), "error");
+          if ($("#createPo")) $("#createPo").disabled = !data.items.length;
+        }
       });
     },
   };

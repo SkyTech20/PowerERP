@@ -82,6 +82,9 @@ class CompanyProfileService:
         row["cEmail"] = check_email(row["cEmail"], "cEmail")
         row["cProvince"] = row["cProvince"].strip().upper()
         row["cCountry"] = row["cCountry"].strip().upper()
+        row["cCurrency"] = (row.get("cCurrency") or "CAD").strip().upper()  # costs and stock (decision 0007)
+        if len(row["cCurrency"]) != 3 or not row["cCurrency"].isalpha():
+            raise AppError("invalid_value", "cCurrency")
         self._write(row, current is not None)
         return row
 

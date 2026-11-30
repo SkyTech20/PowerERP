@@ -62,7 +62,7 @@ E-mail of the warehouse.
 
 ### Uses locations {#inv.warehouses.lUseLocations}
 
-Checked: every movement in this warehouse asks for the location (once the warehouse has locations). Unchecked: the stock is kept by warehouse only.
+Checked: every movement in this warehouse asks for the location (once the warehouse has locations). Unchecked: the stock is kept by warehouse only. It cannot be checked (nor the first location added) while stock is kept in the warehouse without a location: move that stock to a location first.
 
 ### Allow negative stock {#inv.warehouses.lAllowNegative}
 

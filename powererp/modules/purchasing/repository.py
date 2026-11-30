@@ -1,6 +1,6 @@
 """Purchase orders, receptions and supplier invoices in the tables of powererp.models.purchasing.
 
-The ERP routes and the PowerWARE services keep working on the PowerWARE records, so this module reads and
+The ERP routes and the PowerERP web services keep working on the PowerWARE-format records, so this module reads and
 writes them in that shape:
   purchase order  det = {"COMPANY", "cPO", "ttPOheader": {...}, "ttPOdetail": [...]}   (or None)
                   unb = {"COMPANY", "cPO", "dCreationDate", "cSupplierCode", "cSupplierName", "lBlanketOrder"} (or None)
@@ -14,13 +14,13 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from powererp import database
 from powererp.models import DocSequence
 from powererp.models import purchasing as m
-from powererp.store import company_id
+from powererp.store import company_id, lock_row
 
 # ------------------------------------------------------------------ value conversion
 
@@ -371,7 +371,11 @@ def po_set_billed(numbers):
     s.execute(
         update(t)
         .where(t.c.company_id == cid, t.c.po_no.in_(nums))
-        .values(unbilled=False, unbilled_order=None, **{c: None for c in _all_cols(m.PO_UNBILLED)})
+        .values(
+            unbilled=False,
+            unbilled_order=None,
+            **{c: None for c in _all_cols(m.PO_UNBILLED) if c != "blanket_order"},  # kept for po_set_unbilled
+        )
     )
     s.execute(delete(t).where(t.c.company_id == cid, t.c.po_no.in_(nums), t.c.has_detail.is_(False)))
 
@@ -500,6 +504,16 @@ def inv_delete(no):
     _session().execute(delete(t).where(t.c.company_id == company_id(), t.c.invoice_no == int(no)))
 
 
+def has_documents() -> bool:
+    """True when the company has a purchase order, a reception or a supplier invoice."""
+    s = _session()
+    cid = company_id()
+    return any(
+        s.execute(select(t.c.id).where(t.c.company_id == cid).limit(1)).first() is not None
+        for t in (m.purchase_orders, m.receptions, m.ap_invoices)
+    )
+
+
 def inv_count(statuses=None):
     t = m.ap_invoices
     q = select(func.count()).select_from(t).where(t.c.company_id == company_id())
@@ -535,3 +549,163 @@ def inv_replace_all(invoices):
 def inv_clear():
     _session().execute(delete(m.ap_invoices).where(m.ap_invoices.c.company_id == company_id()))
     set_next_number("AP_INVOICE", 1)
+
+
+# ------------------------------------------------------------------ locks and uses (decision 0003, references)
+
+
+def _lock(table, key_col, key):
+    t = table
+    return lock_row(t, t.c.company_id == company_id(), t.c[key_col] == str(key))
+
+
+def po_lock(cpo) -> bool:
+    """Lock the purchase order row until the end of the transaction; False when it does not exist."""
+    return _lock(m.purchase_orders, "po_no", cpo) is not None
+
+
+def rec_lock(no) -> bool:
+    """Lock the reception row until the end of the transaction (post, edit, delete); False when it does not exist."""
+    return _lock(m.receptions, "reception_no", no) is not None
+
+
+def inv_lock(no) -> bool:
+    """Lock the supplier invoice row until the end of the transaction; False when it does not exist."""
+    t = m.ap_invoices
+    return lock_row(t, t.c.company_id == company_id(), t.c.invoice_no == int(no)) is not None
+
+
+def _exists(table, *where) -> bool:
+    q = select(table.c.id).where(table.c.company_id == company_id(), *where).limit(1)
+    return _session().execute(q).first() is not None
+
+
+def po_referenced(cpo) -> bool:
+    """A reception or a supplier invoice refers to the purchase order."""
+    r, i = m.receptions, m.ap_invoices
+    return _exists(r, or_(r.c.po_no == str(cpo), r.c.unb_po_no == str(cpo))) or _exists(i, i.c.po_no == str(cpo))
+
+
+def supplier_used(code) -> bool:
+    """A purchase order, a reception or a supplier invoice of the supplier (ignoring case)."""
+    c = str(code).lower()
+    po, r, i = m.purchase_orders, m.receptions, m.ap_invoices
+    return (
+        _exists(po, or_(func.lower(po.c.supplier_code) == c, func.lower(po.c.unb_supplier_code) == c))
+        or _exists(r, or_(func.lower(r.c.supplier_code) == c, func.lower(r.c.unb_supplier_code) == c))
+        or _exists(i, func.lower(i.c.supplier_code) == c)
+    )
+
+
+def receptions_of_po(cpo, exclude=None):
+    """[(NoReception, det, unb)] of the receptions of a purchase order (detail or unbilled record)."""
+    s = _session()
+    t = m.receptions
+    q = select(t).where(t.c.company_id == company_id(), or_(t.c.po_no == str(cpo), t.c.unb_po_no == str(cpo)))
+    if exclude is not None:
+        q = q.where(t.c.reception_no != str(exclude))
+    rows = s.execute(q.order_by(t.c.id)).mappings().all()
+    lines = _lines_of(s, m.reception_lines, [r["id"] for r in rows])
+    return [(r["reception_no"], *_rec_records(r, lines[r["id"]])) for r in rows]
+
+
+def received_by_po_product():
+    """{(cPO, PRODUCT): quantity received} over every reception detail, in one query."""
+    s = _session()
+    t, lt = m.receptions, m.reception_lines
+    q = (
+        select(t.c.po_no, func.upper(lt.c.item_code), func.sum(lt.c.qty_received))
+        .select_from(lt.join(t, lt.c.parent_id == t.c.id))
+        .where(t.c.company_id == company_id(), t.c.has_detail.is_(True), t.c.po_no.is_not(None))
+        .group_by(t.c.po_no, func.upper(lt.c.item_code))
+    )
+    return {(r[0], r[1] or ""): float(r[2] or 0) for r in s.execute(q)}
+
+
+def ordered_on_open_pos():
+    """{PRODUCT: quantity ordered} on the purchase orders still unbilled (open), in one query."""
+    s = _session()
+    t, lt = m.purchase_orders, m.purchase_order_lines
+    q = (
+        select(t.c.po_no, func.upper(lt.c.product_code), func.sum(lt.c.quantity))
+        .select_from(lt.join(t, lt.c.parent_id == t.c.id))
+        .where(t.c.company_id == company_id(), t.c.unbilled.is_(True), t.c.has_detail.is_(True))
+        .group_by(t.c.po_no, func.upper(lt.c.product_code))
+    )
+    return [(r[0], r[1] or "", float(r[2] or 0)) for r in s.execute(q)]
+
+
+def _set_unbilled(table, key_col, key, fmap, record, skip):
+    """Only the unbilled columns of a document (and its "unbilled" extra keys): the detail of the document (status,
+    stock posted, lines...) is not rewritten, so a change made by another request is not lost."""
+    s = _session()
+    t = table
+    cid = company_id()
+    row = s.execute(select(t.c.extra).where(t.c.company_id == cid, t.c[key_col] == str(key))).first()
+    if row is None:
+        return
+    cols, unb_extra = _split(record, fmap, skip=skip)
+    extra = dict(row[0] or {})
+    if unb_extra:
+        extra["unbilled"] = unb_extra
+    else:
+        extra.pop("unbilled", None)
+    s.execute(
+        update(t)
+        .where(t.c.company_id == cid, t.c[key_col] == str(key))
+        .values(
+            unbilled=True,
+            unbilled_order=_unbilled_order(s, t, key_col, key, True),
+            extra=extra,
+            **{c: cols.get(c) for c in _all_cols(fmap)},
+        )
+    )
+
+
+def rec_set_unbilled(no, record) -> None:
+    """The reception waits for an invoice again (its invoice was deleted): its unbilled record, nothing else."""
+    _set_unbilled(m.receptions, "reception_no", no, m.REC_UNBILLED, record, ("NoReception",))
+
+
+def po_set_unbilled(cpo, record) -> None:
+    """The PO waits for an invoice again; its blanket-order flag is the one it had (kept while it was billed)."""
+    t = m.purchase_orders
+    blanket = _session().scalar(select(t.c.blanket_order).where(t.c.company_id == company_id(), t.c.po_no == str(cpo)))
+    _set_unbilled(t, "po_no", cpo, m.PO_UNBILLED, {**record, "lBlanketOrder": bool(blanket)}, ("cPO",))
+
+
+def po_of_receptions(numbers) -> dict:
+    """{NoReception: its PO number} of these receptions (detail, else unbilled record), in one query."""
+    nums = [str(n) for n in numbers]
+    if not nums:
+        return {}
+    t = m.receptions
+    q = select(t.c.reception_no, func.coalesce(t.c.po_no, t.c.unb_po_no)).where(
+        t.c.company_id == company_id(), t.c.reception_no.in_(nums)
+    )
+    return {r[0]: r[1] or "" for r in _session().execute(q)}
+
+
+def still_billed(numbers, po_of, exclude_invoice=None) -> set:
+    """The receptions of `numbers` another invoice than `exclude_invoice` still bills: one of its lines names the
+    reception, or it is an invoice of the reception's PO without any reception number. Two queries."""
+    nums = [str(n) for n in numbers]
+    if not nums:
+        return set()
+    s = _session()
+    i, lt = m.ap_invoices, m.ap_invoice_lines
+    others = [i.c.company_id == company_id()]
+    if exclude_invoice is not None:
+        others.append(i.c.invoice_no != int(exclude_invoice))
+    by_line = select(lt.c.reception_no).select_from(lt.join(i, lt.c.parent_id == i.c.id))
+    out = {r[0] for r in s.execute(by_line.where(*others, lt.c.reception_no.in_(nums)))}
+    pos = sorted({po for po in po_of.values() if po})
+    if pos:
+        named = (
+            select(lt.c.id)
+            .where(lt.c.parent_id == i.c.id, lt.c.reception_no.is_not(None), lt.c.reception_no.not_in(["", "0"]))
+            .exists()
+        )
+        billing_pos = {r[0] for r in s.execute(select(i.c.po_no).where(*others, i.c.po_no.in_(pos), ~named))}
+        out |= {no for no in nums if po_of.get(no) in billing_pos}
+    return out

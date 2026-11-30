@@ -12,7 +12,7 @@ URL = "/api/privacy"
 
 def _user(admin, **extra):
     name = "p" + uuid.uuid4().hex[:8]
-    body = {"username": name, "name": f"Jo {name}", "email": f"{name}@mail.example", "password": "secret1", **extra}
+    body = {"username": name, "name": f"Jo {name}", "email": f"{name}@mail.example", "password": "Secret-123", **extra}
     r = admin.post("/api/users", json=body)
     assert r.status_code == 201, r.get_json()
     return r.get_json()
@@ -31,7 +31,7 @@ def _find(admin, q, kind=None):
 def test_find_a_user_open_the_file_and_export(app, admin):
     u = _user(admin)
     c = app.test_client()
-    assert c.post("/api/auth/login", json={"username": u["username"], "password": "secret1"}).status_code == 200
+    assert c.post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"}).status_code == 200
     c.post("/api/auth/logout")
     assert _find(admin, "x") == []  # 2 characters at least
     [p] = _find(admin, u["username"], "user")
@@ -57,7 +57,7 @@ def test_anonymize_a_user_everywhere(app, admin):
     u = _user(admin)
     # the user signs a document: a nonconformance created with their session
     c = app.test_client()
-    c.post("/api/auth/login", json={"username": u["username"], "password": "secret1"})
+    c.post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"})
     r = admin.post(f"{URL}/user/{u['id']}/anonymize")
     assert (r.status_code, r.get_json()["error"]) == (409, "user_active")
     me = admin.get("/api/auth/me").get_json()
@@ -84,7 +84,9 @@ def test_anonymize_a_user_everywhere(app, admin):
     assert (done["screen"], done["record"]) == ("admin.privacy", f"user/{u['id']}")
     # cannot sign in, cannot be anonymized twice
     assert (
-        app.test_client().post("/api/auth/login", json={"username": u["username"], "password": "secret1"}).status_code
+        app.test_client()
+        .post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"})
+        .status_code
         == 401
     )
     r = admin.post(f"{URL}/user/{u['id']}/anonymize")
@@ -94,7 +96,7 @@ def test_anonymize_a_user_everywhere(app, admin):
 def test_a_former_user_still_named_in_the_documents(app, admin):
     u = _user(admin)
     c = app.test_client()
-    c.post("/api/auth/login", json={"username": u["username"], "password": "secret1"})
+    c.post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"})
     assert admin.delete(f"/api/users/{u['id']}").status_code == 200
     [p] = _find(admin, u["username"], "former")
     assert p["ref"] == u["username"]
@@ -211,7 +213,7 @@ def test_the_policy_is_checked_and_kept(admin):
 def test_only_the_administrator(app, admin, method, path):
     u = _user(admin)
     other = app.test_client()
-    other.post("/api/auth/login", json={"username": u["username"], "password": "secret1"})
+    other.post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"})
     assert getattr(other, method)(URL + path).status_code == 403
 
 
@@ -233,3 +235,93 @@ def test_every_column_with_a_user_name_is_known(app, admin):
             ).all()
         }
     assert found - {("users", "username")} == set(USER_COLUMNS)
+
+
+# ---------------------------------------------------------------- docs/decisions/0014
+def test_the_file_has_only_the_events_that_name_the_person(app, admin, client):
+    """H4: a text search only narrows; an event is the person's when its record or a value sent is exactly theirs."""
+    a = _user(admin)
+    # another person's change whose text contains the name of A inside a longer value: not A's
+    longer = {"cCode": "PRIV-LIKE", "cName": f"Shop of {a['name']} and sons", "cTaxGroup": "QC"}
+    assert client.post("/api/customers", json=longer).status_code == 201
+    exact = {"cCode": "PRIV-EXACT", "cName": "Exact", "cTaxGroup": "QC", "contacts": [{"cName": a["name"]}]}
+    assert client.post("/api/customers", json=exact).status_code == 201
+    data = json.loads(admin.get(f"{URL}/user/{a['id']}/export").data)
+    records = {e["record"] for e in data["auditLog"]}
+    assert "PRIV-EXACT" in records and "PRIV-LIKE" not in records
+
+
+def test_former_is_never_a_user_that_exists_nor_the_erp_itself(admin):
+    """M11: "former" anonymization of a live user name (or of system / api) would rename the user's history."""
+    u = _user(admin)
+    for name in (u["username"], u["username"].upper(), "admin", "api", "system"):
+        assert admin.get(f"{URL}/former/{name}").status_code == 404, name
+        assert admin.post(f"{URL}/former/{name}/anonymize").status_code == 404, name
+    assert not [p for p in _find(admin, "api", "former") if p["ref"].lower() in ("api", "system")]
+
+
+def test_reading_a_file_is_kept_in_the_audit_log(admin):
+    """M12: opening and exporting a person's file are security events."""
+    u = _user(admin)
+    admin.get(f"{URL}/user/{u['id']}")
+    admin.get(f"{URL}/user/{u['id']}/export?format=xlsx")
+    log = admin.get("/api/audit?kind=security&size=50").get_json()["items"]
+    seen = [(e["event"], e["record"], e["details"]) for e in log if e["event"].startswith("privacy_")]
+    assert seen[:2] == [
+        ("privacy_exported", str(u["id"]), {"kind": "user", "format": "xlsx"}),
+        ("privacy_viewed", str(u["id"]), {"kind": "user"}),
+    ]
+
+
+def test_anonymize_uses_the_id_and_keeps_its_event_in_the_request(admin):
+    """L16: the new name comes from the id, not from the text of the path; L15: the event is in the request's
+    transaction (saved with the anonymization)."""
+    u = _user(admin)
+    _deactivate(admin, u)
+    r = admin.post(f"{URL}/user/00{u['id']}/anonymize")
+    assert r.status_code == 200 and r.get_json()["name"] == f"anon-{u['id']}" and r.get_json()["ref"] == str(u["id"])
+    [done] = admin.get("/api/audit?event=anonymize").get_json()["items"][:1]
+    assert done["record"] == f"user/{u['id']}"
+
+
+def test_export_names_with_accents_and_quotes(admin):
+    """L17: the file name is sent as RFC 5987 (filename*=UTF-8''...), never cut by a quote."""
+    u = _user(admin, username='zoé"x' + uuid.uuid4().hex[:4])
+    r = admin.get(f"{URL}/user/{u['id']}/export")
+    assert r.status_code == 200
+    cd = r.headers["Content-Disposition"]
+    assert cd.startswith("attachment;") and "filename*=UTF-8''" not in cd  # the name is the id: plain ASCII
+    other = admin.application.test_client()
+    assert other.post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"}).status_code == 200
+    assert admin.delete(f"/api/users/{u['id']}").status_code == 200
+    r = admin.get(f"{URL}/former/{u['username']}/export")
+    assert r.status_code == 200, r.get_json()
+    cd = r.headers["Content-Disposition"]
+    assert "filename*=UTF-8''personal-data-former-zo%C3%A9%22x" in cd
+
+
+def test_spreadsheet_export_never_runs_a_formula(admin):
+    """H3: a name typed as a formula is written as text."""
+    from openpyxl import load_workbook
+
+    u = _user(admin, name='=HYPERLINK("http://evil.example","x")')
+    x = admin.get(f"{URL}/user/{u['id']}/export?format=xlsx")
+    ws = load_workbook(io.BytesIO(x.data))["Person"]
+    values = {row[0].value: row[1].value for row in ws.iter_rows(max_col=2) if row[0].value}
+    assert values["name"] == "'" + u["name"]
+
+
+def test_the_events_of_a_file_are_bounded_and_newest_first(app, admin):
+    """L1: the user's own events are read with a LIMIT, the others streamed; the newest `limit` of both are kept."""
+    u = _user(admin)
+    c = app.test_client()
+    for _ in range(3):
+        c.post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"})
+    svc = _service(app)
+    with app.test_request_context("/api/privacy"):
+        values = {u["username"].lower(), u["name"].lower()}
+        every = svc._events(u["username"], values, 1000)
+        two = svc._events(u["username"], values, 2)
+    assert len(every) >= 4 and two == every[:2]  # 3 logins + the creation by the administrator
+    assert [(e["at"], e["id"]) for e in every] == sorted(((e["at"], e["id"]) for e in every), reverse=True)
+    assert any(e["username"] == "admin" for e in every)  # the creation names the user: found by the value

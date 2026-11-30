@@ -73,7 +73,11 @@ The largest quantity made at once: a bigger order is split into batches. Also th
 
 ### Yield % {#prod.recipes.dYieldPct}
 
-Good output for the input, 1 to 100: 98 = 2 % more materials are used. Empty = 100.
+Good output for the input, 1 to 100: 98 = 2 % more materials are used. Empty = 100. The yield of each operation adds to it: the materials of an operation (and its run time) are for the units started there, so a loss at a later operation is made up by starting more.
+
+### Issue lot-controlled materials before reporting {#prod.recipes.lStrictIssue}
+
+Checked: reporting production is refused while a lot-controlled material (not backflushed) has not been issued at all, so the genealogy of every lot made is complete. Unchecked: the report goes through with a warning that names the materials missing.
 
 ## Notes {#prod.recipes.notes}
 

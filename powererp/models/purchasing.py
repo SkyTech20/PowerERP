@@ -84,6 +84,9 @@ REC_DOC = {
     "Transport": ("freight", "d"),
     "TPS": ("gst", "d"),
     "TVQ": ("pst", "d"),
+    # company currency for 1 unit of the reception's currency (Devise); needed to post a reception in another
+    # currency into the stock (docs/decisions/0007)
+    "dTauxChange": ("exchange_rate", "d"),
     # entry into the stock (powererp.modules.purchasing.receiving): the IN movements are documents REC <number>
     "lStockPosted": ("stock_posted", "b"),
     "dStockPosted": ("stock_posted_at", "ts"),
@@ -229,6 +232,14 @@ ap_invoices = Table(
     *_cols(INV_DOC),
     Column("extra", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
     Index("uq_ap_invoices_no", "company_id", "invoice_no", unique=True),
-    Index("ix_ap_invoices_supplier_number", "company_id", text("lower(supplier_code)"), text("lower(invoice_number)")),
+    Index(  # unique since 0036: SkyAI retries never create the same supplier invoice twice
+        "ix_ap_invoices_supplier_number",
+        "company_id",
+        text("lower(supplier_code)"),
+        text("lower(invoice_number)"),
+        unique=True,
+        # an invoice without a supplier or a number (NULL / "") is not a duplicate of another one
+        postgresql_where=text("supplier_code IS NOT NULL AND invoice_number IS NOT NULL AND invoice_number <> ''"),
+    ),
 )
 ap_invoice_lines = _line_table("ap_invoice_lines", "ap_invoices", _cols(INV_LINE))

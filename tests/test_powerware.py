@@ -180,3 +180,23 @@ def test_simulate_error_flag(client):
         )
     )
     assert _all(root, "ttError")
+
+
+# ------------------------------------------------------------------ access (docs/decisions/0005)
+
+
+def test_services_are_closed_without_an_api_key(anon, monkeypatch):
+    url = PW + "/getSupplierTerm.p?COMPANY=MA2"
+    monkeypatch.delenv("ERP_API_KEY")
+    monkeypatch.delenv("ERP_POWERWARE_OPEN", raising=False)
+    assert anon.get(url).status_code == 401
+    assert anon.get(url, headers={"X-API-Key": ""}).status_code == 401
+
+
+def test_powerware_open_opens_them_without_a_key_only(anon, client, monkeypatch):
+    url = PW + "/getSupplierTerm.p?COMPANY=MA2"
+    monkeypatch.setenv("ERP_POWERWARE_OPEN", "1")
+    assert anon.get(url).status_code == 401  # a key is set: it is still required
+    assert client.get(url).status_code == 200
+    monkeypatch.delenv("ERP_API_KEY")
+    _xml(anon.get(url))

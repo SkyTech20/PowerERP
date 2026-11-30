@@ -22,12 +22,29 @@ api (Flask routes)  ->  service (business rules)  ->  repository (database)  -> 
 ## Rules
 
 - Errors: raise `AppError(code, field)` (or a subclass); one handler turns it into `{"error", "field"}`.
-- One transaction per request (`powererp.database.current()`); never commit inside a service.
+- One transaction per request (`powererp.database.current()`); never commit inside a service. A commit that fails
+  answers 409 `conflict` (unique violation, serialization failure, deadlock) or 500 `server_error`.
+- **Lock, then re-check status** (docs/decisions/0003): a flow that checks the status of a document and then writes
+  (post, receive, close a count, release an order...) first reads it locked, `store("x").get_for_update(key)` (or
+  `powererp.store.lock_row(table, *where)` in a `repository.py`), and checks the status on what that returns, never
+  on a copy read before. For a plain status change, `store("x").update_if(key, {"cStatus": "draft"}, {...})`
+  (or `powererp.store.update_if(table, where, expected, values, field)`) changes it only while it still has the
+  expected value, else 409 `conflict`.
+- Money: `powererp.core.values` (`amount`, `unit_cost`, `money`, `round_half_up`): Decimal, half away from zero
+  (docs/decisions/0004). Never `round(x + 1e-9, 2)`.
 - A record with several child lists: `children = {key: schema}` on the `TableSpec` (tables `<name>_<key>`) and on the
   `CrudService` (`keep_child`), and `grids: [...]` on the screen (see the resources of Production).
 - New tables only through an Alembic migration (`alembic revision --autogenerate -m "..."`, then review it).
+  The start-up runs `alembic upgrade heads`, so migrations written in parallel from the same parent all run; a
+  merge migration (`alembic merge heads`) joins the branches before a release.
+- **A migration that drops a column converts its data first** (an `UPDATE` from the old column into the new ones, in
+  the same migration, before `drop_column`), and its `downgrade()` converts it back when it can. "The demo data is
+  seeded again" is never a reason: a real database keeps its data (docs/decisions/0006, 0015). The CI runs
+  `alembic check` (models and migrations agree) and an upgrade / downgrade round trip.
 - Type hints on public functions and methods.
-- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs` (the CI runs the same).
+- No real client data in the repository or in an image: fictitious data only in `data/demo`, `data/maple` and the
+  shared `data/*.json` that are tracked (docs/decisions/0015).
+- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs` (the CI runs the same).
 - Tests: the API tests in `tests/` are the contract (screens, SkyAI); add unit tests in `tests/unit/` for every service.
 
 ## Adding a module
@@ -47,7 +64,7 @@ Example: a `production` area (the next one). Copy the shape of a small module su
 4. **Other modules** are reached through `container.get("stock")`, `container.get("suppliers")`..., never by
    importing their repository. To know whether a record is used, register a checker in `references`.
 5. **Screens**: a list / form definition in `static/js/resources/<area>.js` (imported by `main.js`), the menu entry
-   in `menu.js`, the texts in EN and FR in an `i18n-<area>.js` loaded by `index.html`.
+   in `MENU` of `routes.js`, the texts in EN and FR in an `i18n-<area>.js` loaded by `index.html`.
 6. **Tests**: unit tests of each service in `tests/unit/test_<area>_*.py` (memory repositories, see
    `tests/unit/conftest.py`), and API tests of the routes in `tests/test_<area>.py`.
 
@@ -55,9 +72,18 @@ Example: a `production` area (the next one). Copy the shape of a small module su
 
 Plain ES modules loaded by the browser (`<script type="module" src="assets/js/main.js">`): no bundler, no build step.
 
-- **core.js**: shared helpers only (`t`, formatting, `api`, toasts). It imports no other module.
+- **core.js**: shared helpers only (`t`, formatting, `api`, toasts). It imports no other module. Every call to the
+  server goes through `api()`: it sends `X-Requested-With: PowerERP`, without which a change is refused (CSRF).
 - **state.js**: the shared state (user, screen shown, lookup cache). Other modules read the exported
   variables and change them only through the setters (`setUser`, `setView`, `setPrefill`).
+  Navigation: `router.js` bumps `navSeq` (`nextNav`) on each screen change; a screen takes `const live = navGuard()`
+  when it is created and draws nothing (no render, no `history.replaceState`, no focus) once `live()` is false.
+  Search boxes use `debouncer(live)` (cancelled at the next navigation); `onLeave(fn)` stops timers and observers.
+- **routes.js**: the menu entries and the permission helpers (`MENU`, `canOn`, `canOpen`, `routeOf`): a leaf module
+  (it imports only `registry.js`, `state.js`, `views.js`). Screens and resources import them from here, never from
+  `router.js` or `menu.js` (`tests/js/imports.test.mjs` fails on any import cycle).
+- Numbers typed by the user are read with `num()` / `decimalText()` and rounded with `roundText()` / `round2()`: the same
+  rules as the server (decision 0004). A day is `localDate()`, never `toISOString().slice(0, 10)` (the UTC day).
 - **resources/*.js**: a new screen of an existing kind is a list / form definition added to `RES`
   (`Object.assign(RES, {...})`), not new rendering code.
 - **screens/*.js**: one file per screen that is not a generic list or form.

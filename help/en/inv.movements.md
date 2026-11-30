@@ -29,7 +29,7 @@ The kind of movement: see [Types of movement](#inv.movements.types). *Transfer* 
 
 ### Date {#inv.movements.dDate}
 
-Date of the movement. Required. Today by default.
+Date of the movement. Required. Today by default. Not in the future, and not before the last posted count of the warehouse (the count fixed the stock of that day).
 
 ### Product {#inv.movements.cProduct}
 
@@ -93,7 +93,7 @@ Required on a receipt when the product has *Expiry date* checked. An expired lot
 
 ### Document type {#inv.movements.cDocType}
 
-Where the movement comes from: *Manual* (typed here), *PO*, *Reception*, *Invoice*, *Sales order*, *Count* or *Production*. The other screens fill it in.
+Where the movement comes from: *Manual* (typed here), *PO*, *Reception*, *Invoice*, *Sales order*, *Count* or *Production*. A movement typed here is always *Manual*; the other screens fill it in. A reservation typed here is for an administrator (the sales and the production reserve through their documents).
 
 ### Document number {#inv.movements.cDocNo}
 

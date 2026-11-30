@@ -14,10 +14,10 @@ A small PowerERP-like ERP for demos and tests.
 - Each working module has a maintenance screen: list, search, sort, filter, create, edit, delete.
 - **English / French** toggle in the top bar (remembered in the browser and per user).
 - **Login and users:** every screen needs a login. **Administration → Users** (administrators only) creates, edits, deactivates and deletes users (username, name, email, role *Administrator* / *User*, language, password). Each user changes their own password by clicking their name in the top bar.
-- **SkyAI integration:** the ERP also answers the PowerWARE web services that SkyAI calls (same paths, parameters and XML as the SkyAI mock API). SkyAI reads suppliers, GL accounts, POs and receptions from the ERP, and the invoice it creates at the end of its process shows up in **Invoices** (source "SkyAI").
-- **PostgreSQL database** (`DATABASE_URL`): users, settings and all ERP data are saved there and survive a restart. The schema is created and migrated by Alembic (`migrations/`) when the ERP starts. An empty database is seeded from `data/*.json` (or `data/demo/`). Every area is in relational tables (company_id on each, codes unique per company, one transaction per request); the stock balances are updated with each movement, one movement per product at a time. `legacy_datasets` only receives the JSON of older databases, which is moved into the tables once at start-up. **Administration → System settings** (administrators only) has **Reset demo data**, which restores the original data of the data set chosen there: *Maple products* (the default), *SkyAI (purchasing, no production)* or *Manufacturing (paper, bakery, metal)*; the choice is kept for the next starts; and **Clear all data** (`POST /api/clear`) empties everything, to start a demo from a blank ERP. Drop and re-create the database to start over completely (users included).
+- **SkyAI integration:** the ERP serves the PowerERP web services (PowerWARE-compatible format) that SkyAI calls (same paths, parameters and XML as the PowerWARE web services and the SkyAI mock API). SkyAI reads suppliers, GL accounts, POs and receptions from the ERP, and the invoice it creates at the end of its process shows up in **Invoices** (source "SkyAI").
+- **PostgreSQL database** (`DATABASE_URL`): users, settings and all ERP data are saved there and survive a restart. The schema is created and migrated by Alembic (`migrations/`) when the ERP starts. An empty database is seeded from `data/demo/` and `data/maple/` (fictitious data; see *Data files* below). Every area is in relational tables (company_id on each, codes unique per company, one transaction per request); the stock balances are updated with each movement, one movement per product at a time. `legacy_datasets` only receives the JSON of older databases, which is moved into the tables once at start-up. **Administration → System settings** (administrators only) has **Reset demo data**, which restores the original data of the data set chosen there: *Maple products* (the default), *SkyAI (purchasing, no production)* or *Manufacturing (paper, bakery, metal)*; the choice is kept for the next starts; and **Clear all data** (`POST /api/clear`) empties everything, to start a demo from a blank ERP. Drop and re-create the database to start over completely (users included).
 - Taxes: on purchase orders and receptions, TPS (5%) and TVQ (9.975%) are calculated on subtotal + freight when the supplier has a TPS / TVQ number (supplier form, Terms & taxes). Existing records keep their stored taxes until a line, the freight or the supplier is changed.
-- Demo dataset: with `ERP_DATASET=demo` (set by `docker\rebuild.ps1 -DemoData` / `rebuild.sh --demo-data`) the ERP loads the fictitious French data in `data/demo/` instead of `data/*.json`: GL accounts, cost centers, 5 suppliers and no invoices. It covers the 5 demo scenarios, and the matching invoice PDFs (in French) are in `demo-invoices/`:
+- Demo dataset: with `ERP_DATASET=demo` (set by `docker\rebuild.ps1 -DemoData` / `rebuild.sh --demo-data`) the ERP loads the fictitious French data in `data/demo/` (the default too when the real data files are not there, see *Data files*): GL accounts, cost centers, 5 suppliers and no invoices. It covers the 5 demo scenarios, and the matching invoice PDFs (in French) are in `demo-invoices/`:
 
   | # | Scenario | Supplier | Invoice | Data in the ERP |
   |---|---|---|---|---|
@@ -27,7 +27,22 @@ A small PowerERP-like ERP for demos and tests.
   | 4 | With PO, PO and reception missing | SECNOR | SN-7742 | Supplier only; register PO 500401 and its reception during the demo |
   | 5 | With PO, two receptions | TECBUR | TB-24518 | PO 500101 + receptions 700101 and 700102 |
 
-The demo data (1,135 suppliers, 351 GL accounts, 2,702 cost centers, POs and receptions) uses the same field names as the PowerWARE / SkyAI feeds (`cCode`, `cCC1`, `ttPOheader`, `NoReception`, ...).
+The demo data uses the same field names as the PowerWARE / SkyAI feeds (`cCode`, `cCC1`, `ttPOheader`, `NoReception`, ...).
+
+### Data files
+
+| Files | Content | In git / in the images |
+|---|---|---|
+| `data/demo/` | fictitious demo company (SkyAI scenarios, `history.json`) | yes |
+| `data/maple/` | fictitious maple products company (the default scenario, `tools/make_maple_data.py`) | yes |
+| `data/inventory.json`, `data/production.json`, `data/sales.json` | fictitious products, taxes, shop floor, customers, shared by the scenarios | yes |
+| `data/suppliers.json`, `purchase_orders.json`, `receptions.json`, `gl_accounts.json`, `cost_centers.json` | the "full" dataset: **a client's real data** (suppliers, QST numbers, buyers, GL and cost centers) | **no** (`.gitignore`, `.dockerignore`) |
+
+The real data files stay on the PC of whoever has them (`docs/decisions/0015`). When all five are in `data/`, the
+default dataset (`ERP_DATASET` empty or `default`) uses them; when one is missing (a fresh clone, every Docker image),
+it falls back to `data/demo/`. The tests always use `data/demo/`. Never commit them, copy them into an image or push
+an image built with them. Note on the history: migration `0016` dropped `products.type` without converting it (see
+`docs/decisions/0015`).
 
 ## Purchase orders for SkyAI requisitions
 
@@ -120,12 +135,12 @@ Not done yet: supplier invoices do not move the stock, there is no FIFO costing,
 - **M3a (done): Production → Production orders** (`/api/production-orders/<no>`): what to make, how much, in which warehouse and when, from an approved recipe (the revision given, else the default one valid on the start date; `GET /api/lookups/approved_revisions?product=`):
   - the materials (stock units, scrap included), the operations (time on their resource) and the estimated cost are the recipe exploded for the quantity, recalculated on every change of a draft (`POST /api/production-orders/calc`: a product just picked takes the base quantity of its recipe);
   - the available stock of each material in the warehouse (on hand − reserved, expired lots excluded) and the shortages are shown; they warn, they do not block;
-  - draft → released (the recipe is checked again) → in progress → completed → closed; draft / released → cancelled; released → draft while nothing was issued (`POST /api/production-orders/<no>/{release,unrelease,cancel}`, permission `prod.orders:release`); only a draft is changed or deleted; every change of status goes into the history (who, when, comment);
+  - draft → released (the recipe is checked again) → in progress → completed → closed; draft / released → cancelled; released → draft while nothing was issued (`POST /api/production-orders/<no>/{release,unrelease,cancel}`, permission `prod.orders:release`); completed → in progress again with `reopen`; `POST /api/production-orders/<no>/complete`, `/close` and `/reopen` are actions of their own (permissions `prod.orders:complete`, `prod.orders:close`, `prod.orders:reopen`; migration 0037 gives them to every role that could release orders); `complete` is refused (409 `steps_missing`) while a required recipe step is not done (docs/decisions/0011); only a draft is changed or deleted; every change of status goes into the history (who, when, comment);
 - **M3b (done): the shop floor of the orders** (`POST /api/production-orders/<no>/{issue,issue/check,return,report}`, permission `prod.orders:report`):
   - issue: the materials go out lot by lot in the order of the product's pick policy (FEFO / FIFO / LIFO, `inventory/picking.py`, shared with the sales invoices); expired lots and blocked locations are never used; `issue/check` shows the lots first;
-  - report: the quantity made goes in with its lot (typed, else the order's, else `MO<no>`), expiry (date + shelf life) and location (default location, else receiving), at the estimated unit cost; backflushed materials go out with it; return: a quantity issued goes back into its lot at its cost;
+  - report: the quantity made goes in with its lot (typed, else the order's, else `MO<no>`), expiry (date + shelf life) and location (default location, else receiving), at the actual cost of the order so far; the co-products and by-products of the recipe go in with it, each with its cost share (docs/decisions/0010); backflushed materials go out with it; return: a quantity issued goes back into its lot at its cost;
   - every move is a stock movement PROD with the order number, checked first (nothing moves while one problem is left); the order keeps the lots used and made (its genealogy);
-  - in progress → completed (reopen) → closed: the actual cost (materials issued + estimated operations for the quantity made) and the variance against the estimate are kept on closing.
+  - in progress → completed (reopen) → closed: the actual cost (materials issued + estimated operations for the quantity made) and the variance against the estimate of the whole order for the quantity made (main product and co-products, docs/decisions/0010) are kept on closing.
 - **Traceability and recall (done, step 3 of the SCOR / ISO plan)**: **Production > Lots and traceability** (`GET /api/traceability?product=&lot=`, permission `prod.traceability:view`, read only):
   - origin, one step back: the reception (supplier, supplier lot, PO) and, for a lot made here, the lots each order used, down to the suppliers; uses, one step forward: the orders that used it and the lots they made;
   - recall: for the lot and every lot made from it, the customers (posted invoices less credit notes), the stock still on hand and the open orders; every stock movement of the lot;
@@ -187,7 +202,7 @@ Without `DATABASE_URL`, the ERP uses `postgresql://powererp:powererp@127.0.0.1:5
 
 Open http://localhost:5050/ (change the port with the `PORT` environment variable).
 
-The first start creates the administrator `admin` with the password in `ERP_ADMIN_PASSWORD`; without it a random password is printed in the console. Then create the other users in **Administration → Users**.
+The first start creates the administrator `admin` with the password in `ERP_ADMIN_PASSWORD`; without it a random password is written to `instance/initial-admin-password.txt` (never to the log): read it, sign in, change the password and delete the file. Then create the other users in **Administration → Users**.
 
 ### Docker
 
@@ -201,6 +216,9 @@ For development, `docker-compose.yml` at the root runs PostgreSQL on port 5433 f
 
 Or the image alone, on an existing PostgreSQL (one database per client):
 
+The images run gunicorn (`gunicorn.conf.py`; `WEB_CONCURRENCY`, `GUNICORN_THREADS`, `GUNICORN_TIMEOUT`; the master runs the migrations once, before the workers, so the timeout never cuts an upgrade) as the user
+`powererp` (uid 10001): a backups folder mounted from a Linux host must be writable by it (`sudo chown 10001:10001 backups`).
+
 ```bash
 docker build -t erp-sample .
 docker run -d -p 5050:5050 -e DATABASE_URL=postgresql://user:password@dbhost:5432/powererp -e ERP_ADMIN_PASSWORD=change-me --name erp-sample erp-sample
@@ -213,12 +231,23 @@ The data lives in PostgreSQL (volume `pgdata` with docker compose). Several ERP 
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://powererp:powererp@127.0.0.1:5433/powererp` | PostgreSQL database (`postgres://`, `postgresql://` or `postgresql+psycopg://`) |
-| `ERP_ADMIN_USER` / `ERP_ADMIN_PASSWORD` | `admin` / random (printed in the log) | Administrator created when the database has no user |
-| `ERP_SECRET_KEY` | random, saved in the database | Signs the login cookie |
+| `ERP_ADMIN_USER` / `ERP_ADMIN_PASSWORD` | `admin` / random (written to `instance/initial-admin-password.txt`, or `ERP_ADMIN_PASSWORD_FILE`) | Administrator created when the database has no user |
+| `ERP_ADMIN_PASSWORD_FILE` | `instance/initial-admin-password.txt` | Where a generated first administrator password is written (mode 600; never to the log) |
+| `ERP_TIMEZONE` | `America/Toronto` | Time zone of the business dates (today, posting dates, lot expiry, release / completion times), an IANA name; the server clock (UTC in a container) is not used for them (docs/decisions/0019) |
+| `ERP_SECRET_KEY` | random, saved in the database | Signs the login cookie. Set it in production: a copy of the database (a backup) holds the stored key |
+| `ERP_TRUSTED_PROXIES` | `0` | Number of reverse proxies (nginx) before the ERP: the client address of the audit log and of the login throttle is taken from `X-Forwarded-For` only then. Behind nginx set `1` |
+| `ERP_LOGIN_IP_ATTEMPTS` / `ERP_LOGIN_IP_MINUTES` | `20` / `10` | Failed logins / second signatures from one address before it gets 429 for a while (`0`: off). docs/decisions/0014 |
 | `ERP_COOKIE_SECURE` | off | `1` sends the login cookie over HTTPS only (set it behind HTTPS) |
 | `ERP_LOCKOUT_ATTEMPTS` / `ERP_LOCKOUT_MINUTES` | `5` / `15` | Failed sign-ins in a row that lock an account, and for how long (`0` attempts: no lockout) |
-| `ERP_API_KEY` | none | Lets scripts call `/api/...` without a login, and, when set, is required by the PowerWARE web services (header `X-API-Key`) |
-| `ERP_DATASET` | full data | `demo` seeds from `data/demo/` |
+| `ERP_API_KEY` | none | Header `X-API-Key`: required by the PowerERP web services (PowerWARE-compatible format, `/cgi-bin/...`; without a key they answer 401), and lets SkyAI and scripts call `/api/...` without a login, except the administrator routes (users, roles, backups, audit log, personal data, company profile, demo data: 403) |
+| `ERP_POWERWARE_OPEN` | `0` | `1` opens the PowerERP web services (`/cgi-bin/...`) to anyone while `ERP_API_KEY` is empty (local development only; a warning is logged at start) |
+| `ERP_MAX_CONTENT_LENGTH` | `10485760` (10 MB) | Largest request body, in bytes (larger: 413) |
+| `ERP_RESEED` | off | A token (any text, e.g. `2026-11-29-a`; `0` is off): the next start loads the demo data over the data of the tables, once — the token is saved in the database and the same token never re-seeds again (a new token does). Without it, the demo data is loaded only into an empty database; a database holding data seeded from another dataset keeps it (warning in the log; System settings > Reset demo data switches) |
+| `ERP_DATASET` | full data when its files are in `data/`, else `data/demo/` | `demo` always seeds from `data/demo/` (fictitious data) |
+| `WEB_CONCURRENCY` / `GUNICORN_THREADS` / `GUNICORN_TIMEOUT` | `2` / `4` / `120` | Docker images (gunicorn): worker processes, threads per worker, seconds before a silent worker is restarted. The automatic backups run in one worker only |
+| `ERP_ENV` | empty | `development` allows `FLASK_DEBUG=1` in `python app.py`; nothing else reads it |
+| `HOST` / `PORT` | `127.0.0.1` / `5050` | Address and port of `python app.py` (the development server; the Docker images bind `0.0.0.0:5050` in `gunicorn.conf.py`) |
+| `FLASK_DEBUG` | off | `1` turns on Flask's debugger in `python app.py`, **only** with `ERP_ENV=development` (ignored otherwise: the debugger runs code sent from the browser) |
 | `ERP_SCENARIO` | `maple` | Demo scenario of the first start: `maple` (maple products company: syrup, butter, candy, fudge from barrels of three sugar bushes, with two months of history; data/maple built by tools/make_maple_data.py), `purchasing` (SkyAI, no production) or `manufacturing`. A data set chosen in System settings wins, then the scenario the database was seeded with (an upgrade keeps its data) |
 
 ## Backups
@@ -252,8 +281,10 @@ There are two kinds of tests:
 
 ## Security and SkyAI
 
-- The screens and `/api/...` need a login (session cookie `powererp_session`, 12 hours), or the header `X-API-Key: <ERP_API_KEY>`. `/api/users` is for administrators. `GET /api/health` is open (Docker healthcheck).
-- The PowerWARE web services (`/cgi-bin/...`, used by SkyAI) do not use the login. They stay open while `ERP_API_KEY` is empty, so SkyAI keeps working without any change. To protect them, set `ERP_API_KEY` and, in SkyAI **Configuration → APIs**, set each PowerERP API's authentication to *API Key*, in the header `X-API-Key`.
+- The screens and `/api/...` need a login (session cookie `powererp_session`, 12 hours), or the header `X-API-Key: <ERP_API_KEY>`. The administrator routes (users, roles, backups, audit log, personal data, company profile, demo data reset / clear) need a logged-in administrator: the API key gets 403 there. `GET /api/health` is open (Docker healthcheck).
+- A change (POST / PUT / PATCH / DELETE) sent with the session cookie needs the header `X-Requested-With: PowerERP` (the screens send it) or an `Origin` / `Referer` of the ERP's host, else 403 `csrf`. Calls with the API key are not checked.
+- The PowerERP web services (PowerWARE-compatible format, `/cgi-bin/...`, used by SkyAI) do not use the login: they need `ERP_API_KEY`, sent in the header `X-API-Key`. Without `ERP_API_KEY` they answer 401 (closed by default). Set `ERP_API_KEY` and, in SkyAI **Configuration → APIs**, set each PowerERP API's authentication to *API Key*, in the header `X-API-Key`. For local development only, `ERP_POWERWARE_OPEN=1` opens them without a key (a warning is logged at start).
+- Request bodies are limited to `ERP_MAX_CONTENT_LENGTH` (10 MB by default).
 
 ## Connect SkyAI to PowerERP
 
@@ -292,7 +323,10 @@ What happens when SkyAI creates an invoice:
 
 - `apInvoiceNoPO.p` / `apInvoiceWithPO.p` create the invoice in the ERP, with its lines (GL / cost centers for invoices without PO, receptions for invoices with PO). It is listed in **Invoices** with the "SkyAI" badge, as *Draft* when SkyAI sends `lIncomplete=true`, otherwise *Posted*.
 - The receptions billed by an invoice with PO leave `getUnbilledReceiving.p`.
-- A second invoice with the same supplier and invoice number is rejected with `Facture existante`, like PowerWARE. `?simulate_error=1`, or an invoice number containing `FAIL` / `ERROR`, also returns that error (same as the mock API).
+- A second invoice with the same supplier and invoice number is rejected with `Facture existante`, like PowerWARE. `?simulate_error=1`, or an invoice number containing `FAIL` / `ERROR`, also returns that error (same as the mock API). The database refuses a second invoice of the same supplier and number (unique index, migration 0036), so a SkyAI retry sent while the first call is still running also gets `Facture existante`.
+- An invoice that fails half-way is rolled back before the `ttError` is answered (still HTTP 200 + `ttError`, the contract): nothing of it is kept. An unexpected error answers `Erreur lors de la création de la facture` (the details are in the server log, never in the answer); the business messages stay as they are.
+- The `dsInput` XML is read with `defusedxml`: a document with a DTD, entities or external references is answered `XML invalide`. Control characters that XML 1.0 forbids are removed from the XML sent back.
+- The audit log records these calls under the module **PowerERP web services** (`api`).
 - **Administration → System settings → Reset demo data** puts everything back for the next demo.
 
 ## Project structure
@@ -303,7 +337,7 @@ given by the container (or a registry), never through its tables:
 ```mermaid
 flowchart LR
     UI["Screens<br/>static/js"] -->|JSON| API
-    SkyAI["SkyAI<br/>PowerWARE XML"] --> INT["integrations/powerware"] --> SVC
+    SkyAI["SkyAI<br/>PowerWARE-compatible XML"] --> INT["integrations/powerware"] --> SVC
     subgraph module["powererp/modules/&lt;area&gt;"]
         API["api<br/>Flask routes"] --> SVC["service<br/>business rules"] --> REPO["repository<br/>SQLAlchemy Core"]
     end
@@ -320,7 +354,7 @@ powererp/
   modules/              # one package per business area: routes -> services -> repository
     system/             #   screens' files, dashboard, lookups, demo data life cycle (reset / clear)
     auth/ admin/ ledger/ suppliers/ taxes/ catalog/ purchasing/ inventory/ production/
-  integrations/powerware/  # PowerWARE web services used by SkyAI (routes, XML, apCreatePO.p)
+  integrations/powerware/  # PowerERP web services (PowerWARE-compatible format) used by SkyAI (routes, XML, apCreatePO.p)
   models/ store.py stock.py settings.py database.py schemas.py seed/
 migrations/             # Alembic schema migrations (applied when the ERP starts)
 static/                 # UI, no build step: index.html, styles.css, i18n*.js (EN/FR)

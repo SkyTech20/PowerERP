@@ -209,3 +209,70 @@ def test_stock_turns_days_of_supply_and_the_lots_to_watch():
     assert [r["cProduct"] for r in rows] == ["BOX", "FLOUR", "MILK"]  # not used first, then the most days of supply
     assert rows[0]["dDaysSupply"] is None and rows[0]["dLastOut"] == "2026-11-11"
     assert out["products"]["slow"] == 1
+
+
+def test_turns_read_the_period_only_and_subtract_the_returns():
+    products = [{"cCode": "MILK", "dAvgCost": "2", "cStockUOM": "L"}]
+    balances = {1: {"cProduct": "MILK", "cLot": "", "dExpiry": "", "qty": 100}}
+    asked = []
+
+    def between(start, end):
+        asked.append((start, end))
+        return [
+            {
+                "cType": "OUT",
+                "cDocType": "SO",
+                "cProduct": "MILK",
+                "dDate": "2026-11-10",
+                "dValue": "-60",
+                "dQty": "-30",
+            },
+            # a credit note brought 10 back (ADJ of document SO)
+            {"cType": "ADJ", "cDocType": "SO", "cProduct": "MILK", "dDate": "2026-11-12", "dValue": "20", "dQty": "10"},
+            {"cType": "ADJ", "cDocType": "MAN", "cProduct": "MILK", "dDate": "2026-11-12", "dValue": "8", "dQty": "4"},
+        ]
+
+    s = service(products=products, balances=balances)
+    s.deps["movements_between"] = between
+    s.deps["last_out"] = lambda: {"MILK": "2026-11-10"}
+    out = s.indicators({"from": "2026-11-01", "to": "2026-11-30"})
+    assert asked == [("2026-11-01", "2026-11-30")]
+    am = by_key(out, "assets")
+    assert am["inventory_turns"]["num"] == 40  # 60 out for sales, 20 back
+    assert out["products"]["rows"][0]["dUsed"] == 40 and out["products"]["rows"][0]["dLastOut"] == "2026-11-10"
+
+
+def test_the_invoices_are_read_once():
+    calls = {"n": 0}
+
+    def invoices():
+        calls["n"] += 1
+        return []
+
+    s = service()
+    s.deps["invoices"] = invoices
+    s.indicators({})
+    assert calls["n"] == 1
+
+
+def test_cost_variance_of_an_order_with_a_coproduct_is_no_false_overrun():
+    """Decision 0010: the variance is against the estimated cost of the whole order (main product and co-products)
+    x made / quantity; dEstUnitCost is the main product's share only (here 90%)."""
+    made_as_estimated = {
+        "iNo": 1,
+        "cProduct": "BREAD",
+        "cStatus": "closed",
+        "dClosed": "2026-11-11T08:00:00",
+        "dQty": "100",
+        "dQtyDone": "100",
+        "dEstCost": "200.00",
+        "dEstUnitCost": "1.8",  # 90% of 200 / 100
+        "dActCost": "200.00",
+        "dVariance": "20.00",  # closed before 0010: against the main share only
+        "coproducts": [{"cProduct": "CRUMBS", "dCostPct": "10"}],
+    }
+    overrun = dict(made_as_estimated, iNo=2, dQtyDone="50", dActCost="110.00", dVariance="10.00")
+    co = by_key(service(orders=[made_as_estimated]).indicators({}), "cost")
+    assert co["cost_variance"]["value"] == pytest.approx(0) and co["cost_variance"]["den"] == 200
+    co = by_key(service(orders=[made_as_estimated, overrun]).indicators({}), "cost")
+    assert (co["cost_variance"]["num"], co["cost_variance"]["den"]) == (10, 300)  # 110 - 200 x 50 / 100

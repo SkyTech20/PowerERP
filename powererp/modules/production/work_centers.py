@@ -11,6 +11,7 @@ What a work center gives the rest of Production:
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from powererp import schemas as S
@@ -39,7 +40,8 @@ class WorkCenterService(CrudService):
 
     def __init__(self, repo: Store, refs: dict[str, Any], references: ReferenceRegistry):
         """refs: finders of the other modules, given by the container: calendars, warehouses, locations
-        (warehouse, code), suppliers, cost_centers (a function listing the cost center codes)."""
+        (warehouse, code), suppliers, cost_centers (a function listing the cost center codes), calendar_availability
+        (CalendarService.availability)."""
         super().__init__(repo, S.WORK_CENTER, S.DEFAULTS["work_centers"])
         self.refs = refs
         self.references = references
@@ -97,3 +99,11 @@ class WorkCenterService(CrudService):
     def capacity_minutes(self, row: Row, calendar_minutes: int) -> int:
         """Minutes the scheduler can load: the calendar time x the utilization."""
         return round(calendar_minutes * number(row["dUtilizationPct"] or 100) / 100)
+
+    def availability(self, code: str, start: date, end: date) -> Row:
+        """The minutes of its calendar per day, and the capacity (x utilization) the scheduler can load."""
+        wc = self.get(code)
+        if not wc["cCalendar"]:
+            raise AppError("no_calendar", "cCalendar")
+        out = self.refs["calendar_availability"](wc["cCalendar"], start, end)
+        return {**out, "cWorkCenter": wc["cCode"], "iCapacityMinutes": self.capacity_minutes(wc, out["iMinutes"])}

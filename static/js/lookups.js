@@ -22,12 +22,16 @@ export function lookupOptions(rows, value) {
 export function bindLookup(sel, kind, onPick, params) {
   let rows = [];
   let lastKey = null;
+  let seq = 0; // the latest list asked: an older one that comes back later (other params) is not shown
   const fill = async () => {
     const p = params ? params() : null;
     const key = JSON.stringify(p);
     if (key === lastKey) return;
     lastKey = key;
-    rows = await lookupRows(kind, p);
+    const n = ++seq;
+    const r = await lookupRows(kind, p);
+    if (n !== seq || !sel.isConnected) return;
+    rows = r;
     const v = sel.value;
     sel.innerHTML = lookupOptions(rows, v);
     sel.value = v;

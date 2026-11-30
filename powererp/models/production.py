@@ -12,10 +12,15 @@ P9: the steps of the recipe operations (child list recipes_steps, by operation).
 P10: approval of the recipes: who / when, validity, default version, history (recipes_history).
 M3: production orders, with the materials and operations of their recipe and the history of their status.
 M4: the records of the recipe steps done on the shop floor (production_orders_records).
+0037: the co-products and by-products of an order (production_orders_coproducts; the lots made keep their product
+and kind: main / coproduct / byproduct), and the indexes the traceability reads by lot (docs/decisions/0010).
 """
 
+from sqlalchemy import Index, func
+
 from .. import schemas as S
-from .master import TableSpec, register_specs
+from . import sales  # noqa: F401  (sales_invoices_allocations: its index for the traceability is declared below)
+from .master import SPECS, TableSpec, register_specs
 
 register_specs(
     TableSpec("capabilities", S.CAPABILITY, order=("cCode",)),
@@ -80,6 +85,17 @@ register_specs(
             "issues": S.ORDER_ISSUE,
             "outputs": S.ORDER_OUTPUT,
             "records": S.ORDER_STEP_RECORD,
+            "coproducts": S.ORDER_COPRODUCT,
         },
     ),
 )
+
+# The traceability reads the lots one at a time (powererp/modules/production/repository.py): by (product, lot) in the
+# lots used and made by the orders, by movement in the sales allocations (the stock movements by lot: migration 0035,
+# ix_stock_movements_lot, kept by the inventory).
+_orders = SPECS["production_orders"].child_tables
+_issues, _outputs = _orders["issues"], _orders["outputs"]
+_allocations = SPECS["sales_invoices"].child_tables["allocations"]
+Index("ix_production_orders_issues_lot", func.lower(_issues.c.component), func.lower(_issues.c.lot))
+Index("ix_production_orders_outputs_lot", func.lower(_outputs.c.product), func.lower(_outputs.c.lot))
+Index("ix_sales_invoices_allocations_movement", _allocations.c.movement)

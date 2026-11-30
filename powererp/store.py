@@ -3,51 +3,77 @@
 A Store reads and writes one table of powererp.models.master as the dicts the API has always returned
 (cCode, dPrice1 "1649.00", lActive True, "lines": [...]), so the routes keep their contract while the data
 lives in relational tables. Every call uses the session of the current request (powererp.database.current()).
+
+Check status, then write ("lock, then re-check status", CONTRIBUTING.md): a flow that reads a document, checks its
+status and then changes it (post, receive, close a count...) reads it with Store.get_for_update() (or lock_row()
+for the tables of a repository.py): the row stays locked until the end of the request, so a second request waits
+and then sees the new status. update_if() is the other way: one UPDATE ... WHERE status = :expected, 409
+"conflict" when another request changed the row first.
 """
 
+from __future__ import annotations
+
+import weakref
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import ColumnElement, Engine, Table, delete, func, insert, or_, select, update
+from sqlalchemy.engine import RowMapping
 
 from . import database
+from .core.errors import AppError
 from .models.master import SPECS, column_name
 
-_company_cache = {}
+# where=: the columns ({field: Column}) -> the conditions, e.g. lambda c: [c["cStatus"] == "open"]
+Where = Callable[..., Iterable[Any]]
+
+# company code -> id, per engine (database.init() opens a new one): two databases opened one after the other in a
+# process (tests, scripts) never share it
+_company_cache: weakref.WeakKeyDictionary[Engine, dict[str, int]] = weakref.WeakKeyDictionary()
 
 
-def company_id(code="MAIN"):
-    """Id of the company the ERP works on (one company for now: MAIN)."""
-    if code not in _company_cache:
+def company_id(code: str = "MAIN") -> int:
+    """Id of the company the ERP works on (one company for now: MAIN). Once known, it needs no session (scheduler
+    threads, scripts); the first call reads it in the current request / unit_of_work."""
+    engine = database.engine
+    assert engine is not None, "database.init() first"
+    cache = _company_cache.setdefault(engine, {})
+    if code not in cache:
         from .models import Company
 
         cid = database.current().scalar(select(Company.id).where(Company.code == code))
         if cid is None:
             raise RuntimeError(f"company {code} missing (migration 0001 creates MAIN)")
-        _company_cache[code] = cid
-    return _company_cache[code]
+        cache[code] = cid
+    return cache[code]
 
 
-def _to_db(kind, value):
-    if kind == "d":
-        if value is None or str(value).strip() == "":
-            return None
-        try:
-            return Decimal(str(value).strip())
-        except InvalidOperation:
-            raise ValueError(value) from None
-    if kind == "date":
-        v = str(value or "").strip()[:10]
-        return date.fromisoformat(v) if v else None
-    if kind == "ts":
-        v = str(value or "").strip()
-        return datetime.fromisoformat(v) if v else None
-    if kind == "json":
-        return value
-    if kind == "b":
-        return bool(value)
-    if kind == "i":
-        return int(value or 0)
+def _to_db(kind: str | tuple, value: Any, field: str | None = None) -> Any:
+    """The column value of a field; a value that is not of its kind is AppError("invalid_value", field)."""
+    try:
+        if kind == "d":
+            if value is None or str(value).strip() == "":
+                return None
+            d = Decimal(str(value).strip())
+            if not d.is_finite():
+                raise ValueError(value)
+            return d
+        if kind == "date":
+            v = str(value or "").strip()[:10]
+            return date.fromisoformat(v) if v else None
+        if kind == "ts":
+            v = str(value or "").strip()
+            return datetime.fromisoformat(v) if v else None
+        if kind == "json":
+            return value
+        if kind == "b":
+            return bool(value)
+        if kind == "i":
+            return int(value or 0)
+    except (InvalidOperation, ValueError, TypeError):
+        raise AppError("invalid_value", field) from None
     return "" if value is None else str(value)
 
 
@@ -68,7 +94,7 @@ def _from_db(kind, value):
 
 
 class Store:
-    def __init__(self, name):
+    def __init__(self, name: str) -> None:
         self.spec = SPECS[name]
         self.t = self.spec.table
         self.fields = self.spec.fields
@@ -101,23 +127,27 @@ class Store:
         """Column values of the fields present in `row`; full=True gives every column (missing = default),
         as multi-row INSERTs need the same columns in every row."""
         return {
-            self.cols[f].name: _to_db(k, row.get(f, self._default(k)))
+            self.cols[f].name: _to_db(k, row.get(f, self._default(k)), f)
             for f, k in self.fields.items()
             if full or f in row
         }
 
     def _line_values(self, key, ln):
         _t, cols, schema = self.children[key]
-        return {cols[f].name: _to_db(k, ln.get(f, self._default(k))) for f, k in schema.items()}
+        return {cols[f].name: _to_db(k, ln.get(f, self._default(k)), f) for f, k in schema.items()}
 
     # ------------------------------------------------------------ queries
 
     def _where_key(self, key_values, ci):
+        key_values = list(key_values)
+        if len(key_values) != len(self.spec.keys):
+            # a composite key with a missing part would match the rows of every value of that part
+            raise TypeError(f"{self.t.name}: the key {self.spec.keys} needs {len(self.spec.keys)} values")
         conds = [self.t.c.company_id == company_id()]
-        for f, v in zip(self.spec.keys, key_values, strict=False):
+        for f, v in zip(self.spec.keys, key_values, strict=True):
             c = self.cols[f]
             if self.fields[f] != "s":
-                conds.append(c == _to_db(self.fields[f], v))
+                conds.append(c == _to_db(self.fields[f], v, f))
             else:
                 conds.append(func.lower(c) == str(v or "").lower() if ci else c == str(v or ""))
         return conds
@@ -136,7 +166,7 @@ class Store:
                 m = ln._mapping
                 rows_by_id[m["parent_id"]][key].append({f: _from_db(k, m[cols[f]]) for f, k in schema.items()})
 
-    def all(self, lines=True, where=None):
+    def all(self, lines: bool = True, where: Where | None = None) -> list[dict[str, Any]]:
         """Every row of the company, in the table's default order."""
         s = database.current()
         q = select(self.t).where(self.t.c.company_id == company_id()).order_by(*self._order())
@@ -148,7 +178,7 @@ class Store:
             self._attach_lines(out, s)
         return list(out.values())
 
-    def get(self, *key_values, ci=True):
+    def get(self, *key_values: Any, ci: bool = True) -> dict | None:
         """The row with this business key (case-insensitive by default), or None."""
         s = database.current()
         r = s.execute(select(self.t).where(*self._where_key(key_values, ci))).first()
@@ -158,18 +188,57 @@ class Store:
         self._attach_lines(out, s)
         return out[r._mapping["id"]]
 
-    def exists(self, where):
+    def get_for_update(self, *key_values: Any, ci: bool = True) -> dict | None:
+        """get(), with the row locked (SELECT ... FOR UPDATE) until the end of the request's transaction.
+
+        The way to read a record before a "check its status, then write" step: a second request doing the same
+        waits here until the first one is committed, then reads the new status. Re-check the status on what this
+        returns, never on a copy read before the lock."""
+        s = database.current()
+        r = s.execute(select(self.t).where(*self._where_key(key_values, ci)).with_for_update()).first()
+        if r is None:
+            return None
+        out = {r._mapping["id"]: self._row_out(r)}
+        self._attach_lines(out, s)
+        return out[r._mapping["id"]]
+
+    def update_if(
+        self, key_values: Sequence[Any], expected: Mapping[str, Any], changes: Mapping[str, Any], ci: bool = True
+    ) -> None:
+        """UPDATE the fields `changes` of the row with this key only while its fields still have the `expected`
+        values (a value, or a tuple / list / set of the values accepted), in one statement:
+            store("sales_invoices").update_if([no], {"cStatus": "draft"}, {"cStatus": "posted"})
+        AppError("conflict", <first expected field>, status=409) when no row matched (another request changed
+        it first, or the key is unknown)."""
+        s = database.current()
+        conds = []
+        for f, want in expected.items():
+            kind = self.fields[f]
+            wanted = [None if w is None else _to_db(kind, w, f) for w in _choices(want)]
+            if kind == "s" and None in wanted:
+                wanted.append("")  # an empty text is kept as "" (or NULL in older rows): None means either
+            conds.append(_matches(self.cols[f], wanted))
+        values = {self.cols[f].name: _to_db(self.fields[f], v, f) for f, v in changes.items()}
+        # the key is case-insensitive (ci): never update two rows whose codes differ only in case
+        ids = s.scalars(select(self.t.c.id).where(*self._where_key(key_values, ci)).limit(2)).all()
+        if len(ids) > 1:
+            raise ValueError(f"{self.t.name}: several rows match {list(key_values)} ignoring case; use ci=False")
+        res = s.execute(update(self.t).where(self.t.c.id.in_(ids), *conds).values(**values)) if ids else None
+        if res is None or res.rowcount != 1:
+            raise AppError("conflict", next(iter(expected), None), status=409)
+
+    def exists(self, where: Where) -> bool:
         """True when a row matches where(cols) -> list of conditions."""
         s = database.current()
         q = select(self.t.c.id).where(self.t.c.company_id == company_id(), *where(self.cols)).limit(1)
         return s.execute(q).first() is not None
 
-    def count(self, where=None):
+    def count(self, where: Where | None = None) -> int:
         s = database.current()
         q = select(func.count()).select_from(self.t).where(self.t.c.company_id == company_id())
         if where is not None:
             q = q.where(*where(self.cols))
-        return s.scalar(q)
+        return int(s.scalar(q) or 0)
 
     # ------------------------------------------------------------ writes
 
@@ -191,7 +260,7 @@ class Store:
             if lines:
                 s.execute(insert(lt).values(lines))
 
-    def insert(self, row):
+    def insert(self, row: dict[str, Any]) -> dict[str, Any]:
         s = database.current()
         new_id = s.execute(
             insert(self.t).values(company_id=company_id(), **self._values(row, full=True)).returning(self.t.c.id)
@@ -199,7 +268,7 @@ class Store:
         self._write_lines(s, new_id, row, replace=False)
         return row
 
-    def update(self, row, key_values=None):
+    def update(self, row: dict[str, Any], key_values: Sequence[Any] | None = None) -> dict[str, Any]:
         """Replace the row found by its business key (or key_values, when the key itself changed)."""
         s = database.current()
         keys = key_values if key_values is not None else [row.get(k) for k in self.spec.keys]
@@ -210,19 +279,19 @@ class Store:
         self._write_lines(s, rid, row)
         return row
 
-    def delete(self, row):
+    def delete(self, row: Mapping[str, Any]) -> None:
         s = database.current()
         s.execute(delete(self.t).where(*self._where_key([row.get(k) for k in self.spec.keys], True)))
 
-    def delete_where(self, where):
+    def delete_where(self, where: Where) -> None:
         s = database.current()
         s.execute(delete(self.t).where(self.t.c.company_id == company_id(), *where(self.cols)))
 
-    def clear(self):
+    def clear(self) -> None:
         s = database.current()
         s.execute(delete(self.t).where(self.t.c.company_id == company_id()))
 
-    def replace_all(self, rows):
+    def replace_all(self, rows: Iterable[dict[str, Any]]) -> None:
         """Empty the table and load these rows (seed, reset, migration from the JSON datasets)."""
         self.clear()
         if not rows:
@@ -255,10 +324,57 @@ class Store:
                 s.execute(insert(lt).values(lines[chunk : chunk + 500]))
 
 
-_stores = {}
+def _choices(want: Any) -> list[Any]:
+    """The values accepted: a tuple / list / set of them, or one value. An empty collection is a mistake."""
+    if isinstance(want, tuple | list | set | frozenset):
+        if not want:
+            raise ValueError("update_if: an empty collection of expected values matches nothing")
+        return list(want)
+    return [want]
 
 
-def store(name):
+def _matches(col: Any, values: list[Any]) -> ColumnElement[bool]:
+    """col is one of `values`; None among them is IS NULL (= NULL is never true)."""
+    known = list(dict.fromkeys(v for v in values if v is not None))
+    conds = []
+    if known:
+        conds.append(col.in_(known) if len(known) > 1 else col == known[0])
+    if len(known) < len(values):
+        conds.append(col.is_(None))
+    return conds[0] if len(conds) == 1 else or_(*conds)
+
+
+def lock_row(table: Table, *where: ColumnElement[bool]) -> RowMapping | None:
+    """SELECT ... FOR UPDATE of the row of `table` matching `where` (the tables of a repository.py), or None.
+
+    The row stays locked until the end of the request's transaction: re-check the status on what this returns.
+        row = lock_row(m.Reception.__table__, m.Reception.company_id == company_id(), m.Reception.no == no)"""
+    return database.current().execute(select(table).where(*where).with_for_update()).mappings().first()
+
+
+def update_if(
+    table: Table,
+    where: Sequence[ColumnElement[bool]],
+    expected: Mapping[str, Any | Collection[Any]],
+    values: Mapping[str, Any],
+    field: str | None = None,
+) -> None:
+    """UPDATE `table` SET `values` WHERE `where` AND each column of `expected` (column name -> value, or a tuple /
+    list / set of the values accepted; None is IS NULL) still has that value. Exactly one row must change, otherwise
+    AppError("conflict", field, status=409): another request changed it first (a `where` matching several rows also
+    raises it, and the request's transaction is rolled back with the error).
+        update_if(t, [t.c.id == inv_id], {"status": "draft"}, {"status": "posted"}, field="cStatus")"""
+    conds = list(where) + [_matches(table.c[col], _choices(want)) for col, want in expected.items()]
+    res = database.current().execute(update(table).where(*conds).values(**values))
+    if res.rowcount != 1:
+        raise AppError("conflict", field, status=409)
+
+
+# Store objects hold no data, only the description of their table (SPECS, module-level too): shared safely.
+_stores: dict[str, Store] = {}
+
+
+def store(name: str) -> Store:
     if name not in _stores:
         _stores[name] = Store(name)
     return _stores[name]
