@@ -307,13 +307,13 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 | CUISSON | Marmites de cuisson | Cooking kettles | 40 | 40 | 15 | 200-210 | INT |
 | REMPLISSAGE | Ligne de remplissage | Filling line | 35 | 35 | 15 | 200-220 | PF |
 
-**Production > Standard operations** (todas *min per lot*, ponto de apontamento):
+**Production > Standard operations > + New**, na ordem da tela. Em todas: *Subcontracted* desmarcado, *Capability* vazio, *Time given in* **min / lot** (vem *min / unit*: trocar), *Reporting point* marcado, *Instruction* vazia.
 
-| Code | Descrição | Work center | Setup (min) | Run (min) | Crew |
-|---|---|---|---|---|---|
-| CUIRE | Cuire la purée / Cook the puree | CUISSON | 20 | 90 | 1 |
-| REMPLIR | Remplir et capsuler les pots / Fill and cap the jars | REMPLISSAGE | 15 | 60 | 2 |
-| MOULER | Couler, sécher et ensacher / Pour, dry and bag | REMPLISSAGE | 15 | 120 | 2 |
+| Code | Description (French) | Description (English) | Work center | Run time | Setup (min) | Crew |
+|---|---|---|---|---|---|---|
+| CUIRE | Cuire la purée | Cook the puree | CUISSON | 90 | 20 | 1 |
+| REMPLIR | Remplir et capsuler les pots | Fill and cap the jars | REMPLISSAGE | 60 | 15 | 2 |
+| MOULER | Couler, sécher et ensacher | Pour, dry and bag | REMPLISSAGE | 120 | 15 | 2 |
 
 **Production > Manufactured items**: os 3 produtos fabricados já foram feitos na aba *Manufacturing* (seção 8).
 
