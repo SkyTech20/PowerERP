@@ -397,6 +397,19 @@ The taxes come from each product's *Purchase tax group* (decision 0023): strawbe
 | **Inventory > Products**, FRAISE-IQF | Average cost **$4.20** (two lines of the same product in the same reception keep the average). |
 | **Inventory > Inventory valuation** | $3,094.00 (1,680 + 730 + 684). |
 
+**Accounts Payable > Invoices > + New**: each supplier's invoice, which arrives after the goods. It closes the PO → reception → invoice cycle (it is what the supplier will be paid). *Invoice date* today, *Currency* CAD, *Status* Approved. One line per product, with *Item*, *Qty* and *Unit cost* as on the reception, *GL* the product's purchase account (section 8), CC1/CC2 empty and *Reception* the reception number. *TPS* and *TVQ* typed as on the reception.
+
+| Supplier code | Invoice number | PO number | Lines (Item, Qty × Unit cost, GL) | Reception | TPS / TVQ | Invoice total |
+|---|---|---|---|---|---|---|
+| FERME-ORLEANS | FO-88412 | PO-1001 | FRAISE-IQF 400 × 4.20, 5100 | 700001 | 0 / 0 | $1,680.00 |
+| SUCRES-LAUR | SL-20931 | PO-1002 | SUCRE 500 × 1.10, 5100; PECTINE 10 × 18.00, 5100 | 700002 | 0 / 0 | $730.00 |
+| EMBAL-QC | EQ-5577 | PO-1003 | POT-250 1200 × 0.38; COUV-63 1200 × 0.09; ETIQ-CONF 1200 × 0.04; SACHET-200 600 × 0.12; all 5110 | 700003 | 34.20 / 68.23 | $786.43 |
+
+| Step | Expected |
+|---|---|
+| Compare each invoice with its reception | Same quantities, prices and total ($1,680.00 / $730.00 / $786.43). |
+| **Accounts Payable > Invoices** | The 3 invoices, *Approved*. The invoice does not change the stock or the average cost (that came from the reception). |
+
 ## 11. Supplier invoice: account and cost center
 
 The goal is to test the rule from section 2: an account with *Requires a cost center* (5700) is only accepted on a line that has the cost center (CC1, and CC2 for the sub-department). It is an expense without a product: the repair of a piece of equipment.

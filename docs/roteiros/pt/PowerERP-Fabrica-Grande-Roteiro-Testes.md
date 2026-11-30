@@ -397,6 +397,19 @@ As taxas vêm do *Purchase tax group* de cada produto (decisão 0023): morango, 
 | **Inventory > Products**, FRAISE-IQF | Custo médio **4,20 $** (as duas linhas do mesmo produto na mesma recepção mantêm a média). |
 | **Inventory > Inventory valuation** | 3 094,00 $ (1 680 + 730 + 684). |
 
+**Accounts Payable > Invoices > + New**: a fatura de cada fornecedor, que chega depois da mercadoria. Ela fecha o ciclo PO → recepção → fatura (é o que o fornecedor vai receber). *Invoice date* hoje, *Currency* CAD, *Status* Approved. Uma linha por produto, com *Item*, *Qty* e *Unit cost* iguais aos da recepção, *GL* a conta de compra do produto (seção 8), CC1/CC2 vazios e *Reception* o número da recepção. *TPS* e *TVQ* digitados como na recepção.
+
+| Supplier code | Invoice number | PO number | Linhas (Item, Qty × Unit cost, GL) | Reception | TPS / TVQ | Invoice total |
+|---|---|---|---|---|---|---|
+| FERME-ORLEANS | FO-88412 | PO-1001 | FRAISE-IQF 400 × 4,20, 5100 | 700001 | 0 / 0 | 1 680,00 $ |
+| SUCRES-LAUR | SL-20931 | PO-1002 | SUCRE 500 × 1,10, 5100; PECTINE 10 × 18,00, 5100 | 700002 | 0 / 0 | 730,00 $ |
+| EMBAL-QC | EQ-5577 | PO-1003 | POT-250 1200 × 0,38; COUV-63 1200 × 0,09; ETIQ-CONF 1200 × 0,04; SACHET-200 600 × 0,12; todas 5110 | 700003 | 34,20 / 68,23 | 786,43 $ |
+
+| Passo | Esperado |
+|---|---|
+| Comparar cada fatura com a sua recepção | Mesmas quantidades, preços e total (1 680,00 / 730,00 / 786,43 $). |
+| **Accounts Payable > Invoices** | As 3 faturas, *Approved*. A fatura não mexe no estoque nem no custo médio (isso já veio da recepção). |
+
 ## 11. Fatura de fornecedor: conta e centro de custo
 
 O objetivo é testar a regra da seção 2: uma conta com *Requires a cost center* (5700) só é aceita numa linha que tenha o centro de custo (CC1, e CC2 se quiser o subdepartamento). É uma despesa sem produto: o conserto de um equipamento.
