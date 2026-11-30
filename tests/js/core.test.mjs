@@ -85,13 +85,9 @@ test("money: rounded half up before it is formatted (Intl alone rounds 1.005 dow
   assert.equal(C.money("1 000,25"), C.money(1000.25));
 });
 
-test("supplierTaxes: TPS 5 % and TVQ 9.975 % only for the registrations the supplier has", () => {
-  assert.deepEqual(C.supplierTaxes(100, { tps: true, tvq: true }), { tps: "5.00", tvq: "9.98" });
-  assert.deepEqual(C.supplierTaxes(123.45, { tps: true, tvq: true }), { tps: "6.17", tvq: "12.31" });
-  assert.deepEqual(C.supplierTaxes(100, { tps: true, tvq: false }), { tps: "5.00", tvq: "0.00" });
-  assert.deepEqual(C.supplierTaxes(100, null), { tps: "0.00", tvq: "0.00" });
-  assert.deepEqual(C.supplierTaxes("1 000,00", { tps: true, tvq: true }), { tps: "50.00", tvq: "99.75" });
-  assert.deepEqual(C.supplierTaxes(-100, { tps: true, tvq: true }), { tps: "-5.00", tvq: "-9.98" }); // a credit mirrors its invoice
+test("the purchase taxes are the server's: core.js no longer calculates them (decision 0023)", () => {
+  assert.equal(C.supplierTaxes, undefined);
+  assert.equal(C.TAX_RATES, undefined);
 });
 
 test("t: every {name} is replaced, a value is inserted as is, a missing one is left", () => {

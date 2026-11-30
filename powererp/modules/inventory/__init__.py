@@ -260,7 +260,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
             repos["stock_params"],
             suppliers,
             pos,
-            c.get("tax_calculator"),
+            c.get("purchase_taxes"),
             current_username,
             c.get("unit_converter").factor,
         ),

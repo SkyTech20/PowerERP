@@ -56,11 +56,11 @@ Le terme en mots (par exemple *net 30 jours*).
 
 ### No TPS {#ap.suppliers.cNoTPS}
 
-Le numéro d'inscription à la TPS du fournisseur. Rempli : les bons de commande et réceptions de ce fournisseur calculent la TPS (5 %). Vide : pas de TPS.
+Le numéro d'inscription à la TPS du fournisseur. Rempli : les bons de commande et réceptions de ce fournisseur facturent la TPS (selon le groupe de taxes d'achat de chaque produit ; 5 % sur le transport et les lignes sans groupe). Vide : pas de TPS.
 
 ### No TVQ {#ap.suppliers.cNoTVQ}
 
-Le numéro d'inscription à la TVQ du fournisseur. Rempli : les bons de commande et réceptions calculent la TVQ (9,975 %). Vide : pas de TVQ.
+Le numéro d'inscription à la TVQ du fournisseur. Rempli : les bons de commande et réceptions facturent la TVQ (selon le groupe de taxes d'achat de chaque produit ; 9,975 % sur le transport et les lignes sans groupe). Vide : pas de TVQ.
 
 ## Achats {#ap.suppliers.purchasing}
 

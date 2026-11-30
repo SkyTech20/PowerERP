@@ -39,7 +39,7 @@ A review of `static/js` found that:
   reads typed numbers with it. `roundText(v, places)`, `roundHalfUp()` and `round2()` round half away from zero and
   never give `-0.00`. A typed text is rounded on its exact digits. A number is first rounded to 8 decimals from its
   shortest text, like `Decimal(repr(v))`. `money()` rounds this way before formatting. `supplierTaxes()` computes the
-  TPS and TVQ.
+  TPS and TVQ (removed by 0023: purchase taxes come from the server).
 - **Every "today" is `localDate()`** (`localDaysAgo(n)` for a day n days back), the day in the user's time zone.
   `toISOString().slice(0, 10)` is not used for a date.
 

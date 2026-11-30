@@ -21,9 +21,11 @@ from powererp.core.http import require
 from powererp.core.values import boolean, decimal_text, money, now, number, quantity, text, to_decimal, today
 
 from . import repository as repo
+from .taxes import PurchaseTaxes
 
 Row = dict[str, Any]
 Rows = list[Row]  # (a module-level alias: inside the classes, "list" is the list() method)
+Warnings = list[str]  # the taxes without a rate at the date (purchasing/taxes.py)
 NameOf = Callable[[str], str]
 Quantities = list[tuple[str, str]]
 
@@ -34,6 +36,16 @@ EPS = 1e-9
 def _total(qty: Any, unit: Any) -> str:
     """Amount of a line: quantity x unit cost, in Decimal, rounded half up to 2 decimals."""
     return money(to_decimal(qty) * to_decimal(unit))
+
+
+def po_line_kept(ln: Any) -> bool:
+    """A line of a PO payload that is saved (and taxed): a product code or a description; an empty line is dropped."""
+    return isinstance(ln, dict) and bool(text(ln.get("cProductcode")) or text(ln.get("cProductDesc")))
+
+
+def rec_line_kept(ln: Any) -> bool:
+    """A line of a reception payload that is saved (and taxed): an item code or a description."""
+    return isinstance(ln, dict) and bool(text(ln.get("CodeArticle")) or text(ln.get("Description")))
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -75,6 +87,8 @@ class PurchaseOrderService:
         # the ReferenceRegistry: what refers to a PO ("purchase_order": receptions, invoices) blocks a delete and a
         # change of its quantities (set by the module; None in the unit tests)
         self.references = references
+        # the TPS / TVQ of the server (decision 0023), set by the module; None: the taxes are kept as given
+        self.taxes: PurchaseTaxes | None = None
 
     @staticmethod
     def view(cpo: str, records: tuple[Row | None, Row | None]) -> Row | None:
@@ -138,12 +152,51 @@ class PurchaseOrderService:
     def lookup(self) -> tuple[Rows, int]:
         return [{"code": p["cPO"], "label": p["cSupplierName"]} for p in self.list()], 20
 
-    def create(self, payload: Row) -> Row:
+    def create(self, payload: Row, recalc_taxes: bool = False) -> Row:
+        """A new PO. recalc_taxes=True (the screens, /api/purchase-orders): the TPS / TVQ are the server's
+        (with_taxes); False (the PowerERP web services, SkyAI): the ones given are kept."""
         require(payload, "cPO", "cSupplierCode")
         cpo = text(payload["cPO"])
         if self.exists(cpo):
             raise AppError("duplicate", "cPO", 409)
-        return self.save(cpo, payload)
+        return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload)
+
+    def with_taxes(self, p: Row, warnings: Warnings | None = None) -> Row:
+        """The payload with the TPS / TVQ (dGST / dPST) calculated by the server from its supplier, lines, freight
+        and date (purchasing/taxes.py, decision 0023), whatever it sent. The date is the one the screen edits
+        (dCreationDate), else dOrderDate, else today; the PO is saved with that date as its order date, so the
+        taxes stored and the date stored agree. A tax without a rate at that date is added to `warnings`."""
+        if self.taxes is None:
+            return p
+        lines = [
+            (text(ln.get("cProductcode")), _total(ln.get("dQuantity"), ln.get("dUnitCost")))
+            for ln in p.get("lines") or []
+            if po_line_kept(ln)
+        ]
+        on = text(p.get("dCreationDate")) or text(p.get("dOrderDate")) or today()
+        gst, pst = self.taxes.of_lines(text(p.get("cSupplierCode")), lines, to_decimal(p.get("dFreight")), on, warnings)
+        out = {**p, "dGST": money(gst), "dPST": money(pst)}
+        if text(p.get("dCreationDate")):
+            out["dOrderDate"] = on
+        return out
+
+    def calc(self, payload: Row) -> Row:
+        """The PO of a screen with the server's taxes and totals, nothing saved (POST /api/purchase-orders/calc): the
+        lines are returned as sent, in the same order; the totals count the lines a save keeps (po_line_kept).
+        taxWarnings: the taxes without a rate at the date (not charged, decision 0013)."""
+        warnings: Warnings = []
+        out = self.with_taxes(dict(payload), warnings)
+        sub = sum(
+            (
+                to_decimal(_total(ln.get("dQuantity"), ln.get("dUnitCost")))
+                for ln in out.get("lines") or []
+                if po_line_kept(ln)
+            ),
+            Decimal(0),
+        )
+        extras = sum((to_decimal(out.get(f)) for f in ("dFreight", "dGST", "dPST")), Decimal(0))
+        out.update({"dSubTotal": money(sub), "dTotalAmount": money(sub + extras), "taxWarnings": warnings})
+        return out
 
     def _referenced(self, cpo: str) -> bool:
         return self.references is not None and self.references.is_used("purchase_order", cpo)
@@ -157,10 +210,10 @@ class PurchaseOrderService:
             if text(ln.get("cProductcode")) or text(ln.get("cProductDesc"))
         )
 
-    def update(self, cpo: str, payload: Row) -> Row:
+    def update(self, cpo: str, payload: Row, recalc_taxes: bool = False) -> Row:
         """Save a PO. Once a reception or a supplier invoice refers to it, its products and quantities are kept
         (409 po_in_use): the receptions and the invoices were checked against them. Prices, dates and the other
-        header fields may still change."""
+        header fields may still change. recalc_taxes: as create()."""
         if not repo.po_lock(cpo):
             raise NotFound()
         current = self.get(cpo)
@@ -170,7 +223,7 @@ class PurchaseOrderService:
                 raise AppError("po_in_use", "lines", 409)
             if not _same(payload.get("cSupplierCode"), current["cSupplierCode"]):
                 raise AppError("po_in_use", "cSupplierCode", 409)
-        return self.save(cpo, payload)
+        return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload)
 
     def delete(self, cpo: str) -> None:
         """Delete a PO no reception and no supplier invoice refers to (409 in_use otherwise)."""
@@ -181,13 +234,14 @@ class PurchaseOrderService:
         repo.po_put(cpo, None, None)
 
     def save(self, cpo: str, p: Row) -> Row:
-        """Write a PO from a screen (or service) payload: lines and totals, and its unbilled record."""
+        """Write a PO from a screen (or service) payload: lines and totals, and its unbilled record. The TPS / TVQ
+        are stored as given (create / update with recalc_taxes calculate them first)."""
         company = text(p.get("COMPANY")) or DEFAULT_COMPANY
         if text(p.get("cSupplierCode")) and not text(p.get("cSupplierName")):
             p["cSupplierName"] = self.supplier_name(p["cSupplierCode"])
         lines = []
         for i, ln in enumerate(p.get("lines") or [], start=1):
-            if not text(ln.get("cProductcode")) and not text(ln.get("cProductDesc")):
+            if not po_line_kept(ln):
                 continue
             lines.append(
                 {
@@ -376,6 +430,8 @@ class ReceptionService:
         self.company_currency = company_currency
         # set by the module: the GL account and cost center of the lines typed on the screen (ledger AccountingCheck)
         self.check_lines: Callable[[list[Row]], None] | None = None
+        # the TPS / TVQ of the server (decision 0023), set by the module; None: the taxes are kept as given
+        self.taxes: PurchaseTaxes | None = None
 
     @staticmethod
     def view(no: str, records: tuple[Row | None, Row | None], company_currency: str = "CAD") -> Row | None:
@@ -465,7 +521,45 @@ class ReceptionService:
         elif po["cSupplierCode"] and not _same(p["CodeFournisseur"], po["cSupplierCode"]):
             raise AppError("supplier_mismatch", "CodeFournisseur", detail=po["cSupplierCode"])
 
-    def create(self, payload: Row) -> Row:
+    def with_taxes(self, p: Row, supplier: str = "", warnings: Warnings | None = None) -> Row:
+        """The payload with the TPS / TVQ calculated by the server from its supplier (`supplier` when it has none),
+        lines (quantity received x unit price), freight (Transport) and date (purchasing/taxes.py, decision 0023).
+        A tax without a rate at that date is added to `warnings`."""
+        if self.taxes is None:
+            return p
+        lines = [
+            (text(ln.get("CodeArticle")), _total(ln.get("QuantiteRecue"), ln.get("PrixUnitaire")))
+            for ln in p.get("lines") or []
+            if rec_line_kept(ln)
+        ]
+        code = text(p.get("CodeFournisseur")) or text(supplier)
+        on = text(p.get("DateReception")) or today()
+        tps, tvq = self.taxes.of_lines(code, lines, to_decimal(p.get("Transport")), on, warnings)
+        return {**p, "TPS": money(tps), "TVQ": money(tvq)}
+
+    def calc(self, payload: Row) -> Row:
+        """The reception of a screen with the server's taxes and totals, nothing saved (POST /api/receptions/calc);
+        without a supplier, the one of its PO. The lines are returned as sent, in the same order; the totals count
+        the lines a save keeps (rec_line_kept). taxWarnings: the taxes without a rate at the date (not charged)."""
+        cpo = text(payload.get("NoBonCommande"))
+        po = self.pos.find(cpo) if self.pos is not None and cpo and not text(payload.get("CodeFournisseur")) else None
+        warnings: Warnings = []
+        out = self.with_taxes(dict(payload), (po or {}).get("cSupplierCode", ""), warnings)
+        sub = sum(
+            (
+                to_decimal(_total(ln.get("QuantiteRecue"), ln.get("PrixUnitaire")))
+                for ln in out.get("lines") or []
+                if rec_line_kept(ln)
+            ),
+            Decimal(0),
+        )
+        extras = sum((to_decimal(out.get(f)) for f in ("Transport", "TPS", "TVQ")), Decimal(0))
+        out.update({"SousTotal": money(sub), "MontantTotal": money(sub + extras), "taxWarnings": warnings})
+        return out
+
+    def create(self, payload: Row, recalc_taxes: bool = False) -> Row:
+        """A new reception. recalc_taxes=True (the screens, /api/receptions): the TPS / TVQ are the server's
+        (with_taxes); False: the ones given are kept."""
         require(payload, "NoReception", "NoBonCommande", "DateReception")
         no = text(payload["NoReception"])
         if not no.isdigit():
@@ -475,9 +569,9 @@ class ReceptionService:
         self._check_po(payload)
         if self.check_lines:
             self.check_lines(payload.get("lines") or [])
-        return self.save(no, payload)
+        return self.save(no, self.with_taxes(payload) if recalc_taxes else payload)
 
-    def update(self, no: str, payload: Row) -> Row:
+    def update(self, no: str, payload: Row, recalc_taxes: bool = False) -> Row:
         # lock order (decision 0008): the PO(s) first, then the reception
         before = self.find(no)
         for cpo in sorted({text(payload.get("NoBonCommande")), text((before or {}).get("NoBonCommande"))} - {""}):
@@ -492,6 +586,8 @@ class ReceptionService:
             self._check_po(payload)
         if self.check_lines:
             self.check_lines(payload.get("lines") or [])
+        if recalc_taxes:
+            payload = self.with_taxes(payload, current["CodeFournisseur"])
         return self.save(no, payload)
 
     def delete(self, no: str) -> None:
@@ -562,7 +658,7 @@ class ReceptionService:
             raise AppError("positive", "dTauxChange")
         articles = []
         for ln in p.get("lines") or []:
-            if not text(ln.get("CodeArticle")) and not text(ln.get("Description")):
+            if not rec_line_kept(ln):
                 continue
             articles.append(
                 {

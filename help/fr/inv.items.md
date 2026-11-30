@@ -206,7 +206,7 @@ Groupe de taxes du produit à la vente (**Administration > Taxes**). Les taxes d
 
 ### Groupe de taxes - achats {#inv.items.cPurchaseTaxGroup}
 
-Groupe de taxes à l'achat. À titre d'information.
+Groupe de taxes à l'achat : la TPS / TVQ de ce produit sur les bons de commande et les réceptions (par exemple ZERO : pas de taxe). Vide : selon les numéros de TPS / TVQ du fournisseur (5 % / 9,975 %). Un fournisseur sans numéro ne facture pas cette taxe.
 
 ### Écofrais {#inv.items.dEcoFee}
 

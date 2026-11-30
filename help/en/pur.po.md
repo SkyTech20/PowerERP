@@ -20,7 +20,7 @@ Date of the order. Today by default.
 
 ### Supplier code {#pur.po.cSupplierCode}
 
-The supplier (**Accounts Payable > Suppliers**). Required. Choosing it fills the supplier name, and its TPS / TVQ numbers decide the taxes.
+The supplier (**Accounts Payable > Suppliers**). Required. Choosing it fills the supplier name; a supplier without a TPS / TVQ number charges no TPS / TVQ.
 
 ### Supplier name {#pur.po.cSupplierName}
 
@@ -76,11 +76,11 @@ Price of one unit.
 
 ## Totals {#pur.po.totals}
 
-Subtotal (the lines), freight, taxes and total. TPS 5 % and TVQ 9.975 % are calculated on the subtotal + freight when the supplier has a TPS / TVQ number.
+Subtotal (the lines), freight, taxes and total. The taxes are calculated by the server: each line from its product's purchase tax group (**Inventory > Products**, for example ZERO: no tax, QC: TPS + TVQ); the freight and the lines without a product or a group at 5 % TPS and 9.975 % TVQ. A supplier without a TPS number charges no TPS, without a TVQ number no TVQ. They are shown again when the supplier, the date, a product, a quantity, a price or the freight changes, and calculated again on Save.
 
 ### Freight {#pur.po.dFreight}
 
-Shipping cost added to the order. It is taxed with the lines.
+Shipping cost added to the order. It is taxed by the supplier's TPS / TVQ numbers.
 
 ### TPS {#pur.po.dGST}
 
