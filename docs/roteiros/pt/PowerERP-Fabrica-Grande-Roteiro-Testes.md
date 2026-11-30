@@ -128,7 +128,7 @@ Aba *Cost centers*:
 
 ## 6. Depósitos e locations (rua, prateleira, andar)
 
-**Inventory > Warehouses / locations**, **New** para cada depósito (endereço da fábrica, *Type* Main, *Uses locations* marcado):
+**Inventory > Warehouses / locations**, **New** para cada depósito (endereço da fábrica, *Type* Warehouse, *Uses locations* marcado):
 
 | Code | Name (French) | Name (English) |
 |---|---|---|
