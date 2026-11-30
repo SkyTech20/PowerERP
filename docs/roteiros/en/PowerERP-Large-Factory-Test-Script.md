@@ -399,14 +399,29 @@ The taxes come from each product's *Purchase tax group* (decision 0023): strawbe
 
 ## 11. Supplier invoice: account and cost center
 
-**Accounts Payable > Invoices**, **New**, supplier SUCRES-LAUR, one expense line without a product (e.g. "Réparation brûleur", 1 × 250.00):
+The goal is to test the rule from section 2: an account with *Requires a cost center* (5700) is only accepted on a line that has the cost center (CC1, and CC2 for the sub-department). It is an expense without a product: the repair of a piece of equipment.
+
+**Accounts Payable > Invoices > + New**:
+
+| Field | Value |
+|---|---|
+| *Supplier code* | SUCRES-LAUR |
+| *Invoice number* | F-2611-01 |
+| *Invoice date*, *Status*, *Currency* | as they come (today, Draft, CAD) |
+| *PO number* | empty |
+| Line: *Item* | empty (not a product) |
+| *Description* | Réparation brûleur |
+| *Qty* / *Unit cost* | 1 / 250.00 |
+| *GL* | 5700 — Maintenance and repairs |
+| *CC1* / *CC2* / *Reception* | empty for now |
+| *Freight*, *TPS*, *TVQ* | 0 |
 
 | Step | Expected |
 |---|---|
-| *GL* 5700 without a cost center, **Save** | "This GL account requires a cost center on the line" (line 1). |
-| *GL* 9999 | "Unknown or inactive GL account on a line". |
-| *Department* 200, *Sub-department* 210 | Saved. The *Sub-department* list only shows 210 and 220. |
-| Deactivate center 500 (*Active* unticked) and open the *Department* list on a line | 500 is not listed any more. Activate it again afterwards. |
+| **Save** with *CC1* empty | Refused: "This GL account requires a cost center on the line" (line 1). |
+| Pick *CC1* 200 and open the *CC2* list | It shows only 210 and 220 (the sub-departments of 200). |
+| *CC1* 200, *CC2* 210, **Save** | Saved; back to the invoice list. |
+| **General Ledger > GL Accounts / Cost Centers**, *Cost centers* tab: deactivate 500 (*Active* unticked); open the invoice and the line's *CC1* list | 500 is not listed any more. Activate 500 again afterwards. |
 
 ## 12. Making the puree (INT) and the temperature deviation
 

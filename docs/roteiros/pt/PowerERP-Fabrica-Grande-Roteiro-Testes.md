@@ -399,14 +399,29 @@ As taxas vêm do *Purchase tax group* de cada produto (decisão 0023): morango, 
 
 ## 11. Fatura de fornecedor: conta e centro de custo
 
-**Accounts Payable > Invoices**, **New**, fornecedor SUCRES-LAUR, uma linha de despesa sem produto (ex.: "Réparation brûleur", 1 × 250,00):
+O objetivo é testar a regra da seção 2: uma conta com *Requires a cost center* (5700) só é aceita numa linha que tenha o centro de custo (CC1, e CC2 se quiser o subdepartamento). É uma despesa sem produto: o conserto de um equipamento.
+
+**Accounts Payable > Invoices > + New**:
+
+| Campo | Valor |
+|---|---|
+| *Supplier code* | SUCRES-LAUR |
+| *Invoice number* | F-2611-01 |
+| *Invoice date*, *Status*, *Currency* | como vêm (hoje, Draft, CAD) |
+| *PO number* | vazio |
+| Linha: *Item* | vazio (não é produto) |
+| *Description* | Réparation brûleur |
+| *Qty* / *Unit cost* | 1 / 250,00 |
+| *GL* | 5700 — Entretien et réparations |
+| *CC1* / *CC2* / *Reception* | vazios por enquanto |
+| *Freight*, *TPS*, *TVQ* | 0 |
 
 | Passo | Esperado |
 |---|---|
-| *GL* 5700 sem centro de custo, **Save** | "This GL account requires a cost center on the line" (linha 1). |
-| *GL* 9999 | "Unknown or inactive GL account on a line". |
-| *Department* 200, *Sub-department* 210 | Gravado. A lista de *Sub-department* mostra só 210 e 220. |
-| Desativar o centro 500 (*Active* desmarcado) e abrir a lista *Department* numa linha | O 500 não aparece mais. Reative depois. |
+| **Save** com *CC1* vazio | Recusado: "This GL account requires a cost center on the line" (linha 1). |
+| Escolher *CC1* 200 e abrir a lista *CC2* | Mostra só 210 e 220 (os subdepartamentos do 200). |
+| *CC1* 200, *CC2* 210, **Save** | Gravado; volta para a lista de faturas. |
+| **General Ledger > GL Accounts / Cost Centers**, aba *Cost centers*: desativar o 500 (*Active* desmarcado); abrir a fatura e a lista *CC1* da linha | O 500 não aparece mais. Reative o 500 depois. |
 
 ## 12. Produção da purée (INT) e o desvio de temperatura
 
