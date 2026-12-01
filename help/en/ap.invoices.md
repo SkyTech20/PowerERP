@@ -20,7 +20,7 @@ Name of the supplier. Read only, filled from the code.
 
 ### Status {#ap.invoices.cStatut}
 
-*Draft*, *Approved*, *Posted* or *Paid*. A *Draft* or *Approved* invoice can be changed or deleted, and can become *Posted*. A *Posted* invoice is read only: it can only become *Paid* (the other changes are not saved) and it cannot be deleted. *Paid* is final. An invoice with a PO is saved *Draft* or *Approved* whatever its match says, but it cannot become *Posted* while a line bills more than was received and not invoiced yet, or its unit price differs from the PO's by more than the tolerance (**Administration > System settings**, 2 % by default). An invoice from SkyAI arrives as *Posted*, or *Draft* when SkyAI found it incomplete (posting that draft here is matched). Deleting an invoice, or taking a reception off its lines, makes the receptions it billed *Not invoiced yet* again (unless another invoice bills them).
+*Draft*, *Approved*, *Posted* or *Paid*. A *Draft* or *Approved* invoice can be changed or deleted, and can become *Posted*. A *Posted* or *Paid* invoice opens read only: a *Posted* one can only be marked paid ([Mark as paid](#ap.invoices.markPaid)) and it cannot be deleted. *Paid* is final. Posting an invoice adjusts the cost of the stock it bills ([Stock cost adjusted at posting](#ap.invoices.costs)). An invoice with a PO is saved *Draft* or *Approved* whatever its match says, but it cannot become *Posted* while a line bills more than was received and not invoiced yet, or its unit price differs from the PO's by more than the tolerance (**Administration > System settings**, 2 % by default). An invoice from SkyAI arrives as *Posted*, or *Draft* when SkyAI found it incomplete (posting that draft here is matched). Deleting an invoice, or taking a reception off its lines, makes the receptions it billed *Not invoiced yet* again (unless another invoice bills them).
 
 ### Invoice number {#ap.invoices.cNoFacture}
 
@@ -97,3 +97,11 @@ The GST on the invoice: proposed by the server, editable.
 ### TVQ {#ap.invoices.dTotalTVP}
 
 The QST on the invoice: proposed by the server, editable.
+
+## Mark as paid {#ap.invoices.markPaid}
+
+Shown on a *Posted* invoice: it becomes *Paid* (after you confirm), nothing else changes. *Paid* is final. It needs the *Edit* permission of the screen.
+
+## Stock cost adjusted at posting {#ap.invoices.costs}
+
+When the invoice becomes *Posted* (or arrives posted from SkyAI), each line with an item and a reception number of a reception already in the stock is compared with the unit cost that reception put in the stock (in the company currency: an invoice in the reception's currency uses the reception's exchange rate). The quantity still on hand absorbs the difference in the item's average cost; the rest, the goods already gone, is the purchase price variance (**Accounts Payable > [Purchase price variance](#ap.ppv)**). The invoice's unit cost becomes the item's last cost. For an item at standard cost, the standard cost does not change: all the difference is a variance. The panel shows, on a posted invoice, one line per invoice line and reception line: the received and invoiced costs, the difference, what the stock absorbed, the variance, the average cost before and after, and the *Value adjustment* stock movement. Under it, the lines not adjusted and why: no reception number, a reception not in the stock yet (adjusted when it is put in), an invoice in another currency than the company's and the reception's, or a quantity beyond what the reception received and other invoices did not adjust yet. *Posted* is final: marking the invoice paid adjusts nothing again.

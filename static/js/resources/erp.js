@@ -1,6 +1,7 @@
 /* PowerERP: General ledger, suppliers, purchasing, invoices and users: list / form definitions. */
 import { CURRENCIES, api, esc, fmtDateTime, lang, localDate, money, num, roleName, sourceBadge, statusBadge, t, yesNo } from "../core.js";
 import { RES } from "../registry.js";
+import { canOpen } from "../routes.js";
 import { setPrefill } from "../state.js";
 
 // General ledger: the type of an account, the descriptions in the language of the screen (English: else French)
@@ -99,6 +100,33 @@ export function invoiceTaxWarnings(m) {
   if ((m.taxWarnings || []).length) out.push(t("common.taxWarnings", { list: m.taxWarnings.join(", ") }));
   return out;
 }
+
+// What posting the invoice did to the stock cost (decision 0025): one line per piece (invoice line x reception line),
+// the part the stock absorbed and the purchase price variance (company currency, the stock's); and why lines were not
+// adjusted. Posted / Paid only.
+const movementLink = (no) => (canOpen(`/inv/movements/${no}`) ? `<a href="#/inv/movements/${esc(no)}">${esc(no)}</a>` : esc(no));
+export function invoiceCostHtml(m) {
+  if (!m || !m.lPosted) return "";
+  const rows = m.costAdjustments || [];
+  const warns = m.costWarnings || [];
+  if (!rows.length && !warns.length) return "";
+  const num = (l) => `<th class="num">${esc(t(l))}</th>`;
+  const table = rows.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("inv.cost.line"))}</th>
+    <th>${esc(t("f.iNoReception"))}</th><th>${esc(t("f.cCodeProduit"))}</th>${num("f.dQuantite")}${num("inv.cost.booked")}${num("inv.cost.invoiced")}
+    ${num("inv.cost.diff")}${num("inv.cost.stock")}${num("inv.cost.ppv")}${num("inv.cost.avg")}<th>${esc(t("inv.cost.movement"))}</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td>${esc(r.iLine)}</td><td>${esc(r.cReception)}-${esc(r.iReceptionLine)}</td>
+      <td>${esc(r.cProduct)}${r.cCostMethod === "std" ? ` <span class="badge">${esc(t("o.cost.std"))}</span>` : ""}</td>
+      <td class="num">${esc(r.dQty)}</td><td class="num">${esc(r.dBookedUnitCost)}</td><td class="num">${esc(r.dInvoiceUnitCost)}</td>
+      <td class="num">${esc(money(r.dTotalDiff))}</td><td class="num">${esc(money(r.dStockAmount))}</td>
+      <td class="num">${esc(money(r.dAmount))}</td><td class="num">${esc(r.dAvgBefore)} → ${esc(r.dAvgAfter)}</td>
+      <td>${r.iMovement ? movementLink(r.iMovement) : ""}</td></tr>`).join("")}</tbody></table></div>`
+    : "";
+  const list = warns.length ? `<div class="alert"><ul>${warns.map((w) => `<li>${esc(t("inv.cost.line"))} ${esc(w.iLine)}${w.cProduct ? " (" + esc(w.cProduct) + ")" : ""}: `
+    + `${esc(t("inv.costWarn." + w.code, { d: w.detail || "", r: w.cReception || "" }))}</li>`).join("")}</ul></div>` : "";
+  return `<div class="card"><div class="card-head"><h2>${esc(t("inv.cost.title"))}</h2><span class="help muted">${esc(t("inv.cost.help"))}</span></div>
+    <div class="card-body">${list}${table}</div></div>`;
+}
+const invCosts = { html: invoiceCostHtml };
 
 // The label of a field named in a problem
 const REC_FIELD_LABEL = {
@@ -201,6 +229,14 @@ Object.assign(RES, {
     defaults: () => ({ cDevise: "CAD", cStatut: "Draft", dDateFacture: localDate(), dTransport: "0.00", dTotalTPS: "0.00", dTotalTVP: "0.00", lines: [{ dQuantite: "1" }] }),
     // the 3-way match of the invoice (the server's), under the title
     sub2: (m) => matchSummaryText(m),
+    // Posted / Paid (lPosted: the status saved, from the server): in the books, read only; a Posted one can only be
+    // marked Paid (decision 0008), with the action below
+    locked: (m, isNew) => !isNew && !!m.lPosted,
+    actions: [
+      { id: "pay", l: "inv.pay", perm: "edit", primary: true, show: (m, isNew) => !isNew && m.lPosted && m.cStatut === "Posted",
+        confirm: "inv.pay.confirm", done: "inv.pay.done", run: (m, ctx) => api(ctx.path, { method: "PUT", body: { ...m, cStatut: "Paid" } }) },
+    ],
+    panels: [invCosts],
     sections: [{ t: "common.general", fields: [
       { f: "cNoFourn", l: "f.cNoFourn", req: true, lookup: "suppliers", fill: "cNomFourn", recalc: true },
       { f: "cNomFourn", l: "f.cNomFourn", readonly: true, span: 2 },

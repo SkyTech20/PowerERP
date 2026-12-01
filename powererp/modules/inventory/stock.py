@@ -291,6 +291,8 @@ class StockService:
         - not dated before the last posted count of its warehouse(s) (the count fixed the stock of that day: an
           older movement would change a balance that was counted)."""
         m = self.movement_from({**payload, "cDocType": "MAN"})
+        if m["cType"] == "VAL":  # a value adjustment is posted by a supplier invoice only (revalue)
+            raise AppError("invalid_choice", "cType")
         if m["cType"] == "RSV" and not may_reserve:
             raise AppError("forbidden", "cType", 403)
         day = text(m["dDate"])[:10]
@@ -299,6 +301,60 @@ class StockService:
             if counted and day < counted:
                 raise AppError("before_count", "dDate", detail=counted)
         return self.post(m, self.check(m))
+
+    def revalue(
+        self,
+        product: str,
+        value: Any,
+        avg: str,
+        last: str,
+        doc_no: str,
+        warehouse: str,
+        reason: str = "",
+        comment: str = "",
+        day: str = "",
+        user: str | None = None,
+    ) -> Row | None:
+        """A change of the stock value without a quantity (decision 0025: a supplier invoice posted at another price
+        than its reception). The caller holds the product's lock (stock.lock_products) and calculated the new average
+        cost `avg` (Costing.revalue); `last` is the new last cost (the invoice's unit cost, company currency).
+        Writes the costs (update_costs) and, when the stock value or the average changes, one VAL movement
+        (dQty 0, dUnitCost = `last`, dValue = `value`, dAvgCostAfter = `avg`; document INV `doc_no`), numbered like
+        every movement (decision 0018). Never through post() / check(): it moves no quantity. Returns the movement,
+        None when none was written."""
+        prod = self.products_repo.get(text(product))
+        if prod is None:
+            return None
+        before = text(prod.get("dAvgCost"))
+        self.update_costs(prod["cCode"], avg, last)
+        val = to_decimal(value)
+        if val == 0 and to_decimal(avg) == to_decimal(before):
+            return None
+        m = self.form.blank()
+        m.update(
+            {
+                "cType": "VAL",
+                "cProduct": prod["cCode"],
+                "dQty": "0",
+                "dUnitCost": last,
+                "cWarehouse": text(warehouse),
+                "cLocation": "",
+                "cWhTo": "",
+                "cLocTo": "",
+                "cLot": "",
+                "cSerial": "",
+                "cDocType": "INV",
+                "cDocNo": text(doc_no),
+                "cReason": text(reason),
+                "cComment": text(comment),
+                "dDate": text(day)[:10] or today(),
+                "dValue": amount(val),
+                "dAvgCostAfter": avg,
+                "cUser": user or self.username(),
+                "dCreated": now(),
+            }
+        )
+        return self.ledger.append(m)
 
     def view(self, m: Row, products: dict[str, Row] | None = None) -> Row:
         prod = (products or {}).get(m["cProduct"].upper()) if products is not None else None

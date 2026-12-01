@@ -240,7 +240,18 @@ test("supplier invoice: filled from the PO or a reception, matched, taxes propos
   assert.equal(typeof R.recalc, "function");
   // a Draft / Approved invoice is calculated when it opens; a Posted / Paid one shows what was saved (calc not asked)
   for (const [s, on] of [["Draft", true], ["Approved", true], ["Posted", false], ["Paid", false]]) assert.equal(R.recalcOnOpen({ cStatut: s }), on, s);
-  assert.equal(R.locked, undefined); // Posted -> Paid stays possible from the form
+  // decision 0025 (item 1): a Posted / Paid invoice (lPosted: the status saved, from the server) opens read only; a
+  // Posted one is marked Paid with an action (a status picked on a Draft before Save does not lock the form)
+  assert.equal(R.locked({ lPosted: true, cStatut: "Posted" }, false), true);
+  assert.equal(R.locked({ lPosted: true, cStatut: "Paid" }, false), true);
+  assert.equal(R.locked({ lPosted: false, cStatut: "Posted" }, false), false);
+  assert.equal(R.locked({}, true), false);
+  const pay = R.actions.find((a) => a.id === "pay");
+  assert.equal(pay.perm, "edit");
+  assert.equal(pay.show({ lPosted: true, cStatut: "Posted" }, false), true);
+  assert.equal(pay.show({ lPosted: true, cStatut: "Paid" }, false), false);
+  assert.equal(pay.show({ lPosted: false, cStatut: "Posted" }, false), false);
+  assert.equal(pay.show({ lPosted: true, cStatut: "Posted" }, true), false);
   assert.deepEqual(R.lines.typed, ["cCodeProduit", "cDescription", "dCoutUnitaire", "iNoReception"]);
   // a new invoice line (quantity 1) is not "typed": a fill replaces it without asking
   const { hasTyped } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
@@ -256,6 +267,78 @@ test("supplier invoice: filled from the PO or a reception, matched, taxes propos
     "err.match_failed", "sys.company.dMatchTolerancePct"]) {
     assert.ok(I18N.en[k] && I18N.fr[k], k);
   }
+});
+
+test("a fill the user declines puts the field picked back (decision 0025, item 2)", async () => {
+  const { applyFill } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  const typed = RES.invoices.lines.typed;
+  const res = { values: { cNoCommAch: "990501", cNoFourn: "PAPCEN", cFromReception: "" }, lines: [{ cCodeProduit: "MON-27Q" }], empty: "inv.nothingLeft" };
+  // lines typed, the user keeps them: nothing applied, the PO goes back to the one before the pick
+  let asked = 0;
+  const kept = { cNoCommAch: "990777", cNoFourn: "TECBUR", lines: [{ cCodeProduit: "X", dQuantite: "1" }] };
+  assert.deepEqual(applyFill(kept, "cNoCommAch", "500101", res, typed, () => { asked += 1; return false; }), { applied: false, empty: "" });
+  assert.equal(asked, 1);
+  assert.deepEqual(kept, { cNoCommAch: "500101", cNoFourn: "TECBUR", lines: [{ cCodeProduit: "X", dQuantite: "1" }] });
+  const none = { cNoCommAch: "990777", lines: [{ cCodeProduit: "X" }] };
+  applyFill(none, "cNoCommAch", undefined, res, typed, () => false);
+  assert.equal(none.cNoCommAch, ""); // no PO before: empty again
+  // the user replaces them, or nothing was typed (not asked): everything applied
+  const yes = { cNoCommAch: "990501", lines: [{ cCodeProduit: "X" }] };
+  assert.deepEqual(applyFill(yes, "cNoCommAch", "", res, typed, () => true), { applied: true, empty: "" });
+  assert.equal(yes.cNoFourn, "PAPCEN");
+  assert.deepEqual(yes.lines, res.lines);
+  const fresh = { cNoCommAch: "990501", lines: [{ dQuantite: "1" }] };
+  assert.equal(applyFill(fresh, "cNoCommAch", "", res, typed, () => { throw new Error("not asked"); }).applied, true);
+  // nothing left to bring: the header is applied, the lines kept, the text to show returned
+  const empty = { cNoCommAch: "990501", lines: [{ cCodeProduit: "X" }] };
+  assert.deepEqual(applyFill(empty, "cNoCommAch", "", { ...res, lines: [] }, typed, () => false), { applied: true, empty: "inv.nothingLeft" });
+  assert.deepEqual(empty.lines, [{ cCodeProduit: "X" }]);
+  assert.deepEqual(applyFill({}, "cNoCommAch", "", null, typed, () => true), { applied: false, empty: "" });
+});
+
+test("a posted invoice shows what its posting did to the stock cost (decision 0025)", async () => {
+  const { invoiceCostHtml } = await import(pathToFileURL(join(STATIC, "js", "resources", "erp.js")).href);
+  const { t } = await import(pathToFileURL(join(STATIC, "js", "core.js")).href);
+  assert.equal(invoiceCostHtml({ lPosted: false, costAdjustments: [{}] }), "");
+  assert.equal(invoiceCostHtml({ lPosted: true, costAdjustments: [], costWarnings: [] }), "");
+  const row = { iLine: 1, cReception: "990711", iReceptionLine: 2, cProduct: "P<1>", cCostMethod: "std", dQty: "10", dBookedUnitCost: "10.00",
+    dInvoiceUnitCost: "10.50", dTotalDiff: "5.00", dStockAmount: "0.00", dAmount: "5.00", dAvgBefore: "10.00", dAvgAfter: "10.50", iMovement: 42 };
+  const { setUser } = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
+  const shown = () => invoiceCostHtml({ lPosted: true, costAdjustments: [row], costWarnings: [{ iLine: 2, cProduct: "P2", cReception: "990712", code: "not_in_stock", detail: "" }] });
+  setUser({ permissions: ["ap.invoices:view", "inv.movements:view"] });
+  const html = shown();
+  assert.match(html, /990711-2/);
+  assert.match(html, /P&lt;1&gt;/); // escaped
+  assert.match(html, /href="#\/inv\/movements\/42"/);
+  setUser({ permissions: ["ap.invoices:view"] }); // may not open the stock movements: the number, no link
+  assert.doesNotMatch(shown(), /href="#\/inv\/movements/);
+  assert.match(shown(), /<td>42<\/td>/);
+  setUser(null);
+  assert.ok(html.includes(t("inv.costWarn.not_in_stock", { r: "990712", d: "" })));
+  assert.ok(html.includes(t("o.cost.std")));
+  for (const k of ["inv.pay", "inv.pay.confirm", "inv.pay.done", "inv.cost.title", "inv.cost.help", "inv.cost.line", "inv.cost.booked", "inv.cost.invoiced",
+    "inv.cost.diff", "inv.cost.stock", "inv.cost.ppv", "inv.cost.avg", "inv.cost.movement", "menu.ap.ppv", "o.mv.VAL",
+    "ppv.title", "ppv.subtitle", "ppv.from", "ppv.to", "ppv.supplier", "ppv.export", "ppv.account", "ppv.none", "ppv.totalDiff", "ppv.totalStock", "ppv.total", "ppv.note",
+    "pv.doc.purchase_price_variances.user",
+    ...["no_reception", "unknown_reception", "not_in_stock", "currency_mismatch", "qty_over_received", "not_on_reception"].map((c) => "inv.costWarn." + c)]) {
+    assert.ok(I18N.en[k] && I18N.fr[k], k);
+  }
+});
+
+test("a value adjustment (VAL) is listed, never typed on the Stock movements form", async () => {
+  const { MOVE_TYPES, MANUAL_MOVE_TYPES } = await import(pathToFileURL(join(STATIC, "js", "resources", "inventory.js")).href);
+  assert.ok(MOVE_TYPES.includes("VAL") && !MANUAL_MOVE_TYPES.includes("VAL"));
+  const R = RES.movements;
+  const types = R.sections.flatMap((s) => s.fields).filter((fd) => fd.f === "cType");
+  const shownNew = types.filter((fd) => fd.show({}, true));
+  assert.equal(shownNew.length, 1);
+  assert.ok(!shownNew[0].options.some(([v]) => v === "VAL"));
+  const shownSaved = types.filter((fd) => fd.show({ cType: "VAL" }, false));
+  assert.equal(shownSaved.length, 1);
+  assert.ok(shownSaved[0].options.some(([v]) => v === "VAL"));
+  assert.ok(R.filters.find((f) => f.f === "cType").options.some(([v]) => v === "VAL"));
+  const { docOf } = await import(pathToFileURL(join(STATIC, "js", "screens", "stockcard.js")).href);
+  assert.equal(docOf({ cDocType: "INV", cDocNo: "12" }).path, "/invoices/12");
 });
 
 test("supplier invoice: the match and tax texts of the server's answer", async () => {

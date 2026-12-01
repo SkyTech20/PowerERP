@@ -134,6 +134,7 @@ test("the inputs of the hand-written screens and panels are documented (data-hel
     ...helpF("screens/lots.js").map((f) => `qa.lots.${f}`),
     ...helpF("screens/stockcard.js").map((f) => `inv.stock.${f}`),
     ...helpF("screens/scor.js").map((f) => `rep.scor.${f}`),
+    ...helpF("screens/ppv.js").map((f) => `ap.ppv.${f}`),
     ...helpF("resources/inventory.js").map((f) => `admin.taxes.taxgroups.${f}`), // the "Try the group" panel
     // the Locations tab of a warehouse and Generate locations
     ...helpF("screens/whlocations.js").map((f) => `inv.warehouses.${f}`),

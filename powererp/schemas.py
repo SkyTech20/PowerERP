@@ -54,7 +54,9 @@ UOM_TYPES = ("count", "weight", "length", "area", "volume", "time")
 WAREHOUSE_TYPES = ("main", "transit", "consignment", "quarantine", "virtual")
 LOCATION_TYPES = ("picking", "reserve", "receiving", "shipping", "quarantine", "staging")
 PICK_POLICIES = ("", "FEFO", "FIFO", "LIFO")  # first expired / first in / last in first out
-MOVE_TYPES = ("IN", "OUT", "TRF", "ADJ", "CNT", "RSV")
+# VAL: a change of the stock value without a quantity (a supplier invoice posted at another price than the
+# reception, decision 0025); posted only by the purchasing, never typed on the Stock movements screen
+MOVE_TYPES = ("IN", "OUT", "TRF", "ADJ", "CNT", "RSV", "VAL")
 DOC_TYPES = ("MAN", "PO", "REC", "INV", "SO", "CNT", "PROD")
 COUNT_STATUS = ("Draft", "Posted")
 # production: TPM loss groups of a stop (planned stops do not count against OEE availability) and scrap causes

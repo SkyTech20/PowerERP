@@ -69,6 +69,13 @@ SCREENS: tuple[Screen, ...] = (
         routes={"purchasing.inv_calc": "view", "purchasing.inv_billable": "view"},
         reads=("suppliers.supplier_item", "purchasing.po_item"),
     ),
+    # the purchase price variance of the posted supplier invoices (decision 0025): a report, read only
+    Screen(
+        "ap.ppv",
+        "ap",
+        actions=("view",),
+        routes={"purchasing.inv_price_variances": "view", "purchasing.inv_price_variances_export": "view"},
+    ),
     # Purchasing
     Screen(
         "pur.po",

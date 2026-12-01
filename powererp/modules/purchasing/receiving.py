@@ -18,7 +18,9 @@ check(no) lists, without changing anything, what each line will put into the sto
 post(no) locks the reception, checks that it is still not in the stock (decision 0003: a second post waits, then
 gets 409 posted), locks its products, checks again and, when nothing is left to fix, posts one IN movement per line
 (document REC <number>), writes the location / lot / expiry used on the lines and marks the reception as in stock:
-it can no longer be changed or deleted (a mistake is corrected with a stock movement).
+it can no longer be changed or deleted (a mistake is corrected with a stock movement). The supplier invoices posted
+before it was put in the stock then adjust its cost (on_stock_posted, decision 0025: the reception, then its products,
+already locked).
 """
 
 from __future__ import annotations
@@ -52,6 +54,9 @@ class ReceptionStockService:
         self._stock = stock  # the StockService (registered after Purchasing)
         self.username = username
         self.company_currency = company_currency
+        # set by the module (CostAdjustmentService.post_reception): the invoices posted before the reception was put in
+        # the stock adjust its cost once it is in (decision 0025); None in the unit tests
+        self.on_stock_posted: Callable[[str], Any] | None = None
 
     @property
     def stock(self) -> Any:
@@ -268,6 +273,8 @@ class ReceptionStockService:
             e["dValue"] = amount(to_decimal(done["dValue"]))
             e["dUnitCost"] = unit_cost(to_decimal(done["dUnitCost"]))
         self.receptions.mark_in_stock(no, posted, self.username())
+        if self.on_stock_posted is not None:
+            self.on_stock_posted(no)
         view = self.with_stock(self.receptions.get(no))
         view["entries"] = result["entries"]
         return view

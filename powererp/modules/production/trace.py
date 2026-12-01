@@ -672,6 +672,7 @@ LABELS: dict[str, dict[str, Any]] = {
             "ADJ": "Adjustment",
             "CNT": "Count",
             "RSV": "Reservation",
+            "VAL": "Value adjustment",
         },
         "doc": {
             "MAN": "Manual",
@@ -779,6 +780,7 @@ LABELS: dict[str, dict[str, Any]] = {
             "ADJ": "Ajustement",
             "CNT": "Inventaire",
             "RSV": "Réservation",
+            "VAL": "Ajustement de valeur",
         },
         "doc": {
             "MAN": "Manuel",
