@@ -314,6 +314,10 @@ class ProductService(CrudService):
         for f in ("cSalesTaxGroup", "cPurchaseTaxGroup"):
             must_exist(self.refs["tax_groups"], row, f)
         must_exist(self.refs["warehouses"], row, "cDefaultWarehouse")
+        if self.refs.get("projects") is not None:  # a project of the list (decision 0026), as it is written there
+            project = must_exist(self.refs["projects"], row, "cProject")
+            if project is not None:
+                row["cProject"] = project["cCode"]
         if row["cNature"] == "service":  # a service is never physical and has no class
             row["cStockType"], row["cClass"] = "nonphysical", ""
         if row["cStockType"] != "physical":  # only a physical product can have its stock controlled

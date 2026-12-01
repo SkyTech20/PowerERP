@@ -218,15 +218,15 @@ Le programme des écofrais (par exemple électronique, piles). À titre d'inform
 
 ### GL - ventes (revenus) {#inv.items.cGLSales}
 
-Compte de ventes du produit. Sera utilisé quand la comptabilité sera reliée. À titre d'information.
+Compte de ventes du produit. Une ligne de facture de vente ou de note de crédit du produit le prend quand son GL est vide.
 
 ### GL - achats / dépenses {#inv.items.cGLPurchase}
 
-Compte d'achats ou de dépenses. À titre d'information.
+Compte d'achats ou de dépenses. Une ligne d'achat (bon de commande, réception, facture fournisseur) du produit le prend quand son GL est vide et que le produit n'est pas stocké.
 
 ### GL - inventaire {#inv.items.cGLInventory}
 
-Compte d'inventaire. À titre d'information.
+Compte d'inventaire. Une ligne d'achat du produit le prend quand son GL est vide et que le produit est stocké.
 
 ### GL - coût des ventes {#inv.items.cGLCOGS}
 
@@ -234,11 +234,11 @@ Compte du coût des marchandises vendues. À titre d'information.
 
 ### Centre de coûts {#inv.items.cCostCenter}
 
-Centre de coûts pour la comptabilité. À titre d'information.
+Centre de coûts pour la comptabilité (un département, ou un département et un sous-département). Une ligne d'achat ou de vente du produit le prend quand elle n'en a pas.
 
 ### Projet {#inv.items.cProject}
 
-Projet pour la comptabilité. À titre d'information.
+Projet pour la comptabilité, choisi dans **Grand livre > Projets** (il doit exister). Une ligne d'achat ou de vente du produit le prend quand elle n'en a pas.
 
 ## Inventaire {#inv.items.inv}
 

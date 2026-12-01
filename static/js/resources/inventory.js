@@ -25,7 +25,10 @@ export function newWith(key, values) { setPrefill({ key, values }); location.has
 export const PRODUCT_STOCK_TYPES = ["physical", "nonphysical"];
 export const PRODUCT_NATURES = ["product", "service"];
 export const PRODUCT_CLASSES = ["", "raw", "kit", "finished", "consumable", "asset"];
-export const MOVE_TYPES = ["IN", "OUT", "TRF", "ADJ", "CNT", "RSV"];
+export const MOVE_TYPES = ["IN", "OUT", "TRF", "ADJ", "CNT", "RSV", "VAL"];
+// What a movement typed on the Stock movements screen may be: not VAL (a value adjustment, posted by a supplier
+// invoice only: decision 0025; the server refuses it)
+export const MANUAL_MOVE_TYPES = MOVE_TYPES.filter((c) => c !== "VAL");
 export const DOC_TYPES = ["MAN", "PO", "REC", "INV", "SO", "CNT", "PROD"];
 export const LOCATION_TYPES = ["picking", "reserve", "receiving", "shipping", "quarantine", "staging"];
 export const MV_IN = (m) => m.cType === "IN" || ((m.cType === "ADJ" || m.cType === "CNT") && num(m.dQty) > 0);
@@ -220,7 +223,7 @@ Object.assign(RES, {
       { tab: "tax", t: "prod.accounting", fields: [
         { f: "cGLSales", l: "f.prod.cGLSales", lookup: "gl" }, { f: "cGLPurchase", l: "f.prod.cGLPurchase", lookup: "gl" },
         { f: "cGLInventory", l: "f.prod.cGLInventory", lookup: "gl" }, { f: "cGLCOGS", l: "f.prod.cGLCOGS", lookup: "gl" },
-        { f: "cCostCenter", l: "f.prod.cCostCenter", lookup: "cc" }, { f: "cProject", l: "f.prod.cProject" },
+        { f: "cCostCenter", l: "f.prod.cCostCenter", lookup: "cc" }, { f: "cProject", l: "f.prod.cProject", lookup: "projects" },
       ] },
       { tab: "inv", t: "prod.inventory", fields: [
         { f: "lStocked", l: "f.prod.lStocked", type: "check", show: isPhysical, help: "f.prod.lStocked.help" },
@@ -258,7 +261,7 @@ Object.assign(RES, {
       cols: [
         { f: "cSupplierCode", l: "f.cSupplierCode", w: "w-md", lookup: "suppliers" }, { f: "cSupplierItem", l: "f.prod.cSupplierItem", w: "w-md" },
         { f: "dPurchasePrice", l: "f.prod.dPurchasePrice", w: "w-sm", n: true }, { f: "cCurrency", l: "f.cDevise", w: "w-xs" },
-        { f: "iLeadTimeDays", l: "f.prod.iLeadTimeDays", w: "w-xs", n: true }, { f: "dMinOrderQty", l: "f.prod.dMinOrderQty", w: "w-xs", n: true },
+        { f: "iLeadTimeDays", l: "f.prod.iLeadTimeDays", w: "w-xs", n: true }, { f: "dMinOrderQty", l: "f.prod.dMinOrderQty", w: "w-sm", n: true },
         { f: "lPreferred", l: "f.prod.lPreferred", w: "w-xs", type: "check" },
       ],
       newLine: (m) => ({ cCurrency: m.cCurrency || "CAD", lPreferred: !(m.lines || []).length }),
@@ -390,7 +393,9 @@ Object.assign(RES, {
     defaults: () => ({ cType: "IN", dDate: today(), cDocType: "MAN", cWarehouse: "ENT-01", dQty: "1" }),
     sections: [
       { t: "common.general", fields: [
-        { f: "cType", l: "f.mv.cType", type: "select", options: opts("o.mv.", MOVE_TYPES), rerender: true, help: "mv.typeHelp" },
+        // a new movement: the types that may be typed; a saved one (read only) shows its own, VAL included
+        { f: "cType", l: "f.mv.cType", type: "select", options: opts("o.mv.", MANUAL_MOVE_TYPES), rerender: true, help: "mv.typeHelp", show: (m, n) => n },
+        { f: "cType", l: "f.mv.cType", type: "select", options: opts("o.mv.", MOVE_TYPES), help: "mv.typeHelp", show: (m, n) => !n },
         { f: "dDate", l: "f.mv.dDate", type: "date", req: true },
         { f: "cProduct", l: "f.prod.cCode", req: true, lookup: "stockproducts", fill: "cDescFR" },
         { f: "cDescFR", l: "f.cDescription", readonly: true },
@@ -444,8 +449,8 @@ Object.assign(RES, {
         { f: "cProduct", l: "f.prod.cCode", w: "w-md", lookup: "stockproducts", fill: "cDescFR" }, { f: "cDescFR", l: "f.cDescription", w: "w-lg", ro: true },
         { f: "cLocation", l: "f.mv.cLocation", w: "w-md", lookup: "locations", lookupParams: (m) => ({ wh: m.cWarehouse }) },
         { f: "cLot", l: "f.mv.cLot", w: "w-sm" }, { f: "cSerial", l: "f.mv.cSerial", w: "w-sm" },
-        { f: "dQtyExpected", l: "f.cnt.dQtyExpected", w: "w-xs", n: true, ro: true },
-        { f: "dQtyCounted", l: "f.cnt.dQtyCounted", w: "w-sm", n: true }, { f: "dDiff", l: "f.cnt.dDiff", w: "w-xs", n: true, ro: true },
+        { f: "dQtyExpected", l: "f.cnt.dQtyExpected", w: "w-sm", n: true, ro: true },
+        { f: "dQtyCounted", l: "f.cnt.dQtyCounted", w: "w-sm", n: true }, { f: "dDiff", l: "f.cnt.dDiff", w: "w-sm", n: true, ro: true },
       ],
     },
     actions: [

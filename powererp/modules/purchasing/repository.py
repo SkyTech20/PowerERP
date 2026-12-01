@@ -547,6 +547,9 @@ def inv_replace_all(invoices):
 
 
 def inv_clear():
+    _session().execute(
+        delete(m.purchase_price_variances).where(m.purchase_price_variances.c.company_id == company_id())
+    )
     _session().execute(delete(m.ap_invoices).where(m.ap_invoices.c.company_id == company_id()))
     set_next_number("AP_INVOICE", 1)
 
@@ -686,26 +689,142 @@ def po_of_receptions(numbers) -> dict:
     return {r[0]: r[1] or "" for r in _session().execute(q)}
 
 
-def still_billed(numbers, po_of, exclude_invoice=None) -> set:
-    """The receptions of `numbers` another invoice than `exclude_invoice` still bills: one of its lines names the
-    reception, or it is an invoice of the reception's PO without any reception number. Two queries."""
+def reception_details(supplier="", po=""):
+    """[(NoReception, det)] of the receptions with a detail, of a supplier (ignoring case) and / or a PO, filtered in
+    the query (the receptions an invoice line may name)."""
+    s = _session()
+    t = m.receptions
+    q = select(t).where(t.c.company_id == company_id(), t.c.has_detail.is_(True))
+    if supplier:
+        q = q.where(func.lower(t.c.supplier_code) == str(supplier).lower())
+    if po:
+        q = q.where(t.c.po_no == str(po))
+    rows = s.execute(q.order_by(t.c.id)).mappings().all()
+    lines = _lines_of(s, m.reception_lines, [r["id"] for r in rows])
+    return [(r["reception_no"], _rec_records(r, lines[r["id"]])[0]) for r in rows]
+
+
+def _other_invoices(exclude_invoice):
+    i = m.ap_invoices
+    where = [i.c.company_id == company_id()]
+    if exclude_invoice is not None:
+        where.append(i.c.invoice_no != int(exclude_invoice))
+    return where
+
+
+def invoiced_quantities(numbers, exclude_invoice=None) -> dict:
+    """{(NoReception, PRODUCT): quantity} the invoices (all but `exclude_invoice`) bill of these receptions: the sum
+    of their lines naming the reception, by product in upper case ("" for a line without a product). One query."""
     nums = [str(n) for n in numbers]
     if not nums:
-        return set()
-    s = _session()
+        return {}
     i, lt = m.ap_invoices, m.ap_invoice_lines
-    others = [i.c.company_id == company_id()]
-    if exclude_invoice is not None:
-        others.append(i.c.invoice_no != int(exclude_invoice))
-    by_line = select(lt.c.reception_no).select_from(lt.join(i, lt.c.parent_id == i.c.id))
-    out = {r[0] for r in s.execute(by_line.where(*others, lt.c.reception_no.in_(nums)))}
-    pos = sorted({po for po in po_of.values() if po})
-    if pos:
-        named = (
-            select(lt.c.id)
-            .where(lt.c.parent_id == i.c.id, lt.c.reception_no.is_not(None), lt.c.reception_no.not_in(["", "0"]))
-            .exists()
+    product = func.upper(func.coalesce(lt.c.product_code, ""))
+    q = (
+        select(lt.c.reception_no, product, func.sum(func.coalesce(lt.c.quantity, 1)))
+        .select_from(lt.join(i, lt.c.parent_id == i.c.id))
+        .where(*_other_invoices(exclude_invoice), lt.c.reception_no.in_(nums))
+        .group_by(lt.c.reception_no, product)
+    )
+    return {(r[0], r[1] or ""): Decimal(r[2] or 0) for r in _session().execute(q)}
+
+
+def po_wide_invoiced(pos, exclude_invoice=None) -> set:
+    """The POs of `pos` billed whole by another invoice than `exclude_invoice`: an invoice of that PO whose lines
+    name no reception (it bills every reception of the PO). One query."""
+    pos = sorted({str(p) for p in pos if p})
+    if not pos:
+        return set()
+    i, lt = m.ap_invoices, m.ap_invoice_lines
+    named = (
+        select(lt.c.id)
+        .where(lt.c.parent_id == i.c.id, lt.c.reception_no.is_not(None), lt.c.reception_no.not_in(["", "0"]))
+        .exists()
+    )
+    q = select(i.c.po_no).where(*_other_invoices(exclude_invoice), i.c.po_no.in_(pos), ~named)
+    return {r[0] for r in _session().execute(q)}
+
+
+# ------------------------------------------------------------------ purchase price variance (decision 0025)
+
+PPV_COLUMNS = tuple(c.name for c in m.purchase_price_variances.c if c.name not in ("id", "company_id", "invoice_id"))
+
+
+def posted_invoices_naming(no, statuses=("Posted", "Paid")) -> list:
+    """The invoices in `statuses` with a line naming the reception `no`, by ERP number (the receptions put in the stock
+    after their invoice was posted)."""
+    i, lt = m.ap_invoices, m.ap_invoice_lines
+    q = (
+        select(i.c.invoice_no)
+        .where(
+            i.c.company_id == company_id(),
+            i.c.status.in_(list(statuses)),
+            select(lt.c.id).where(lt.c.parent_id == i.c.id, lt.c.reception_no == str(no)).exists(),
         )
-        billing_pos = {r[0] for r in s.execute(select(i.c.po_no).where(*others, i.c.po_no.in_(pos), ~named))}
-        out |= {no for no in nums if po_of.get(no) in billing_pos}
-    return out
+        .order_by(i.c.invoice_no)
+    )
+    return [inv for n in _session().scalars(q) if (inv := inv_get(n)) is not None]
+
+
+def savepoint():
+    """A savepoint in the request's transaction (begin_nested): commit() keeps what was written since, rollback()
+    undoes only that."""
+    return _session().begin_nested()
+
+
+def ppv_insert(invoice_no, rows) -> None:
+    """Add the variance rows of an invoice (column names of purchase_price_variances, without the ids)."""
+    if not rows:
+        return
+    s = _session()
+    cid = company_id()
+    t = m.ap_invoices
+    inv_id = s.scalar(select(t.c.id).where(t.c.company_id == cid, t.c.invoice_no == int(invoice_no)))
+    if inv_id is None:
+        raise ValueError(f"no supplier invoice {invoice_no}")
+    values = [{"company_id": cid, "invoice_id": inv_id, **{c: r.get(c) for c in PPV_COLUMNS if c in r}} for r in rows]
+    s.execute(insert(m.purchase_price_variances).values(values))
+
+
+def ppv_adjusted(numbers) -> dict:
+    """{(NoReception, line): quantity} already adjusted by the posted invoices on these receptions' lines."""
+    nums = sorted({str(n) for n in numbers if n})
+    if not nums:
+        return {}
+    t = m.purchase_price_variances
+    q = (
+        select(t.c.reception_no, t.c.reception_line, func.sum(t.c.qty))
+        .where(t.c.company_id == company_id(), t.c.reception_no.in_(nums))
+        .group_by(t.c.reception_no, t.c.reception_line)
+    )
+    return {(r[0], int(r[1])): Decimal(r[2] or 0) for r in _session().execute(q)}
+
+
+def _ppv_rows(q) -> list:
+    return [dict(r) for r in _session().execute(q).mappings()]
+
+
+def ppv_of_invoice(invoice_no) -> list:
+    """The variance rows of an invoice (by its ERP number), in the order of its lines."""
+    t = m.purchase_price_variances
+    q = (
+        select(t)
+        .where(t.c.company_id == company_id(), t.c.invoice_no == int(invoice_no))
+        .order_by(t.c.invoice_line, t.c.reception_no, t.c.reception_line, t.c.id)
+    )
+    return _ppv_rows(q)
+
+
+def ppv_report(date_from=None, date_to=None, supplier="") -> list:
+    """The variance rows with a difference (total_diff <> 0: absorbed by the stock and / or variance) of a period
+    (invoice date) and / or a supplier (ignoring case), by invoice date and number."""
+    t = m.purchase_price_variances
+    q = select(t).where(t.c.company_id == company_id(), t.c.total_diff != 0)
+    if date_from:
+        q = q.where(t.c.invoice_date >= date_from)
+    if date_to:
+        q = q.where(t.c.invoice_date <= date_to)
+    if supplier:
+        q = q.where(func.lower(t.c.supplier_code) == str(supplier).lower())
+    q = q.order_by(t.c.invoice_date, t.c.invoice_no, t.c.invoice_line, t.c.reception_no, t.c.reception_line, t.c.id)
+    return _ppv_rows(q)

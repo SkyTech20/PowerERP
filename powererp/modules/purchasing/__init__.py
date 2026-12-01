@@ -5,32 +5,44 @@ must be fixed) and POST /api/receptions/<no>/post (receiving.py). SkyAI reads an
 
 The TPS / TVQ of a PO or a reception saved here (the screens) are calculated by the server (taxes.py, decision
 0023); POST /api/purchase-orders/calc and /api/receptions/calc answer them for the form without saving. The web
-services keep the taxes they send."""
+services keep the taxes they send.
+
+A supplier invoice is filled from its PO or one reception (GET /api/invoices/billable: what is received and not
+invoiced yet), matched against them (PO x reception x invoice) and gets its TPS / TVQ proposed by
+POST /api/invoices/calc; it is not Posted while the match fails (decision 0024). Posting it adjusts the cost of the stock
+it bills and records the purchase price variance (cost_adjustment.py, decision 0025): GET /api/invoices/price-variances
+(?from=&to=&supplier=) and its CSV export /api/invoices/price-variances/export (+ lang)."""
 
 from __future__ import annotations
 
-from flask import Blueprint, Flask, jsonify, request
+from decimal import Decimal
+
+from flask import Blueprint, Flask, Response, jsonify, request
 
 from powererp.container import Container
 from powererp.core.http import json_payload
 from powererp.core.pagination import paginate_request
 from powererp.core.security import current_username
-from powererp.core.values import text
+from powererp.core.values import decimal_text, text, to_decimal
 
 from . import repository
+from .cost_adjustment import CostAdjustmentService, report_csv
 from .receiving import ReceptionStockService
 from .services import (
+    DEFAULT_TOLERANCE,
     BillingService,
     DocumentNumbering,
     InvoiceService,
     PurchaseOrderService,
     ReceptionService,
     compute_invoice,
+    int_or_none,
 )
 from .taxes import PurchaseTaxes
 
 __all__ = [
     "BillingService",
+    "CostAdjustmentService",
     "DocumentNumbering",
     "InvoiceService",
     "PurchaseOrderService",
@@ -44,7 +56,11 @@ __all__ = [
 
 
 def _blueprint(
-    pos: PurchaseOrderService, recs: ReceptionService, invs: InvoiceService, entry: ReceptionStockService
+    pos: PurchaseOrderService,
+    recs: ReceptionService,
+    invs: InvoiceService,
+    entry: ReceptionStockService,
+    costs: CostAdjustmentService,
 ) -> Blueprint:
     bp = Blueprint("purchasing", __name__)
 
@@ -105,11 +121,37 @@ def _blueprint(
             return jsonify(paginate_request(rows, ("cNoFacture", "cNoFourn", "cNomFourn", "cNoCommAch")))
         return jsonify(invs.create(json_payload())), 201
 
+    @bp.route("/api/invoices/calc", methods=["POST"])
+    def inv_calc():
+        return jsonify(invs.calc(json_payload()))
+
+    @bp.route("/api/invoices/billable")
+    def inv_billable():
+        a = request.args
+        return jsonify(invs.billable(a.get("po", ""), a.get("reception", ""), int_or_none(a.get("inv"))))
+
+    @bp.route("/api/invoices/price-variances")
+    def inv_price_variances():
+        a = request.args
+        return jsonify(costs.report(a.get("from", ""), a.get("to", ""), a.get("supplier", "")))
+
+    @bp.route("/api/invoices/price-variances/export")
+    def inv_price_variances_export():
+        a = request.args
+        report = costs.report(a.get("from", ""), a.get("to", ""), a.get("supplier", ""))
+        lang = "fr" if a.get("lang") == "fr" else "en"
+        name = "ecarts-sur-prix" if lang == "fr" else "purchase-price-variance"
+        return Response(
+            "﻿" + report_csv(report, lang),  # the BOM: Excel reads the accents as UTF-8
+            mimetype="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{name}.csv"'},
+        )
+
     @bp.route("/api/invoices/<int:inv_id>", methods=["GET", "PUT", "DELETE"])
     def inv_item(inv_id):
         inv = invs.get(inv_id)
         if request.method == "GET":
-            return jsonify(invs.with_count(inv))
+            return jsonify(invs.view(inv))
         if request.method == "DELETE":
             invs.delete(inv_id)
             return jsonify({"ok": True})
@@ -144,18 +186,42 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     pos.taxes = recs.taxes = taxes
     billing = c.register("billing", BillingService(company_currency))
     invs = c.register("invoices", InvoiceService(supplier_name, billing, numbering, recs, company_currency))
+    recs.refresh_billing = billing.refresh  # a reception edited is billed again from its new quantities
+    invs.taxes = taxes  # the TPS / TVQ the invoice form proposes (decision 0024: editable, a warning if different)
+
+    def match_tolerance() -> Decimal:
+        """The price tolerance of the 3-way match, in percent (System settings, company profile): 2 when none."""
+        if "company_profile" not in c:  # registered by Sales, after Purchasing
+            return DEFAULT_TOLERANCE
+        value = decimal_text(c.get("company_profile").get().get("dMatchTolerancePct"), "")
+        return to_decimal(value) if value else DEFAULT_TOLERANCE
+
+    invs.tolerance = match_tolerance
     entry = c.register(
         "reception_stock", ReceptionStockService(recs, lambda: c.get("stock"), current_username, company_currency)
     )
+    # Posting a supplier invoice adjusts the stock cost and records the purchase price variance (decision 0025), also
+    # for a reception put in the stock after its invoice was posted
+    costs = c.register(
+        "cost_adjustment",
+        CostAdjustmentService(lambda: c.get("stock"), entry, current_username, company_currency),
+    )
+    invs.on_posted = costs.post_invoice
+    invs.cost_info = costs.of_invoice
+    entry.on_stock_posted = costs.post_reception
     # A PO a reception or an invoice refers to is not deleted (nor its quantities changed); a supplier with
     # purchasing documents is not deleted
     references.register("purchase_order", repository.po_referenced)
     references.register("supplier", repository.supplier_used)
-    if "accounting_check" in c:  # the GL account and cost center of the lines typed on the screens
-        recs.check_lines = invs.check_lines = c.get("accounting_check").lines
-    app.register_blueprint(_blueprint(pos, recs, invs, entry))
+    if "accounting_check" in c:  # the GL account, cost center and project of the lines typed on the screens
+        pos.check_lines = recs.check_lines = invs.check_lines = c.get("accounting_check").lines
+    if "line_accounts" in c:  # the empty ones filled from the product, from any path (decision 0026)
+        pos.fill_accounts = recs.fill_accounts = invs.fill_accounts = c.get("line_accounts").fill
+    app.register_blueprint(_blueprint(pos, recs, invs, entry, costs))
 
     c.get("lookups").register("po", pos.lookup)
+    # the receptions with something left to invoice (args supplier, po, inv): the reception of an invoice line
+    c.get("lookups").register("billable_receptions", invs.reception_lookup)
     dashboard = c.get("dashboard")
     dashboard.register(pos.counts)
     dashboard.register(recs.counts)

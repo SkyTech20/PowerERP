@@ -5,6 +5,7 @@ These pin the XML contract so SkyAI keeps parsing the ERP the same way.
 
 import xml.etree.ElementTree as ET
 
+import pytest
 from conftest import PW, new_po, new_reception
 
 
@@ -173,6 +174,45 @@ def test_ap_invoice_errors(client):
     assert err(_dsinput(number="FAIL-1")) == "Facture existante"
     _post_invoice(client, "apInvoiceNoPO.p", _dsinput(number="DUP-1"))
     assert err(_dsinput(number="DUP-1")) == "Facture existante"
+
+
+def _sky_invoices(client, number):
+    return [i for i in client.get(f"/api/invoices?q={number}").get_json()["items"] if i["cNoFacture"] == number]
+
+
+@pytest.mark.parametrize(
+    ("supplier", "po", "message"),
+    [
+        ("TECBUR", "999999", "Bon de commande inexistant"),
+        ("PAPCEN", "500101", "Bon de commande d'un autre fournisseur"),  # 500101 is TECBUR's PO
+    ],
+)
+def test_ap_invoice_with_a_wrong_po_is_refused(client, supplier, po, message):
+    """Decision 0027: the PO an invoice names must exist and be of its supplier; nothing is created."""
+    lines = "<ttInputDT><cCodeProduit>LAP-14I7</cCodeProduit><dQteFacturee>1</dQteFacturee><dCoutUnitaire>1250</dCoutUnitaire></ttInputDT>"
+    root = _post_invoice(client, "apInvoiceWithPO.p", _dsinput(supplier, "SKY-PO", po=po, lines=lines))
+    errors = _all(root, "ttError")
+    assert errors and not _all(root, "ttInvoice")
+    assert (_text(errors[0], "cNoFourn"), _text(errors[0], "cNoFacture"), _text(errors[0], "cErreur")) == (
+        supplier,
+        "SKY-PO",
+        message,
+    )
+    assert _sky_invoices(client, "SKY-PO") == []
+    unb = {
+        _text(r, "iReceiving")
+        for r in _all(_xml(client.get(f"{PW}/getUnbilledReceiving.p?COMPANY=MA2")), "ttReceiving")
+    }
+    assert {"700101", "700102"} <= unb  # nothing billed
+
+
+def test_ap_invoice_with_po_zero_is_an_invoice_without_po(client):
+    """SkyAI's cNoCommAch 0 means no PO (like iNoReception 0): accepted, saved without a PO (decision 0027)."""
+    lines = "<ttInputDT><cCodeProduit>SRV</cCodeProduit><dMontant>100</dMontant><cGL>5960</cGL></ttInputDT>"
+    root = _post_invoice(client, "apInvoiceNoPO.p", _dsinput("HORIZN", "H-0", po="0", lines=lines))
+    assert _all(root, "ttInvoice") and not _all(root, "ttError")
+    inv = _sky_invoices(client, "H-0")
+    assert len(inv) == 1 and not inv[0].get("cNoCommAch")
 
 
 def test_simulate_error_flag(client):

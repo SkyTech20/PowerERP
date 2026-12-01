@@ -19,6 +19,9 @@ GL_ACCOUNT = {
 }
 # A department (cCC2 empty) and its sub-departments (cCC1 + cCC2)
 COST_CENTER = {"cCC1": "s", "cCC2": "s", "cDesc": "s", "cDescEN": "s", "lActive": "b"}
+# A project (from the accounting system, like the GL accounts): a product and a document line may name one
+# (docs/decisions/0026)
+PROJECT = {"cCode": "s", "cDesc": "s", "cDescEN": "s", "lActive": "b"}
 SUPPLIER = {
     "cCode": "s",
     "cName": "s",
@@ -54,7 +57,9 @@ UOM_TYPES = ("count", "weight", "length", "area", "volume", "time")
 WAREHOUSE_TYPES = ("main", "transit", "consignment", "quarantine", "virtual")
 LOCATION_TYPES = ("picking", "reserve", "receiving", "shipping", "quarantine", "staging")
 PICK_POLICIES = ("", "FEFO", "FIFO", "LIFO")  # first expired / first in / last in first out
-MOVE_TYPES = ("IN", "OUT", "TRF", "ADJ", "CNT", "RSV")
+# VAL: a change of the stock value without a quantity (a supplier invoice posted at another price than the
+# reception, decision 0025); posted only by the purchasing, never typed on the Stock movements screen
+MOVE_TYPES = ("IN", "OUT", "TRF", "ADJ", "CNT", "RSV", "VAL")
 DOC_TYPES = ("MAN", "PO", "REC", "INV", "SO", "CNT", "PROD")
 COUNT_STATUS = ("Draft", "Posted")
 # production: TPM loss groups of a stop (planned stops do not count against OEE availability) and scrap causes
@@ -619,6 +624,7 @@ ORDER_COPRODUCT = {  # the co-products and by-products of the recipe for the qua
 }
 
 # ---------------------------------------------------------------- sales (V1): company profile and customers
+DEFAULT_MATCH_TOLERANCE_PCT = "2"  # dMatchTolerancePct when empty: supplier invoice 3-way match (decision 0024)
 LANGS = ("fr", "en")
 COMPANY_PROFILE = {  # one row (cCode MAIN): the header of the invoices; the GST / QST numbers are on the tax codes
     "cCode": "s",
@@ -639,6 +645,9 @@ COMPANY_PROFILE = {  # one row (cCode MAIN): the header of the invoices; the GST
     "iInvoiceStart": "i",  # the invoice numbers start at (V4: never below it; 0 = 1)
     "cLogo": "s",  # the logo printed on the documents: a PNG data URL ("" = none), set by its own endpoint
     "cCurrency": "s",  # the company's currency (ISO code, CAD by default): costs and stock values (decision 0007)
+    # supplier invoices: the unit price may differ from the PO's by this percent before the invoice can no longer be
+    # Posted (3-way match, decision 0024); empty = 2
+    "dMatchTolerancePct": "d",
 }
 CUSTOMER = {
     "cCode": "s",
@@ -742,6 +751,12 @@ SALES_INVOICE_LINE = {
     "cPriceSource": "s",  # price_list / product / manual
     "iOrigLine": "i",  # a credit note: the line of the invoice it credits (0 = the first one of the product)
     "lReturn": "b",  # a credit note: the goods come back to the stock (else: a price adjustment)
+    # the accounting of the line (docs/decisions/0026): empty ones are filled from the product (cGLSales, its cost
+    # center, its project); not printed
+    "cGL": "s",
+    "cCC1": "s",
+    "cCC2": "s",
+    "cProject": "s",
 }
 SALES_INVOICE_TAX = {"cTaxGroup": "s", "cTaxCode": "s", "cKind": "s", "dRate": "d", "dBase": "d", "dTax": "d"}
 SALES_INVOICE_ALLOC = {  # V4: what went out of the stock for each line (lots first expiring first), in stock units
@@ -836,9 +851,16 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "operations": {"cRunFormat": "min_per_unit", "iCrew": 1, "lReportingPoint": True, "lActive": True},
     "setup_matrices": {"cScope": "work_center", "lActive": True},
     "product_mfg": {"cMakeBuy": "make", "cTraceLevel": "lot"},
-    "company_profile": {"cCode": "MAIN", "cProvince": "QC", "cCountry": "CA", "cCurrency": "CAD"},
+    "company_profile": {
+        "cCode": "MAIN",
+        "cProvince": "QC",
+        "cCountry": "CA",
+        "cCurrency": "CAD",
+        "dMatchTolerancePct": DEFAULT_MATCH_TOLERANCE_PCT,
+    },
     "gl_accounts": {"cType": "expense", "lActive": True},
     "cost_centers": {"lActive": True},
+    "projects": {"lActive": True},
     "price_lists": {"lActive": True},
     "customers": {"cLang": "fr", "cProvince": "QC", "cCountry": "CA", "cTaxGroup": "QC", "lActive": True},
     "recipes": {"cRevision": "A", "cProcessType": "discrete", "dBaseQty": "1", "dYieldPct": "100", "cStatus": "draft"},

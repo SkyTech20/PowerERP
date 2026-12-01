@@ -20,6 +20,7 @@ Filtres : Type et Entrepôt. **Nouveau** crée un mouvement.
 | Ajustement | Corrige le stock. | Positive ajoute, négative retire. |
 | Inventaire | L'écart trouvé par un inventaire physique (fait d'habitude par **Inventaire physique** au report). | Positive ou négative. |
 | Réservation | Met du stock de côté : il reste en main mais n'est plus disponible. | Positive réserve, négative libère. |
+| Ajustement de valeur | Change la valeur du stock, pas sa quantité : écrit quand une facture fournisseur est comptabilisée à un autre prix que sa réception (document *Facture*, voir [Écarts sur prix d'achat](#ap.ppv)). Il ne peut pas être saisi ici et n'est pas sur la fiche de stock. | 0. |
 
 ## Général {#inv.movements.general}
 

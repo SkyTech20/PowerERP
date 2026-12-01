@@ -28,7 +28,7 @@ Jour où les marchandises sont arrivées. Obligatoire. Aujourd'hui par défaut.
 
 ### No de BC {#pur.receptions.NoBonCommande}
 
-Le bon de commande reçu : il doit exister, et le fournisseur de la réception doit être celui de la commande. Obligatoire. Le choisir remplit le fournisseur (s'il est vide) et, quand la réception n'a pas encore de lignes, une ligne par ligne de la commande, avec la quantité reçue égale à la quantité commandée.
+Le bon de commande reçu : il doit exister, et le fournisseur de la réception doit être celui de la commande (avec un fournisseur choisi, seuls ses bons de commande sont proposés). Obligatoire. Le choisir remplit le fournisseur (s'il est vide) et, quand la réception n'a pas encore de lignes, une ligne par ligne de la commande, avec la quantité reçue égale à la quantité commandée.
 
 ### Statut {#pur.receptions.Statut}
 
@@ -60,7 +60,7 @@ La devise de l'entreprise pour 1 unité de la devise de la réception, par exemp
 
 ### Non facturé {#pur.receptions.lUnbilled}
 
-Coché : la réception attend encore une facture fournisseur (coché sur une nouvelle réception). Une facture fournisseur qui la facture le décoche : une ligne de facture avec son numéro de réception, ou une facture sur son bon de commande sans numéros de réception.
+Coché : la réception attend encore une facture fournisseur (coché sur une nouvelle réception). Lecture seule : les factures fournisseur le gèrent. Il est décoché quand les factures facturent tout ce qu'elle a reçu (pour chaque article, la quantité des lignes de facture avec son numéro de réception atteint la quantité reçue), ou quand une facture sur son bon de commande n'a pas de numéros de réception. Supprimer une facture, baisser ses quantités, ou corriger les quantités reçues le coche à nouveau (et les corriger à ce qui est facturé le décoche). Enregistrer la réception (Enregistrer, Vérifier, Mettre en stock) ne le change jamais de lui-même.
 
 ### Commentaires {#pur.receptions.Commentaires}
 
@@ -122,15 +122,19 @@ Pour un produit avec numéros de série : une ligne par unité, quantité 1, ave
 
 ### GL {#pur.receptions.lines.cGL}
 
-Le compte du grand livre de la ligne, pour la facture fournisseur.
+Le compte du grand livre de la ligne, pour la facture fournisseur. Vide, il prend celui de la ligne du bon de commande du même article, sinon celui du produit : le *GL - inventaire* du produit s'il est stocké, sinon son *GL - achats / dépenses*. Une valeur saisie est gardée. Un produit qui n'en a pas le laisse vide : les totaux montrent alors *Lignes sans compte GL* ; l'enregistrement fonctionne quand même.
 
 ### CC1 {#pur.receptions.lines.cCC1}
 
-Le département (centre de coûts) de la ligne, choisi dans la liste (**Grand livre > Comptes GL / Centres de coûts**, onglet **Centres de coûts**). Obligatoire quand le compte GL de la ligne a *Exige un centre de coûts*.
+Le département (centre de coûts) de la ligne, choisi dans la liste (**Grand livre > Comptes GL / Centres de coûts**, onglet **Centres de coûts**). Obligatoire quand le compte GL de la ligne a *Exige un centre de coûts*. Vide (avec CC2), il prend celui de la ligne du bon de commande, sinon le *Centre de coûts* du produit.
 
 ### CC2 {#pur.receptions.lines.cCC2}
 
 Un sous-département du département en CC1 (la liste ne montre que les siens). Vide : le département lui-même.
+
+### Projet {#pur.receptions.lines.cProject}
+
+Le projet de la ligne (**Grand livre > Projets**). Vide, il prend le projet du produit (après celui de la ligne du bon de commande). Il doit exister et être actif.
 
 ## Totaux {#pur.receptions.totals}
 

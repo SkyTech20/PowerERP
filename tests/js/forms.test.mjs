@@ -219,3 +219,236 @@ test("PO and reception: taxes read only, asked to the server when what they depe
   assert.ok(I18N.en["common.taxWarnings"].includes("{list}") && I18N.fr["common.taxWarnings"].includes("{list}"));
   assert.ok(I18N.en["common.taxAuto"].includes("purchase tax group") && I18N.fr["common.taxAuto"].includes("groupe de taxes d'achat"));
 });
+
+// Decision 0024: the supplier invoice is filled from its PO / a reception, matched and taxed by the server
+test("supplier invoice: filled from the PO or a reception, matched, taxes proposed and editable", async () => {
+  const R = RES.invoices;
+  const fields = R.sections.flatMap((s) => s.fields);
+  const fd = (f) => fields.find((x) => x.f === f);
+  assert.equal(typeof fd("cNoCommAch").onPick, "function");
+  assert.equal(typeof fd("cFromReception").onPick, "function");
+  assert.equal(fd("cFromReception").lookup, "billable_receptions");
+  assert.deepEqual(fd("cFromReception").lookupParams({ cNoFourn: "PAPCEN", cNoCommAch: "990501", id: 7 }), { supplier: "PAPCEN", po: "990501", inv: 7 });
+  for (const f of ["cNoFourn", "dDateFacture"]) assert.equal(fd(f).recalc, true, f);
+  const col = (f) => R.lines.cols.find((c) => c.f === f);
+  for (const f of ["cCodeProduit", "dQuantite", "dCoutUnitaire", "iNoReception"]) assert.equal(col(f).recalc, true, f);
+  assert.equal(col("iNoReception").lookup, "billable_receptions");
+  assert.equal(col("match").show({}), false); // no PO: no match column
+  assert.equal(col("match").show({ cNoCommAch: "1" }), true);
+  assert.equal(R.totals.readonly, undefined); // the taxes stay editable
+  assert.deepEqual(R.totals.recalc, ["dTransport", "dTotalTPS", "dTotalTVP"]);
+  assert.equal(typeof R.recalc, "function");
+  // a Draft / Approved invoice is calculated when it opens; a Posted / Paid one shows what was saved (calc not asked)
+  for (const [s, on] of [["Draft", true], ["Approved", true], ["Posted", false], ["Paid", false]]) assert.equal(R.recalcOnOpen({ cStatut: s }), on, s);
+  // decision 0025 (item 1): a Posted / Paid invoice (lPosted: the status saved, from the server) opens read only; a
+  // Posted one is marked Paid with an action (a status picked on a Draft before Save does not lock the form)
+  assert.equal(R.locked({ lPosted: true, cStatut: "Posted" }, false), true);
+  assert.equal(R.locked({ lPosted: true, cStatut: "Paid" }, false), true);
+  assert.equal(R.locked({ lPosted: false, cStatut: "Posted" }, false), false);
+  assert.equal(R.locked({}, true), false);
+  const pay = R.actions.find((a) => a.id === "pay");
+  assert.equal(pay.perm, "edit");
+  assert.equal(pay.show({ lPosted: true, cStatut: "Posted" }, false), true);
+  assert.equal(pay.show({ lPosted: true, cStatut: "Paid" }, false), false);
+  assert.equal(pay.show({ lPosted: false, cStatut: "Posted" }, false), false);
+  assert.equal(pay.show({ lPosted: true, cStatut: "Posted" }, true), false);
+  assert.deepEqual(R.lines.typed, ["cCodeProduit", "cDescription", "dCoutUnitaire", "iNoReception"]);
+  // a new invoice line (quantity 1) is not "typed": a fill replaces it without asking
+  const { hasTyped } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  assert.equal(hasTyped(R.defaults().lines, R.lines.typed), false);
+  assert.equal(hasTyped([{ dQuantite: "1" }, { cDescription: " x " }], R.lines.typed), true);
+  assert.equal(hasTyped([{ cGL: "  " }], ["cGL"]), false);
+  assert.equal(hasTyped(undefined, R.lines.typed), false);
+  // the receptions' "Not invoiced yet" is set by the invoices: read only
+  for (const key of ["receptions", "po"]) assert.equal(RES[key].sections[0].fields.find((x) => x.f === "lUnbilled").readonly, true, key);
+  for (const k of ["common.replaceLines", "f.inv.cFromReception", "f.inv.cFromReception.help", "f.inv.match", "f.rec.lUnbilled.help", "f.po.lUnbilled.help", "inv.nothingLeft",
+    "inv.taxNote", "inv.taxDiff", "inv.match.qty", "inv.match.price", "inv.match.priceZero", "inv.match.not_on_po", "inv.match.rec_price",
+    "inv.match.allOk", "inv.match.summary", "err.unknown_reception", "err.reception_supplier", "err.reception_po", "err.reception_invoiced",
+    "err.match_failed", "sys.company.dMatchTolerancePct"]) {
+    assert.ok(I18N.en[k] && I18N.fr[k], k);
+  }
+});
+
+test("supplier invoice: the reception brought stays shown, a PO picked clears it", async () => {
+  const fields = RES.invoices.sections.flatMap((s) => s.fields);
+  const before = globalThis.fetch;
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    return { ok: true, status: 200, json: async () => ({ cNoCommAch: "PO-1001", cNoFourn: "FERME", cNomFourn: "Ferme", cDevise: "CAD", lines: [{ cCodeProduit: "FRAISE-IQF" }] }) };
+  };
+  try {
+    const rec = await fields.find((x) => x.f === "cFromReception").onPick("700001", { cNoCommAch: "PO-1001" });
+    assert.equal(rec.values.cFromReception, "700001");
+    assert.equal(rec.values.cNoCommAch, "PO-1001");
+    assert.match(urls[0], /reception=700001/);
+    const po = await fields.find((x) => x.f === "cNoCommAch").onPick("PO-1001", { cFromReception: "700001" });
+    assert.equal(po.values.cFromReception, "");
+  } finally {
+    globalThis.fetch = before;
+  }
+});
+
+test("a fill the user declines puts the field picked back (decision 0025, item 2)", async () => {
+  const { applyFill } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  const typed = RES.invoices.lines.typed;
+  const res = { values: { cNoCommAch: "990501", cNoFourn: "PAPCEN", cFromReception: "" }, lines: [{ cCodeProduit: "MON-27Q" }], empty: "inv.nothingLeft" };
+  // lines typed, the user keeps them: nothing applied, the PO goes back to the one before the pick
+  let asked = 0;
+  const kept = { cNoCommAch: "990777", cNoFourn: "TECBUR", lines: [{ cCodeProduit: "X", dQuantite: "1" }] };
+  assert.deepEqual(applyFill(kept, "cNoCommAch", "500101", res, typed, () => { asked += 1; return false; }), { applied: false, empty: "" });
+  assert.equal(asked, 1);
+  assert.deepEqual(kept, { cNoCommAch: "500101", cNoFourn: "TECBUR", lines: [{ cCodeProduit: "X", dQuantite: "1" }] });
+  const none = { cNoCommAch: "990777", lines: [{ cCodeProduit: "X" }] };
+  applyFill(none, "cNoCommAch", undefined, res, typed, () => false);
+  assert.equal(none.cNoCommAch, ""); // no PO before: empty again
+  // the user replaces them, or nothing was typed (not asked): everything applied
+  const yes = { cNoCommAch: "990501", lines: [{ cCodeProduit: "X" }] };
+  assert.deepEqual(applyFill(yes, "cNoCommAch", "", res, typed, () => true), { applied: true, empty: "" });
+  assert.equal(yes.cNoFourn, "PAPCEN");
+  assert.deepEqual(yes.lines, res.lines);
+  const fresh = { cNoCommAch: "990501", lines: [{ dQuantite: "1" }] };
+  assert.equal(applyFill(fresh, "cNoCommAch", "", res, typed, () => { throw new Error("not asked"); }).applied, true);
+  // nothing left to bring: the header is applied, the lines kept, the text to show returned
+  const empty = { cNoCommAch: "990501", lines: [{ cCodeProduit: "X" }] };
+  assert.deepEqual(applyFill(empty, "cNoCommAch", "", { ...res, lines: [] }, typed, () => false), { applied: true, empty: "inv.nothingLeft" });
+  assert.deepEqual(empty.lines, [{ cCodeProduit: "X" }]);
+  assert.deepEqual(applyFill({}, "cNoCommAch", "", null, typed, () => true), { applied: false, empty: "" });
+});
+
+test("a posted invoice shows what its posting did to the stock cost (decision 0025)", async () => {
+  const { invoiceCostHtml } = await import(pathToFileURL(join(STATIC, "js", "resources", "erp.js")).href);
+  const { t } = await import(pathToFileURL(join(STATIC, "js", "core.js")).href);
+  assert.equal(invoiceCostHtml({ lPosted: false, costAdjustments: [{}] }), "");
+  assert.equal(invoiceCostHtml({ lPosted: true, costAdjustments: [], costWarnings: [] }), "");
+  const row = { iLine: 1, cReception: "990711", iReceptionLine: 2, cProduct: "P<1>", cCostMethod: "std", dQty: "10", dBookedUnitCost: "10.00",
+    dInvoiceUnitCost: "10.50", dTotalDiff: "5.00", dStockAmount: "0.00", dAmount: "5.00", dAvgBefore: "10.00", dAvgAfter: "10.50", iMovement: 42 };
+  const { setUser } = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
+  const shown = () => invoiceCostHtml({ lPosted: true, costAdjustments: [row], costWarnings: [{ iLine: 2, cProduct: "P2", cReception: "990712", code: "not_in_stock", detail: "" }] });
+  setUser({ permissions: ["ap.invoices:view", "inv.movements:view"] });
+  const html = shown();
+  assert.match(html, /990711-2/);
+  assert.match(html, /P&lt;1&gt;/); // escaped
+  assert.match(html, /href="#\/inv\/movements\/42"/);
+  setUser({ permissions: ["ap.invoices:view"] }); // may not open the stock movements: the number, no link
+  assert.doesNotMatch(shown(), /href="#\/inv\/movements/);
+  assert.match(shown(), /<td>42<\/td>/);
+  setUser(null);
+  assert.ok(html.includes(t("inv.costWarn.not_in_stock", { r: "990712", d: "" })));
+  assert.ok(html.includes(t("o.cost.std")));
+  for (const k of ["inv.pay", "inv.pay.confirm", "inv.pay.done", "inv.cost.title", "inv.cost.help", "inv.cost.line", "inv.cost.booked", "inv.cost.invoiced",
+    "inv.cost.diff", "inv.cost.stock", "inv.cost.ppv", "inv.cost.avg", "inv.cost.movement", "menu.ap.ppv", "o.mv.VAL",
+    "ppv.title", "ppv.subtitle", "ppv.from", "ppv.to", "ppv.supplier", "ppv.export", "ppv.account", "ppv.none", "ppv.totalDiff", "ppv.totalStock", "ppv.total", "ppv.note",
+    "pv.doc.purchase_price_variances.user",
+    ...["no_reception", "unknown_reception", "not_in_stock", "currency_mismatch", "qty_over_received", "not_on_reception"].map((c) => "inv.costWarn." + c)]) {
+    assert.ok(I18N.en[k] && I18N.fr[k], k);
+  }
+});
+
+test("a value adjustment (VAL) is listed, never typed on the Stock movements form", async () => {
+  const { MOVE_TYPES, MANUAL_MOVE_TYPES } = await import(pathToFileURL(join(STATIC, "js", "resources", "inventory.js")).href);
+  assert.ok(MOVE_TYPES.includes("VAL") && !MANUAL_MOVE_TYPES.includes("VAL"));
+  const R = RES.movements;
+  const types = R.sections.flatMap((s) => s.fields).filter((fd) => fd.f === "cType");
+  const shownNew = types.filter((fd) => fd.show({}, true));
+  assert.equal(shownNew.length, 1);
+  assert.ok(!shownNew[0].options.some(([v]) => v === "VAL"));
+  const shownSaved = types.filter((fd) => fd.show({ cType: "VAL" }, false));
+  assert.equal(shownSaved.length, 1);
+  assert.ok(shownSaved[0].options.some(([v]) => v === "VAL"));
+  assert.ok(R.filters.find((f) => f.f === "cType").options.some(([v]) => v === "VAL"));
+  const { docOf } = await import(pathToFileURL(join(STATIC, "js", "screens", "stockcard.js")).href);
+  assert.equal(docOf({ cDocType: "INV", cDocNo: "12" }).path, "/invoices/12");
+});
+
+test("supplier invoice: the match and tax texts of the server's answer", async () => {
+  const { matchText, matchSummaryText, invoiceTaxWarnings } = await import(pathToFileURL(join(STATIC, "js", "resources", "erp.js")).href);
+  const { t } = await import(pathToFileURL(join(STATIC, "js", "core.js")).href);
+  assert.equal(matchText(null), "");
+  assert.equal(matchText({ ok: true, issues: [] }), "✓");
+  const text = matchText({ ok: false, issues: [{ code: "qty", dOpen: "3" }, { code: "price", dPct: "7.14" }, { code: "not_on_po" }] });
+  assert.equal(text, [t("inv.match.qty", { d: "3" }), t("inv.match.price", { d: "+7.14" }), t("inv.match.not_on_po")].join(" · "));
+  assert.ok(matchText({ ok: false, issues: [{ code: "price", dPct: "-3.00" }] }).includes("-3.00"));
+  assert.equal(matchText({ ok: false, issues: [{ code: "price", dPct: "" }] }), t("inv.match.priceZero"));
+  assert.equal(matchSummaryText({}), "");
+  assert.equal(matchSummaryText({ matchSummary: { iChecked: 0, iOk: 0, iBlocking: 0, dTolerance: "2" } }), "");
+  assert.equal(matchSummaryText({ matchSummary: { iChecked: 2, iOk: 2, iBlocking: 0, dTolerance: "2" } }), t("inv.match.allOk", { n: 2, tol: "2" }));
+  assert.equal(matchSummaryText({ matchSummary: { iChecked: 3, iOk: 1, iBlocking: 2, dTolerance: "5" } }), t("inv.match.summary", { ok: 1, n: 3, b: 2, tol: "5" }));
+  assert.deepEqual(invoiceTaxWarnings({}), []);
+  const w = invoiceTaxWarnings({ cDevise: "CAD", taxDiff: [{ f: "dTotalTPS", dCalc: "15.00" }], taxWarnings: ["QC: QST 2026-11-30"] });
+  assert.equal(w.length, 2);
+  assert.ok(w[0].startsWith(t("f.dTotalTPS")) && w[0].includes("15"));
+  assert.ok(w[1].includes("QC: QST 2026-11-30"));
+});
+
+// Decision 0026: the GL account, cost center and project of a document line come from its product
+test("document lines: GL, cost center and project columns on the purchase and sales lines; projects screen", async () => {
+  const { ACCOUNT_COLS, PROJECT_COL } = await import(pathToFileURL(join(STATIC, "js", "resources", "erp.js")).href);
+  assert.deepEqual(ACCOUNT_COLS.map((c) => c.f), ["cGL", "cCC1", "cCC2", "cProject"]);
+  assert.deepEqual(ACCOUNT_COLS.map((c) => c.lookup), ["gl", "cc1", "cc2", "projects"]);
+  assert.equal(PROJECT_COL.lookup, "projects");
+  for (const key of ["po", "receptions", "invoices", "salesinvoices"]) {
+    const cols = RES[key].lines.cols.map((c) => c.f);
+    for (const f of ["cGL", "cCC1", "cCC2", "cProject"]) assert.ok(cols.includes(f), `${key}: ${f}`);
+  }
+  // the warning of the lines without a GL account: under the totals of the purchase forms (their product field)
+  assert.equal(RES.po.totals.noGL, "cProductcode");
+  assert.equal(RES.receptions.totals.noGL, "CodeArticle");
+  assert.equal(RES.invoices.totals.noGL, "cCodeProduit");
+  // the product's project is picked from the projects list
+  assert.equal(fieldsOf(RES.products).find((fd) => fd.f === "cProject").lookup, "projects");
+  const P = RES.projects;
+  assert.equal(P.api, "projects");
+  assert.equal(P.route, "/gl/projects");
+  assert.deepEqual(fieldsOf(P).map((fd) => fd.f), ["cCode", "lActive", "cDesc", "cDescEN"]);
+  for (const k of [P.title, P.sub, P.one, P.newTitle, "menu.gl.projects", "f.cProject", "common.noGL", "err.unknown_project"]) {
+    assert.ok(I18N.en[k] && I18N.fr[k], k);
+  }
+  const { MENU } = await import(pathToFileURL(join(STATIC, "js", "routes.js")).href);
+  const gl = MENU.find((m) => m.k === "gl").items.filter((i) => typeof i === "object").map((i) => [i.k, i.route]);
+  assert.deepEqual(gl, [["gl.accounts", "/gl"], ["gl.projects", "/gl/projects"]]);
+});
+
+test("document lines: a fill keeps what was typed, and lines without a GL account are listed", async () => {
+  const { glWarnings, linesWithoutGL, mergeEdits, receptionLinesFromPo } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  const { t } = await import(pathToFileURL(join(STATIC, "js", "core.js")).href);
+  // a reception filled from its PO: the PO line's accounts are not copied (the server fills them, usable ones only)
+  const rec = receptionLinesFromPo([
+    { cProductcode: "A", cProductDesc: "Item A", dQuantity: "2", dUnitCost: "5.00", cGL: "5100", cCC1: "200", cCC2: "310", cProject: "P-1" },
+  ]);
+  assert.deepEqual(rec, [{ CodeArticle: "A", Description: "Item A", QuantiteCommandee: "2", QuantiteRecue: "2", PrixUnitaire: "5.00" }]);
+  assert.deepEqual(receptionLinesFromPo(undefined), []);
+  // the server's answer fills the empty GL of a product picked; a GL typed while it was out is kept (only empty
+  // fields are filled: the user's value wins)
+  const typed = { cProductcode: "A", cGL: "" };
+  const other = { cProductcode: "B", cGL: "" };
+  const sent = { lines: [typed, other] };
+  typed.cGL = "5999"; // typed during the recalculation
+  const res = { lines: [{ cProductcode: "A", cGL: "1550", cCC1: "200" }, { cProductcode: "B", cGL: "5300", cCC1: "" }] };
+  const merged = mergeEdits(res, { lines: [typed, other] }, { fields: new Set(), lines: [["lines", typed, "cGL"]] }, sent);
+  assert.equal(merged.lines[0].cGL, "5999");
+  assert.equal(merged.lines[0].cCC1, "200"); // the empty cost center was filled
+  assert.equal(merged.lines[1].cGL, "5300"); // not typed: the product's
+  // the cost center is one value: a CC1 typed during the recalculation keeps its own (empty) CC2, never the server's
+  const cc = { cProductcode: "A", cCC1: "", cCC2: "" };
+  const ccSent = { lines: [cc] };
+  cc.cCC1 = "100";
+  const ccRes = { lines: [{ cProductcode: "A", cGL: "1310", cCC1: "200", cCC2: "310" }] };
+  const ccMerged = mergeEdits(ccRes, { lines: [cc] }, { fields: new Set(), lines: [["lines", cc, "cCC1"]] }, ccSent);
+  assert.deepEqual([ccMerged.lines[0].cCC1, ccMerged.lines[0].cCC2, ccMerged.lines[0].cGL], ["100", "", "1310"]);
+  const sub = { cCC1: "", cCC2: "" };
+  sub.cCC2 = "210";
+  const subRes = mergeEdits({ lines: [{ cCC1: "200", cCC2: "310" }] }, { lines: [sub] }, { fields: new Set(), lines: [["lines", sub, "cCC2"]] }, { lines: [sub] });
+  assert.deepEqual([subRes.lines[0].cCC1, subRes.lines[0].cCC2], ["", "210"]);
+  // the warning: lines with a product and no GL account (an empty line, or a GL of blanks, as the server reads them)
+  const lines = [{ cProduct: "A", cGL: "4000" }, { cProduct: "B", cGL: "" }, { cProduct: "", cGL: "" }, { cProduct: "C", cGL: "  " }, { cProduct: "D" }];
+  assert.deepEqual(linesWithoutGL(lines, "cProduct"), [2, 4, 5]);
+  assert.deepEqual(glWarnings(lines, "cProduct"), [t("common.noGL", { list: "2, 4, 5" })]);
+  assert.deepEqual(glWarnings([{ cProduct: "A", cGL: "4000" }], "cProduct"), []);
+  assert.deepEqual(glWarnings(lines, undefined), []); // a form without totals.noGL: none
+  assert.deepEqual(glWarnings(undefined, "cProduct"), []);
+  // the sales invoice shows it under its totals (its own panel), and nothing when every line has its GL
+  const panel = RES.salesinvoices.panel;
+  assert.ok(panel.html({ lines: [{ cProduct: "A", cGL: "" }], taxes: [] }).includes(t("common.noGL", { list: "1" })));
+  assert.ok(!panel.html({ lines: [{ cProduct: "A", cGL: "4000" }], taxes: [] }).includes("warn"));
+});

@@ -31,6 +31,7 @@ export function docOf(m) {
     case "PO": return { label: `${t("o.doc.PO")} ${no}`, path: no ? `/po/${enc(no)}` : "" };
     case "PROD": return { label: `${t("stc.d.order")} ${no}`, path: no ? `/prod/orders/${enc(no)}` : "" };
     case "CNT": return { label: `${t("stc.d.count")} ${no}`, path: no ? `/inv/counts/${enc(no)}` : "" };
+    case "INV": return { label: `${t("o.doc.INV")} ${no}`, path: no ? `/invoices/${enc(no)}` : "" }; // a supplier invoice (VAL)
     case "SO": return { label: `${t(m.cType === "ADJ" ? "stc.d.credit" : "stc.d.invoice")} ${no}`, path: m.iDocId !== "" && m.iDocId != null ? `/sales/invoices/${enc(m.iDocId)}` : "" };
     default: return { label: no ? `${t("o.doc." + (m.cDocType || "MAN"))} ${no}` : "", path: "" };
   }

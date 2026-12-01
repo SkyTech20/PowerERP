@@ -48,7 +48,7 @@ Une commande ouverte pour une période, reçue et facturée en plusieurs fois.
 
 ### Non facturé {#pur.po.lUnbilled}
 
-Coché : la commande attend encore une facture fournisseur (coché sur une nouvelle commande). Une facture fournisseur le décoche quand elle facture toutes les réceptions de la commande. La quantité *en commande* d'un produit (Stock en main, Réapprovisionnement) ne compte que les commandes non facturées, moins ce qui a été reçu.
+Coché : la commande attend encore une facture fournisseur (coché sur une nouvelle commande). Lecture seule : les factures fournisseur le gèrent. Il est décoché quand les factures facturent toutes les réceptions de la commande, et coché à nouveau quand l'une d'elles attend de nouveau une facture (une facture supprimée, une réception corrigée). Enregistrer la commande ne le change jamais. La quantité *en commande* d'un produit (Stock en main, Réapprovisionnement) ne compte que les commandes non facturées, moins ce qui a été reçu.
 
 ## Lignes {#pur.po.lines}
 
@@ -73,6 +73,22 @@ Quantité commandée, dans l'unité de stock.
 ### Coût unitaire {#pur.po.lines.dUnitCost}
 
 Prix d'une unité.
+
+### GL {#pur.po.lines.cGL}
+
+Le compte du grand livre où la ligne est imputée. Vide, il est rempli à partir du produit quand la ligne en reçoit un : le *GL - inventaire* du produit s'il est stocké, sinon son *GL - achats / dépenses*. Une valeur saisie est gardée. Un produit qui n'en a pas le laisse vide : les totaux montrent alors *Lignes sans compte GL* ; l'enregistrement fonctionne quand même. Les réceptions et la facture fournisseur de la commande le reprennent.
+
+### CC1 {#pur.po.lines.cCC1}
+
+Le département (centre de coûts) de la ligne, choisi dans la liste (**Grand livre > Comptes GL / Centres de coûts**, onglet **Centres de coûts**). Obligatoire quand le compte GL de la ligne a *Exige un centre de coûts*. Vide (avec CC2), il prend le *Centre de coûts* du produit.
+
+### CC2 {#pur.po.lines.cCC2}
+
+Un sous-département du département en CC1 (la liste ne montre que les siens). Vide : le département lui-même.
+
+### Projet {#pur.po.lines.cProject}
+
+Le projet de la ligne (**Grand livre > Projets**). Vide, il prend le projet du produit. Il doit exister et être actif.
 
 ## Totaux {#pur.po.totals}
 

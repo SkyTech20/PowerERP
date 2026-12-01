@@ -20,6 +20,7 @@ Filters: Type and Warehouse. **New** creates a movement.
 | Adjustment | Corrects the stock. | Positive adds, negative removes. |
 | Count | The difference found by a physical count (usually made by **Physical count** when it is posted). | Positive or negative. |
 | Reservation | Sets stock aside: it stays on hand but is no longer available. | Positive reserves, negative releases. |
+| Value adjustment | Changes the value of the stock, not its quantity: written when a supplier invoice is posted at another price than its reception (document *Invoice*, see [Purchase price variance](#ap.ppv)). It cannot be typed here, and it is not on the stock card. | 0. |
 
 ## General {#inv.movements.general}
 

@@ -13,6 +13,7 @@ mapped are kept in the JSONB column `extra`, so nothing sent by SkyAI or found i
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     Date,
     DateTime,
@@ -22,6 +23,7 @@ from sqlalchemy import (
     Numeric,
     Table,
     Text,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -66,6 +68,11 @@ PO_LINE = {
     "dFreight": ("freight", "d"),
     "dGST": ("gst", "d"),
     "dPST": ("pst", "d"),
+    # the accounting of the line (docs/decisions/0026); getPODetails.p does not send them (_PO_DETAIL_KEYS)
+    "cGL": ("gl_account", "s"),
+    "cCC1": ("cc1", "s"),
+    "cCC2": ("cc2", "s"),
+    "cProject": ("project", "s"),
 }
 
 # ------------------------------------------------------------------ receptions
@@ -123,6 +130,7 @@ REC_LINE = {
     "cGL": ("gl_account", "s"),
     "cCC1": ("cc1", "s"),
     "cCC2": ("cc2", "s"),
+    "cProject": ("project", "s"),  # docs/decisions/0026; getReceivingDetails.p does not send it
     # where and how the line went into the stock: location, lot (ours), the supplier's lot, serial number, expiry
     "cLocation": ("location", "s"),
     "cLot": ("lot", "s"),
@@ -156,6 +164,7 @@ INV_LINE = {
     "cGL": ("gl_account", "s"),
     "cCC1": ("cc1", "s"),
     "cCC2": ("cc2", "s"),
+    "cProject": ("project", "s"),  # docs/decisions/0026
     "iNoReception": ("reception_no", "s"),
 }
 
@@ -243,3 +252,51 @@ ap_invoices = Table(
     ),
 )
 ap_invoice_lines = _line_table("ap_invoice_lines", "ap_invoices", _cols(INV_LINE))
+
+# The purchase price variance (decision 0025): one row per piece of a posted supplier invoice line on a reception line
+# put in the stock (invoice line x reception line). What is still on hand absorbs the difference in the average cost
+# (stock_amount); the rest, the goods already gone (or all of it for a standard-cost product), is the variance
+# (amount); amount + stock_amount = total_diff. The rows are written once, when the invoice is posted (or when its
+# reception is put in the stock after it), and never changed; qty also says how much of the reception line was
+# adjusted already (a second invoice of the same line takes what is left).
+purchase_price_variances = Table(
+    "purchase_price_variances",
+    Base.metadata,
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
+    Column("company_id", BigInteger, ForeignKey("companies.id"), nullable=False),
+    Column("invoice_id", BigInteger, ForeignKey("ap_invoices.id", ondelete="RESTRICT"), nullable=False),
+    Column("invoice_no", Integer, nullable=False),  # the ERP number of the invoice (/api/invoices/<no>)
+    Column("invoice_number", Text, nullable=True),  # the supplier's number (cNoFacture)
+    Column("invoice_line", Integer, nullable=False),  # no FK: the lines are written again on Posted -> Paid
+    Column("reception_no", Text, nullable=False),
+    Column("reception_line", Integer, nullable=False),
+    Column("product", Text, nullable=False),
+    Column("supplier_code", Text, nullable=True),
+    Column("cost_method", Text, nullable=False),
+    Column("qty", Numeric, nullable=False),
+    Column("invoice_price", Numeric, nullable=False),  # in the invoice's currency
+    Column("currency", Text, nullable=True),
+    Column("exchange_rate", Numeric, nullable=False),
+    Column("invoice_unit_cost", Numeric, nullable=False),  # company currency: the new last cost
+    Column("booked_unit_cost", Numeric, nullable=False),  # the cost the reception put in the stock
+    Column("unit_diff", Numeric, nullable=False),
+    Column("total_diff", Numeric, nullable=False),
+    Column("stock_qty", Numeric, nullable=False),
+    Column("stock_amount", Numeric, nullable=False),
+    Column("amount", Numeric, nullable=False),
+    Column("gl_account", Text, nullable=True),
+    Column("cc1", Text, nullable=True),
+    Column("cc2", Text, nullable=True),
+    Column("avg_before", Numeric, nullable=True),
+    Column("avg_after", Numeric, nullable=True),
+    Column("movement_no", BigInteger, nullable=True),  # the VAL movement (none when nothing changed)
+    Column("invoice_date", Date, nullable=False),
+    Column("posted_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("user", Text, nullable=False),
+    CheckConstraint("cost_method IN ('avg', 'std')", name="ck_ppv_cost_method"),
+    CheckConstraint("qty > 0", name="ck_ppv_qty"),
+    Index("uq_ppv_piece", "invoice_id", "invoice_line", "reception_no", "reception_line", unique=True),
+    Index("ix_ppv_reception", "company_id", "reception_no", "reception_line"),
+    Index("ix_ppv_period", "company_id", "invoice_date"),
+    Index("ix_ppv_supplier", "company_id", text("lower(supplier_code)"), "invoice_date"),
+)

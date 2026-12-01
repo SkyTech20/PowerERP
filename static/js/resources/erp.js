@@ -1,6 +1,7 @@
 /* PowerERP: General ledger, suppliers, purchasing, invoices and users: list / form definitions. */
 import { CURRENCIES, api, esc, fmtDateTime, lang, localDate, money, num, roleName, sourceBadge, statusBadge, t, yesNo } from "../core.js";
 import { RES } from "../registry.js";
+import { canOpen } from "../routes.js";
 import { setPrefill } from "../state.js";
 
 // General ledger: the type of an account, the descriptions in the language of the screen (English: else French)
@@ -13,6 +14,11 @@ export const CC_COLS = [
   { f: "cCC1", l: "f.lCC1", w: "w-sm", lookup: "cc1" },
   { f: "cCC2", l: "f.lCC2", w: "w-sm", lookup: "cc2", lookupParams: (m, ln) => ({ cc1: ln.cCC1 || "-" }) },
 ];
+// The accounting of a document line (docs/decisions/0026): GL account, cost center, project. The empty ones are
+// filled by the server from the line's product (on each recalculation and on Save); a value typed is kept.
+export const PROJECT_COL = { f: "cProject", l: "f.cProject", w: "w-sm", lookup: "projects" };
+// The lines with a product and no GL account are listed under the totals (totals.noGL, form.js glWarnings).
+export const ACCOUNT_COLS = [{ f: "cGL", l: "f.cGL", w: "w-sm", lookup: "gl" }, ...CC_COLS, PROJECT_COL];
 
 // Receptions: put into the stock (Check shows what goes in; Put in stock posts it, then the reception is locked)
 const recBadge = (posted) => `<span class="badge ${posted ? "yes" : ""}">${esc(t(posted ? "rec.badge.posted" : "rec.badge.pending"))}</span>`;
@@ -56,6 +62,77 @@ const recStock = {
       <span class="help muted">${esc(t(check ? "rec.stock.help" : "rec.stock.helpDone"))}</span></div><div class="card-body">${problems}${warnings}${body}</div></div>`;
   },
 };
+
+// Supplier invoices from their PO and receptions (docs/decisions/0024): the server says what is received and not
+// invoiced yet (invoices/billable), matches each line (PO x reception x invoice) and proposes the TPS / TVQ (invoices/calc).
+// A fill (onPick): the PO or the reception picked gives the supplier, the currency and the lines left to invoice.
+// "Bring a reception" keeps showing the reception picked (not saved: the server ignores it); a PO picked clears it.
+const invFill = (params, keepReception = false) => async (code, m) => {
+  if (!code) return null;
+  const q = new URLSearchParams({ ...params(code, m), ...(m.id ? { inv: m.id } : {}) });
+  const res = await api("invoices/billable?" + q.toString());
+  return {
+    values: { cNoCommAch: res.cNoCommAch, cNoFourn: res.cNoFourn, cNomFourn: res.cNomFourn, cDevise: res.cDevise, cFromReception: keepReception ? code : "" },
+    lines: res.lines, empty: "inv.nothingLeft",
+  };
+};
+// The receptions left to invoice, of the invoice's supplier and PO (the invoice's own lines do not count)
+const billableReceptions = (m) => ({ supplier: m.cNoFourn || "", po: m.cNoCommAch || "", inv: m.id || "" });
+
+// The match of an invoice line (the server's, matching.py) as text: a check mark, or its issues. "" when not matched.
+export function matchText(match) {
+  if (!match) return "";
+  if (match.ok) return t("inv.match.ok");
+  return match.issues.map((i) => {
+    if (i.code === "qty") return t("inv.match.qty", { d: i.dOpen });
+    if (i.code === "price") return i.dPct === "" ? t("inv.match.priceZero") : t("inv.match.price", { d: (Number(i.dPct) > 0 ? "+" : "") + i.dPct });
+    if (i.code === "rec_price") return t("inv.match.rec_price", { d: i.dRecPrice });
+    return t("inv.match." + i.code);
+  }).join(" · ");
+}
+const matchCell = (v) => (v ? `<span class="${v.ok ? "ok" : "warn"}">${esc((v.ok ? "" : "⚠ ") + matchText(v))}</span>` : "");
+
+// The summary under the title ("" for an invoice without a PO, or without a line to match)
+export function matchSummaryText(m) {
+  const s = m && m.matchSummary;
+  if (!s || !s.iChecked) return "";
+  const p = { n: s.iChecked, ok: s.iOk, b: s.iBlocking, tol: s.dTolerance };
+  return t(s.iOk === s.iChecked ? "inv.match.allOk" : "inv.match.summary", p);
+}
+
+// Under the totals: a tax typed that differs from the calculated one by more than 0.02, a tax without a rate
+export function invoiceTaxWarnings(m) {
+  const out = (m.taxDiff || []).map((d) => t("inv.taxDiff", { f: t("f." + d.f), c: money(d.dCalc, m.cDevise) }));
+  if ((m.taxWarnings || []).length) out.push(t("common.taxWarnings", { list: m.taxWarnings.join(", ") }));
+  return out;
+}
+
+// What posting the invoice did to the stock cost (decision 0025): one line per piece (invoice line x reception line),
+// the part the stock absorbed and the purchase price variance (company currency, the stock's); and why lines were not
+// adjusted. Posted / Paid only.
+const movementLink = (no) => (canOpen(`/inv/movements/${no}`) ? `<a href="#/inv/movements/${esc(no)}">${esc(no)}</a>` : esc(no));
+export function invoiceCostHtml(m) {
+  if (!m || !m.lPosted) return "";
+  const rows = m.costAdjustments || [];
+  const warns = m.costWarnings || [];
+  if (!rows.length && !warns.length) return "";
+  const num = (l) => `<th class="num">${esc(t(l))}</th>`;
+  const table = rows.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("inv.cost.line"))}</th>
+    <th>${esc(t("f.iNoReception"))}</th><th>${esc(t("f.cCodeProduit"))}</th>${num("f.dQuantite")}${num("inv.cost.booked")}${num("inv.cost.invoiced")}
+    ${num("inv.cost.diff")}${num("inv.cost.stock")}${num("inv.cost.ppv")}${num("inv.cost.avg")}<th>${esc(t("inv.cost.movement"))}</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td>${esc(r.iLine)}</td><td>${esc(r.cReception)}-${esc(r.iReceptionLine)}</td>
+      <td>${esc(r.cProduct)}${r.cCostMethod === "std" ? ` <span class="badge">${esc(t("o.cost.std"))}</span>` : ""}</td>
+      <td class="num">${esc(r.dQty)}</td><td class="num">${esc(r.dBookedUnitCost)}</td><td class="num">${esc(r.dInvoiceUnitCost)}</td>
+      <td class="num">${esc(money(r.dTotalDiff))}</td><td class="num">${esc(money(r.dStockAmount))}</td>
+      <td class="num">${esc(money(r.dAmount))}</td><td class="num">${esc(r.dAvgBefore)} → ${esc(r.dAvgAfter)}</td>
+      <td>${r.iMovement ? movementLink(r.iMovement) : ""}</td></tr>`).join("")}</tbody></table></div>`
+    : "";
+  const list = warns.length ? `<div class="alert"><ul>${warns.map((w) => `<li>${esc(t("inv.cost.line"))} ${esc(w.iLine)}${w.cProduct ? " (" + esc(w.cProduct) + ")" : ""}: `
+    + `${esc(t("inv.costWarn." + w.code, { d: w.detail || "", r: w.cReception || "" }))}</li>`).join("")}</ul></div>` : "";
+  return `<div class="card"><div class="card-head"><h2>${esc(t("inv.cost.title"))}</h2><span class="help muted">${esc(t("inv.cost.help"))}</span></div>
+    <div class="card-body">${list}${table}</div></div>`;
+}
+const invCosts = { html: invoiceCostHtml };
 
 // The label of a field named in a problem
 const REC_FIELD_LABEL = {
@@ -111,6 +188,22 @@ Object.assign(RES, {
         run: (m) => { setPrefill({ key: "cc", values: { cCC1: m.cCC1 } }); location.hash = "#/gl/cc/new"; } },
     ],
   },
+  // Projects (decision 0026): from the accounting system, like the GL accounts; their own screen and permission
+  projects: {
+    api: "projects", route: "/gl/projects", title: "gl.proj.title", sub: "gl.proj.subtitle", one: "gl.proj.one", newTitle: "gl.proj.new",
+    id: (r) => r.cCode, label: (r) => `${r.cCode} — ${glDesc(r)}`, sort: "cCode",
+    filters: [activeFilter],
+    columns: [
+      { f: "cCode", l: "f.cCode" }, { f: "cDesc", l: "f.cDesc", wrap: true, fmt: (v, r) => esc(glDesc(r)) },
+      { f: "lActive", l: "opt.active", fmt: yesNo },
+    ],
+    defaults: { lActive: true },
+    sections: [{ t: "common.general", help: "gl.proj.help", fields: [
+      { f: "cCode", l: "f.cCode", req: true, key: true, help: "gl.proj.cCode.help" },
+      { f: "lActive", l: "opt.active", type: "check" },
+      { f: "cDesc", l: "f.cDescFR", req: true, span: 2 }, { f: "cDescEN", l: "f.cDescEN", span: 2 },
+    ] }],
+  },
   suppliers: {
     api: "suppliers", route: "/suppliers", title: "sup.title", sub: "sup.subtitle", one: "sup.one", newTitle: "sup.new",
     id: (r) => r.cCode, label: (r) => `${r.cCode} — ${r.cName}`, sort: "cName",
@@ -156,26 +249,50 @@ Object.assign(RES, {
       { f: "cStatut", l: "f.cStatut", fmt: statusBadge }, { f: "cSource", l: "f.cSource", fmt: sourceBadge },
     ],
     defaults: () => ({ cDevise: "CAD", cStatut: "Draft", dDateFacture: localDate(), dTransport: "0.00", dTotalTPS: "0.00", dTotalTVP: "0.00", lines: [{ dQuantite: "1" }] }),
+    // the 3-way match of the invoice (the server's), under the title
+    sub2: (m) => matchSummaryText(m),
+    // Posted / Paid (lPosted: the status saved, from the server): in the books, read only; a Posted one can only be
+    // marked Paid (decision 0008), with the action below
+    locked: (m, isNew) => !isNew && !!m.lPosted,
+    actions: [
+      { id: "pay", l: "inv.pay", perm: "edit", primary: true, show: (m, isNew) => !isNew && m.lPosted && m.cStatut === "Posted",
+        confirm: "inv.pay.confirm", done: "inv.pay.done", run: (m, ctx) => api(ctx.path, { method: "PUT", body: { ...m, cStatut: "Paid" } }) },
+    ],
+    panels: [invCosts],
     sections: [{ t: "common.general", fields: [
-      { f: "cNoFourn", l: "f.cNoFourn", req: true, lookup: "suppliers", fill: "cNomFourn" },
+      { f: "cNoFourn", l: "f.cNoFourn", req: true, lookup: "suppliers", fill: "cNomFourn", recalc: true },
       { f: "cNomFourn", l: "f.cNomFourn", readonly: true, span: 2 },
       { f: "cStatut", l: "f.cStatut", type: "select", options: ["Draft", "Approved", "Posted", "Paid"].map((s) => [s, "status." + s]) },
       { f: "cNoFacture", l: "f.cNoFacture", req: true },
-      { f: "dDateFacture", l: "f.dDateFacture", req: true, type: "date" },
-      { f: "cNoCommAch", l: "f.cNoCommAch", lookup: "po" },
+      { f: "dDateFacture", l: "f.dDateFacture", req: true, type: "date", recalc: true },
+      // picking the PO fills the supplier, the currency and the lines received and not invoiced yet
+      { f: "cNoCommAch", l: "f.cNoCommAch", lookup: "po", lookupParams: (m) => ({ supplier: m.cNoFourn || "" }), onPick: invFill((code) => ({ po: code })) },
       { f: "cDevise", l: "f.cDevise", type: "select", options: CURRENCIES.map((c) => [c, c]), raw: true },
+      // or one reception only (not saved: it fills the lines)
+      { f: "cFromReception", l: "f.inv.cFromReception", lookup: "billable_receptions", lookupParams: billableReceptions,
+        onPick: invFill((code, m) => ({ reception: code, po: m.cNoCommAch || "" }), true), help: "f.inv.cFromReception.help" },
     ] }],
     currency: (m) => m.cDevise,
     lines: {
       cols: [
-        { f: "cCodeProduit", l: "f.cCodeProduit", w: "w-md" }, { f: "cDescription", l: "f.cDescription", w: "w-lg" },
-        { f: "dQuantite", l: "f.dQuantite", w: "w-xs", n: true }, { f: "dCoutUnitaire", l: "f.dCoutUnitaire", w: "w-sm", n: true },
-        { f: "cGL", l: "f.cGL", w: "w-sm", lookup: "gl" }, ...CC_COLS,
-        { f: "iNoReception", l: "f.iNoReception", w: "w-sm" },
+        { f: "cCodeProduit", l: "f.cCodeProduit", w: "w-md", recalc: true }, { f: "cDescription", l: "f.cDescription", w: "w-lg" },
+        { f: "dQuantite", l: "f.dQuantite", w: "w-sm", n: true, recalc: true }, { f: "dCoutUnitaire", l: "f.dCoutUnitaire", w: "w-sm", n: true, recalc: true },
+        ...ACCOUNT_COLS,
+        { f: "iNoReception", l: "f.iNoReception", w: "w-sm", lookup: "billable_receptions", lookupParams: (m) => billableReceptions(m), recalc: true },
+        { f: "match", l: "f.inv.match", w: "w-md", fmt: matchCell, show: (m) => !!m.cNoCommAch },
       ],
       amountLabel: "f.dMontant", amount: (l) => num(l.dQuantite) * num(l.dCoutUnitaire),
+      newLine: () => ({ dQuantite: "1" }),
+      typed: ["cCodeProduit", "cDescription", "dCoutUnitaire", "iNoReception"], // a fill asks before replacing these lines
+      recalcOnRemove: true,
     },
-    totals: { sub: "dSousTotal", extras: ["dTransport", "dTotalTPS", "dTotalTVP"], total: "dTotalFacture" },
+    // TPS / TVQ proposed by the server and editable (the supplier's paper invoice may differ): they follow the
+    // calculation until an amount is typed (matching.follow_tax); a typed amount that differs is shown, not refused
+    totals: { sub: "dSousTotal", extras: ["dTransport", "dTotalTPS", "dTotalTVP"], total: "dTotalFacture", recalc: ["dTransport", "dTotalTPS", "dTotalTVP"], note: "inv.taxNote", warnings: invoiceTaxWarnings, noGL: "cCodeProduit" },
+    recalc: (m) => api("invoices/calc", { method: "POST", body: m }),
+    // an existing Draft / Approved invoice shows its match and the taxes calculated (nothing saved until Save); a
+    // Posted / Paid one shows what was saved (the server's view: its taxes, its total, its match)
+    recalcOnOpen: (m) => !["Posted", "Paid"].includes(m.cStatut),
   },
   po: {
     api: "purchase-orders", route: "/po", title: "po.title", sub: "po.subtitle", one: "po.one", newTitle: "po.new",
@@ -199,13 +316,15 @@ Object.assign(RES, {
       { f: "cApplicantCode", l: "f.cApplicantCode" },
       { f: "COMPANY", l: "f.COMPANY", readonly: true },
       { f: "lBlanketOrder", l: "f.lBlanketOrder", type: "check" },
-      { f: "lUnbilled", l: "f.lUnbilled", type: "check", help: "f.lUnbilled.help" },
+      // set by the supplier invoices (decision 0024): read only, the server keeps it as it is on a save
+      { f: "lUnbilled", l: "f.lUnbilled", type: "check", readonly: true, help: "f.po.lUnbilled.help" },
     ] }],
     lines: {
       cols: [
         { f: "cUnique", l: "#", w: "w-xs", raw: true }, { f: "cProductcode", l: "f.cProductcode", w: "w-md", recalc: true },
-        { f: "cProductDesc", l: "f.cProductDesc", w: "w-lg" }, { f: "dQuantity", l: "f.dQuantity", w: "w-xs", n: true, recalc: true },
+        { f: "cProductDesc", l: "f.cProductDesc", w: "w-lg" }, { f: "dQuantity", l: "f.dQuantity", w: "w-sm", n: true, recalc: true },
         { f: "dUnitCost", l: "f.dUnitCost", w: "w-sm", n: true, recalc: true },
+        ...ACCOUNT_COLS,
       ],
       amountLabel: "f.lineTotal", amount: (l) => num(l.dQuantity) * num(l.dUnitCost),
       newLine: (m) => ({ cUnique: String((m.lines || []).length + 1), dQuantity: "1" }),
@@ -213,7 +332,7 @@ Object.assign(RES, {
     },
     // The TPS / TVQ are the server's (decision 0023): asked again when the supplier, the date, a product, a quantity,
     // a unit cost or the freight changes (or a line is removed), and calculated again when the PO is saved.
-    totals: { sub: "dSubTotal", extras: ["dFreight", "dGST", "dPST"], total: "dTotalAmount", readonly: ["dGST", "dPST"], recalc: ["dFreight"], note: "common.taxAuto", warnings: "taxWarnings" },
+    totals: { sub: "dSubTotal", extras: ["dFreight", "dGST", "dPST"], total: "dTotalAmount", readonly: ["dGST", "dPST"], recalc: ["dFreight"], note: "common.taxAuto", warnings: "taxWarnings", noGL: "cProductcode" },
     recalc: (m) => api("purchase-orders/calc", { method: "POST", body: m }),
     recalcOnOpen: true, // an existing PO shows the taxes its next save stores (nothing is saved until then)
   },
@@ -239,7 +358,7 @@ Object.assign(RES, {
     sections: [{ t: "common.general", fields: [
       { f: "NoReception", l: "f.NoReception", req: true, key: true, inputmode: "numeric" },
       { f: "DateReception", l: "f.DateReception", req: true, type: "date", recalc: true },
-      { f: "NoBonCommande", l: "f.NoBonCommande", req: true, lookup: "po", onPick: "fillFromPo" },
+      { f: "NoBonCommande", l: "f.NoBonCommande", req: true, lookup: "po", lookupParams: (m) => ({ supplier: m.CodeFournisseur || "" }), onPick: "fillFromPo" },
       { f: "Statut", l: "f.Statut", suggestions: ["Reçu", "En cours", "Partiellement reçu"] },
       { f: "CodeFournisseur", l: "f.CodeFournisseur", lookup: "suppliers", fill: "Fournisseur", recalc: true },
       { f: "Fournisseur", l: "f.Fournisseur" },
@@ -247,7 +366,8 @@ Object.assign(RES, {
       { f: "ResponsableReception", l: "f.ResponsableReception" },
       { f: "Devise", l: "f.Devise", type: "select", options: CURRENCIES.map((c) => [c, c]), raw: true },
       { f: "dTauxChange", l: "f.dTauxChange", type: "number", help: "f.dTauxChange.help" },
-      { f: "lUnbilled", l: "f.lUnbilled", type: "check", help: "f.lUnbilled.help" },
+      // set by the supplier invoices (decision 0024): read only, the server keeps it as it is on a save
+      { f: "lUnbilled", l: "f.lUnbilled", type: "check", readonly: true, help: "f.rec.lUnbilled.help" },
       { f: "Commentaires", l: "f.Commentaires", type: "textarea", span: 4 },
       { f: "dStockPosted", l: "f.dStockPosted", readonly: true, show: (m) => !!m.lStockPosted },
       { f: "cStockPostedBy", l: "f.cStockPostedBy", readonly: true, show: (m) => !!m.lStockPosted },
@@ -260,22 +380,22 @@ Object.assign(RES, {
     ],
     panels: [recStock],
     lines: {
-      help: "rec.lines.help", minWidth: 1900,
+      help: "rec.lines.help", minWidth: 2000,
       cols: [
         { f: "CodeArticle", l: "f.CodeArticle", w: "w-md", recalc: true }, { f: "Description", l: "f.Description", w: "w-md" },
-        { f: "QuantiteCommandee", l: "f.QuantiteCommandee", w: "w-xs", n: true }, { f: "QuantiteRecue", l: "f.QuantiteRecue", w: "w-xs", n: true, recalc: true },
+        { f: "QuantiteCommandee", l: "f.QuantiteCommandee", w: "w-sm", n: true }, { f: "QuantiteRecue", l: "f.QuantiteRecue", w: "w-sm", n: true, recalc: true },
         { f: "PrixUnitaire", l: "f.PrixUnitaire", w: "w-sm", n: true, recalc: true },
         { f: "cSupplierLot", l: "f.rec.cSupplierLot", w: "w-md" }, { f: "cLot", l: "f.rec.cLot", w: "w-md", ph: "rec.auto" },
         { f: "dExpiry", l: "f.rec.dExpiry", w: "w-md", type: "date" },
         { f: "cLocation", l: "f.rec.cLocation", w: "w-md", lookup: "locations", lookupParams: (m) => ({ wh: m.Entrepot }) },
         { f: "cSerial", l: "f.rec.cSerial", w: "w-md" },
-        { f: "cGL", l: "f.cGL", w: "w-sm", lookup: "gl" }, ...CC_COLS,
+        ...ACCOUNT_COLS,
       ],
       amountLabel: "f.Montant", amount: (l) => num(l.QuantiteRecue) * num(l.PrixUnitaire),
       recalcOnRemove: true,
     },
     // The TPS / TVQ are the server's (decision 0023), as on the PO
-    totals: { sub: "SousTotal", extras: ["Transport", "TPS", "TVQ"], total: "MontantTotal", readonly: ["TPS", "TVQ"], recalc: ["Transport"], note: "common.taxAuto", warnings: "taxWarnings" },
+    totals: { sub: "SousTotal", extras: ["Transport", "TPS", "TVQ"], total: "MontantTotal", readonly: ["TPS", "TVQ"], recalc: ["Transport"], note: "common.taxAuto", warnings: "taxWarnings", noGL: "CodeArticle" },
     recalc: (m) => api("receptions/calc", { method: "POST", body: m }),
     recalcOnOpen: true, // not when posted (locked)
   },

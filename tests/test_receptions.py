@@ -64,8 +64,9 @@ def test_update_and_delete_reception(client):
             "lines": [{"CodeArticle": "A", "QuantiteRecue": "2", "PrixUnitaire": "3"}],
         },
     ).get_json()
-    # no supplier sent: the reception's (PAPCEN) taxes the new lines, 6.00 + 0.30 + 0.60
-    assert upd["MontantTotal"] == "6.90" and upd["lUnbilled"] is False
+    # no supplier sent: the reception's (PAPCEN) taxes the new lines, 6.00 + 0.30 + 0.60. "Not invoiced yet" is
+    # the supplier invoices' (decision 0024): the False sent is ignored, the reception still waits for its invoice
+    assert upd["MontantTotal"] == "6.90" and upd["lUnbilled"] is True
     assert client.delete("/api/receptions/990101").status_code == 200
     assert client.get("/api/receptions/990101").status_code == 404
 

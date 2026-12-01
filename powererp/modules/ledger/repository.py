@@ -1,8 +1,8 @@
-"""Is a GL account or a cost center still used? (read only, for the delete of an account / a cost center)
+"""Is a GL account, a cost center or a project still used? (read only, for the delete of one of them)
 
-The purchase lines (receptions, supplier invoices) and the products name GL accounts and cost centers by their code;
-these EXISTS queries answer for the references registry (CONTRIBUTING.md: a delete is refused while a checker says
-the record is used). They only read.
+The document lines (POs, receptions, supplier invoices, sales invoices and credit notes) and the products name GL
+accounts, cost centers and projects by their code; these EXISTS queries answer for the references registry
+(CONTRIBUTING.md: a delete is refused while a checker says the record is used). They only read.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from sqlalchemy import Table, func, or_, select
 
 from powererp import database
 from powererp.models import purchasing as pm
+from powererp.models.master import SPECS
 from powererp.store import company_id, store
 
 PRODUCT_GL_FIELDS = ("cGLSales", "cGLPurchase", "cGLInventory", "cGLCOGS")
@@ -26,16 +27,31 @@ def _line_exists(lines: Table, parent: Table, *where) -> bool:
     return database.current().execute(q).first() is not None
 
 
-def _purchase_lines() -> list[tuple[Table, Table]]:
-    return [(pm.reception_lines, pm.receptions), (pm.ap_invoice_lines, pm.ap_invoices)]
+def _document_lines() -> list[tuple[Table, Table, dict[str, str]]]:
+    """(lines, parent, {field: column}) of each document with the accounting on its lines (decision 0026)."""
+    purchase = {"cGL": "gl_account", "cCC1": "cc1", "cCC2": "cc2", "cProject": "project"}
+    sales = SPECS["sales_invoices"]
+    return [
+        (pm.purchase_order_lines, pm.purchase_orders, purchase),
+        (pm.reception_lines, pm.receptions, purchase),
+        (pm.ap_invoice_lines, pm.ap_invoices, purchase),
+        (sales.child_tables["lines"], sales.table, {"cGL": "gl", "cCC1": "cc1", "cCC2": "cc2", "cProject": "project"}),
+    ]
+
+
+def _used_on_lines(field: str, value: str) -> bool:
+    return any(
+        _line_exists(lines, parent, func.lower(lines.c[cols[field]]) == value)
+        for lines, parent, cols in _document_lines()
+    )
 
 
 def gl_account_used(code: str) -> bool:
-    """A reception line, a supplier invoice line or a product names this GL account."""
+    """A document line or a product names this GL account."""
     c = code.strip().lower()
     if not c:
         return False
-    if any(_line_exists(lines, parent, func.lower(lines.c.gl_account) == c) for lines, parent in _purchase_lines()):
+    if _used_on_lines("cGL", c):
         return True
     products = store("products")
     fields = [f for f in PRODUCT_GL_FIELDS if f in products.cols]
@@ -43,14 +59,36 @@ def gl_account_used(code: str) -> bool:
 
 
 def cost_center_used(cc1: str, cc2: str = "") -> bool:
-    """A purchase line names this department (any of its sub-departments counts) or this sub-department."""
+    """A document line or a product (cCostCenter "CC1" or "CC1-CC2") names this department (any of its
+    sub-departments counts) or this sub-department."""
     a, b = cc1.strip().lower(), cc2.strip().lower()
     if not a:
         return False
-    for lines, parent in _purchase_lines():
-        where = [func.lower(lines.c.cc1) == a]
+    if store("products").exists(lambda cols: [_product_center(cols["cCostCenter"], a, b)]):
+        return True
+    for lines, parent, cols in _document_lines():
+        where = [func.lower(lines.c[cols["cCC1"]]) == a]
         if b:
-            where.append(func.lower(lines.c.cc2) == b)
+            where.append(func.lower(lines.c[cols["cCC2"]]) == b)
         if _line_exists(lines, parent, *where):
             return True
     return False
+
+
+def _product_center(col, a: str, b: str):
+    """The product's cost center ("CC1" or "CC1-CC2", any case and spaces) is department `a` (or one of its
+    sub-departments), or sub-department `b` of it."""
+    value = func.lower(func.replace(col, " ", ""))
+    if b:
+        return value == f"{a}-{b}"
+    return or_(value == a, value.startswith(f"{a}-", autoescape=True))
+
+
+def project_used(code: str) -> bool:
+    """A document line or a product names this project."""
+    c = code.strip().lower()
+    if not c:
+        return False
+    if _used_on_lines("cProject", c):
+        return True
+    return bool(store("products").exists(lambda cols: [func.lower(cols["cProject"]) == c]))

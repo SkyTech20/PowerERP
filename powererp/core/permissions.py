@@ -59,13 +59,24 @@ def _order_action(args: Mapping[str, str]) -> str:
 SCREENS: tuple[Screen, ...] = (
     # General ledger
     Screen("gl.accounts", "gl", crud=("ledger.gl", "ledger.cc")),
+    # the projects (decision 0026): their own permission, given by migration 0042 to the roles of gl.accounts
+    Screen("gl.projects", "gl", crud=("ledger.projects",)),
     # Accounts payable
     Screen("ap.suppliers", "ap", crud=("suppliers.supplier",)),
     Screen(
         "ap.invoices",
         "ap",
         crud=("purchasing.inv",),
+        # the form: its taxes and match (calc), and the lines of its PO or reception left to invoice (billable)
+        routes={"purchasing.inv_calc": "view", "purchasing.inv_billable": "view"},
         reads=("suppliers.supplier_item", "purchasing.po_item"),
+    ),
+    # the purchase price variance of the posted supplier invoices (decision 0025): a report, read only
+    Screen(
+        "ap.ppv",
+        "ap",
+        actions=("view",),
+        routes={"purchasing.inv_price_variances": "view", "purchasing.inv_price_variances_export": "view"},
     ),
     # Purchasing
     Screen(

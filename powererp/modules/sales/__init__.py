@@ -138,6 +138,9 @@ def _register_invoices(
         # the snapshot of a posted invoice (what it printed, docs/decisions/0017)
         "company": lambda: c.get("company_profile").view(),
         "tax_codes": lambda: c.get("tax_codes").list(),
+        # the accounting of the lines (docs/decisions/0026): the empty ones from the product, then checked
+        "fill_accounts": c.get("line_accounts").fill if "line_accounts" in c else None,
+        "check_lines": c.get("accounting_check").lines if "accounting_check" in c else None,
     }
     numbering = c.get("numbering")
     invoices = c.register(
