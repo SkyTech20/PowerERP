@@ -65,6 +65,8 @@ SCREENS: tuple[Screen, ...] = (
         "ap.invoices",
         "ap",
         crud=("purchasing.inv",),
+        # the form: its taxes and match (calc), and the lines of its PO or reception left to invoice (billable)
+        routes={"purchasing.inv_calc": "view", "purchasing.inv_billable": "view"},
         reads=("suppliers.supplier_item", "purchasing.po_item"),
     ),
     # Purchasing

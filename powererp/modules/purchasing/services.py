@@ -12,14 +12,16 @@ The statuses of a supplier invoice and what each one allows: decision 0008.
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
 from typing import Any
 
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import require
 from powererp.core.values import boolean, decimal_text, money, now, number, quantity, text, to_decimal, today
+from powererp.schemas import DEFAULT_MATCH_TOLERANCE_PCT
 
+from . import matching
 from . import repository as repo
 from .taxes import PurchaseTaxes
 
@@ -28,9 +30,11 @@ Rows = list[Row]  # (a module-level alias: inside the classes, "list" is the lis
 Warnings = list[str]  # the taxes without a rate at the date (purchasing/taxes.py)
 NameOf = Callable[[str], str]
 Quantities = list[tuple[str, str]]
+Matches = list[Row | None]  # the match of each line of an invoice (matching.match_lines)
 
 DEFAULT_COMPANY = "MA2"  # PowerWARE company of the demo data
 EPS = 1e-9
+DEFAULT_TOLERANCE = Decimal(DEFAULT_MATCH_TOLERANCE_PCT)  # price tolerance of the 3-way match, % (decision 0024)
 
 
 def _total(qty: Any, unit: Any) -> str:
@@ -50,6 +54,12 @@ def rec_line_kept(ln: Any) -> bool:
 
 def _same(a: Any, b: Any) -> bool:
     return text(a).upper() == text(b).upper()
+
+
+def int_or_none(value: Any) -> int | None:
+    """An invoice number given as text or number (?inv= of the routes); None when there is none."""
+    s = text(value)
+    return int(s) if s.isdigit() else None
 
 
 class DocumentNumbering:
@@ -159,6 +169,7 @@ class PurchaseOrderService:
         cpo = text(payload["cPO"])
         if self.exists(cpo):
             raise AppError("duplicate", "cPO", 409)
+        payload = {**payload, "lUnbilled": True}  # a new PO waits for its invoice (only billing changes it, 0024)
         return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload)
 
     def with_taxes(self, p: Row, warnings: Warnings | None = None) -> Row:
@@ -223,6 +234,9 @@ class PurchaseOrderService:
                 raise AppError("po_in_use", "lines", 409)
             if not _same(payload.get("cSupplierCode"), current["cSupplierCode"]):
                 raise AppError("po_in_use", "cSupplierCode", 409)
+        # "Not invoiced yet" belongs to the supplier invoices (BillingService, decision 0024): a save of the form
+        # keeps it as it is (a form opened before the invoice would re-open a billed PO for getUnbilledPO.p)
+        payload = {**payload, "lUnbilled": current["lUnbilled"]}
         return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload)
 
     def delete(self, cpo: str) -> None:
@@ -432,6 +446,9 @@ class ReceptionService:
         self.check_lines: Callable[[list[Row]], None] | None = None
         # the TPS / TVQ of the server (decision 0023), set by the module; None: the taxes are kept as given
         self.taxes: PurchaseTaxes | None = None
+        # BillingService.refresh(receptions, POs), set by the module: a reception edited is billed again from what
+        # the invoices bill of its new quantities (decision 0024); None in the unit tests
+        self.refresh_billing: Callable[[Iterable[str], Iterable[str]], None] | None = None
 
     @staticmethod
     def view(no: str, records: tuple[Row | None, Row | None], company_currency: str = "CAD") -> Row | None:
@@ -569,6 +586,7 @@ class ReceptionService:
         self._check_po(payload)
         if self.check_lines:
             self.check_lines(payload.get("lines") or [])
+        payload = {**payload, "lUnbilled": True}  # a new reception waits for its invoice (decision 0024)
         return self.save(no, self.with_taxes(payload) if recalc_taxes else payload)
 
     def update(self, no: str, payload: Row, recalc_taxes: bool = False) -> Row:
@@ -588,7 +606,17 @@ class ReceptionService:
             self.check_lines(payload.get("lines") or [])
         if recalc_taxes:
             payload = self.with_taxes(payload, current["CodeFournisseur"])
-        return self.save(no, payload)
+        # "Not invoiced yet" belongs to the supplier invoices (BillingService, decision 0024): a save of the form
+        # (Save, Check, Put in stock) keeps it as it is. A form opened before its invoice was saved sent True and
+        # made a billed reception unbilled again, for good once it was put in the stock (locked).
+        view = self.save(no, {**payload, "lUnbilled": current["lUnbilled"]})
+        if self.refresh_billing is not None:
+            # its quantities may have changed: billed again from what the invoices bill (the POs and the reception
+            # are already locked, in the order of decision 0008)
+            pos = {text(payload.get("NoBonCommande")), text(current["NoBonCommande"])}
+            self.refresh_billing([no], pos)
+            view = self.get(no)
+        return view
 
     def delete(self, no: str) -> None:
         self.not_posted(no, lock=True)
@@ -718,9 +746,11 @@ class ReceptionService:
 
 class BillingService:
     """What an invoice bills. An invoice bills the receptions on its lines (iNoReception); an invoice with a PO and
-    no reception numbers bills every open reception of that PO. Billed receptions leave getUnbilledReceiving.p, and
-    a PO whose receptions are all billed leaves getUnbilledPO.p. Deleting an invoice, or taking a reception off
-    it, makes what it billed (and no other invoice bills) unbilled again (unbill).
+    no reception numbers bills every reception of that PO. A reception is billed (it leaves getUnbilledReceiving.p)
+    once the invoices bill all it received: for each of its products, the quantity of the invoice lines naming it
+    reaches the quantity received (decision 0024); an invoice of its PO without reception numbers bills it whole.
+    A PO whose receptions are all billed leaves getUnbilledPO.p. After an invoice is created, saved or deleted,
+    `refresh` sets the flags again of the receptions it billed or bills (and of their POs), from all the invoices.
 
     Locks (decision 0008): the invoice row, then the POs, then the receptions (each sorted), then the products; the
     billing flags are written column by column (rec_set_billed / rec_set_unbilled...), never the whole document, so
@@ -754,25 +784,32 @@ class BillingService:
         if set(repo.po_of_receptions(recs).values()) - {""} - locked:
             raise AppError("conflict", "cNoCommAch", 409)
 
-    def mark_billed(self, invoice: Row) -> None:
-        """Bill the receptions of an invoice (its lines, else the open receptions of its PO) and the POs that have no
-        open reception left. Reads only that PO and those receptions."""
-        recs = {text(ln.get("iNoReception")) for ln in invoice.get("lines") or []} - {"", "0"}
-        po = text(invoice.get("cNoCommAch"))
-        if po and not recs:
-            recs = {no for no, _d, unb in repo.receptions_of_po(po) if unb is not None}
-        if not recs:
-            return
-        pos = ({po} | set(repo.po_of_receptions(recs).values())) - {""}
-        repo.rec_set_billed(recs)
-        repo.po_set_billed(
-            [
-                cpo
-                for cpo in sorted(pos)
-                if repo.po_get(cpo)[1] is not None  # still unbilled
-                and not any(unb is not None for _no, _d, unb in repo.receptions_of_po(cpo))  # no open reception
-            ]
-        )
+    def refresh(self, numbers: Iterable[str], pos: Iterable[str] = ()) -> None:
+        """Set again the billing flags of the receptions `numbers` (and of their POs and `pos`) from what all the
+        invoices bill now. Call it after the invoice is written or deleted, with what it billed before and bills
+        now, once lock_for() locked them: what the other invoices bill is read after the locks (two invoices of one
+        reception deleted together: the second sees the first gone)."""
+        numbers = set(numbers) - {"", "0"}
+        po_of = repo.po_of_receptions(numbers)
+        invoiced = repo.invoiced_quantities(numbers)
+        whole = repo.po_wide_invoiced(set(po_of.values()))
+        for no in sorted(numbers):
+            det, unb = repo.rec_get(no)
+            if det is None and unb is None:
+                continue  # unknown (an unbilled-only record is gone once billed)
+            billed = po_of.get(no) in whole or matching.fully_invoiced(det, invoiced, no)
+            if billed and unb is not None:
+                repo.rec_set_billed([no])
+            elif not billed and unb is None and det is not None:
+                repo.rec_set_unbilled(no, unbilled_reception_record(no, det, None, self.company_currency()))
+        for cpo in sorted((set(pos) | set(po_of.values())) - {""}):
+            det, unb = repo.po_get(cpo)
+            recs = repo.receptions_of_po(cpo)
+            still_open = any(u is not None for _n, _d, u in recs)
+            if unb is not None and recs and not still_open:
+                repo.po_set_billed([cpo])
+            elif unb is None and det is not None and still_open:
+                repo.po_set_unbilled(cpo, unbilled_po_record(cpo, det))
 
     @staticmethod
     def covered(invoice: Row) -> set[str]:
@@ -783,29 +820,6 @@ class BillingService:
         if not recs and po:
             recs = {no for no, _d, _u in repo.receptions_of_po(po)}
         return recs
-
-    def unbill(self, numbers: Iterable[str], invoice_id: int | None) -> None:
-        """The receptions `numbers` are no longer billed by invoice `invoice_id`: those no other invoice bills are
-        unbilled again (with their PO). The POs and the receptions are locked first, and what the other invoices
-        bill is read after the locks: two invoices of one reception deleted at the same time cannot both leave it
-        billed (the second one sees the first one gone)."""
-        numbers = set(numbers)
-        if not numbers:
-            return
-        self._lock((), numbers)
-        numbers -= repo.still_billed(numbers, repo.po_of_receptions(numbers), invoice_id)
-        pos: set[str] = set()
-        for no in sorted(numbers):
-            det, unb = repo.rec_get(no)
-            if det is None or unb is not None:
-                continue  # unknown (an unbilled-only record is gone once billed), or still unbilled
-            repo.rec_set_unbilled(no, unbilled_reception_record(no, det, None, self.company_currency()))
-            if text(det.get("NoBonCommande")):
-                pos.add(text(det["NoBonCommande"]))
-        for cpo in sorted(pos):
-            det, unb = repo.po_get(cpo)
-            if det is not None and unb is None:
-                repo.po_set_unbilled(cpo, unbilled_po_record(cpo, det))
 
 
 # ---------------------------------------------------------------------- invoices
@@ -825,12 +839,19 @@ INVOICE_NEXT = {
 INVOICE_LOCKED = ("Posted", "Paid")  # no longer edited nor deleted
 
 
+def invoice_line_kept(ln: Any) -> bool:
+    """A line of an invoice payload that is saved: a product code, a description or an amount."""
+    return isinstance(ln, dict) and bool(
+        text(ln.get("cCodeProduit")) or text(ln.get("cDescription")) or number(ln.get("dMontant"))
+    )
+
+
 def compute_invoice(inv: Row, supplier_name: NameOf) -> Row:
     """Clean the lines (empty ones dropped, amount = quantity x unit cost) and compute the totals of an invoice.
     A total given by the supplier (_keepTotal) is kept as is."""
     lines = []
     for ln in inv.get("lines") or []:
-        if not text(ln.get("cCodeProduit")) and not text(ln.get("cDescription")) and not number(ln.get("dMontant")):
+        if not invoice_line_kept(ln):
             continue
         qty = to_decimal(ln.get("dQuantite")) if decimal_text(ln.get("dQuantite"), "") else Decimal(1)
         unit = to_decimal(ln.get("dCoutUnitaire"))
@@ -862,6 +883,15 @@ def compute_invoice(inv: Row, supplier_name: NameOf) -> Row:
 
 
 class InvoiceService:
+    """The supplier invoices of the ERP (/api/invoices) and of SkyAI (from_powerware).
+
+    The ERP routes (create / update) check the receptions of the lines (decision 0024): a reception that does not
+    exist, of another supplier, of another PO than the invoice's, or already invoiced in full by the other invoices
+    is refused. An invoice with a PO is matched (PO x reception x invoice, matching.py): it is saved with its
+    warnings, but it is not Posted while a line invoices more than was received and not invoiced yet, or its unit
+    price differs from the PO's by more than the tolerance (company setting) - 409 match_failed. SkyAI's
+    apInvoiceWithPO.p (from_powerware / add) gets no new refusal; posting one of its drafts from the ERP is matched."""
+
     def __init__(
         self,
         supplier_name: NameOf,
@@ -876,6 +906,10 @@ class InvoiceService:
         self.receptions = receptions
         self.company_currency = company_currency
         self.check_lines: Callable[[list[Row]], None] | None = None  # set by the module, as for the receptions
+        # the TPS / TVQ calculated for the form (decision 0023 / 0024), set by the module; None: not calculated
+        self.taxes: PurchaseTaxes | None = None
+        # the price tolerance of the match, in percent (company setting dMatchTolerancePct), set by the module
+        self.tolerance: Callable[[], Decimal] = lambda: DEFAULT_TOLERANCE
 
     @staticmethod
     def with_count(inv: Row) -> Row:
@@ -889,6 +923,45 @@ class InvoiceService:
         if inv is None:
             raise NotFound()
         return inv
+
+    def view(self, inv: Row) -> Row:
+        """The invoice for the form: each line with its match (None: not matched), matchSummary (None: an invoice
+        without a PO), and the TPS / TVQ the server calculates now (dTotalTPSCalc / dTotalTVPCalc, taxDiff,
+        taxWarnings). The amounts saved stay as they are; on the form they follow the calculation again only while
+        they equal it (matching.follow_tax). Nothing is stored."""
+        out = copy.deepcopy(self.with_count(inv))
+        tolerance = self.tolerance()  # the company profile, read once
+        self._taxes(out, out.get("lines") or [], keep=True)
+        matches = self.match(out, int_or_none(out.get("id")), tolerance)
+        for ln, m in zip(out.get("lines") or [], matches or Matches(), strict=False):
+            ln["match"] = m
+        out["matchSummary"] = matching.summary(matches, tolerance) if matches is not None else None
+        return out
+
+    def _taxes(self, out: Row, lines: Rows, keep: bool) -> None:
+        """The TPS / TVQ of the purchase (decision 0023) into dTotalTPSCalc / dTotalTVPCalc, taxDiff and
+        taxWarnings of `out` (`lines`: computed lines). keep=True (a saved invoice shown): dTotalTPS / dTotalTVP are
+        left as saved; else they follow the calculation until typed by hand (matching.follow_tax; before any
+        calculation only a new invoice follows)."""
+        warnings: Warnings = []
+        out["taxWarnings"] = warnings
+        if self.taxes is None:
+            return
+        amounts = [(matching.product_of(ln.get("cCodeProduit")), ln.get("dMontant")) for ln in lines]
+        on = text(out.get("dDateFacture")) or today()
+        supplier = text(out.get("cNoFourn"))
+        calc = self.taxes.of_lines(supplier, amounts, to_decimal(out.get("dTransport")), on, warnings)
+        gaps = []
+        new = int_or_none(out.get("id")) is None
+        for f, value in zip(("dTotalTPS", "dTotalTVP"), calc, strict=True):
+            if keep:
+                out[f] = money(out.get(f))
+            else:
+                out[f] = matching.follow_tax(out.get(f), out.get(f + "Calc"), value, new)
+            out[f + "Calc"] = money(value)
+            if matching.tax_gap(out[f], value):
+                gaps.append({"f": f, "dCalc": money(value)})
+        out["taxDiff"] = gaps
 
     def _locked(self, no: int) -> Row:
         """The invoice, its row locked until the end of the request (the status is read after the lock)."""
@@ -922,6 +995,169 @@ class InvoiceService:
         inv["cStatut"] = inv.get("cStatut") or "Draft"
         return compute_invoice(inv, self.supplier_name)
 
+    # ------------------------------------------------------------------ receptions and match (decision 0024)
+
+    def check_receptions(self, inv: Row, exclude: int | None) -> None:
+        """The receptions named on the lines of an ERP invoice: each exists (400 unknown_reception), is of the
+        invoice's supplier (400 reception_supplier) and of its PO when it has one (400 reception_po), and the other
+        invoices (all but `exclude`) do not already bill all it received of the line's product (409
+        reception_invoiced). The detail names the line and the reception ("line 2: 700101")."""
+        lines = inv.get("lines") or []
+        numbers = {text(ln.get("iNoReception")) for ln in lines} - {"", "0"}
+        if not numbers:
+            return
+        records = {no: repo.rec_get(no) for no in sorted(numbers)}
+        invoiced = repo.invoiced_quantities(numbers, exclude)
+        po_of = {no: text((r[0] or r[1] or {}).get("NoBonCommande")) for no, r in records.items()}
+        whole = repo.po_wide_invoiced(set(po_of.values()), exclude)
+        po = text(inv.get("cNoCommAch"))
+        for i, ln in enumerate(lines, 1):
+            no = text(ln.get("iNoReception"))
+            if no in ("", "0"):
+                continue
+            det, unb = records[no]
+            where = f"line {i}: {no}"
+            if det is None and unb is None:
+                raise AppError("unknown_reception", "lines", detail=where)
+            supplier = text((det or unb or {}).get("CodeFournisseur"))
+            if supplier and not _same(supplier, inv.get("cNoFourn")):
+                raise AppError("reception_supplier", "lines", detail=f"{where} ({supplier})")
+            if po and not _same(po_of[no], po):
+                raise AppError("reception_po", "lines", detail=f"{where} ({po_of[no]})")
+            got = matching.received(det)
+            product = text(ln.get("cCodeProduit")).upper()
+            done = po_of[no] in whole or (
+                product in got and matching.of_reception(invoiced, no).get(product, Decimal(0)) >= got[product]
+            )
+            if done:
+                raise AppError("reception_invoiced", "lines", 409, detail=where)
+
+    def match(self, inv: Row, exclude: int | None, tolerance: Decimal | None = None) -> Matches | None:
+        """The 3-way match of the (computed) lines of an invoice with a PO, against what the other invoices (all but
+        `exclude`) left to invoice; None for an invoice without a PO (matching.match_lines). `tolerance`: the
+        company's (self.tolerance()) when not given."""
+        po = text(inv.get("cNoCommAch"))
+        if not po:
+            return None
+        lines = inv.get("lines") or []
+        po_det = repo.po_get(po)[0]
+        recs: dict[str, Row | None] = {no: det for no, det, _u in repo.receptions_of_po(po)}
+        for no in sorted({text(ln.get("iNoReception")) for ln in lines} - {"", "0"} - set(recs)):
+            recs[no] = repo.rec_get(no)[0]
+        invoiced = repo.invoiced_quantities(recs, exclude)
+        rec_po = {no: text((det or {}).get("NoBonCommande")) or po for no, det in recs.items()}
+        whole = repo.po_wide_invoiced(set(rec_po.values()), exclude)
+        open_rec: dict[tuple[str, str], Decimal] = {}
+        open_po: dict[str, Decimal] = {}
+        rec_prices: dict[tuple[str, str], Decimal] = {}
+        for no, det in recs.items():
+            left = {} if rec_po[no] in whole else matching.open_quantities(det, invoiced, no)
+            for p, q in left.items():
+                open_rec[(no, p)] = q
+                if _same(rec_po[no], po):
+                    open_po[p] = open_po.get(p, Decimal(0)) + q
+            for p, price in matching.reception_prices(det).items():
+                rec_prices[(no, p)] = price
+        prices = matching.po_prices(po_det)
+        tol = self.tolerance() if tolerance is None else tolerance
+        return matching.match_lines(lines, prices, open_rec, open_po, tol, rec_prices)
+
+    def _check_match(self, inv: Row, exclude: int | None) -> None:
+        """An invoice going to Posted (or Paid) is refused while its match has a blocking line (409 match_failed)."""
+        matches = self.match(inv, exclude)
+        if matches and any(m is not None and m["blocking"] for m in matches):
+            raise AppError("match_failed", "lines", 409, detail=matching.blocking_detail(matches))
+
+    def calc(self, payload: Row) -> Row:
+        """The invoice of the form with what the server calculates, nothing saved (POST /api/invoices/calc): the
+        lines as sent, in the same order, each with its match; the subtotal and total; the TPS / TVQ of the
+        purchase (dTotalTPSCalc / dTotalTVPCalc) and the ones kept in dTotalTPS / dTotalTVP (matching.follow_tax:
+        they follow the calculation until the user types another amount); taxDiff, the taxes typed that differ
+        from the calculated ones by more than 0.02 (a warning); taxWarnings (a tax without a rate at the date);
+        matchSummary (None without a PO)."""
+        out = copy.deepcopy(payload)
+        sent = [ln for ln in out.get("lines") or [] if isinstance(ln, dict)]
+        out["lines"] = sent
+        kept = [ln for ln in sent if invoice_line_kept(ln)]
+        inv = compute_invoice({**copy.deepcopy(out), "lines": copy.deepcopy(kept)}, self.supplier_name)
+        out["cNomFourn"] = inv["cNomFourn"]
+        tolerance = self.tolerance()  # the company profile, read once
+        self._taxes(out, inv["lines"], keep=False)
+        sub = to_decimal(inv["dSousTotal"])
+        out["dSousTotal"] = money(sub)
+        out["dTotalFacture"] = money(sub + sum((to_decimal(out.get(f)) for f in INVOICE_AMOUNTS), Decimal(0)))
+        matches = self.match(inv, int_or_none(out.get("id")), tolerance)
+        for ln in sent:
+            ln["match"] = None
+        for ln, m in zip(kept, matches or Matches(), strict=False):
+            ln["match"] = m
+        out["matchSummary"] = matching.summary(matches, tolerance) if matches is not None else None
+        return out
+
+    def billable(self, po: str = "", reception: str = "", exclude: int | None = None) -> Row:
+        """What is left to invoice of a PO (each of its receptions), or of one reception (GET /api/invoices/billable):
+        the PO's supplier and the currency of its receptions, and one line per reception line received and not
+        invoiced yet by the other invoices (all but `exclude`, the invoice being edited): matching.billable_lines.
+        A PO an invoice bills whole (no reception numbers) has nothing left."""
+        po, reception = text(po), text(reception)
+        if reception:
+            det, unb = repo.rec_get(reception)
+            if det is None and unb is None:
+                raise AppError("unknown_reception", "iNoReception")
+            rec_po = text((det or unb or {}).get("NoBonCommande"))
+            if po and not _same(po, rec_po):
+                raise AppError("reception_po", "iNoReception", detail=f"{reception} ({rec_po})")
+            po = po or rec_po
+            recs: list[tuple[str, Row | None, Row | None]] = [(reception, det, unb)]
+        elif po:
+            recs = repo.receptions_of_po(po)
+        else:
+            raise AppError("required", "cNoCommAch")
+        po_det, po_unb = repo.po_get(po)
+        view = PurchaseOrderService.view(po, (po_det, po_unb))
+        if view is None:
+            raise AppError("unknown_ref", "cNoCommAch")
+        invoiced = repo.invoiced_quantities([no for no, _d, _u in recs], exclude)
+        lines: Rows = []
+        if po not in repo.po_wide_invoiced({po}, exclude):
+            prices = matching.po_prices(po_det)
+            for no, det, _u in recs:
+                lines.extend(matching.billable_lines(no, det, invoiced, prices))
+        currency = ""
+        for _no, det, unb in recs:  # the currency of the receptions (unbilled record, else lines)
+            lines_cur = (text(a.get("Devise")) for a in (det or {}).get("Articles", []) if a.get("Devise"))
+            currency = text((unb or {}).get("Devise")) or next(lines_cur, "")
+            if currency:
+                break
+        return {
+            "cNoCommAch": po,
+            "cNoFourn": view["cSupplierCode"],
+            "cNomFourn": view["cSupplierName"],
+            "cDevise": currency or self.company_currency() or "CAD",
+            "lines": lines,
+        }
+
+    def reception_lookup(self, args: Mapping[str, str]) -> tuple[Rows, int]:
+        """The receptions with something left to invoice, of a supplier (args supplier) and / or a PO (args po), for
+        the invoice lines (args inv: the invoice being edited, its own lines do not count)."""
+        supplier, po = text(args.get("supplier")), text(args.get("po"))
+        if not supplier and not po:
+            return [], 500  # no supplier and no PO yet: nothing to propose
+        exclude = int_or_none(args.get("inv"))
+        rows = repo.reception_details(supplier, po)  # filtered in the query
+        invoiced = matching.by_reception(repo.invoiced_quantities([no for no, _d in rows], exclude))
+        whole = repo.po_wide_invoiced({text(det.get("NoBonCommande")) for _n, det in rows}, exclude)
+        out = []
+        for no, det in rows:
+            if text(det.get("NoBonCommande")) in whole:
+                continue
+            if any(q > 0 for q in matching.left_of(det, invoiced.get(no, {})).values()):
+                label = f"{text(det.get('DateReception'))} — {text(det.get('NoBonCommande'))}"
+                out.append({"code": no, "label": label})
+        return out, 500
+
+    # ------------------------------------------------------------------ create, save, delete
+
     def create(self, p: Row) -> Row:
         require(p, "cNoFourn", "cNoFacture", "dDateFacture")
         if self.exists(text(p["cNoFourn"]), text(p["cNoFacture"])):
@@ -929,14 +1165,18 @@ class InvoiceService:
         p = {**p, "cStatut": self._status(p, None)}
         inv = self._from_payload(p, {"cSource": "ERP"})
         self.billing.lock_for([inv])  # its PO and receptions, before it refers to them
+        self.check_receptions(inv, None)
+        if inv["cStatut"] in INVOICE_LOCKED:
+            self._check_match(inv, None)
         inv["id"] = self.numbering.next("AP_INVOICE")
         repo.inv_put(inv)
-        self.billing.mark_billed(inv)
-        return inv
+        self.billing.refresh(self.billing.covered(inv), [text(inv.get("cNoCommAch"))])
+        return self.view(inv)
 
     def update(self, no: int, p: Row) -> Row:
         """Save an invoice. Draft / Approved: everything may change; a reception taken off its lines is unbilled
-        again. Posted: only its payment (cStatut Paid) is saved, the rest of the payload is ignored; Paid: 409."""
+        again. Posted: only its payment (cStatut Paid) is saved, the rest of the payload is ignored; Paid: 409.
+        Going to Posted: refused while the match has a blocking line (409 match_failed)."""
         inv = self._locked(no)
         current = text(inv.get("cStatut")) or "Draft"
         status = self._status(p, current)
@@ -945,7 +1185,7 @@ class InvoiceService:
                 raise AppError("posted", "cStatut", 409)
             inv["cStatut"] = status  # Posted -> Paid
             repo.inv_put(inv)
-            return inv
+            return self.view(inv)
         require(p, "cNoFourn", "cNoFacture", "dDateFacture")
         if self.exists(text(p["cNoFourn"]), text(p["cNoFacture"]), no):
             raise AppError("duplicate", "cNoFacture", 409)
@@ -953,10 +1193,13 @@ class InvoiceService:
         before = self.billing.covered(inv)
         self._from_payload({**p, "cStatut": status}, inv)
         self.billing.lock_for([old, inv])  # every PO and reception it billed or bills, once, in order
+        self.check_receptions(inv, no)
+        if status in INVOICE_LOCKED:
+            self._check_match(inv, no)
         repo.inv_put(inv)
-        self.billing.mark_billed(inv)
-        self.billing.unbill(before - self.billing.covered(inv), no)
-        return inv
+        pos = {text(old.get("cNoCommAch")), text(inv.get("cNoCommAch"))}
+        self.billing.refresh(before | self.billing.covered(inv), pos)
+        return self.view(inv)
 
     def delete(self, no: int) -> None:
         """Delete a Draft / Approved invoice (409 once Posted): what it billed is unbilled again."""
@@ -966,15 +1209,16 @@ class InvoiceService:
         self.billing.lock_for([inv])
         covered = self.billing.covered(inv)
         repo.inv_delete(no)
-        self.billing.unbill(covered, no)
+        self.billing.refresh(covered, [text(inv.get("cNoCommAch"))])
 
     def add(self, inv: Row) -> Row:
-        """Number, compute, save and bill an invoice built by a service (e.g. sent by SkyAI)."""
+        """Number, compute, save and bill an invoice built by a service (e.g. sent by SkyAI): no reception check
+        and no match refusal (the web services' contract is unchanged)."""
         compute_invoice(inv, self.supplier_name)
         self.billing.lock_for([inv])
         inv["id"] = self.numbering.next("AP_INVOICE")
         repo.inv_put(inv)
-        self.billing.mark_billed(inv)
+        self.billing.refresh(self.billing.covered(inv), [text(inv.get("cNoCommAch"))])
         return inv
 
     def from_powerware(self, header: Row, lines: Iterable[Row]) -> Row:

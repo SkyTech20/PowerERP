@@ -57,6 +57,49 @@ const recStock = {
   },
 };
 
+// Supplier invoices from their PO and receptions (docs/decisions/0024): the server says what is received and not
+// invoiced yet (invoices/billable), matches each line (PO x reception x invoice) and proposes the TPS / TVQ (invoices/calc).
+// A fill (onPick): the PO or the reception picked gives the supplier, the currency and the lines left to invoice.
+const invFill = (params) => async (code, m) => {
+  if (!code) return null;
+  const q = new URLSearchParams({ ...params(code, m), ...(m.id ? { inv: m.id } : {}) });
+  const res = await api("invoices/billable?" + q.toString());
+  return {
+    values: { cNoCommAch: res.cNoCommAch, cNoFourn: res.cNoFourn, cNomFourn: res.cNomFourn, cDevise: res.cDevise, cFromReception: "" },
+    lines: res.lines, empty: "inv.nothingLeft",
+  };
+};
+// The receptions left to invoice, of the invoice's supplier and PO (the invoice's own lines do not count)
+const billableReceptions = (m) => ({ supplier: m.cNoFourn || "", po: m.cNoCommAch || "", inv: m.id || "" });
+
+// The match of an invoice line (the server's, matching.py) as text: a check mark, or its issues. "" when not matched.
+export function matchText(match) {
+  if (!match) return "";
+  if (match.ok) return t("inv.match.ok");
+  return match.issues.map((i) => {
+    if (i.code === "qty") return t("inv.match.qty", { d: i.dOpen });
+    if (i.code === "price") return i.dPct === "" ? t("inv.match.priceZero") : t("inv.match.price", { d: (Number(i.dPct) > 0 ? "+" : "") + i.dPct });
+    if (i.code === "rec_price") return t("inv.match.rec_price", { d: i.dRecPrice });
+    return t("inv.match." + i.code);
+  }).join(" · ");
+}
+const matchCell = (v) => (v ? `<span class="${v.ok ? "ok" : "warn"}">${esc((v.ok ? "" : "⚠ ") + matchText(v))}</span>` : "");
+
+// The summary under the title ("" for an invoice without a PO, or without a line to match)
+export function matchSummaryText(m) {
+  const s = m && m.matchSummary;
+  if (!s || !s.iChecked) return "";
+  const p = { n: s.iChecked, ok: s.iOk, b: s.iBlocking, tol: s.dTolerance };
+  return t(s.iOk === s.iChecked ? "inv.match.allOk" : "inv.match.summary", p);
+}
+
+// Under the totals: a tax typed that differs from the calculated one by more than 0.02, a tax without a rate
+export function invoiceTaxWarnings(m) {
+  const out = (m.taxDiff || []).map((d) => t("inv.taxDiff", { f: t("f." + d.f), c: money(d.dCalc, m.cDevise) }));
+  if ((m.taxWarnings || []).length) out.push(t("common.taxWarnings", { list: m.taxWarnings.join(", ") }));
+  return out;
+}
+
 // The label of a field named in a problem
 const REC_FIELD_LABEL = {
   Entrepot: "f.Entrepot", CodeArticle: "f.CodeArticle", QuantiteRecue: "f.QuantiteRecue", cLocation: "f.rec.cLocation",
@@ -156,26 +199,42 @@ Object.assign(RES, {
       { f: "cStatut", l: "f.cStatut", fmt: statusBadge }, { f: "cSource", l: "f.cSource", fmt: sourceBadge },
     ],
     defaults: () => ({ cDevise: "CAD", cStatut: "Draft", dDateFacture: localDate(), dTransport: "0.00", dTotalTPS: "0.00", dTotalTVP: "0.00", lines: [{ dQuantite: "1" }] }),
+    // the 3-way match of the invoice (the server's), under the title
+    sub2: (m) => matchSummaryText(m),
     sections: [{ t: "common.general", fields: [
-      { f: "cNoFourn", l: "f.cNoFourn", req: true, lookup: "suppliers", fill: "cNomFourn" },
+      { f: "cNoFourn", l: "f.cNoFourn", req: true, lookup: "suppliers", fill: "cNomFourn", recalc: true },
       { f: "cNomFourn", l: "f.cNomFourn", readonly: true, span: 2 },
       { f: "cStatut", l: "f.cStatut", type: "select", options: ["Draft", "Approved", "Posted", "Paid"].map((s) => [s, "status." + s]) },
       { f: "cNoFacture", l: "f.cNoFacture", req: true },
-      { f: "dDateFacture", l: "f.dDateFacture", req: true, type: "date" },
-      { f: "cNoCommAch", l: "f.cNoCommAch", lookup: "po" },
+      { f: "dDateFacture", l: "f.dDateFacture", req: true, type: "date", recalc: true },
+      // picking the PO fills the supplier, the currency and the lines received and not invoiced yet
+      { f: "cNoCommAch", l: "f.cNoCommAch", lookup: "po", onPick: invFill((code) => ({ po: code })) },
       { f: "cDevise", l: "f.cDevise", type: "select", options: CURRENCIES.map((c) => [c, c]), raw: true },
+      // or one reception only (not saved: it fills the lines)
+      { f: "cFromReception", l: "f.inv.cFromReception", lookup: "billable_receptions", lookupParams: billableReceptions,
+        onPick: invFill((code, m) => ({ reception: code, po: m.cNoCommAch || "" })), help: "f.inv.cFromReception.help" },
     ] }],
     currency: (m) => m.cDevise,
     lines: {
       cols: [
-        { f: "cCodeProduit", l: "f.cCodeProduit", w: "w-md" }, { f: "cDescription", l: "f.cDescription", w: "w-lg" },
-        { f: "dQuantite", l: "f.dQuantite", w: "w-xs", n: true }, { f: "dCoutUnitaire", l: "f.dCoutUnitaire", w: "w-sm", n: true },
+        { f: "cCodeProduit", l: "f.cCodeProduit", w: "w-md", recalc: true }, { f: "cDescription", l: "f.cDescription", w: "w-lg" },
+        { f: "dQuantite", l: "f.dQuantite", w: "w-xs", n: true, recalc: true }, { f: "dCoutUnitaire", l: "f.dCoutUnitaire", w: "w-sm", n: true, recalc: true },
         { f: "cGL", l: "f.cGL", w: "w-sm", lookup: "gl" }, ...CC_COLS,
-        { f: "iNoReception", l: "f.iNoReception", w: "w-sm" },
+        { f: "iNoReception", l: "f.iNoReception", w: "w-sm", lookup: "billable_receptions", lookupParams: (m) => billableReceptions(m), recalc: true },
+        { f: "match", l: "f.inv.match", w: "w-md", fmt: matchCell, show: (m) => !!m.cNoCommAch },
       ],
       amountLabel: "f.dMontant", amount: (l) => num(l.dQuantite) * num(l.dCoutUnitaire),
+      newLine: () => ({ dQuantite: "1" }),
+      typed: ["cCodeProduit", "cDescription", "dCoutUnitaire", "iNoReception"], // a fill asks before replacing these lines
+      recalcOnRemove: true,
     },
-    totals: { sub: "dSousTotal", extras: ["dTransport", "dTotalTPS", "dTotalTVP"], total: "dTotalFacture" },
+    // TPS / TVQ proposed by the server and editable (the supplier's paper invoice may differ): they follow the
+    // calculation until an amount is typed (matching.follow_tax); a typed amount that differs is shown, not refused
+    totals: { sub: "dSousTotal", extras: ["dTransport", "dTotalTPS", "dTotalTVP"], total: "dTotalFacture", recalc: ["dTransport", "dTotalTPS", "dTotalTVP"], note: "inv.taxNote", warnings: invoiceTaxWarnings },
+    recalc: (m) => api("invoices/calc", { method: "POST", body: m }),
+    // an existing Draft / Approved invoice shows its match and the taxes calculated (nothing saved until Save); a
+    // Posted / Paid one shows what was saved (the server's view: its taxes, its total, its match)
+    recalcOnOpen: (m) => !["Posted", "Paid"].includes(m.cStatut),
   },
   po: {
     api: "purchase-orders", route: "/po", title: "po.title", sub: "po.subtitle", one: "po.one", newTitle: "po.new",
@@ -199,7 +258,8 @@ Object.assign(RES, {
       { f: "cApplicantCode", l: "f.cApplicantCode" },
       { f: "COMPANY", l: "f.COMPANY", readonly: true },
       { f: "lBlanketOrder", l: "f.lBlanketOrder", type: "check" },
-      { f: "lUnbilled", l: "f.lUnbilled", type: "check", help: "f.lUnbilled.help" },
+      // set by the supplier invoices (decision 0024): read only, the server keeps it as it is on a save
+      { f: "lUnbilled", l: "f.lUnbilled", type: "check", readonly: true, help: "f.po.lUnbilled.help" },
     ] }],
     lines: {
       cols: [
@@ -247,7 +307,8 @@ Object.assign(RES, {
       { f: "ResponsableReception", l: "f.ResponsableReception" },
       { f: "Devise", l: "f.Devise", type: "select", options: CURRENCIES.map((c) => [c, c]), raw: true },
       { f: "dTauxChange", l: "f.dTauxChange", type: "number", help: "f.dTauxChange.help" },
-      { f: "lUnbilled", l: "f.lUnbilled", type: "check", help: "f.lUnbilled.help" },
+      // set by the supplier invoices (decision 0024): read only, the server keeps it as it is on a save
+      { f: "lUnbilled", l: "f.lUnbilled", type: "check", readonly: true, help: "f.rec.lUnbilled.help" },
       { f: "Commentaires", l: "f.Commentaires", type: "textarea", span: 4 },
       { f: "dStockPosted", l: "f.dStockPosted", readonly: true, show: (m) => !!m.lStockPosted },
       { f: "cStockPostedBy", l: "f.cStockPostedBy", readonly: true, show: (m) => !!m.lStockPosted },

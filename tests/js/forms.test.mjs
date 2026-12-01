@@ -219,3 +219,61 @@ test("PO and reception: taxes read only, asked to the server when what they depe
   assert.ok(I18N.en["common.taxWarnings"].includes("{list}") && I18N.fr["common.taxWarnings"].includes("{list}"));
   assert.ok(I18N.en["common.taxAuto"].includes("purchase tax group") && I18N.fr["common.taxAuto"].includes("groupe de taxes d'achat"));
 });
+
+// Decision 0024: the supplier invoice is filled from its PO / a reception, matched and taxed by the server
+test("supplier invoice: filled from the PO or a reception, matched, taxes proposed and editable", async () => {
+  const R = RES.invoices;
+  const fields = R.sections.flatMap((s) => s.fields);
+  const fd = (f) => fields.find((x) => x.f === f);
+  assert.equal(typeof fd("cNoCommAch").onPick, "function");
+  assert.equal(typeof fd("cFromReception").onPick, "function");
+  assert.equal(fd("cFromReception").lookup, "billable_receptions");
+  assert.deepEqual(fd("cFromReception").lookupParams({ cNoFourn: "PAPCEN", cNoCommAch: "990501", id: 7 }), { supplier: "PAPCEN", po: "990501", inv: 7 });
+  for (const f of ["cNoFourn", "dDateFacture"]) assert.equal(fd(f).recalc, true, f);
+  const col = (f) => R.lines.cols.find((c) => c.f === f);
+  for (const f of ["cCodeProduit", "dQuantite", "dCoutUnitaire", "iNoReception"]) assert.equal(col(f).recalc, true, f);
+  assert.equal(col("iNoReception").lookup, "billable_receptions");
+  assert.equal(col("match").show({}), false); // no PO: no match column
+  assert.equal(col("match").show({ cNoCommAch: "1" }), true);
+  assert.equal(R.totals.readonly, undefined); // the taxes stay editable
+  assert.deepEqual(R.totals.recalc, ["dTransport", "dTotalTPS", "dTotalTVP"]);
+  assert.equal(typeof R.recalc, "function");
+  // a Draft / Approved invoice is calculated when it opens; a Posted / Paid one shows what was saved (calc not asked)
+  for (const [s, on] of [["Draft", true], ["Approved", true], ["Posted", false], ["Paid", false]]) assert.equal(R.recalcOnOpen({ cStatut: s }), on, s);
+  assert.equal(R.locked, undefined); // Posted -> Paid stays possible from the form
+  assert.deepEqual(R.lines.typed, ["cCodeProduit", "cDescription", "dCoutUnitaire", "iNoReception"]);
+  // a new invoice line (quantity 1) is not "typed": a fill replaces it without asking
+  const { hasTyped } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  assert.equal(hasTyped(R.defaults().lines, R.lines.typed), false);
+  assert.equal(hasTyped([{ dQuantite: "1" }, { cDescription: " x " }], R.lines.typed), true);
+  assert.equal(hasTyped([{ cGL: "  " }], ["cGL"]), false);
+  assert.equal(hasTyped(undefined, R.lines.typed), false);
+  // the receptions' "Not invoiced yet" is set by the invoices: read only
+  for (const key of ["receptions", "po"]) assert.equal(RES[key].sections[0].fields.find((x) => x.f === "lUnbilled").readonly, true, key);
+  for (const k of ["common.replaceLines", "f.inv.cFromReception", "f.inv.cFromReception.help", "f.inv.match", "f.rec.lUnbilled.help", "f.po.lUnbilled.help", "inv.nothingLeft",
+    "inv.taxNote", "inv.taxDiff", "inv.match.qty", "inv.match.price", "inv.match.priceZero", "inv.match.not_on_po", "inv.match.rec_price",
+    "inv.match.allOk", "inv.match.summary", "err.unknown_reception", "err.reception_supplier", "err.reception_po", "err.reception_invoiced",
+    "err.match_failed", "sys.company.dMatchTolerancePct"]) {
+    assert.ok(I18N.en[k] && I18N.fr[k], k);
+  }
+});
+
+test("supplier invoice: the match and tax texts of the server's answer", async () => {
+  const { matchText, matchSummaryText, invoiceTaxWarnings } = await import(pathToFileURL(join(STATIC, "js", "resources", "erp.js")).href);
+  const { t } = await import(pathToFileURL(join(STATIC, "js", "core.js")).href);
+  assert.equal(matchText(null), "");
+  assert.equal(matchText({ ok: true, issues: [] }), "✓");
+  const text = matchText({ ok: false, issues: [{ code: "qty", dOpen: "3" }, { code: "price", dPct: "7.14" }, { code: "not_on_po" }] });
+  assert.equal(text, [t("inv.match.qty", { d: "3" }), t("inv.match.price", { d: "+7.14" }), t("inv.match.not_on_po")].join(" · "));
+  assert.ok(matchText({ ok: false, issues: [{ code: "price", dPct: "-3.00" }] }).includes("-3.00"));
+  assert.equal(matchText({ ok: false, issues: [{ code: "price", dPct: "" }] }), t("inv.match.priceZero"));
+  assert.equal(matchSummaryText({}), "");
+  assert.equal(matchSummaryText({ matchSummary: { iChecked: 0, iOk: 0, iBlocking: 0, dTolerance: "2" } }), "");
+  assert.equal(matchSummaryText({ matchSummary: { iChecked: 2, iOk: 2, iBlocking: 0, dTolerance: "2" } }), t("inv.match.allOk", { n: 2, tol: "2" }));
+  assert.equal(matchSummaryText({ matchSummary: { iChecked: 3, iOk: 1, iBlocking: 2, dTolerance: "5" } }), t("inv.match.summary", { ok: 1, n: 3, b: 2, tol: "5" }));
+  assert.deepEqual(invoiceTaxWarnings({}), []);
+  const w = invoiceTaxWarnings({ cDevise: "CAD", taxDiff: [{ f: "dTotalTPS", dCalc: "15.00" }], taxWarnings: ["QC: QST 2026-11-30"] });
+  assert.equal(w.length, 2);
+  assert.ok(w[0].startsWith(t("f.dTotalTPS")) && w[0].includes("15"));
+  assert.ok(w[1].includes("QC: QST 2026-11-30"));
+});

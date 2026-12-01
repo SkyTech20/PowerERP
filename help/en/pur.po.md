@@ -48,7 +48,7 @@ An open order for a period, received and billed in several times.
 
 ### Not invoiced yet {#pur.po.lUnbilled}
 
-Checked: the order still waits for a supplier invoice (checked on a new order). A supplier invoice unchecks it when it bills all the receptions of the order. The quantity *on order* of a product (Stock on hand, Replenishment) counts only the orders not invoiced yet, minus what was received.
+Checked: the order still waits for a supplier invoice (checked on a new order). Read only: the supplier invoices set it. It is unchecked once the invoices bill all the receptions of the order, and checked again when one of them waits for an invoice again (an invoice deleted, a reception corrected). Saving the order never changes it. The quantity *on order* of a product (Stock on hand, Replenishment) counts only the orders not invoiced yet, minus what was received.
 
 ## Lines {#pur.po.lines}
 

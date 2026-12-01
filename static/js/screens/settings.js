@@ -10,6 +10,7 @@ export const COMPANY_FIELDS = [
   ["cAddress1", "f.cAddress1", 2], ["cAddress2", "f.cAddress2", 2],
   ["cCity", "f.cCity", 1], ["cProvince", "f.cProvince", 1], ["cZipCode", "f.cZipCode", 1], ["cCountry", "f.cCountry", 1],
   ["cPhone", "sys.company.cPhone", 1], ["cEmail", "sys.company.cEmail", 1], ["cWebsite", "sys.company.cWebsite", 1], ["cNEQ", "sys.company.cNEQ", 1], ["iInvoiceStart", "sys.company.iInvoiceStart", 1], ["cCurrency", "sys.company.cCurrency", 1],
+  ["dMatchTolerancePct", "sys.company.dMatchTolerancePct", 1], // supplier invoices: price tolerance of the 3-way match (decision 0024)
   ["cInvoiceNoteFR", "sys.company.cInvoiceNoteFR", 2], ["cInvoiceNoteEN", "sys.company.cInvoiceNoteEN", 2],
 ];
 

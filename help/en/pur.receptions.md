@@ -60,7 +60,7 @@ The company currency for 1 unit of the reception's currency, for example `1.365`
 
 ### Not invoiced yet {#pur.receptions.lUnbilled}
 
-Checked: the reception still waits for a supplier invoice (checked on a new reception). A supplier invoice that bills it unchecks it: an invoice line with its reception number, or an invoice on its purchase order with no reception numbers.
+Checked: the reception still waits for a supplier invoice (checked on a new reception). Read only: the supplier invoices set it. It is unchecked once the invoices bill all it received (for each item, the quantity of the invoice lines with its reception number reaches the quantity received), or when an invoice on its purchase order has no reception numbers. Deleting an invoice, lowering its quantities, or correcting the quantities received checks it again (and correcting them down to what is invoiced unchecks it). Saving the reception (Save, Check, Put in stock) never changes it by itself.
 
 ### Comments {#pur.receptions.Commentaires}
 

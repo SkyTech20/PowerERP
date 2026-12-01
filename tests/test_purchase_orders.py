@@ -34,20 +34,32 @@ def test_empty_lines_are_dropped(client):
     assert po["lineCount"] == 1 and po["dSubTotal"] == "3.00"
 
 
+def _unbilled_pos(client):
+    return {p["cPO"] for p in client.get("/api/purchase-orders?f_lUnbilled=true&size=500").get_json()["items"]}
+
+
 def test_unbilled_flag_moves_po_in_and_out_of_unbilled_list(client):
-    new_po(client)
-    assert (
-        client.put(
-            "/api/purchase-orders/990001", json={"cSupplierCode": "TECBUR", "lUnbilled": False, "lines": []}
-        ).get_json()["lUnbilled"]
-        is False
-    )
-    assert (
-        client.put(
-            "/api/purchase-orders/990001", json={"cSupplierCode": "TECBUR", "lUnbilled": True, "lines": []}
-        ).get_json()["lUnbilled"]
-        is True
-    )
+    """Decision 0024: "Not invoiced yet" of a PO is set by its invoices, never by the PO form."""
+    assert new_po(client, lUnbilled=False).get_json()["lUnbilled"] is True  # a new PO waits for its invoice
+    put = {"cSupplierCode": "TECBUR", "lUnbilled": False, "lines": []}
+    assert client.put("/api/purchase-orders/990001", json=put).get_json()["lUnbilled"] is True
+    # the flag moves with the invoices: PO 500101 billed whole (no reception numbers), then the invoice deleted
+    inv = {"cNoFourn": "TECBUR", "cNoFacture": "U-1", "dDateFacture": "2026-10-05", "cNoCommAch": "500101"}
+    inv = client.post("/api/invoices", json={**inv, "lines": [{"cDescription": "All", "dMontant": "1"}]}).get_json()
+    assert "500101" not in _unbilled_pos(client)
+    assert client.delete(f"/api/invoices/{inv['id']}").status_code == 200
+    assert "500101" in _unbilled_pos(client)
+
+
+def test_a_po_form_opened_before_its_invoice_does_not_reopen_it(client):
+    form = client.get("/api/purchase-orders/500101").get_json()
+    assert form["lUnbilled"] is True
+    inv = {"cNoFourn": "TECBUR", "cNoFacture": "U-2", "dDateFacture": "2026-10-05", "cNoCommAch": "500101"}
+    client.post("/api/invoices", json={**inv, "lines": [{"cDescription": "All", "dMontant": "1"}]})
+    assert "500101" not in _unbilled_pos(client)
+    saved = client.put("/api/purchase-orders/500101", json=form)  # the stale form saved (lUnbilled: true)
+    assert saved.status_code == 200 and saved.get_json()["lUnbilled"] is False
+    assert "500101" not in _unbilled_pos(client)
 
 
 def test_update_and_delete_po(client):

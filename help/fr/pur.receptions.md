@@ -60,7 +60,7 @@ La devise de l'entreprise pour 1 unité de la devise de la réception, par exemp
 
 ### Non facturé {#pur.receptions.lUnbilled}
 
-Coché : la réception attend encore une facture fournisseur (coché sur une nouvelle réception). Une facture fournisseur qui la facture le décoche : une ligne de facture avec son numéro de réception, ou une facture sur son bon de commande sans numéros de réception.
+Coché : la réception attend encore une facture fournisseur (coché sur une nouvelle réception). Lecture seule : les factures fournisseur le gèrent. Il est décoché quand les factures facturent tout ce qu'elle a reçu (pour chaque article, la quantité des lignes de facture avec son numéro de réception atteint la quantité reçue), ou quand une facture sur son bon de commande n'a pas de numéros de réception. Supprimer une facture, baisser ses quantités, ou corriger les quantités reçues le coche à nouveau (et les corriger à ce qui est facturé le décoche). Enregistrer la réception (Enregistrer, Vérifier, Mettre en stock) ne le change jamais de lui-même.
 
 ### Commentaires {#pur.receptions.Commentaires}
 

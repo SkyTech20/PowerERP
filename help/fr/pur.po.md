@@ -48,7 +48,7 @@ Une commande ouverte pour une période, reçue et facturée en plusieurs fois.
 
 ### Non facturé {#pur.po.lUnbilled}
 
-Coché : la commande attend encore une facture fournisseur (coché sur une nouvelle commande). Une facture fournisseur le décoche quand elle facture toutes les réceptions de la commande. La quantité *en commande* d'un produit (Stock en main, Réapprovisionnement) ne compte que les commandes non facturées, moins ce qui a été reçu.
+Coché : la commande attend encore une facture fournisseur (coché sur une nouvelle commande). Lecture seule : les factures fournisseur le gèrent. Il est décoché quand les factures facturent toutes les réceptions de la commande, et coché à nouveau quand l'une d'elles attend de nouveau une facture (une facture supprimée, une réception corrigée). Enregistrer la commande ne le change jamais. La quantité *en commande* d'un produit (Stock en main, Réapprovisionnement) ne compte que les commandes non facturées, moins ce qui a été reçu.
 
 ## Lignes {#pur.po.lines}
 
