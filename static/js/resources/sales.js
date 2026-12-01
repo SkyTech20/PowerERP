@@ -3,6 +3,8 @@
 import { $, api, enc, esc, lang, money, num, onDateFilter, t, yesNo } from "../core.js";
 import { lookupOptions, lookupRows } from "../lookups.js";
 import { RES } from "../registry.js";
+import { glWarnings } from "../screens/form.js";
+import { ACCOUNT_COLS } from "./erp.js";
 import { dl, opts, today } from "./inventory.js";
 
 // The units a line can use: those of its product (its sales unit first), not every unit
@@ -202,7 +204,7 @@ const invoiceTotals = {
         <tr><td>${esc(t("sales.inv.subTotal"))}</td><td class="num">${esc(money(m.dSubTotal || 0))}</td></tr>
         ${taxes || `<tr><td>${esc(t("sales.inv.noTax"))}</td><td class="num">${esc(money(0))}</td></tr>`}
         <tr class="grand"><td>${esc(t("sales.inv.total"))}</td><td class="num">${esc(money(m.dTotal || 0))}</td></tr>
-      </table></div></div></div>`;
+      </table></div>${glWarnings(m.lines, "cProduct").map((w) => `<p class="help warn">${esc(w)}</p>`).join("")}</div></div>`;
   },
 };
 
@@ -309,6 +311,7 @@ Object.assign(RES, {
         { f: "dAmount", l: "sales.inv.dAmount", w: "w-sm", n: true, ro: true },
         { f: "cTaxGroup", l: "sales.inv.lineTax", w: "w-sm", ro: true },
         { f: "lReturn", l: "sales.cn.lReturn", w: "w-xs", type: "check", show: isCredit },
+        ...ACCOUNT_COLS, // filled by the server from the product (cGLSales, cost center, project) when empty
       ],
       newLine: () => ({ cProduct: "", cDescription: "", dQty: "1", cUOM: "", dPrice: "", dDiscountPct: "", dNetPrice: "", dAmount: "", cTaxGroup: "" }),
     },

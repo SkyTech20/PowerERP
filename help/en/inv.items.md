@@ -218,15 +218,15 @@ The program of the eco fee (for example electronics, batteries). For information
 
 ### GL - sales {#inv.items.cGLSales}
 
-Sales account of the product. Will be used once the accounting is linked. For information only.
+Sales account of the product. A sales invoice or credit note line of the product takes it when its GL is empty.
 
 ### GL - purchases / expenses {#inv.items.cGLPurchase}
 
-Purchases or expenses account. For information only.
+Purchases or expenses account. A purchase line (PO, reception, supplier invoice) of the product takes it when its GL is empty and the product is not stocked.
 
 ### GL - inventory {#inv.items.cGLInventory}
 
-Inventory account. For information only.
+Inventory account. A purchase line of the product takes it when its GL is empty and the product is stocked.
 
 ### GL - cost of sales {#inv.items.cGLCOGS}
 
@@ -234,11 +234,11 @@ Cost of goods sold account. For information only.
 
 ### Cost center {#inv.items.cCostCenter}
 
-Cost center for the accounting. For information only.
+Cost center for the accounting (a department, or a department and a sub-department). A purchase or sales line of the product takes it when it has none.
 
 ### Project {#inv.items.cProject}
 
-Project for the accounting. For information only.
+Project for the accounting, picked from **General Ledger > Projects** (it must exist). A purchase or sales line of the product takes it when it has none.
 
 ## Inventory {#inv.items.inv}
 

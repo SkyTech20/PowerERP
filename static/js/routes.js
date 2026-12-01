@@ -10,7 +10,7 @@ export const MENU = [
   { k: "dashboard", icon: "🏠", route: "/" },
   { k: "help", icon: "❓", route: "/help" },
   { sep: true },
-  { k: "gl", icon: "📒", items: [{ k: "gl.accounts", route: "/gl" }, "gl.journal", "gl.periods", "gl.statements", "gl.budgets", "gl.bankrec"] },
+  { k: "gl", icon: "📒", items: [{ k: "gl.accounts", route: "/gl" }, { k: "gl.projects", route: "/gl/projects" }, "gl.journal", "gl.periods", "gl.statements", "gl.budgets", "gl.bankrec"] },
   { k: "ap", icon: "💳", items: [{ k: "ap.suppliers", route: "/suppliers" }, { k: "ap.invoices", route: "/invoices" }, { k: "ap.ppv", route: "/ap/price-variances" }, "ap.payments", "ap.chequeRun", "ap.recurring", "ap.aging"] },
   { k: "pur", icon: "🛒", items: [{ k: "pur.po", route: "/po" }, { k: "pur.receptions", route: "/receptions" }, "pur.requisitions", "pur.returns", "pur.pricelists"] },
   { k: "ar", icon: "💰", items: ["ar.invoices", "ar.receipts", "ar.credits", "ar.collections"] },

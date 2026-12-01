@@ -68,6 +68,11 @@ PO_LINE = {
     "dFreight": ("freight", "d"),
     "dGST": ("gst", "d"),
     "dPST": ("pst", "d"),
+    # the accounting of the line (docs/decisions/0026); getPODetails.p does not send them (_PO_DETAIL_KEYS)
+    "cGL": ("gl_account", "s"),
+    "cCC1": ("cc1", "s"),
+    "cCC2": ("cc2", "s"),
+    "cProject": ("project", "s"),
 }
 
 # ------------------------------------------------------------------ receptions
@@ -125,6 +130,7 @@ REC_LINE = {
     "cGL": ("gl_account", "s"),
     "cCC1": ("cc1", "s"),
     "cCC2": ("cc2", "s"),
+    "cProject": ("project", "s"),  # docs/decisions/0026; getReceivingDetails.p does not send it
     # where and how the line went into the stock: location, lot (ours), the supplier's lot, serial number, expiry
     "cLocation": ("location", "s"),
     "cLot": ("lot", "s"),
@@ -158,6 +164,7 @@ INV_LINE = {
     "cGL": ("gl_account", "s"),
     "cCC1": ("cc1", "s"),
     "cCC2": ("cc2", "s"),
+    "cProject": ("project", "s"),  # docs/decisions/0026
     "iNoReception": ("reception_no", "s"),
 }
 

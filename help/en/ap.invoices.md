@@ -64,15 +64,19 @@ Price of one unit.
 
 ### GL {#ap.invoices.lines.cGL}
 
-The GL account the line is charged to.
+The GL account the line is charged to. Empty, it takes the one of its reception line, else of the PO line of the same item, else the product's: the product's *GL - inventory* when it is stocked, else its *GL - purchases / expenses*. A value typed (or sent by SkyAI) is kept. A product without it leaves it empty: the totals then show *Lines without a GL account*; saving and posting still work.
 
 ### CC1 {#ap.invoices.lines.cCC1}
 
-The department (cost center) the line is for, picked from the list (**General Ledger > GL Accounts / Cost Centers**, tab **Cost centers**). Required when the GL account of the line has *Requires a cost center*.
+The department (cost center) the line is for, picked from the list (**General Ledger > GL Accounts / Cost Centers**, tab **Cost centers**). Required when the GL account of the line has *Requires a cost center*. Empty (with CC2), it takes the one of the reception line, else of the PO line, else the product's *Cost center*.
 
 ### CC2 {#ap.invoices.lines.cCC2}
 
 A sub-department of the department in CC1 (the list shows only its own). Empty: the department itself.
+
+### Project {#ap.invoices.lines.cProject}
+
+The project of the line (**General Ledger > Projects**). Empty, it takes the product's project (after the reception line's and the PO line's). It must exist and be active.
 
 ### Reception {#ap.invoices.lines.iNoReception}
 

@@ -41,6 +41,11 @@ the number is unique per type in the table (uq_sales_invoices_number). A missing
 of 0 (no_tax_rate; only the preview of the screen calculates without it, with a warning). What is printed of the
 customer, the company and the taxes is kept on the posted invoice (snapshot, docs/decisions/0017): a reprint shows
 what was sent.
+
+The accounting of the lines (docs/decisions/0026): the empty GL account, cost center and project of a line are filled
+from its product (cGLSales, cCostCenter, cProject) on every calculation, a credit note line first from the invoice line
+it credits; a value typed is kept. On a save, a check and a post (not the preview), they must exist and be active and
+an account that requires a cost center needs one (the ledger's AccountingCheck). They are not printed.
 """
 
 from __future__ import annotations
@@ -88,7 +93,8 @@ class SalesInvoiceService:
         refs: given by the container: customers, products, warehouses, tax_groups (services with find),
         pricing (PriceResolver), tax_calculator (TaxCalculator); for the posting: stock (StockService),
         unit_factor (UnitConverter.factor) and invoice_start (the first invoice number); for the snapshot printed:
-        company() (the company profile's view) and tax_codes() (the tax codes)."""
+        company() (the company profile's view) and tax_codes() (the tax codes); optional, for the accounting of the
+        lines (decision 0026): fill_accounts (LineAccounts.fill) and check_lines (AccountingCheck.lines)."""
         self.repo = repo
         self.refs = refs
         self.numbering = numbering
@@ -172,15 +178,36 @@ class SalesInvoiceService:
         if inv.get("cType") == "credit":
             orig = self._credit_header(inv)
             done = self._credited(orig, inv.get("iNo") or 0)
+            products: dict[str, Row] = {}
             for i, ln in enumerate(inv.get("lines", []), 1):
-                self._credit_line(inv, orig, ln, i, done)
+                self._credit_line(inv, orig, ln, i, done, products)
+            # the invoice line credited first (decision 0026)
+            credited = orig.get("lines", [])
+            self._fill_accounts(inv, products, lambda ln: [credited[int(ln["iOrigLine"]) - 1]])
+            self._check_accounts(inv, strict)
             return self._totals(inv, orig["dDate"], strict, (orig, done))
         customer = self._header(inv)
         group = self.refs["tax_groups"].find(inv["cTaxGroup"]) if inv["cTaxGroup"] else None
         invoice_taxable = group is None or group.get("cTreatment") == "taxable"
+        products = {}
         for i, ln in enumerate(inv.get("lines", []), 1):
-            self._line(inv, customer, ln, i, invoice_taxable)
+            self._line(inv, customer, ln, i, invoice_taxable, products)
+        self._fill_accounts(inv, products)
+        self._check_accounts(inv, strict)
         return self._totals(inv, inv["dDate"], strict)
+
+    def _fill_accounts(self, inv: Row, products: dict[str, Row], sources: Callable[[Row], Rows] | None = None) -> None:
+        """The empty GL account, cost center and project of the lines from `sources`, then their product (decision
+        0026), in one call for the whole invoice (`products`: the ones its lines already read)."""
+        fill = self.refs.get("fill_accounts")
+        if fill is not None:
+            fill(inv.get("lines", []), "cProduct", "sales", sources, products)
+
+    def _check_accounts(self, inv: Row, strict: bool) -> None:
+        """The accounts of the lines exist and are active (a save, a check, a post; the preview does not refuse)."""
+        check = self.refs.get("check_lines")
+        if strict and check is not None:
+            check(inv.get("lines", []))
 
     def _totals(self, inv: Row, tax_date: str, strict: bool, credit: tuple[Row, Row] | None = None) -> Row:
         """The taxes on the total of the lines of each tax group (at tax_date), the totals (Decimal)."""
@@ -259,7 +286,9 @@ class SalesInvoiceService:
             inv["cTermCode"], inv["cTermDesc"] = customer.get("cTermCode", ""), customer.get("cTermDesc", "")
         return dict(customer)
 
-    def _line(self, inv: Row, customer: Row, ln: Row, i: int, invoice_taxable: bool) -> None:
+    def _line(
+        self, inv: Row, customer: Row, ln: Row, i: int, invoice_taxable: bool, products: dict[str, Row] | None = None
+    ) -> None:
         where = f"line {i}"
         prod = self.refs["products"].find(ln["cProduct"])
         if prod is None:
@@ -267,6 +296,8 @@ class SalesInvoiceService:
         if not prod.get("lSellable") or prod.get("cStatus") != "active":
             raise AppError("not_sellable", "lines", detail=f"{where}: {prod['cCode']}")
         ln["cProduct"] = prod["cCode"]
+        if products is not None:
+            products[prod["cCode"].upper()] = prod
         if not text(ln["dQty"]) or to_decimal(ln["dQty"]) <= 0:
             raise AppError("positive", "lines", detail=f"{where}: dQty")
         ln["dQty"] = quantity(ln["dQty"])
@@ -353,7 +384,9 @@ class SalesInvoiceService:
             raise AppError("before_invoice", "dDate", detail=f"{inv['dDate']} < {orig['dDate']}")
         return orig
 
-    def _credit_line(self, inv: Row, orig: Row, ln: Row, i: int, done: Row) -> None:
+    def _credit_line(
+        self, inv: Row, orig: Row, ln: Row, i: int, done: Row, products: dict[str, Row] | None = None
+    ) -> None:
         where = f"line {i}"
         lines = orig.get("lines", [])
         n = int(ln.get("iOrigLine") or 0)
@@ -399,6 +432,8 @@ class SalesInvoiceService:
             value = remaining  # the last credit of the line takes what is left of it, to the cent
         ln["dAmount"] = amount(min(value, remaining))
         prod = self.refs["products"].find(ln["cProduct"]) or {}
+        if prod and products is not None:
+            products[str(prod["cCode"]).upper()] = prod
         ln["lReturn"] = bool(ln.get("lReturn")) and bool(prod.get("lStocked"))
 
     @staticmethod

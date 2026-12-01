@@ -19,6 +19,9 @@ GL_ACCOUNT = {
 }
 # A department (cCC2 empty) and its sub-departments (cCC1 + cCC2)
 COST_CENTER = {"cCC1": "s", "cCC2": "s", "cDesc": "s", "cDescEN": "s", "lActive": "b"}
+# A project (from the accounting system, like the GL accounts): a product and a document line may name one
+# (docs/decisions/0026)
+PROJECT = {"cCode": "s", "cDesc": "s", "cDescEN": "s", "lActive": "b"}
 SUPPLIER = {
     "cCode": "s",
     "cName": "s",
@@ -748,6 +751,12 @@ SALES_INVOICE_LINE = {
     "cPriceSource": "s",  # price_list / product / manual
     "iOrigLine": "i",  # a credit note: the line of the invoice it credits (0 = the first one of the product)
     "lReturn": "b",  # a credit note: the goods come back to the stock (else: a price adjustment)
+    # the accounting of the line (docs/decisions/0026): empty ones are filled from the product (cGLSales, its cost
+    # center, its project); not printed
+    "cGL": "s",
+    "cCC1": "s",
+    "cCC2": "s",
+    "cProject": "s",
 }
 SALES_INVOICE_TAX = {"cTaxGroup": "s", "cTaxCode": "s", "cKind": "s", "dRate": "d", "dBase": "d", "dTax": "d"}
 SALES_INVOICE_ALLOC = {  # V4: what went out of the stock for each line (lots first expiring first), in stock units
@@ -851,6 +860,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "gl_accounts": {"cType": "expense", "lActive": True},
     "cost_centers": {"lActive": True},
+    "projects": {"lActive": True},
     "price_lists": {"lActive": True},
     "customers": {"cLang": "fr", "cProvince": "QC", "cCountry": "CA", "cTaxGroup": "QC", "lActive": True},
     "recipes": {"cRevision": "A", "cProcessType": "discrete", "dBaseQty": "1", "dYieldPct": "100", "cStatus": "draft"},

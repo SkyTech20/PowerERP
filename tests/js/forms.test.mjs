@@ -360,3 +360,75 @@ test("supplier invoice: the match and tax texts of the server's answer", async (
   assert.ok(w[0].startsWith(t("f.dTotalTPS")) && w[0].includes("15"));
   assert.ok(w[1].includes("QC: QST 2026-11-30"));
 });
+
+// Decision 0026: the GL account, cost center and project of a document line come from its product
+test("document lines: GL, cost center and project columns on the purchase and sales lines; projects screen", async () => {
+  const { ACCOUNT_COLS, PROJECT_COL } = await import(pathToFileURL(join(STATIC, "js", "resources", "erp.js")).href);
+  assert.deepEqual(ACCOUNT_COLS.map((c) => c.f), ["cGL", "cCC1", "cCC2", "cProject"]);
+  assert.deepEqual(ACCOUNT_COLS.map((c) => c.lookup), ["gl", "cc1", "cc2", "projects"]);
+  assert.equal(PROJECT_COL.lookup, "projects");
+  for (const key of ["po", "receptions", "invoices", "salesinvoices"]) {
+    const cols = RES[key].lines.cols.map((c) => c.f);
+    for (const f of ["cGL", "cCC1", "cCC2", "cProject"]) assert.ok(cols.includes(f), `${key}: ${f}`);
+  }
+  // the warning of the lines without a GL account: under the totals of the purchase forms (their product field)
+  assert.equal(RES.po.totals.noGL, "cProductcode");
+  assert.equal(RES.receptions.totals.noGL, "CodeArticle");
+  assert.equal(RES.invoices.totals.noGL, "cCodeProduit");
+  // the product's project is picked from the projects list
+  assert.equal(fieldsOf(RES.products).find((fd) => fd.f === "cProject").lookup, "projects");
+  const P = RES.projects;
+  assert.equal(P.api, "projects");
+  assert.equal(P.route, "/gl/projects");
+  assert.deepEqual(fieldsOf(P).map((fd) => fd.f), ["cCode", "lActive", "cDesc", "cDescEN"]);
+  for (const k of [P.title, P.sub, P.one, P.newTitle, "menu.gl.projects", "f.cProject", "common.noGL", "err.unknown_project"]) {
+    assert.ok(I18N.en[k] && I18N.fr[k], k);
+  }
+  const { MENU } = await import(pathToFileURL(join(STATIC, "js", "routes.js")).href);
+  const gl = MENU.find((m) => m.k === "gl").items.filter((i) => typeof i === "object").map((i) => [i.k, i.route]);
+  assert.deepEqual(gl, [["gl.accounts", "/gl"], ["gl.projects", "/gl/projects"]]);
+});
+
+test("document lines: a fill keeps what was typed, and lines without a GL account are listed", async () => {
+  const { glWarnings, linesWithoutGL, mergeEdits, receptionLinesFromPo } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  const { t } = await import(pathToFileURL(join(STATIC, "js", "core.js")).href);
+  // a reception filled from its PO: the PO line's accounts are not copied (the server fills them, usable ones only)
+  const rec = receptionLinesFromPo([
+    { cProductcode: "A", cProductDesc: "Item A", dQuantity: "2", dUnitCost: "5.00", cGL: "5100", cCC1: "200", cCC2: "310", cProject: "P-1" },
+  ]);
+  assert.deepEqual(rec, [{ CodeArticle: "A", Description: "Item A", QuantiteCommandee: "2", QuantiteRecue: "2", PrixUnitaire: "5.00" }]);
+  assert.deepEqual(receptionLinesFromPo(undefined), []);
+  // the server's answer fills the empty GL of a product picked; a GL typed while it was out is kept (only empty
+  // fields are filled: the user's value wins)
+  const typed = { cProductcode: "A", cGL: "" };
+  const other = { cProductcode: "B", cGL: "" };
+  const sent = { lines: [typed, other] };
+  typed.cGL = "5999"; // typed during the recalculation
+  const res = { lines: [{ cProductcode: "A", cGL: "1550", cCC1: "200" }, { cProductcode: "B", cGL: "5300", cCC1: "" }] };
+  const merged = mergeEdits(res, { lines: [typed, other] }, { fields: new Set(), lines: [["lines", typed, "cGL"]] }, sent);
+  assert.equal(merged.lines[0].cGL, "5999");
+  assert.equal(merged.lines[0].cCC1, "200"); // the empty cost center was filled
+  assert.equal(merged.lines[1].cGL, "5300"); // not typed: the product's
+  // the cost center is one value: a CC1 typed during the recalculation keeps its own (empty) CC2, never the server's
+  const cc = { cProductcode: "A", cCC1: "", cCC2: "" };
+  const ccSent = { lines: [cc] };
+  cc.cCC1 = "100";
+  const ccRes = { lines: [{ cProductcode: "A", cGL: "1310", cCC1: "200", cCC2: "310" }] };
+  const ccMerged = mergeEdits(ccRes, { lines: [cc] }, { fields: new Set(), lines: [["lines", cc, "cCC1"]] }, ccSent);
+  assert.deepEqual([ccMerged.lines[0].cCC1, ccMerged.lines[0].cCC2, ccMerged.lines[0].cGL], ["100", "", "1310"]);
+  const sub = { cCC1: "", cCC2: "" };
+  sub.cCC2 = "210";
+  const subRes = mergeEdits({ lines: [{ cCC1: "200", cCC2: "310" }] }, { lines: [sub] }, { fields: new Set(), lines: [["lines", sub, "cCC2"]] }, { lines: [sub] });
+  assert.deepEqual([subRes.lines[0].cCC1, subRes.lines[0].cCC2], ["", "210"]);
+  // the warning: lines with a product and no GL account (an empty line, or a GL of blanks, as the server reads them)
+  const lines = [{ cProduct: "A", cGL: "4000" }, { cProduct: "B", cGL: "" }, { cProduct: "", cGL: "" }, { cProduct: "C", cGL: "  " }, { cProduct: "D" }];
+  assert.deepEqual(linesWithoutGL(lines, "cProduct"), [2, 4, 5]);
+  assert.deepEqual(glWarnings(lines, "cProduct"), [t("common.noGL", { list: "2, 4, 5" })]);
+  assert.deepEqual(glWarnings([{ cProduct: "A", cGL: "4000" }], "cProduct"), []);
+  assert.deepEqual(glWarnings(lines, undefined), []); // a form without totals.noGL: none
+  assert.deepEqual(glWarnings(undefined, "cProduct"), []);
+  // the sales invoice shows it under its totals (its own panel), and nothing when every line has its GL
+  const panel = RES.salesinvoices.panel;
+  assert.ok(panel.html({ lines: [{ cProduct: "A", cGL: "" }], taxes: [] }).includes(t("common.noGL", { list: "1" })));
+  assert.ok(!panel.html({ lines: [{ cProduct: "A", cGL: "4000" }], taxes: [] }).includes("warn"));
+});
