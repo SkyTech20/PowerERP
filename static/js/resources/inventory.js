@@ -223,7 +223,7 @@ Object.assign(RES, {
       { tab: "tax", t: "prod.accounting", fields: [
         { f: "cGLSales", l: "f.prod.cGLSales", lookup: "gl" }, { f: "cGLPurchase", l: "f.prod.cGLPurchase", lookup: "gl" },
         { f: "cGLInventory", l: "f.prod.cGLInventory", lookup: "gl" }, { f: "cGLCOGS", l: "f.prod.cGLCOGS", lookup: "gl" },
-        { f: "cCostCenter", l: "f.prod.cCostCenter", lookup: "cc" }, { f: "cProject", l: "f.prod.cProject" },
+        { f: "cCostCenter", l: "f.prod.cCostCenter", lookup: "cc" }, { f: "cProject", l: "f.prod.cProject", lookup: "projects" },
       ] },
       { tab: "inv", t: "prod.inventory", fields: [
         { f: "lStocked", l: "f.prod.lStocked", type: "check", show: isPhysical, help: "f.prod.lStocked.help" },

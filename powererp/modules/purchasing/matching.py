@@ -105,7 +105,7 @@ def reception_prices(det: Row | None) -> dict[str, Decimal]:
 def billable_lines(no: str, det: Row | None, invoiced: Invoiced, prices: Mapping[str, Decimal]) -> list[Row]:
     """The invoice lines of what a reception received and is not invoiced yet: one per reception line with a
     product and a quantity left (what the invoices bill of a product is taken from its first lines). Unit cost:
-    the reception's price, else the PO's (`prices`); GL account and cost center of the reception line."""
+    the reception's price, else the PO's (`prices`); GL account, cost center and project of the reception line."""
     left = of_reception(invoiced, no)
     out: list[Row] = []
     for a in (det or {}).get("Articles") or []:
@@ -129,6 +129,7 @@ def billable_lines(no: str, det: Row | None, invoiced: Invoiced, prices: Mapping
                 "cGL": text(a.get("cGL")),
                 "cCC1": text(a.get("cCC1")),
                 "cCC2": text(a.get("cCC2")),
+                "cProject": text(a.get("cProject")),
                 "iNoReception": no,
             }
         )

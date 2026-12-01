@@ -153,6 +153,7 @@ SPECS = {
     for s in (
         TableSpec("gl_accounts", S.GL_ACCOUNT, order=("cCode",)),
         TableSpec("cost_centers", S.COST_CENTER, keys=("cCC1", "cCC2"), order=("cCC1", "cCC2")),
+        TableSpec("projects", S.PROJECT, order=("cCode",)),
         TableSpec("suppliers", S.SUPPLIER),
         TableSpec("tax_codes", S.TAX_CODE, order=("cCode",), line_schema=S.TAX_RATE),
         TableSpec("tax_groups", S.TAX_GROUP, order=("cCode",), line_schema=S.TAX_GROUP_LINE),

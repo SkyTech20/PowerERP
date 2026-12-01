@@ -59,6 +59,8 @@ def _order_action(args: Mapping[str, str]) -> str:
 SCREENS: tuple[Screen, ...] = (
     # General ledger
     Screen("gl.accounts", "gl", crud=("ledger.gl", "ledger.cc")),
+    # the projects (decision 0026): their own permission, given by migration 0042 to the roles of gl.accounts
+    Screen("gl.projects", "gl", crud=("ledger.projects",)),
     # Accounts payable
     Screen("ap.suppliers", "ap", crud=("suppliers.supplier",)),
     Screen(

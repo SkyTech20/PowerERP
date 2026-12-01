@@ -122,15 +122,19 @@ For a product with serial numbers: one line per unit, quantity 1, with its seria
 
 ### GL {#pur.receptions.lines.cGL}
 
-The GL account of the line, for the supplier invoice.
+The GL account of the line, for the supplier invoice. Empty, it takes the one of the PO line of the same item, else the product's: the product's *GL - inventory* when it is stocked, else its *GL - purchases / expenses*. A value typed is kept. A product without it leaves it empty: the totals then show *Lines without a GL account*; saving still works.
 
 ### CC1 {#pur.receptions.lines.cCC1}
 
-The department (cost center) the line is for, picked from the list (**General Ledger > GL Accounts / Cost Centers**, tab **Cost centers**). Required when the GL account of the line has *Requires a cost center*.
+The department (cost center) the line is for, picked from the list (**General Ledger > GL Accounts / Cost Centers**, tab **Cost centers**). Required when the GL account of the line has *Requires a cost center*. Empty (with CC2), it takes the one of the PO line, else the product's *Cost center*.
 
 ### CC2 {#pur.receptions.lines.cCC2}
 
 A sub-department of the department in CC1 (the list shows only its own). Empty: the department itself.
+
+### Project {#pur.receptions.lines.cProject}
+
+The project of the line (**General Ledger > Projects**). Empty, it takes the product's project (after the PO line's). It must exist and be active.
 
 ## Totals {#pur.receptions.totals}
 

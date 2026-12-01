@@ -64,15 +64,19 @@ Prix d'une unité.
 
 ### GL {#ap.invoices.lines.cGL}
 
-Le compte du grand livre où la ligne est imputée.
+Le compte du grand livre où la ligne est imputée. Vide, il prend celui de sa ligne de réception, sinon de la ligne du bon de commande du même article, sinon celui du produit : le *GL - inventaire* du produit s'il est stocké, sinon son *GL - achats / dépenses*. Une valeur saisie (ou envoyée par SkyAI) est gardée. Un produit qui n'en a pas le laisse vide : les totaux montrent alors *Lignes sans compte GL* ; l'enregistrement et la comptabilisation fonctionnent quand même.
 
 ### CC1 {#ap.invoices.lines.cCC1}
 
-Le département (centre de coûts) de la ligne, choisi dans la liste (**Grand livre > Comptes GL / Centres de coûts**, onglet **Centres de coûts**). Obligatoire quand le compte GL de la ligne a *Exige un centre de coûts*.
+Le département (centre de coûts) de la ligne, choisi dans la liste (**Grand livre > Comptes GL / Centres de coûts**, onglet **Centres de coûts**). Obligatoire quand le compte GL de la ligne a *Exige un centre de coûts*. Vide (avec CC2), il prend celui de la ligne de réception, sinon de la ligne du bon de commande, sinon le *Centre de coûts* du produit.
 
 ### CC2 {#ap.invoices.lines.cCC2}
 
 Un sous-département du département en CC1 (la liste ne montre que les siens). Vide : le département lui-même.
+
+### Projet {#ap.invoices.lines.cProject}
+
+Le projet de la ligne (**Grand livre > Projets**). Vide, il prend le projet du produit (après ceux de la ligne de réception et de la ligne du bon de commande). Il doit exister et être actif.
 
 ### Réception {#ap.invoices.lines.iNoReception}
 

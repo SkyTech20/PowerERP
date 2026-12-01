@@ -243,6 +243,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         "tax_groups": c.get("tax_groups").find,
         "suppliers": suppliers.list,
         "unit_factor": c.get("unit_converter").factor,
+        "projects": c.get("projects").find if "projects" in c else None,  # the project of a product (decision 0026)
     }
     s = build_services(repos, ledger, refs, on_order=pos.quantity_on_order)
     stock = c.register("stock", s["stock"])

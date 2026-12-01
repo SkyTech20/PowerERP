@@ -119,6 +119,22 @@ Groupe de taxes de la ligne : celui de la facture, sauf pour les produits détax
 
 Notes de crédit seulement. Cochée : la marchandise revient en stock, dans le même lot, la même date d'expiration, le même numéro de série et le même emplacement d'où elle est sortie, au coût de sortie. Décochée : seul le prix est crédité (ajustement de prix) et rien ne revient en stock. Seulement pour les produits stockés.
 
+### GL {#sales.invoices.lines.cGL}
+
+Le compte du grand livre (revenus) où la ligne est imputée. Vide, il est rempli à partir du produit quand la ligne en reçoit un : le *GL - ventes (revenus)* du produit ; sur une note de crédit, d'abord celui de la ligne de facture créditée. Une valeur saisie est gardée. Un produit qui n'en a pas le laisse vide : les totaux montrent alors *Lignes sans compte GL* ; l'enregistrement fonctionne quand même. Il n'est pas imprimé.
+
+### CC1 {#sales.invoices.lines.cCC1}
+
+Le département (centre de coûts) de la ligne, choisi dans la liste (**Grand livre > Comptes GL / Centres de coûts**, onglet **Centres de coûts**). Obligatoire quand le compte GL de la ligne a *Exige un centre de coûts*. Vide (avec CC2), il prend le *Centre de coûts* du produit (sur une note de crédit, d'abord celui de la ligne de facture).
+
+### CC2 {#sales.invoices.lines.cCC2}
+
+Un sous-département du département en CC1 (la liste ne montre que les siens). Vide : le département lui-même.
+
+### Projet {#sales.invoices.lines.cProject}
+
+Le projet de la ligne (**Grand livre > Projets**). Vide, il prend le projet du produit (sur une note de crédit, d'abord celui de la ligne de facture). Il doit exister et être actif.
+
 ## Totaux {#sales.invoices.totals}
 
 - **Escomptes accordés :** ce que le client a économisé avec les escomptes.

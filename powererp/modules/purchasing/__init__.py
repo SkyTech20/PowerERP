@@ -213,8 +213,10 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     # purchasing documents is not deleted
     references.register("purchase_order", repository.po_referenced)
     references.register("supplier", repository.supplier_used)
-    if "accounting_check" in c:  # the GL account and cost center of the lines typed on the screens
-        recs.check_lines = invs.check_lines = c.get("accounting_check").lines
+    if "accounting_check" in c:  # the GL account, cost center and project of the lines typed on the screens
+        pos.check_lines = recs.check_lines = invs.check_lines = c.get("accounting_check").lines
+    if "line_accounts" in c:  # the empty ones filled from the product, from any path (decision 0026)
+        pos.fill_accounts = recs.fill_accounts = invs.fill_accounts = c.get("line_accounts").fill
     app.register_blueprint(_blueprint(pos, recs, invs, entry, costs))
 
     c.get("lookups").register("po", pos.lookup)

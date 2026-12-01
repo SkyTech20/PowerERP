@@ -7,6 +7,11 @@ The services build the screens' views from them and apply the rules when they ch
 Amounts are computed in Decimal and rounded once (decision 0004); the quantities of the lines keep up to 4
 decimals, like the stock. A flow that checks a status and then writes locks the document first (decision 0003).
 The statuses of a supplier invoice and what each one allows: decision 0008.
+
+The GL account, cost center and project of a line (cGL, cCC1, cCC2, cProject) that are empty are filled from its
+product when the document is saved or calculated, from any path (screens, SkyAI, replenishment): a reception line
+first from its PO line, an invoice line first from its reception line, then its PO line (decision 0026). A value
+sent is never replaced.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ import copy
 import logging
 from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import require
@@ -33,6 +38,40 @@ NameOf = Callable[[str], str]
 Quantities = list[tuple[str, str]]
 Matches = list[Row | None]  # the match of each line of an invoice (matching.match_lines)
 logger = logging.getLogger(__name__)
+ACCOUNT_FIELDS = ("cGL", "cCC1", "cCC2", "cProject")  # the accounting of a line (decision 0026)
+
+
+class FillAccounts(Protocol):
+    """LineAccounts.fill of the ledger (decision 0026): the empty account fields of the lines from their sources,
+    then their product."""
+
+    def __call__(
+        self,
+        lines: Iterable[Any],
+        product_field: str,
+        use: str,
+        sources: Callable[[Row], Iterable[Mapping[str, Any] | None]] | None = None,
+    ) -> None: ...
+
+
+def _accounts(ln: Mapping[str, Any]) -> Row:
+    return {f: text(ln.get(f)) for f in ACCOUNT_FIELDS}
+
+
+def _first_by_product(lines: Iterable[Row], field: str) -> dict[str, Row]:
+    """PRODUCT -> its first line (the PO line of a reception line, the reception line of an invoice line)."""
+    out: dict[str, Row] = {}
+    for ln in lines:
+        code = text(ln.get(field)).upper()
+        if code and code not in out:
+            out[code] = ln
+    return out
+
+
+def _copy_lines(p: Row) -> Rows:
+    """The lines of a payload, each a new dict (the fill changes them; the caller's payload stays as sent)."""
+    return [dict(ln) if isinstance(ln, dict) else ln for ln in p.get("lines") or []]
+
 
 DEFAULT_COMPANY = "MA2"  # PowerWARE company of the demo data
 EPS = 1e-9
@@ -101,6 +140,26 @@ class PurchaseOrderService:
         self.references = references
         # the TPS / TVQ of the server (decision 0023), set by the module; None: the taxes are kept as given
         self.taxes: PurchaseTaxes | None = None
+        # set by the module (decision 0026): the empty accounts of the lines from their product (LineAccounts.fill),
+        # and the check of the accounts of the lines typed on the screen (AccountingCheck); None in the unit tests
+        self.fill_accounts: FillAccounts | None = None
+        self.check_lines: Callable[[list[Row]], None] | None = None
+
+    def with_accounts(self, p: Row) -> Row:
+        """The payload with the empty GL account, cost center and project of its lines filled from their product
+        (decision 0026); the payload given is not changed."""
+        lines = _copy_lines(p)
+        if self.fill_accounts is not None:
+            self.fill_accounts([ln for ln in lines if po_line_kept(ln)], "cProductcode", "purchase")
+        return {**p, "lines": lines}
+
+    def _checked(self, p: Row) -> Row:
+        """with_accounts, then the accounts of the lines checked (the screens: unknown or inactive -> 400). A line a
+        save drops is not checked, and the others keep their number in the error detail."""
+        p = self.with_accounts(p)
+        if self.check_lines:
+            self.check_lines([ln if po_line_kept(ln) else {} for ln in p.get("lines") or []])
+        return p
 
     @staticmethod
     def view(cpo: str, records: tuple[Row | None, Row | None]) -> Row | None:
@@ -119,6 +178,7 @@ class PurchaseOrderService:
                     "dQuantity": text(ln.get("dQuantity")),
                     "dUnitCost": text(ln.get("dUnitCost")),
                     "dTotalAmount": text(ln.get("dTotalAmount")) or _total(ln.get("dQuantity"), ln.get("dUnitCost")),
+                    **_accounts(ln),
                 }
             )
         sub = text(h.get("dSubTotal")) or money(sum((to_decimal(ln["dTotalAmount"]) for ln in lines), Decimal(0)))
@@ -171,8 +231,8 @@ class PurchaseOrderService:
         cpo = text(payload["cPO"])
         if self.exists(cpo):
             raise AppError("duplicate", "cPO", 409)
-        payload = {**payload, "lUnbilled": True}  # a new PO waits for its invoice (only billing changes it, 0024)
-        return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload)
+        payload = {**self._checked(payload), "lUnbilled": True}  # it waits for its invoice (only billing changes it)
+        return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload, filled=True)
 
     def with_taxes(self, p: Row, warnings: Warnings | None = None) -> Row:
         """The payload with the TPS / TVQ (dGST / dPST) calculated by the server from its supplier, lines, freight
@@ -198,7 +258,7 @@ class PurchaseOrderService:
         lines are returned as sent, in the same order; the totals count the lines a save keeps (po_line_kept).
         taxWarnings: the taxes without a rate at the date (not charged, decision 0013)."""
         warnings: Warnings = []
-        out = self.with_taxes(dict(payload), warnings)
+        out = self.with_taxes(self.with_accounts(dict(payload)), warnings)
         sub = sum(
             (
                 to_decimal(_total(ln.get("dQuantity"), ln.get("dUnitCost")))
@@ -238,8 +298,8 @@ class PurchaseOrderService:
                 raise AppError("po_in_use", "cSupplierCode", 409)
         # "Not invoiced yet" belongs to the supplier invoices (BillingService, decision 0024): a save of the form
         # keeps it as it is (a form opened before the invoice would re-open a billed PO for getUnbilledPO.p)
-        payload = {**payload, "lUnbilled": current["lUnbilled"]}
-        return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload)
+        payload = {**self._checked(payload), "lUnbilled": current["lUnbilled"]}
+        return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload, filled=True)
 
     def delete(self, cpo: str) -> None:
         """Delete a PO no reception and no supplier invoice refers to (409 in_use otherwise)."""
@@ -249,9 +309,12 @@ class PurchaseOrderService:
             self.references.check("purchase_order", cpo)
         repo.po_put(cpo, None, None)
 
-    def save(self, cpo: str, p: Row) -> Row:
+    def save(self, cpo: str, p: Row, filled: bool = False) -> Row:
         """Write a PO from a screen (or service) payload: lines and totals, and its unbilled record. The TPS / TVQ
-        are stored as given (create / update with recalc_taxes calculate them first)."""
+        are stored as given (create / update with recalc_taxes calculate them first). The empty accounts of the lines
+        are filled from their product (decision 0026), also for the POs of SkyAI and of the replenishment (filled:
+        create / update did it already)."""
+        p = p if filled else self.with_accounts(p)
         company = text(p.get("COMPANY")) or DEFAULT_COMPANY
         if text(p.get("cSupplierCode")) and not text(p.get("cSupplierName")):
             p["cSupplierName"] = self.supplier_name(p["cSupplierCode"])
@@ -267,6 +330,7 @@ class PurchaseOrderService:
                     "dQuantity": quantity(to_decimal(ln.get("dQuantity"))),
                     "dUnitCost": decimal_text(ln.get("dUnitCost")),
                     "dTotalAmount": _total(ln.get("dQuantity"), ln.get("dUnitCost")),
+                    **_accounts(ln),
                 }
             )
         sub = sum((to_decimal(ln["dTotalAmount"]) for ln in lines), Decimal(0))
@@ -444,8 +508,10 @@ class ReceptionService:
         self.supplier_name = supplier_name
         self.pos = purchase_orders  # the PO of a reception must exist, with the same supplier (None: not checked)
         self.company_currency = company_currency
-        # set by the module: the GL account and cost center of the lines typed on the screen (ledger AccountingCheck)
+        # set by the module: the GL account, cost center and project of the lines typed on the screen (ledger
+        # AccountingCheck), and the fill of the empty ones (decision 0026: from the PO line, then the product)
         self.check_lines: Callable[[list[Row]], None] | None = None
+        self.fill_accounts: FillAccounts | None = None
         # the TPS / TVQ of the server (decision 0023), set by the module; None: the taxes are kept as given
         self.taxes: PurchaseTaxes | None = None
         # BillingService.refresh(receptions, POs), set by the module: a reception edited is billed again from what
@@ -472,6 +538,7 @@ class ReceptionService:
                     "cGL": text(a.get("cGL")),
                     "cCC1": text(a.get("cCC1")),
                     "cCC2": text(a.get("cCC2")),
+                    "cProject": text(a.get("cProject")),
                     "Montant": text(a.get("dTotalAmount")) or _total(a.get("QuantiteRecue"), unit),
                     **{f: text(a.get(f)) for f in REC_STOCK_FIELDS},
                 }
@@ -527,6 +594,23 @@ class ReceptionService:
         """The PowerWARE unbilled records, in the order they became unbilled (getUnbilledReceiving.p)."""
         return repo.unbilled_receiving_list()
 
+    def with_accounts(self, p: Row) -> Row:
+        """The payload with the empty GL account, cost center and project of its lines filled from the PO line of
+        the same product (the first one), then from the product (decision 0026); the payload given is not
+        changed."""
+        lines = _copy_lines(p)
+        if self.fill_accounts is None:
+            return {**p, "lines": lines}
+        cpo = text(p.get("NoBonCommande"))
+        po_lines = _first_by_product((repo.po_get(cpo)[0] or {}).get("ttPOdetail") or [], "cProductcode") if cpo else {}
+        self.fill_accounts(
+            [ln for ln in lines if rec_line_kept(ln)],
+            "CodeArticle",
+            "purchase",
+            lambda ln: [po_lines.get(text(ln.get("CodeArticle")).upper())],
+        )
+        return {**p, "lines": lines}
+
     def _check_po(self, p: Row) -> None:
         """The PO of the reception exists and is the supplier's (the supplier is taken from the PO when empty)."""
         if self.pos is None:
@@ -563,7 +647,7 @@ class ReceptionService:
         cpo = text(payload.get("NoBonCommande"))
         po = self.pos.find(cpo) if self.pos is not None and cpo and not text(payload.get("CodeFournisseur")) else None
         warnings: Warnings = []
-        out = self.with_taxes(dict(payload), (po or {}).get("cSupplierCode", ""), warnings)
+        out = self.with_taxes(self.with_accounts(dict(payload)), (po or {}).get("cSupplierCode", ""), warnings)
         sub = sum(
             (
                 to_decimal(_total(ln.get("QuantiteRecue"), ln.get("PrixUnitaire")))
@@ -586,10 +670,11 @@ class ReceptionService:
         if self.find(no):
             raise AppError("duplicate", "NoReception", 409)
         self._check_po(payload)
+        payload = self.with_accounts(payload)
         if self.check_lines:
             self.check_lines(payload.get("lines") or [])
         payload = {**payload, "lUnbilled": True}  # a new reception waits for its invoice (decision 0024)
-        return self.save(no, self.with_taxes(payload) if recalc_taxes else payload)
+        return self.save(no, self.with_taxes(payload) if recalc_taxes else payload, filled=True)
 
     def update(self, no: str, payload: Row, recalc_taxes: bool = False) -> Row:
         # lock order (decision 0008): the PO(s) first, then the reception
@@ -604,6 +689,7 @@ class ReceptionService:
             payload.get("CodeFournisseur") or current["CodeFournisseur"], current["CodeFournisseur"]
         ):
             self._check_po(payload)
+        payload = self.with_accounts(payload)
         if self.check_lines:
             self.check_lines(payload.get("lines") or [])
         if recalc_taxes:
@@ -611,7 +697,7 @@ class ReceptionService:
         # "Not invoiced yet" belongs to the supplier invoices (BillingService, decision 0024): a save of the form
         # (Save, Check, Put in stock) keeps it as it is. A form opened before its invoice was saved sent True and
         # made a billed reception unbilled again, for good once it was put in the stock (locked).
-        view = self.save(no, {**payload, "lUnbilled": current["lUnbilled"]})
+        view = self.save(no, {**payload, "lUnbilled": current["lUnbilled"]}, filled=True)
         if self.refresh_billing is not None:
             # its quantities may have changed: billed again from what the invoices bill (the POs and the reception
             # are already locked, in the order of decision 0008)
@@ -688,7 +774,10 @@ class ReceptionService:
         )
         repo.rec_put(no, det, unb)
 
-    def save(self, no: str, p: Row) -> Row:
+    def save(self, no: str, p: Row, filled: bool = False) -> Row:
+        """Write a reception; the empty accounts of its lines are filled (decision 0026) unless create / update did
+        it already (filled)."""
+        p = p if filled else self.with_accounts(p)
         company = text(p.get("COMPANY")) or DEFAULT_COMPANY
         if text(p.get("CodeFournisseur")) and not text(p.get("Fournisseur")):
             p["Fournisseur"] = self.supplier_name(p["CodeFournisseur"])
@@ -712,6 +801,7 @@ class ReceptionService:
                     "cGL": text(ln.get("cGL")),
                     "cCC1": text(ln.get("cCC1")),
                     "cCC2": text(ln.get("cCC2")),
+                    "cProject": text(ln.get("cProject")),
                     **{f: text(ln.get(f)) for f in REC_STOCK_FIELDS},
                 }
             )
@@ -878,6 +968,7 @@ def compute_invoice(inv: Row, supplier_name: NameOf) -> Row:
                 "cGL": text(ln.get("cGL")),
                 "cCC1": text(ln.get("cCC1")),
                 "cCC2": text(ln.get("cCC2")),
+                "cProject": text(ln.get("cProject")),
                 "iNoReception": text(ln.get("iNoReception")),
             }
         )
@@ -918,6 +1009,7 @@ class InvoiceService:
         self.receptions = receptions
         self.company_currency = company_currency
         self.check_lines: Callable[[list[Row]], None] | None = None  # set by the module, as for the receptions
+        self.fill_accounts: FillAccounts | None = None  # decision 0026: reception line, PO line, then the product
         # the TPS / TVQ calculated for the form (decision 0023 / 0024), set by the module; None: not calculated
         self.taxes: PurchaseTaxes | None = None
         # the price tolerance of the match, in percent (company setting dMatchTolerancePct), set by the module
@@ -1008,13 +1100,31 @@ class InvoiceService:
             raise AppError("invalid_transition", "cStatut", 409, detail=f"{current} -> {status}")
         return status
 
+    def fill_lines(self, lines: Iterable[Any], po: str, first: Callable[[Row], Row | None] | None = None) -> None:
+        """The empty GL account, cost center and project of invoice lines (dicts, changed in place) from `first`
+        (the reception line a billable line comes from), the reception line of the same product on the line's
+        reception, then the PO line of that product (the invoice's PO), then the product (decision 0026)."""
+        if self.fill_accounts is None:
+            return
+        po_lines = _first_by_product((repo.po_get(po)[0] or {}).get("ttPOdetail") or [], "cProductcode") if po else {}
+        receptions: dict[str, dict[str, Row]] = {}
+
+        def sources(ln: Row) -> list[Row | None]:
+            no, code = text(ln.get("iNoReception")), text(ln.get("cCodeProduit")).upper()
+            if no and no != "0" and no not in receptions:
+                receptions[no] = _first_by_product((repo.rec_get(no)[0] or {}).get("Articles") or [], "CodeArticle")
+            return [first(ln) if first is not None else None, receptions.get(no, {}).get(code), po_lines.get(code)]
+
+        self.fill_accounts([ln for ln in lines if invoice_line_kept(ln)], "cCodeProduit", "purchase", sources)
+
     def _from_payload(self, p: Row, inv: Row) -> Row:
         for f in INVOICE_TEXT:
             if f in p:
                 inv[f] = text(p[f])
         for f in INVOICE_AMOUNTS:
             inv[f] = p.get(f, inv.get(f))
-        inv["lines"] = p.get("lines") or []
+        inv["lines"] = _copy_lines(p)
+        self.fill_lines(inv["lines"], text(inv.get("cNoCommAch")))
         if self.check_lines:
             self.check_lines(inv["lines"])
         inv["cDevise"] = inv.get("cDevise") or self.company_currency() or "CAD"
@@ -1105,6 +1215,7 @@ class InvoiceService:
         sent = [ln for ln in out.get("lines") or [] if isinstance(ln, dict)]
         out["lines"] = sent
         kept = [ln for ln in sent if invoice_line_kept(ln)]
+        self.fill_lines(kept, text(out.get("cNoCommAch")))  # the lines come back with their accounts (0026)
         inv = compute_invoice({**copy.deepcopy(out), "lines": copy.deepcopy(kept)}, self.supplier_name)
         out["cNomFourn"] = inv["cNomFourn"]
         tolerance = self.tolerance()  # the company profile, read once
@@ -1149,6 +1260,14 @@ class InvoiceService:
             prices = matching.po_prices(po_det)
             for no, det, _u in recs:
                 lines.extend(matching.billable_lines(no, det, invoiced, prices))
+            if self.fill_accounts is not None:
+                # the accounts of the reception line, else the PO line's, else the product's: given to the fill as its
+                # first source (not copied), so an account, cost center or project no longer usable is left out
+                copied = [{f: ln.get(f, "") for f in ACCOUNT_FIELDS} for ln in lines]
+                for ln in lines:
+                    ln.update({f: "" for f in ACCOUNT_FIELDS})
+                source = {id(ln): c for ln, c in zip(lines, copied, strict=True)}
+                self.fill_lines(lines, po, lambda ln: source.get(id(ln)))
         currency = ""
         for _no, det, unb in recs:  # the currency of the receptions (unbilled record, else lines)
             lines_cur = (text(a.get("Devise")) for a in (det or {}).get("Articles", []) if a.get("Devise"))
@@ -1243,7 +1362,9 @@ class InvoiceService:
 
     def add(self, inv: Row) -> Row:
         """Number, compute, save and bill an invoice built by a service (e.g. sent by SkyAI): no reception check
-        and no match refusal (the web services' contract is unchanged)."""
+        and no match refusal (the web services' contract is unchanged). The empty accounts of the lines are filled
+        (decision 0026); the ones sent are kept."""
+        self.fill_lines(inv.get("lines") or [], text(inv.get("cNoCommAch")))
         compute_invoice(inv, self.supplier_name)
         self.billing.lock_for([inv])
         inv["id"] = self.numbering.next("AP_INVOICE")

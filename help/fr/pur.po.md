@@ -74,6 +74,22 @@ Quantité commandée, dans l'unité de stock.
 
 Prix d'une unité.
 
+### GL {#pur.po.lines.cGL}
+
+Le compte du grand livre où la ligne est imputée. Vide, il est rempli à partir du produit quand la ligne en reçoit un : le *GL - inventaire* du produit s'il est stocké, sinon son *GL - achats / dépenses*. Une valeur saisie est gardée. Un produit qui n'en a pas le laisse vide : les totaux montrent alors *Lignes sans compte GL* ; l'enregistrement fonctionne quand même. Les réceptions et la facture fournisseur de la commande le reprennent.
+
+### CC1 {#pur.po.lines.cCC1}
+
+Le département (centre de coûts) de la ligne, choisi dans la liste (**Grand livre > Comptes GL / Centres de coûts**, onglet **Centres de coûts**). Obligatoire quand le compte GL de la ligne a *Exige un centre de coûts*. Vide (avec CC2), il prend le *Centre de coûts* du produit.
+
+### CC2 {#pur.po.lines.cCC2}
+
+Un sous-département du département en CC1 (la liste ne montre que les siens). Vide : le département lui-même.
+
+### Projet {#pur.po.lines.cProject}
+
+Le projet de la ligne (**Grand livre > Projets**). Vide, il prend le projet du produit. Il doit exister et être actif.
+
 ## Totaux {#pur.po.totals}
 
 Sous-total (les lignes), transport, taxes et total. Les taxes sont calculées par le serveur : chaque ligne selon le groupe de taxes d'achat de son produit (**Inventaire > Produits**, par exemple ZERO : pas de taxe, QC : TPS + TVQ) ; le transport et les lignes sans produit ou sans groupe à 5 % de TPS et 9,975 % de TVQ. Un fournisseur sans numéro de TPS ne facture pas de TPS, sans numéro de TVQ pas de TVQ. Elles sont affichées de nouveau quand le fournisseur, la date, un produit, une quantité, un prix ou le transport change, et recalculées à l'enregistrement.

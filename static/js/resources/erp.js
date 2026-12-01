@@ -14,6 +14,11 @@ export const CC_COLS = [
   { f: "cCC1", l: "f.lCC1", w: "w-sm", lookup: "cc1" },
   { f: "cCC2", l: "f.lCC2", w: "w-sm", lookup: "cc2", lookupParams: (m, ln) => ({ cc1: ln.cCC1 || "-" }) },
 ];
+// The accounting of a document line (docs/decisions/0026): GL account, cost center, project. The empty ones are
+// filled by the server from the line's product (on each recalculation and on Save); a value typed is kept.
+export const PROJECT_COL = { f: "cProject", l: "f.cProject", w: "w-sm", lookup: "projects" };
+// The lines with a product and no GL account are listed under the totals (totals.noGL, form.js glWarnings).
+export const ACCOUNT_COLS = [{ f: "cGL", l: "f.cGL", w: "w-sm", lookup: "gl" }, ...CC_COLS, PROJECT_COL];
 
 // Receptions: put into the stock (Check shows what goes in; Put in stock posts it, then the reception is locked)
 const recBadge = (posted) => `<span class="badge ${posted ? "yes" : ""}">${esc(t(posted ? "rec.badge.posted" : "rec.badge.pending"))}</span>`;
@@ -182,6 +187,22 @@ Object.assign(RES, {
         run: (m) => { setPrefill({ key: "cc", values: { cCC1: m.cCC1 } }); location.hash = "#/gl/cc/new"; } },
     ],
   },
+  // Projects (decision 0026): from the accounting system, like the GL accounts; their own screen and permission
+  projects: {
+    api: "projects", route: "/gl/projects", title: "gl.proj.title", sub: "gl.proj.subtitle", one: "gl.proj.one", newTitle: "gl.proj.new",
+    id: (r) => r.cCode, label: (r) => `${r.cCode} — ${glDesc(r)}`, sort: "cCode",
+    filters: [activeFilter],
+    columns: [
+      { f: "cCode", l: "f.cCode" }, { f: "cDesc", l: "f.cDesc", wrap: true, fmt: (v, r) => esc(glDesc(r)) },
+      { f: "lActive", l: "opt.active", fmt: yesNo },
+    ],
+    defaults: { lActive: true },
+    sections: [{ t: "common.general", help: "gl.proj.help", fields: [
+      { f: "cCode", l: "f.cCode", req: true, key: true, help: "gl.proj.cCode.help" },
+      { f: "lActive", l: "opt.active", type: "check" },
+      { f: "cDesc", l: "f.cDescFR", req: true, span: 2 }, { f: "cDescEN", l: "f.cDescEN", span: 2 },
+    ] }],
+  },
   suppliers: {
     api: "suppliers", route: "/suppliers", title: "sup.title", sub: "sup.subtitle", one: "sup.one", newTitle: "sup.new",
     id: (r) => r.cCode, label: (r) => `${r.cCode} — ${r.cName}`, sort: "cName",
@@ -255,7 +276,7 @@ Object.assign(RES, {
       cols: [
         { f: "cCodeProduit", l: "f.cCodeProduit", w: "w-md", recalc: true }, { f: "cDescription", l: "f.cDescription", w: "w-lg" },
         { f: "dQuantite", l: "f.dQuantite", w: "w-xs", n: true, recalc: true }, { f: "dCoutUnitaire", l: "f.dCoutUnitaire", w: "w-sm", n: true, recalc: true },
-        { f: "cGL", l: "f.cGL", w: "w-sm", lookup: "gl" }, ...CC_COLS,
+        ...ACCOUNT_COLS,
         { f: "iNoReception", l: "f.iNoReception", w: "w-sm", lookup: "billable_receptions", lookupParams: (m) => billableReceptions(m), recalc: true },
         { f: "match", l: "f.inv.match", w: "w-md", fmt: matchCell, show: (m) => !!m.cNoCommAch },
       ],
@@ -266,7 +287,7 @@ Object.assign(RES, {
     },
     // TPS / TVQ proposed by the server and editable (the supplier's paper invoice may differ): they follow the
     // calculation until an amount is typed (matching.follow_tax); a typed amount that differs is shown, not refused
-    totals: { sub: "dSousTotal", extras: ["dTransport", "dTotalTPS", "dTotalTVP"], total: "dTotalFacture", recalc: ["dTransport", "dTotalTPS", "dTotalTVP"], note: "inv.taxNote", warnings: invoiceTaxWarnings },
+    totals: { sub: "dSousTotal", extras: ["dTransport", "dTotalTPS", "dTotalTVP"], total: "dTotalFacture", recalc: ["dTransport", "dTotalTPS", "dTotalTVP"], note: "inv.taxNote", warnings: invoiceTaxWarnings, noGL: "cCodeProduit" },
     recalc: (m) => api("invoices/calc", { method: "POST", body: m }),
     // an existing Draft / Approved invoice shows its match and the taxes calculated (nothing saved until Save); a
     // Posted / Paid one shows what was saved (the server's view: its taxes, its total, its match)
@@ -302,6 +323,7 @@ Object.assign(RES, {
         { f: "cUnique", l: "#", w: "w-xs", raw: true }, { f: "cProductcode", l: "f.cProductcode", w: "w-md", recalc: true },
         { f: "cProductDesc", l: "f.cProductDesc", w: "w-lg" }, { f: "dQuantity", l: "f.dQuantity", w: "w-xs", n: true, recalc: true },
         { f: "dUnitCost", l: "f.dUnitCost", w: "w-sm", n: true, recalc: true },
+        ...ACCOUNT_COLS,
       ],
       amountLabel: "f.lineTotal", amount: (l) => num(l.dQuantity) * num(l.dUnitCost),
       newLine: (m) => ({ cUnique: String((m.lines || []).length + 1), dQuantity: "1" }),
@@ -309,7 +331,7 @@ Object.assign(RES, {
     },
     // The TPS / TVQ are the server's (decision 0023): asked again when the supplier, the date, a product, a quantity,
     // a unit cost or the freight changes (or a line is removed), and calculated again when the PO is saved.
-    totals: { sub: "dSubTotal", extras: ["dFreight", "dGST", "dPST"], total: "dTotalAmount", readonly: ["dGST", "dPST"], recalc: ["dFreight"], note: "common.taxAuto", warnings: "taxWarnings" },
+    totals: { sub: "dSubTotal", extras: ["dFreight", "dGST", "dPST"], total: "dTotalAmount", readonly: ["dGST", "dPST"], recalc: ["dFreight"], note: "common.taxAuto", warnings: "taxWarnings", noGL: "cProductcode" },
     recalc: (m) => api("purchase-orders/calc", { method: "POST", body: m }),
     recalcOnOpen: true, // an existing PO shows the taxes its next save stores (nothing is saved until then)
   },
@@ -357,7 +379,7 @@ Object.assign(RES, {
     ],
     panels: [recStock],
     lines: {
-      help: "rec.lines.help", minWidth: 1900,
+      help: "rec.lines.help", minWidth: 2000,
       cols: [
         { f: "CodeArticle", l: "f.CodeArticle", w: "w-md", recalc: true }, { f: "Description", l: "f.Description", w: "w-md" },
         { f: "QuantiteCommandee", l: "f.QuantiteCommandee", w: "w-xs", n: true }, { f: "QuantiteRecue", l: "f.QuantiteRecue", w: "w-xs", n: true, recalc: true },
@@ -366,13 +388,13 @@ Object.assign(RES, {
         { f: "dExpiry", l: "f.rec.dExpiry", w: "w-md", type: "date" },
         { f: "cLocation", l: "f.rec.cLocation", w: "w-md", lookup: "locations", lookupParams: (m) => ({ wh: m.Entrepot }) },
         { f: "cSerial", l: "f.rec.cSerial", w: "w-md" },
-        { f: "cGL", l: "f.cGL", w: "w-sm", lookup: "gl" }, ...CC_COLS,
+        ...ACCOUNT_COLS,
       ],
       amountLabel: "f.Montant", amount: (l) => num(l.QuantiteRecue) * num(l.PrixUnitaire),
       recalcOnRemove: true,
     },
     // The TPS / TVQ are the server's (decision 0023), as on the PO
-    totals: { sub: "SousTotal", extras: ["Transport", "TPS", "TVQ"], total: "MontantTotal", readonly: ["TPS", "TVQ"], recalc: ["Transport"], note: "common.taxAuto", warnings: "taxWarnings" },
+    totals: { sub: "SousTotal", extras: ["Transport", "TPS", "TVQ"], total: "MontantTotal", readonly: ["TPS", "TVQ"], recalc: ["Transport"], note: "common.taxAuto", warnings: "taxWarnings", noGL: "CodeArticle" },
     recalc: (m) => api("receptions/calc", { method: "POST", body: m }),
     recalcOnOpen: true, // not when posted (locked)
   },

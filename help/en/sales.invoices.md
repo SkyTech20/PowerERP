@@ -119,6 +119,22 @@ Tax group of the line: the invoice's, except for zero-rated products (for exampl
 
 Credit notes only. Checked: the goods come back into stock, into the same lot, expiry date, serial number and location they left from, at the cost they went out. Unchecked: only the price is credited (a price adjustment) and nothing comes back into stock. Only for stocked products.
 
+### GL {#sales.invoices.lines.cGL}
+
+The GL account (revenue) the line is credited to. Empty, it is filled from the product when the line gets one: the product's *GL - sales*; on a credit note, the one of the invoice line it credits first. A value typed is kept. A product without it leaves it empty: the totals then show *Lines without a GL account*; saving still works. It is not printed.
+
+### CC1 {#sales.invoices.lines.cCC1}
+
+The department (cost center) the line is for, picked from the list (**General Ledger > GL Accounts / Cost Centers**, tab **Cost centers**). Required when the GL account of the line has *Requires a cost center*. Empty (with CC2), it takes the product's *Cost center* (on a credit note, the invoice line's first).
+
+### CC2 {#sales.invoices.lines.cCC2}
+
+A sub-department of the department in CC1 (the list shows only its own). Empty: the department itself.
+
+### Project {#sales.invoices.lines.cProject}
+
+The project of the line (**General Ledger > Projects**). Empty, it takes the product's project (on a credit note, the invoice line's first). It must exist and be active.
+
 ## Totals {#sales.invoices.totals}
 
 - **Discounts given:** how much the customer saved with the discounts.

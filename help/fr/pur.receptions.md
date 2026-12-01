@@ -122,15 +122,19 @@ Pour un produit avec numéros de série : une ligne par unité, quantité 1, ave
 
 ### GL {#pur.receptions.lines.cGL}
 
-Le compte du grand livre de la ligne, pour la facture fournisseur.
+Le compte du grand livre de la ligne, pour la facture fournisseur. Vide, il prend celui de la ligne du bon de commande du même article, sinon celui du produit : le *GL - inventaire* du produit s'il est stocké, sinon son *GL - achats / dépenses*. Une valeur saisie est gardée. Un produit qui n'en a pas le laisse vide : les totaux montrent alors *Lignes sans compte GL* ; l'enregistrement fonctionne quand même.
 
 ### CC1 {#pur.receptions.lines.cCC1}
 
-Le département (centre de coûts) de la ligne, choisi dans la liste (**Grand livre > Comptes GL / Centres de coûts**, onglet **Centres de coûts**). Obligatoire quand le compte GL de la ligne a *Exige un centre de coûts*.
+Le département (centre de coûts) de la ligne, choisi dans la liste (**Grand livre > Comptes GL / Centres de coûts**, onglet **Centres de coûts**). Obligatoire quand le compte GL de la ligne a *Exige un centre de coûts*. Vide (avec CC2), il prend celui de la ligne du bon de commande, sinon le *Centre de coûts* du produit.
 
 ### CC2 {#pur.receptions.lines.cCC2}
 
 Un sous-département du département en CC1 (la liste ne montre que les siens). Vide : le département lui-même.
+
+### Projet {#pur.receptions.lines.cProject}
+
+Le projet de la ligne (**Grand livre > Projets**). Vide, il prend le projet du produit (après celui de la ligne du bon de commande). Il doit exister et être actif.
 
 ## Totaux {#pur.receptions.totals}
 

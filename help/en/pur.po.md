@@ -74,6 +74,22 @@ Quantity ordered, in the stock unit.
 
 Price of one unit.
 
+### GL {#pur.po.lines.cGL}
+
+The GL account the line is charged to. Empty, it is filled from the product when the line gets one: the product's *GL - inventory* when it is stocked, else its *GL - purchases / expenses*. A value typed is kept. A product without it leaves it empty: the totals then show *Lines without a GL account*; saving still works. The receptions and the supplier invoice of the order take it.
+
+### CC1 {#pur.po.lines.cCC1}
+
+The department (cost center) the line is for, picked from the list (**General Ledger > GL Accounts / Cost Centers**, tab **Cost centers**). Required when the GL account of the line has *Requires a cost center*. Empty (with CC2), it takes the product's *Cost center*.
+
+### CC2 {#pur.po.lines.cCC2}
+
+A sub-department of the department in CC1 (the list shows only its own). Empty: the department itself.
+
+### Project {#pur.po.lines.cProject}
+
+The project of the line (**General Ledger > Projects**). Empty, it takes the product's project. It must exist and be active.
+
 ## Totals {#pur.po.totals}
 
 Subtotal (the lines), freight, taxes and total. The taxes are calculated by the server: each line from its product's purchase tax group (**Inventory > Products**, for example ZERO: no tax, QC: TPS + TVQ); the freight and the lines without a product or a group at 5 % TPS and 9.975 % TVQ. A supplier without a TPS number charges no TPS, without a TVQ number no TVQ. They are shown again when the supplier, the date, a product, a quantity, a price or the freight changes, and calculated again on Save.

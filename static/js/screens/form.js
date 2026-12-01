@@ -37,14 +37,38 @@ export function applyFill(model, f, before, res, typed, ask) {
   return { applied: true, empty: lines ? "" : res.empty || "" };
 }
 
+// The lines of a reception filled from its PO (onPick "fillFromPo"): each PO line, received in full. Its GL account,
+// cost center and project are not copied: the server's recalculation fills them from the PO line, then the product,
+// leaving out what is no longer usable (an inactive account...: docs/decisions/0026)
+export function receptionLinesFromPo(lines) {
+  return (lines || []).map((l) => ({
+    CodeArticle: l.cProductcode, Description: l.cProductDesc, QuantiteCommandee: l.dQuantity, QuantiteRecue: l.dQuantity, PrixUnitaire: l.dUnitCost,
+  }));
+}
+
+// The lines with a product and no GL account (numbers from 1): the server leaves the GL empty when the product has
+// none for this kind of line (decision 0026). glWarnings: the message under the totals (a warning: saving and
+// posting still work), for totals.noGL (the product field of the lines) and the sales invoice's totals panel.
+const blank = (v) => String(v == null ? "" : v).trim() === "";
+export function linesWithoutGL(lines, productField) {
+  return (lines || []).map((ln, i) => (!blank(ln[productField]) && blank(ln.cGL) ? i + 1 : 0)).filter(Boolean);
+}
+export function glWarnings(lines, productField) {
+  const missing = productField ? linesWithoutGL(lines, productField) : [];
+  return missing.length ? [t("common.noGL", { list: missing.join(", ") })] : [];
+}
+
 // The answer of a recalculation (R.recalc) with what the user typed while it was out put back: edits.fields are
 // fields of the record, edits.lines [grid key, line, field] cells of a line; sent[key] holds the lines of each grid
 // as they were sent (the answer's line i is the line sent at i). cur is the record as it is now.
+// The cost center of a line is one value: a department or sub-department typed meanwhile puts both back, so the
+// answer never pairs the user's CC1 with the CC2 the server filled (decision 0026).
+const PAIRED = { cCC1: ["cCC1", "cCC2"], cCC2: ["cCC1", "cCC2"] };
 export function mergeEdits(res, cur, edits, sent) {
   edits.fields.forEach((f) => { res[f] = cur[f]; });
   edits.lines.forEach(([key, ln, f]) => {
     const i = (sent[key] || []).indexOf(ln);
-    if (i >= 0 && Array.isArray(res[key]) && res[key][i]) res[key][i][f] = ln[f];
+    if (i >= 0 && Array.isArray(res[key]) && res[key][i]) (PAIRED[f] || [f]).forEach((x) => { res[key][i][x] = ln[x]; });
   });
   return res;
 }
@@ -287,12 +311,14 @@ export function formView(key, id) {
   }
 
   // The warnings of the server's calculation (totals.warnings: the field of the record that holds them, e.g. a tax
-  // without a rate at the date: not charged)
+  // without a rate at the date: not charged), then the lines without a GL account (totals.noGL: their product field)
   function totalsWarnHtml() {
+    const p = (m) => `<p class="help warn">${esc(m)}</p>`;
+    const gl = glWarnings(model.lines, R.totals.noGL).map(p).join("");
     // a function: the messages to show, already translated (e.g. the taxes of a supplier invoice typed by hand)
-    if (typeof R.totals.warnings === "function") return (R.totals.warnings(model) || []).map((m) => `<p class="help warn">${esc(m)}</p>`).join("");
+    if (typeof R.totals.warnings === "function") return (R.totals.warnings(model) || []).map(p).join("") + gl;
     const w = R.totals.warnings && model[R.totals.warnings];
-    return Array.isArray(w) && w.length ? `<p class="help warn">${esc(t("common.taxWarnings", { list: w.join(", ") }))}</p>` : "";
+    return (Array.isArray(w) && w.length ? p(t("common.taxWarnings", { list: w.join(", ") })) : "") + gl;
   }
 
   function totalsHtml() {
@@ -359,7 +385,7 @@ export function formView(key, id) {
       if (!live()) return;
       if (!model.CodeFournisseur) { model.CodeFournisseur = p.cSupplierCode; model.Fournisseur = p.cSupplierName; }
       if (!(model.lines || []).some((l) => l.CodeArticle || l.Description)) {
-        model.lines = p.lines.map((l) => ({ CodeArticle: l.cProductcode, Description: l.cProductDesc, QuantiteCommandee: l.dQuantity, QuantiteRecue: l.dQuantity, PrixUnitaire: l.dUnitCost }));
+        model.lines = receptionLinesFromPo(p.lines);
       }
       render();
       recalc("NoBonCommande", null); // the server's taxes of the lines just filled in
