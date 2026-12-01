@@ -28,7 +28,7 @@ Day the goods arrived. Required. Today by default.
 
 ### PO number {#pur.receptions.NoBonCommande}
 
-The purchase order received. Required: it must exist, and the supplier of the reception must be the one of the order. Choosing it fills the supplier (when empty) and, when the reception has no lines yet, one line per line of the order, with the quantity received equal to the quantity ordered.
+The purchase order received. Required: it must exist, and the supplier of the reception must be the one of the order (with a supplier picked, only its POs are offered). Choosing it fills the supplier (when empty) and, when the reception has no lines yet, one line per line of the order, with the quantity received equal to the quantity ordered.
 
 ### Status {#pur.receptions.Statut}
 

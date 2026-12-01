@@ -269,6 +269,26 @@ test("supplier invoice: filled from the PO or a reception, matched, taxes propos
   }
 });
 
+test("supplier invoice: the reception brought stays shown, a PO picked clears it", async () => {
+  const fields = RES.invoices.sections.flatMap((s) => s.fields);
+  const before = globalThis.fetch;
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    return { ok: true, status: 200, json: async () => ({ cNoCommAch: "PO-1001", cNoFourn: "FERME", cNomFourn: "Ferme", cDevise: "CAD", lines: [{ cCodeProduit: "FRAISE-IQF" }] }) };
+  };
+  try {
+    const rec = await fields.find((x) => x.f === "cFromReception").onPick("700001", { cNoCommAch: "PO-1001" });
+    assert.equal(rec.values.cFromReception, "700001");
+    assert.equal(rec.values.cNoCommAch, "PO-1001");
+    assert.match(urls[0], /reception=700001/);
+    const po = await fields.find((x) => x.f === "cNoCommAch").onPick("PO-1001", { cFromReception: "700001" });
+    assert.equal(po.values.cFromReception, "");
+  } finally {
+    globalThis.fetch = before;
+  }
+});
+
 test("a fill the user declines puts the field picked back (decision 0025, item 2)", async () => {
   const { applyFill } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
   const typed = RES.invoices.lines.typed;

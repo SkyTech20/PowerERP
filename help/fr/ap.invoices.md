@@ -32,7 +32,7 @@ Date sur la facture. Obligatoire. Aujourd'hui par défaut.
 
 ### No de BC {#ap.invoices.cNoCommAch}
 
-Le bon de commande facturé. Le choisir remplit le fournisseur, la devise et une ligne par ligne de réception reçue et pas encore facturée (article, description, quantité restante, coût unitaire de la réception, sinon celui du bon de commande, compte GL, centres de coûts et numéro de réception). Les lignes déjà saisies ne sont remplacées qu'après confirmation. Quand aucune ligne ne donne de numéro de réception, la facture facture toutes les réceptions de cette commande ; quand toutes ses réceptions sont facturées, la commande n'est plus *Non facturé*. Sans bon de commande, la facture est saisie à la main (compte GL sur chaque ligne) et n'est pas rapprochée.
+Le bon de commande facturé. Avec un fournisseur choisi, seuls ses bons de commande sont proposés ; sans fournisseur, tous. Le choisir remplit le fournisseur, la devise et une ligne par ligne de réception reçue et pas encore facturée (article, description, quantité restante, coût unitaire de la réception, sinon celui du bon de commande, compte GL, centres de coûts et numéro de réception). Les lignes déjà saisies ne sont remplacées qu'après confirmation. Quand aucune ligne ne donne de numéro de réception, la facture facture toutes les réceptions de cette commande ; quand toutes ses réceptions sont facturées, la commande n'est plus *Non facturé*. Sans bon de commande, la facture est saisie à la main (compte GL sur chaque ligne) et n'est pas rapprochée.
 
 ### Devise {#ap.invoices.cDevise}
 
@@ -40,7 +40,7 @@ Le bon de commande facturé. Le choisir remplit le fournisseur, la devise et une
 
 ### Reprendre une réception {#ap.invoices.cFromReception}
 
-Les réceptions du fournisseur (et du bon de commande s'il est choisi) qui restent à facturer. En choisir une reprend seulement ses lignes (et son bon de commande). Elle n'est pas enregistrée : elle sert seulement à remplir les lignes.
+Les réceptions du fournisseur (et du bon de commande s'il est choisi) qui restent à facturer. En choisir une reprend seulement ses lignes (et son bon de commande), et le champ continue de l'afficher jusqu'au choix d'un autre bon de commande. Elle n'est pas enregistrée : elle sert seulement à remplir les lignes (chaque ligne montre sa réception dans la colonne *Réception*).
 
 ## Lignes {#ap.invoices.lines}
 

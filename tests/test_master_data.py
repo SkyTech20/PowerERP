@@ -70,6 +70,13 @@ def test_lookups(client):
         "/api/lookups/suppliers?q=lum"
     ).get_json()
     assert any(p["code"] == "500101" for p in client.get("/api/lookups/po?q=500101").get_json())
+    # a supplier picked on an invoice or a reception: only its POs (any case), and every PO without one
+    po = client.get("/api/purchase-orders/500101").get_json()
+    own = client.get(f"/api/lookups/po?all=1&supplier={po['cSupplierCode'].lower()}").get_json()
+    assert any(p["code"] == "500101" for p in own)
+    assert all(p["label"] == po["cSupplierName"] for p in own)
+    assert not client.get("/api/lookups/po?all=1&supplier=NO-SUCH-SUPPLIER").get_json()
+    assert len(client.get("/api/lookups/po?all=1&supplier=").get_json()) > len(own)
     # the forms show lookups as plain selects with the whole list (all=1), not the first 20
     n = len(client.get("/api/suppliers?size=500").get_json()["items"])
     assert len(client.get("/api/lookups/suppliers?all=1").get_json()) == n
