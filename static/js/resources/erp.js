@@ -66,12 +66,13 @@ const recStock = {
 // Supplier invoices from their PO and receptions (docs/decisions/0024): the server says what is received and not
 // invoiced yet (invoices/billable), matches each line (PO x reception x invoice) and proposes the TPS / TVQ (invoices/calc).
 // A fill (onPick): the PO or the reception picked gives the supplier, the currency and the lines left to invoice.
-const invFill = (params) => async (code, m) => {
+// "Bring a reception" keeps showing the reception picked (not saved: the server ignores it); a PO picked clears it.
+const invFill = (params, keepReception = false) => async (code, m) => {
   if (!code) return null;
   const q = new URLSearchParams({ ...params(code, m), ...(m.id ? { inv: m.id } : {}) });
   const res = await api("invoices/billable?" + q.toString());
   return {
-    values: { cNoCommAch: res.cNoCommAch, cNoFourn: res.cNoFourn, cNomFourn: res.cNomFourn, cDevise: res.cDevise, cFromReception: "" },
+    values: { cNoCommAch: res.cNoCommAch, cNoFourn: res.cNoFourn, cNomFourn: res.cNomFourn, cDevise: res.cDevise, cFromReception: keepReception ? code : "" },
     lines: res.lines, empty: "inv.nothingLeft",
   };
 };
@@ -265,11 +266,11 @@ Object.assign(RES, {
       { f: "cNoFacture", l: "f.cNoFacture", req: true },
       { f: "dDateFacture", l: "f.dDateFacture", req: true, type: "date", recalc: true },
       // picking the PO fills the supplier, the currency and the lines received and not invoiced yet
-      { f: "cNoCommAch", l: "f.cNoCommAch", lookup: "po", onPick: invFill((code) => ({ po: code })) },
+      { f: "cNoCommAch", l: "f.cNoCommAch", lookup: "po", lookupParams: (m) => ({ supplier: m.cNoFourn || "" }), onPick: invFill((code) => ({ po: code })) },
       { f: "cDevise", l: "f.cDevise", type: "select", options: CURRENCIES.map((c) => [c, c]), raw: true },
       // or one reception only (not saved: it fills the lines)
       { f: "cFromReception", l: "f.inv.cFromReception", lookup: "billable_receptions", lookupParams: billableReceptions,
-        onPick: invFill((code, m) => ({ reception: code, po: m.cNoCommAch || "" })), help: "f.inv.cFromReception.help" },
+        onPick: invFill((code, m) => ({ reception: code, po: m.cNoCommAch || "" }), true), help: "f.inv.cFromReception.help" },
     ] }],
     currency: (m) => m.cDevise,
     lines: {
@@ -357,7 +358,7 @@ Object.assign(RES, {
     sections: [{ t: "common.general", fields: [
       { f: "NoReception", l: "f.NoReception", req: true, key: true, inputmode: "numeric" },
       { f: "DateReception", l: "f.DateReception", req: true, type: "date", recalc: true },
-      { f: "NoBonCommande", l: "f.NoBonCommande", req: true, lookup: "po", onPick: "fillFromPo" },
+      { f: "NoBonCommande", l: "f.NoBonCommande", req: true, lookup: "po", lookupParams: (m) => ({ supplier: m.CodeFournisseur || "" }), onPick: "fillFromPo" },
       { f: "Statut", l: "f.Statut", suggestions: ["Reçu", "En cours", "Partiellement reçu"] },
       { f: "CodeFournisseur", l: "f.CodeFournisseur", lookup: "suppliers", fill: "Fournisseur", recalc: true },
       { f: "Fournisseur", l: "f.Fournisseur" },

@@ -221,8 +221,12 @@ class PurchaseOrderService:
     def list(self) -> Rows:
         return [v for no, det, unb in repo.po_all() if (v := self.view(no, (det, unb))) is not None]
 
-    def lookup(self) -> tuple[Rows, int]:
-        return [{"code": p["cPO"], "label": p["cSupplierName"]} for p in self.list()], 20
+    def lookup(self, args: Mapping[str, str] | None = None) -> tuple[Rows, int]:
+        """The POs; args supplier: only that supplier's (ignoring case), as a supplier invoice or a reception
+        with its supplier picked needs. No supplier: every PO (picking one fills the supplier)."""
+        supplier = text((args or {}).get("supplier")).lower()
+        rows = [p for p in self.list() if not supplier or text(p["cSupplierCode"]).lower() == supplier]
+        return [{"code": p["cPO"], "label": p["cSupplierName"]} for p in rows], 20
 
     def create(self, payload: Row, recalc_taxes: bool = False) -> Row:
         """A new PO. recalc_taxes=True (the screens, /api/purchase-orders): the TPS / TVQ are the server's

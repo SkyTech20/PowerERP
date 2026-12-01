@@ -28,7 +28,7 @@ Jour où les marchandises sont arrivées. Obligatoire. Aujourd'hui par défaut.
 
 ### No de BC {#pur.receptions.NoBonCommande}
 
-Le bon de commande reçu : il doit exister, et le fournisseur de la réception doit être celui de la commande. Obligatoire. Le choisir remplit le fournisseur (s'il est vide) et, quand la réception n'a pas encore de lignes, une ligne par ligne de la commande, avec la quantité reçue égale à la quantité commandée.
+Le bon de commande reçu : il doit exister, et le fournisseur de la réception doit être celui de la commande (avec un fournisseur choisi, seuls ses bons de commande sont proposés). Obligatoire. Le choisir remplit le fournisseur (s'il est vide) et, quand la réception n'a pas encore de lignes, une ligne par ligne de la commande, avec la quantité reçue égale à la quantité commandée.
 
 ### Statut {#pur.receptions.Statut}
 

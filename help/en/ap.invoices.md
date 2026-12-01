@@ -32,7 +32,7 @@ Date on the invoice. Required. Today by default.
 
 ### PO number {#ap.invoices.cNoCommAch}
 
-The purchase order billed. Picking it fills the supplier, the currency and one line per reception line received and not invoiced yet (item, description, quantity left, the reception's unit cost, else the PO's, GL account, cost centers and reception number). Lines already typed are replaced only after you confirm. When no line gives a reception number, the invoice bills every reception of this order; when all its receptions are billed, the order is no longer *Not invoiced yet*. Without a PO the invoice is typed by hand (GL account on each line) and is not matched.
+The purchase order billed. With a supplier picked, only that supplier's POs are offered; without one, every PO. Picking it fills the supplier, the currency and one line per reception line received and not invoiced yet (item, description, quantity left, the reception's unit cost, else the PO's, GL account, cost centers and reception number). Lines already typed are replaced only after you confirm. When no line gives a reception number, the invoice bills every reception of this order; when all its receptions are billed, the order is no longer *Not invoiced yet*. Without a PO the invoice is typed by hand (GL account on each line) and is not matched.
 
 ### Currency {#ap.invoices.cDevise}
 
@@ -40,7 +40,7 @@ The purchase order billed. Picking it fills the supplier, the currency and one l
 
 ### Bring a reception {#ap.invoices.cFromReception}
 
-The receptions of the supplier (and of the PO when one is picked) with something left to invoice. Picking one brings only its lines (and its PO). It is not saved: it only fills the lines.
+The receptions of the supplier (and of the PO when one is picked) with something left to invoice. Picking one brings only its lines (and its PO), and the field keeps showing it until another PO is picked. It is not saved: it only fills the lines (each line shows its reception in the *Reception* column).
 
 ## Lines {#ap.invoices.lines}
 
