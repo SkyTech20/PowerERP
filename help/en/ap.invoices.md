@@ -32,7 +32,7 @@ Date on the invoice. Required. Today by default.
 
 ### PO number {#ap.invoices.cNoCommAch}
 
-The purchase order billed. With a supplier picked, only that supplier's POs are offered; without one, every PO. Picking it fills the supplier, the currency and one line per reception line received and not invoiced yet (item, description, quantity left, the reception's unit cost, else the PO's, GL account, cost centers and reception number). Lines already typed are replaced only after you confirm. When no line gives a reception number, the invoice bills every reception of this order; when all its receptions are billed, the order is no longer *Not invoiced yet*. Without a PO the invoice is typed by hand (GL account on each line) and is not matched.
+The purchase order billed. It must exist and belong to the invoice's supplier, else saving is refused (SkyAI gets the same refusal). With a supplier picked, only that supplier's POs are offered; without one, every PO. Picking it fills the supplier, the currency and one line per reception line received and not invoiced yet (item, description, quantity left, the reception's unit cost, else the PO's, GL account, cost centers and reception number). Lines already typed are replaced only after you confirm. When no line gives a reception number, the invoice bills every reception of this order; when all its receptions are billed, the order is no longer *Not invoiced yet*. Without a PO the invoice is typed by hand (GL account on each line) and is not matched.
 
 ### Currency {#ap.invoices.cDevise}
 

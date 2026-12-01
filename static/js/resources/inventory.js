@@ -261,7 +261,7 @@ Object.assign(RES, {
       cols: [
         { f: "cSupplierCode", l: "f.cSupplierCode", w: "w-md", lookup: "suppliers" }, { f: "cSupplierItem", l: "f.prod.cSupplierItem", w: "w-md" },
         { f: "dPurchasePrice", l: "f.prod.dPurchasePrice", w: "w-sm", n: true }, { f: "cCurrency", l: "f.cDevise", w: "w-xs" },
-        { f: "iLeadTimeDays", l: "f.prod.iLeadTimeDays", w: "w-xs", n: true }, { f: "dMinOrderQty", l: "f.prod.dMinOrderQty", w: "w-xs", n: true },
+        { f: "iLeadTimeDays", l: "f.prod.iLeadTimeDays", w: "w-xs", n: true }, { f: "dMinOrderQty", l: "f.prod.dMinOrderQty", w: "w-sm", n: true },
         { f: "lPreferred", l: "f.prod.lPreferred", w: "w-xs", type: "check" },
       ],
       newLine: (m) => ({ cCurrency: m.cCurrency || "CAD", lPreferred: !(m.lines || []).length }),
@@ -449,8 +449,8 @@ Object.assign(RES, {
         { f: "cProduct", l: "f.prod.cCode", w: "w-md", lookup: "stockproducts", fill: "cDescFR" }, { f: "cDescFR", l: "f.cDescription", w: "w-lg", ro: true },
         { f: "cLocation", l: "f.mv.cLocation", w: "w-md", lookup: "locations", lookupParams: (m) => ({ wh: m.cWarehouse }) },
         { f: "cLot", l: "f.mv.cLot", w: "w-sm" }, { f: "cSerial", l: "f.mv.cSerial", w: "w-sm" },
-        { f: "dQtyExpected", l: "f.cnt.dQtyExpected", w: "w-xs", n: true, ro: true },
-        { f: "dQtyCounted", l: "f.cnt.dQtyCounted", w: "w-sm", n: true }, { f: "dDiff", l: "f.cnt.dDiff", w: "w-xs", n: true, ro: true },
+        { f: "dQtyExpected", l: "f.cnt.dQtyExpected", w: "w-sm", n: true, ro: true },
+        { f: "dQtyCounted", l: "f.cnt.dQtyCounted", w: "w-sm", n: true }, { f: "dDiff", l: "f.cnt.dDiff", w: "w-sm", n: true, ro: true },
       ],
     },
     actions: [

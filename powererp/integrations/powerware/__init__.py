@@ -48,8 +48,20 @@ logger = logging.getLogger(__name__)
 PW_PREFIX = "/cgi-bin/cgiip.exe/WService=wsbroker1/wm/custom/vol100/SkyAI"
 XML = "application/xml; charset=utf-8"
 DUPLICATE = "Facture existante"
+NO_PO = "Bon de commande inexistant"  # decision 0027: the PO named does not exist
+PO_SUPPLIER = "Bon de commande d'un autre fournisseur"  # decision 0027: the PO is of another supplier
 INVALID_XML = "XML invalide"
 UNEXPECTED = "Erreur lors de la création de la facture"  # the details are in the log, never in the answer
+
+
+def _invoice_message(e: AppError) -> str:
+    """The ttError message of an invoice refused by a rule: the business message of the PO rule (decision 0027),
+    else the error's code and detail (never internal details)."""
+    if e.code == "unknown_ref" and e.field == "cNoCommAch":
+        return NO_PO
+    if e.code == "supplier_mismatch" and e.field == "cNoFourn":
+        return PO_SUPPLIER
+    return " ".join(x for x in (e.code, e.detail) if x)
 
 
 def create_blueprint(c: Container) -> Blueprint:
@@ -230,7 +242,7 @@ def create_blueprint(c: Container) -> Blueprint:
         except AppError as e:  # a rule of the invoice (unknown GL account...): its code, never internal details
             savepoint.rollback()
             logger.info("apInvoice: invoice %s / %s refused: %s %s", supplier, number, e.code, e.detail or "")
-            return invoice_error_response(supplier, number, date, " ".join(x for x in (e.code, e.detail) if x))
+            return invoice_error_response(supplier, number, date, _invoice_message(e))
         except Exception:
             savepoint.rollback()
             logger.exception("apInvoice: could not create invoice %s / %s", supplier, number)

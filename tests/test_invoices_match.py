@@ -120,7 +120,8 @@ def test_the_reception_lookup_lists_what_is_left_to_invoice(client, po):
     ("over", "line", "status", "code"),
     [
         ({}, _ln("MON-27Q", "1", "250", "990599"), 400, "unknown_reception"),
-        ({"cNoFourn": "TECBUR"}, _ln("MON-27Q", "1", "250", "990511"), 400, "reception_supplier"),
+        # without a PO: a PO of another supplier is refused before the receptions (decision 0027)
+        ({"cNoFourn": "TECBUR", "cNoCommAch": ""}, _ln("MON-27Q", "1", "250", "990511"), 400, "reception_supplier"),
         ({"cNoCommAch": "500301"}, _ln("MON-27Q", "1", "250", "990511"), 400, "reception_po"),
     ],
 )

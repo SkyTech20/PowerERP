@@ -276,7 +276,7 @@ Object.assign(RES, {
     lines: {
       cols: [
         { f: "cCodeProduit", l: "f.cCodeProduit", w: "w-md", recalc: true }, { f: "cDescription", l: "f.cDescription", w: "w-lg" },
-        { f: "dQuantite", l: "f.dQuantite", w: "w-xs", n: true, recalc: true }, { f: "dCoutUnitaire", l: "f.dCoutUnitaire", w: "w-sm", n: true, recalc: true },
+        { f: "dQuantite", l: "f.dQuantite", w: "w-sm", n: true, recalc: true }, { f: "dCoutUnitaire", l: "f.dCoutUnitaire", w: "w-sm", n: true, recalc: true },
         ...ACCOUNT_COLS,
         { f: "iNoReception", l: "f.iNoReception", w: "w-sm", lookup: "billable_receptions", lookupParams: (m) => billableReceptions(m), recalc: true },
         { f: "match", l: "f.inv.match", w: "w-md", fmt: matchCell, show: (m) => !!m.cNoCommAch },
@@ -322,7 +322,7 @@ Object.assign(RES, {
     lines: {
       cols: [
         { f: "cUnique", l: "#", w: "w-xs", raw: true }, { f: "cProductcode", l: "f.cProductcode", w: "w-md", recalc: true },
-        { f: "cProductDesc", l: "f.cProductDesc", w: "w-lg" }, { f: "dQuantity", l: "f.dQuantity", w: "w-xs", n: true, recalc: true },
+        { f: "cProductDesc", l: "f.cProductDesc", w: "w-lg" }, { f: "dQuantity", l: "f.dQuantity", w: "w-sm", n: true, recalc: true },
         { f: "dUnitCost", l: "f.dUnitCost", w: "w-sm", n: true, recalc: true },
         ...ACCOUNT_COLS,
       ],
@@ -383,7 +383,7 @@ Object.assign(RES, {
       help: "rec.lines.help", minWidth: 2000,
       cols: [
         { f: "CodeArticle", l: "f.CodeArticle", w: "w-md", recalc: true }, { f: "Description", l: "f.Description", w: "w-md" },
-        { f: "QuantiteCommandee", l: "f.QuantiteCommandee", w: "w-xs", n: true }, { f: "QuantiteRecue", l: "f.QuantiteRecue", w: "w-xs", n: true, recalc: true },
+        { f: "QuantiteCommandee", l: "f.QuantiteCommandee", w: "w-sm", n: true }, { f: "QuantiteRecue", l: "f.QuantiteRecue", w: "w-sm", n: true, recalc: true },
         { f: "PrixUnitaire", l: "f.PrixUnitaire", w: "w-sm", n: true, recalc: true },
         { f: "cSupplierLot", l: "f.rec.cSupplierLot", w: "w-md" }, { f: "cLot", l: "f.rec.cLot", w: "w-md", ph: "rec.auto" },
         { f: "dExpiry", l: "f.rec.dExpiry", w: "w-md", type: "date" },
