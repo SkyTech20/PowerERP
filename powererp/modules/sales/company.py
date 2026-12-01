@@ -14,6 +14,7 @@ import base64
 import binascii
 import io
 from collections.abc import Callable
+from decimal import Decimal
 
 from powererp import schemas as S
 from powererp.core.errors import AppError
@@ -85,6 +86,11 @@ class CompanyProfileService:
         row["cCurrency"] = (row.get("cCurrency") or "CAD").strip().upper()  # costs and stock (decision 0007)
         if len(row["cCurrency"]) != 3 or not row["cCurrency"].isalpha():
             raise AppError("invalid_value", "cCurrency")
+        # the price tolerance of the 3-way match of the supplier invoices, in percent (decision 0024): 0 to 100
+        tolerance = row.get("dMatchTolerancePct")
+        row["dMatchTolerancePct"] = tolerance = S.DEFAULT_MATCH_TOLERANCE_PCT if tolerance in (None, "") else tolerance
+        if not Decimal(0) <= Decimal(str(tolerance)) <= Decimal(100):
+            raise AppError("invalid_value", "dMatchTolerancePct")
         self._write(row, current is not None)
         return row
 
@@ -130,4 +136,5 @@ class CompanyProfileService:
     def view(self) -> Row:
         """The profile without the logo itself (GET /api/company/logo serves it), with lHasLogo."""
         row = {k: v for k, v in self.get().items() if k != "cLogo"}
+        row["dMatchTolerancePct"] = row.get("dMatchTolerancePct") or S.DEFAULT_MATCH_TOLERANCE_PCT  # saved before
         return {**row, "lHasLogo": bool(self.logo_url()), "taxNumbers": self.tax_numbers()}

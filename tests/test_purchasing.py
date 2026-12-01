@@ -26,6 +26,8 @@ def test_creates_po_with_taxes(client):
     assert po["dSubTotal"] == "20.00" and po["dGST"] == "1.00" and po["dPST"] == "2.00"
     assert out["dTotalAmount"] == po["dTotalAmount"] == "23.00"
     assert po["cSource"] == "SkyAI" and po["cReference"] == "DA-1" and po["dDueDate"] == "2026-11-01"
+    # it waits for its invoice: getUnbilledPO.p lists it (decision 0024: only billing changes that flag)
+    assert po["lUnbilled"] is True
 
 
 def test_same_requisition_and_supplier_returns_existing_po(client):

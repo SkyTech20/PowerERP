@@ -46,7 +46,8 @@ def test_invoice_with_reception_bills_only_that_reception(client):
         "/api/invoices",
         json=_inv(
             cNoCommAch="500101",
-            lines=[{"cCodeProduit": "A", "dQuantite": "1", "dCoutUnitaire": "1", "iNoReception": "700101"}],
+            # all it received (decision 0024: a reception is billed once its quantities are invoiced in full)
+            lines=[{"cCodeProduit": "LAP-14I7", "dQuantite": "4", "dCoutUnitaire": "1250", "iNoReception": "700101"}],
         ),
     )
     recs = _unbilled_recs(client)

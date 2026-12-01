@@ -78,9 +78,10 @@ def test_deleting_an_invoice_unbills_its_receptions_and_po(client):
 
 
 def test_a_reception_taken_off_an_invoice_is_unbilled_again(client):
+    # all they received (decision 0024: a reception is billed once its quantities are invoiced in full)
     two = [
-        {"cCodeProduit": "A", "dQuantite": "1", "dCoutUnitaire": "5", "iNoReception": "700101"},
-        {"cCodeProduit": "B", "dQuantite": "1", "dCoutUnitaire": "5", "iNoReception": "700102"},
+        {"cCodeProduit": "LAP-14I7", "dQuantite": "4", "dCoutUnitaire": "1250", "iNoReception": "700101"},
+        {"cCodeProduit": "DOCK-USBC", "dQuantite": "4", "dCoutUnitaire": "210", "iNoReception": "700102"},
     ]
     inv = client.post("/api/invoices", json=_inv(lines=two)).get_json()
     assert not {"700101", "700102"} & _unbilled_recs(client)
@@ -166,14 +167,20 @@ def _together(app, client, *calls):
     return out
 
 
-def _billed_reception(client, no):
-    lines = [{"CodeArticle": "MON-27Q", "QuantiteRecue": "1", "PrixUnitaire": "250.00"}]
+def _billed_reception(client, no, received="1", invoiced="1"):
+    """A reception of PAPCEN (PO 500301) and the invoice lines that bill `invoiced` of it."""
+    lines = [{"CodeArticle": "MON-27Q", "QuantiteRecue": received, "PrixUnitaire": "250.00"}]
     assert new_reception(client, no=no, Entrepot="ENT-01", lines=lines).status_code == 201
-    return [{"cCodeProduit": "MON-27Q", "dQuantite": "1", "dCoutUnitaire": "250", "iNoReception": no}]
+    return [{"cCodeProduit": "MON-27Q", "dQuantite": invoiced, "dCoutUnitaire": "250", "iNoReception": no}]
+
+
+def _rec_inv(**over):
+    """An invoice of the receptions' supplier (decision 0024: a reception of another supplier is refused)."""
+    return _inv(cNoFourn="PAPCEN", **over)
 
 
 def test_an_invoice_deleted_while_its_reception_is_posted_keeps_the_post(app, client):
-    inv = client.post("/api/invoices", json=_inv(lines=_billed_reception(client, "990901"))).get_json()
+    inv = client.post("/api/invoices", json=_rec_inv(lines=_billed_reception(client, "990901"))).get_json()
     res = _together(
         app, client, ("delete", f"/api/invoices/{inv['id']}", None), ("post", "/api/receptions/990901/post", None)
     )
@@ -184,9 +191,10 @@ def test_an_invoice_deleted_while_its_reception_is_posted_keeps_the_post(app, cl
 
 
 def test_two_invoices_of_one_reception_deleted_together_unbill_it(app, client):
-    lines = _billed_reception(client, "990902")
-    a = client.post("/api/invoices", json=_inv(cNoFacture="A-1", lines=lines)).get_json()
-    b = client.post("/api/invoices", json=_inv(cNoFacture="B-1", lines=lines)).get_json()
+    # each invoice bills half of it (one invoice billing it all would leave nothing for the other: refused)
+    lines = _billed_reception(client, "990902", received="2", invoiced="1")
+    a = client.post("/api/invoices", json=_rec_inv(cNoFacture="A-1", lines=lines)).get_json()
+    b = client.post("/api/invoices", json=_rec_inv(cNoFacture="B-1", lines=lines)).get_json()
     assert "990902" not in _unbilled_recs(client)
     res = _together(
         app, client, ("delete", f"/api/invoices/{a['id']}", None), ("delete", f"/api/invoices/{b['id']}", None)
@@ -242,7 +250,7 @@ def test_a_reception_moved_to_another_po_while_an_invoice_locks_it_is_a_conflict
 
     monkeypatch.setattr(repository, "rec_lock", rec_lock)
     monkeypatch.setattr(repository, "po_of_receptions", po_of_receptions)
-    r = client.post("/api/invoices", json=_inv(cNoFacture="MOVED-1", lines=lines))
+    r = client.post("/api/invoices", json=_rec_inv(cNoFacture="MOVED-1", lines=lines))
     assert (r.status_code, r.get_json()["error"]) == (409, "conflict")
     monkeypatch.undo()
     assert "990907" in _unbilled_recs(client)  # nothing was billed

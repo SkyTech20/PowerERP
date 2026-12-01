@@ -14,6 +14,12 @@ export function afterSave(R, isNew) {
   return isNew && R.stayAfterCreate ? "record" : "home";
 }
 
+// A grid where the user already typed something: a line with one of `keys` filled. A fill from another record
+// (onPick as a function: a supplier invoice from its PO) asks before replacing such lines.
+export function hasTyped(lines, keys) {
+  return (lines || []).some((ln) => (keys || []).some((k) => String(ln[k] == null ? "" : ln[k]).trim() !== ""));
+}
+
 // The answer of a recalculation (R.recalc) with what the user typed while it was out put back: edits.fields are
 // fields of the record, edits.lines [grid key, line, field] cells of a line; sent[key] holds the lines of each grid
 // as they were sent (the answer's line i is the line sent at i). cur is the record as it is now.
@@ -58,11 +64,15 @@ export function focusSelector(key) {
 
 // ---------- Generic form
 // Field options: req, reqNew, key (read-only once saved), readonly, type (text | number | date | select | check |
-// textarea | password | email), lookup (+ fill, lookupParams(model, line), onPick), show(model, isNew), rerender (redraw on change),
+// textarea | password | email), lookup (+ fill, lookupParams(model, line), onPick: "fillFromPo", or a function
+// (code, model) -> Promise of { values, lines, empty } | null that fills the form from the record picked: values are
+// set, lines replace the lines (after a confirmation when R.lines.typed fields were typed), empty: the text key shown
+// when no line comes back; then R.recalc), show(model, isNew), rerender (redraw on change),
 // fmt(value) (how a read-only value is shown).
 // Resource options: parent(model) (the route that Back / Cancel / Delete go to, e.g. a location's warehouse; else
-// R.route; parentTab: the tab of the parent's form to open, parentLabel(model): its name in the crumbs), lines (recalcOnRemove: R.recalc after a line is removed), grids (other child lists: [{ key, title, help, cols, newLine, show, tab }]), totals ({ sub, extras, total, readonly: extras only shown (calculated by the server), recalc: extras whose change calls R.recalc, note: key of a help text under them, warnings: field of the record with the warnings of the server's calculation }), recalcOnOpen (R.recalc once when a saved, editable record opens),
-// a line column's ph (placeholder text key), lines.minWidth (px: a wide grid scrolls instead of squeezing its columns), locked(model, isNew), actions (a field's readonly and a line column's show can be functions of the record), panel { html(model), bind(model, { path, reload(record), error(e) }), tab, onNew } and panels (more of them); stayAfterCreate (afterSave: open the record after Create instead of going back to the list).
+// R.route; parentTab: the tab of the parent's form to open, parentLabel(model): its name in the crumbs), lines (recalcOnRemove: R.recalc after a line is removed), grids (other child lists: [{ key, title, help, cols, newLine, show, tab }]), totals ({ sub, extras, total, readonly: extras only shown (calculated by the server), recalc: extras whose change calls R.recalc, note: key of a help text under them, warnings: field of the record with the warnings of the server's calculation }), recalcOnOpen (R.recalc once when a saved, editable record opens; true or a function of the record),
+// a line column's ph (placeholder text key), a line column's fmt(value, line, model) -> HTML (a value calculated by the
+// server, shown and never typed: e.g. the match of a supplier invoice line), lines.minWidth (px: a wide grid scrolls instead of squeezing its columns), locked(model, isNew), actions (a field's readonly and a line column's show can be functions of the record), panel { html(model), bind(model, { path, reload(record), error(e) }), tab, onNew } and panels (more of them); stayAfterCreate (afterSave: open the record after Create instead of going back to the list).
 // warnings(model) -> Promise of { field: message }: shown under those fields (not errors: saving still decides),
 // checked again on every change of the form (e.g. a product unit with no conversion to its stock unit).
 // recalc(model, { path, field, line }) -> Promise of the model calculated by the server: called when a field or a
@@ -164,6 +174,7 @@ export function formView(key, id) {
   }
 
   function lineCell(c, ln) {
+    if (c.fmt) return `<span class="cell-calc" data-cell="${c.f}">${c.fmt(ln[c.f], ln, model)}</span>`;
     const ro = locked || c.ro;
     const aria = `aria-label="${esc(c.raw ? c.l : t(c.l))}"`;
     if (c.type === "check") return `<input type="checkbox" data-lf="${c.f}" ${ln[c.f] ? "checked" : ""} ${ro ? "disabled" : ""} ${aria}>`;
@@ -261,6 +272,8 @@ export function formView(key, id) {
   // The warnings of the server's calculation (totals.warnings: the field of the record that holds them, e.g. a tax
   // without a rate at the date: not charged)
   function totalsWarnHtml() {
+    // a function: the messages to show, already translated (e.g. the taxes of a supplier invoice typed by hand)
+    if (typeof R.totals.warnings === "function") return (R.totals.warnings(model) || []).map((m) => `<p class="help warn">${esc(m)}</p>`).join("");
     const w = R.totals.warnings && model[R.totals.warnings];
     return Array.isArray(w) && w.length ? `<p class="help warn">${esc(t("common.taxWarnings", { list: w.join(", ") }))}</p>` : "";
   }
@@ -336,6 +349,25 @@ export function formView(key, id) {
     } catch (e) { /* unknown PO: leave the form as typed */ }
   }
 
+  // fd.onPick as a function: the record picked fills the form (see the field options above); then the server
+  // calculates it again (R.recalc), also when nothing came back (e.g. the PO was cleared: no match any more)
+  async function fillFrom(fd, code) {
+    let res = null;
+    try { res = await fd.onPick(code, model); } catch (e) { if (live()) showError(e); return; }
+    if (!live()) return;
+    if (res) {
+      const lines = res.lines && res.lines.length ? res.lines : null;
+      // asked first: when the user keeps the lines typed, nothing of the record picked is applied (header or lines)
+      if (!lines || !hasTyped(model.lines, R.lines && R.lines.typed) || confirm(t("common.replaceLines"))) {
+        Object.assign(model, res.values || {});
+        if (lines) model.lines = lines;
+        else if (res.empty) toast(t(res.empty));
+      }
+      render();
+    }
+    recalc(fd.f, null);
+  }
+
   function render() {
     if (!live()) return; // an answer that arrived once the user had moved to another screen
     if (missing) {
@@ -402,7 +434,9 @@ export function formView(key, id) {
     // PO calculated again); nothing is saved until Save. Not for a new, locked or read-only record.
     if (!openRecalcDone) {
       openRecalcDone = true;
-      if (R.recalcOnOpen && R.recalc && !isNew && !locked) recalc(null, null);
+      // recalcOnOpen may be a function of the record (e.g. not for a posted invoice: it shows what was saved)
+      const onOpen = typeof R.recalcOnOpen === "function" ? R.recalcOnOpen(model) : R.recalcOnOpen;
+      if (onOpen && R.recalc && !isNew && !locked) recalc(null, null);
     }
   }
 
@@ -456,7 +490,8 @@ export function formView(key, id) {
             if (target) target.value = label;
           }
           if (fd.onPick === "fillFromPo") fillFromPo(code);
-          if (fd.recalc) recalc(fd.f, null);
+          if (typeof fd.onPick === "function") fillFrom(fd, code);
+          else if (fd.recalc) recalc(fd.f, null);
         }, fd.lookupParams ? () => fd.lookupParams(model) : null);
         if (fd.lookupParams) refreshers.push(fill);
       }

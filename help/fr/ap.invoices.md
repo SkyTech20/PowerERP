@@ -1,6 +1,6 @@
 # Factures fournisseurs {#ap.invoices}
 
-Les factures reçues des fournisseurs, saisies ici ou envoyées par SkyAI. Une facture facture les réceptions d'un bon de commande : elles ne sont alors plus *Non facturé*.
+Les factures reçues des fournisseurs, saisies ici ou envoyées par SkyAI. Une facture facture les réceptions d'un bon de commande : quand les factures facturent toutes les quantités qu'une réception a reçues, elle n'est plus *Non facturé*. Une facture avec un bon de commande est rapprochée du bon de commande et de ses réceptions (rapprochement à trois) : le résumé sous le titre et la colonne *Rapprochement* le montrent.
 
 **Où :** **Comptes fournisseurs > Factures**.
 
@@ -20,7 +20,7 @@ Nom du fournisseur. Lecture seule, rempli à partir du code.
 
 ### Statut {#ap.invoices.cStatut}
 
-*Brouillon*, *Approuvée*, *Comptabilisée* ou *Payée*. Une facture *Brouillon* ou *Approuvée* peut être modifiée ou supprimée, et peut devenir *Comptabilisée*. Une facture *Comptabilisée* est en lecture seule : elle peut seulement devenir *Payée* (les autres changements ne sont pas enregistrés) et ne peut pas être supprimée. *Payée* est final. Une facture de SkyAI arrive *Comptabilisée*, ou *Brouillon* quand SkyAI l'a trouvée incomplète. Supprimer une facture, ou retirer une réception de ses lignes, remet les réceptions qu'elle facturait *Non facturé* (sauf si une autre facture les facture).
+*Brouillon*, *Approuvée*, *Comptabilisée* ou *Payée*. Une facture *Brouillon* ou *Approuvée* peut être modifiée ou supprimée, et peut devenir *Comptabilisée*. Une facture *Comptabilisée* est en lecture seule : elle peut seulement devenir *Payée* (les autres changements ne sont pas enregistrés) et ne peut pas être supprimée. *Payée* est final. Une facture avec un bon de commande s'enregistre *Brouillon* ou *Approuvée* quel que soit son rapprochement, mais ne peut pas devenir *Comptabilisée* tant qu'une ligne facture plus que ce qui a été reçu et pas encore facturé, ou que son prix unitaire diffère de celui du bon de commande au-delà de la tolérance (**Administration > Paramètres système**, 2 % par défaut). Une facture de SkyAI arrive *Comptabilisée*, ou *Brouillon* quand SkyAI l'a trouvée incomplète (comptabiliser ce brouillon ici est rapproché). Supprimer une facture, ou retirer une réception de ses lignes, remet les réceptions qu'elle facturait *Non facturé* (sauf si une autre facture les facture).
 
 ### No de facture {#ap.invoices.cNoFacture}
 
@@ -32,11 +32,15 @@ Date sur la facture. Obligatoire. Aujourd'hui par défaut.
 
 ### No de BC {#ap.invoices.cNoCommAch}
 
-Le bon de commande facturé. Quand aucune ligne ne donne de numéro de réception, la facture facture toutes les réceptions ouvertes de cette commande ; quand toutes ses réceptions sont facturées, la commande n'est plus *Non facturé*.
+Le bon de commande facturé. Le choisir remplit le fournisseur, la devise et une ligne par ligne de réception reçue et pas encore facturée (article, description, quantité restante, coût unitaire de la réception, sinon celui du bon de commande, compte GL, centres de coûts et numéro de réception). Les lignes déjà saisies ne sont remplacées qu'après confirmation. Quand aucune ligne ne donne de numéro de réception, la facture facture toutes les réceptions de cette commande ; quand toutes ses réceptions sont facturées, la commande n'est plus *Non facturé*. Sans bon de commande, la facture est saisie à la main (compte GL sur chaque ligne) et n'est pas rapprochée.
 
 ### Devise {#ap.invoices.cDevise}
 
 *CAD*, *USD* ou *EUR* : la devise des montants.
+
+### Reprendre une réception {#ap.invoices.cFromReception}
+
+Les réceptions du fournisseur (et du bon de commande s'il est choisi) qui restent à facturer. En choisir une reprend seulement ses lignes (et son bon de commande). Elle n'est pas enregistrée : elle sert seulement à remplir les lignes.
 
 ## Lignes {#ap.invoices.lines}
 
@@ -72,11 +76,15 @@ Un sous-département du département en CC1 (la liste ne montre que les siens). 
 
 ### Réception {#ap.invoices.lines.iNoReception}
 
-La réception que cette ligne facture. Enregistrer la facture marque cette réception comme facturée.
+La réception que cette ligne facture, choisie parmi les réceptions du fournisseur (et du bon de commande) qui restent à facturer. L'enregistrement est refusé quand la réception n'existe pas, est d'un autre fournisseur ou d'un autre bon de commande que celui de la facture, ou quand les autres factures facturent déjà tout ce qu'elle a reçu de cet article. La réception reste *Non facturé* tant que les factures ne facturent pas toutes ses quantités.
+
+### Rapprochement {#ap.invoices.lines.match}
+
+Affiché quand la facture a un bon de commande ; calculé par le serveur. ✓ : la ligne concorde avec le bon de commande et la réception. Sinon ce qui diffère : *Qté au-delà du reçu* (la quantité qui reste à facturer sur la réception, ou sur toutes les réceptions du bon de commande sans numéro de réception), *Prix % vs BC* (au-delà de la tolérance), *Absent du BC*, ou le prix de la réception (information). Une quantité au-delà du restant, ou un prix au-delà de la tolérance, empêche de *Comptabiliser* la facture. Une ligne sans article n'est pas rapprochée.
 
 ## Totaux {#ap.invoices.totals}
 
-Sous-total (les lignes), transport, taxes et total de la facture. Tapez les taxes comme elles sont sur la facture du fournisseur : elles ne sont pas calculées ici.
+Sous-total (les lignes), transport, taxes et total de la facture. La TPS et la TVQ sont proposées par le serveur, comme sur les bons de commande et les réceptions : chaque ligne selon le groupe de taxes d'achat de son produit, le transport et les lignes sans groupe selon les numéros du fournisseur (un fournisseur sans numéro n'en facture pas). Elles restent modifiables : tapez le montant de la facture du fournisseur s'il diffère. Une taxe suit le calcul (fournisseur, lignes, transport, date) jusqu'à ce que vous tapiez un autre montant ; ensuite votre montant est conservé (retapez le montant calculé, ou videz-le, pour suivre le calcul à nouveau). Un montant saisi qui diffère du montant calculé de plus de 0,02 est signalé sous les totaux ; il n'est pas refusé.
 
 ### Transport {#ap.invoices.dTransport}
 
@@ -84,8 +92,8 @@ Frais de livraison sur la facture.
 
 ### TPS {#ap.invoices.dTotalTPS}
 
-La TPS sur la facture.
+La TPS sur la facture : proposée par le serveur, modifiable.
 
 ### TVQ {#ap.invoices.dTotalTVP}
 
-La TVQ sur la facture.
+La TVQ sur la facture : proposée par le serveur, modifiable.

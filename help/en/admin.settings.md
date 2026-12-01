@@ -73,6 +73,10 @@ The first invoice number. Empty or 0 starts at 1. With 1001, the next invoice po
 
 The company's currency, a code of 3 letters (CAD by default). The costs and the stock values are in this currency: a reception in another currency needs its exchange rate to go into the stock.
 
+### Supplier invoice price tolerance (%) {#admin.settings.dMatchTolerancePct}
+
+How far, in percent, the unit price of a supplier invoice line may differ from the price of its purchase order line (3-way match). Beyond it the invoice is saved with a warning but cannot be posted. From 0 to 100; 2 by default.
+
 ### Invoice note (French) {#admin.settings.cInvoiceNoteFR}
 
 Text at the bottom of the invoice for French-speaking customers (for example payment conditions, bank details, thanks).

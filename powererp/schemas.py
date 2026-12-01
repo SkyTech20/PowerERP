@@ -619,6 +619,7 @@ ORDER_COPRODUCT = {  # the co-products and by-products of the recipe for the qua
 }
 
 # ---------------------------------------------------------------- sales (V1): company profile and customers
+DEFAULT_MATCH_TOLERANCE_PCT = "2"  # dMatchTolerancePct when empty: supplier invoice 3-way match (decision 0024)
 LANGS = ("fr", "en")
 COMPANY_PROFILE = {  # one row (cCode MAIN): the header of the invoices; the GST / QST numbers are on the tax codes
     "cCode": "s",
@@ -639,6 +640,9 @@ COMPANY_PROFILE = {  # one row (cCode MAIN): the header of the invoices; the GST
     "iInvoiceStart": "i",  # the invoice numbers start at (V4: never below it; 0 = 1)
     "cLogo": "s",  # the logo printed on the documents: a PNG data URL ("" = none), set by its own endpoint
     "cCurrency": "s",  # the company's currency (ISO code, CAD by default): costs and stock values (decision 0007)
+    # supplier invoices: the unit price may differ from the PO's by this percent before the invoice can no longer be
+    # Posted (3-way match, decision 0024); empty = 2
+    "dMatchTolerancePct": "d",
 }
 CUSTOMER = {
     "cCode": "s",
@@ -836,7 +840,13 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "operations": {"cRunFormat": "min_per_unit", "iCrew": 1, "lReportingPoint": True, "lActive": True},
     "setup_matrices": {"cScope": "work_center", "lActive": True},
     "product_mfg": {"cMakeBuy": "make", "cTraceLevel": "lot"},
-    "company_profile": {"cCode": "MAIN", "cProvince": "QC", "cCountry": "CA", "cCurrency": "CAD"},
+    "company_profile": {
+        "cCode": "MAIN",
+        "cProvince": "QC",
+        "cCountry": "CA",
+        "cCurrency": "CAD",
+        "dMatchTolerancePct": DEFAULT_MATCH_TOLERANCE_PCT,
+    },
     "gl_accounts": {"cType": "expense", "lActive": True},
     "cost_centers": {"lActive": True},
     "price_lists": {"lActive": True},

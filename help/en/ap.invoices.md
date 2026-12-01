@@ -1,6 +1,6 @@
 # Supplier invoices {#ap.invoices}
 
-The invoices received from the suppliers, typed here or sent by SkyAI. An invoice bills the receptions of a purchase order: they are then no longer *Not invoiced yet*.
+The invoices received from the suppliers, typed here or sent by SkyAI. An invoice bills the receptions of a purchase order: once the invoices bill all the quantities a reception received, it is no longer *Not invoiced yet*. An invoice with a PO is matched against the PO and its receptions (3-way match): the summary under the title and the *Match* column show it.
 
 **Where:** **Accounts Payable > Invoices**.
 
@@ -20,7 +20,7 @@ Name of the supplier. Read only, filled from the code.
 
 ### Status {#ap.invoices.cStatut}
 
-*Draft*, *Approved*, *Posted* or *Paid*. A *Draft* or *Approved* invoice can be changed or deleted, and can become *Posted*. A *Posted* invoice is read only: it can only become *Paid* (the other changes are not saved) and it cannot be deleted. *Paid* is final. An invoice from SkyAI arrives as *Posted*, or *Draft* when SkyAI found it incomplete. Deleting an invoice, or taking a reception off its lines, makes the receptions it billed *Not invoiced yet* again (unless another invoice bills them).
+*Draft*, *Approved*, *Posted* or *Paid*. A *Draft* or *Approved* invoice can be changed or deleted, and can become *Posted*. A *Posted* invoice is read only: it can only become *Paid* (the other changes are not saved) and it cannot be deleted. *Paid* is final. An invoice with a PO is saved *Draft* or *Approved* whatever its match says, but it cannot become *Posted* while a line bills more than was received and not invoiced yet, or its unit price differs from the PO's by more than the tolerance (**Administration > System settings**, 2 % by default). An invoice from SkyAI arrives as *Posted*, or *Draft* when SkyAI found it incomplete (posting that draft here is matched). Deleting an invoice, or taking a reception off its lines, makes the receptions it billed *Not invoiced yet* again (unless another invoice bills them).
 
 ### Invoice number {#ap.invoices.cNoFacture}
 
@@ -32,11 +32,15 @@ Date on the invoice. Required. Today by default.
 
 ### PO number {#ap.invoices.cNoCommAch}
 
-The purchase order billed. When no line gives a reception number, the invoice bills every open reception of this order; when all its receptions are billed, the order is no longer *Not invoiced yet*.
+The purchase order billed. Picking it fills the supplier, the currency and one line per reception line received and not invoiced yet (item, description, quantity left, the reception's unit cost, else the PO's, GL account, cost centers and reception number). Lines already typed are replaced only after you confirm. When no line gives a reception number, the invoice bills every reception of this order; when all its receptions are billed, the order is no longer *Not invoiced yet*. Without a PO the invoice is typed by hand (GL account on each line) and is not matched.
 
 ### Currency {#ap.invoices.cDevise}
 
 *CAD*, *USD* or *EUR*: the currency of the amounts.
+
+### Bring a reception {#ap.invoices.cFromReception}
+
+The receptions of the supplier (and of the PO when one is picked) with something left to invoice. Picking one brings only its lines (and its PO). It is not saved: it only fills the lines.
 
 ## Lines {#ap.invoices.lines}
 
@@ -72,11 +76,15 @@ A sub-department of the department in CC1 (the list shows only its own). Empty: 
 
 ### Reception {#ap.invoices.lines.iNoReception}
 
-The reception this line bills. Saving the invoice marks that reception as invoiced.
+The reception this line bills, picked among the receptions of the supplier (and PO) with something left to invoice. Saving is refused when the reception does not exist, is of another supplier or of another PO than the invoice's, or when the other invoices already bill all it received of this item. The reception is *Not invoiced yet* until the invoices bill all its quantities.
+
+### Match {#ap.invoices.lines.match}
+
+Shown when the invoice has a PO; calculated by the server. ✓: the line agrees with the PO and the reception. Otherwise what differs: *Qty over received* (the quantity left to invoice on the reception, or on all the receptions of the PO without a reception number), *Price % vs PO* (beyond the tolerance), *Not on the PO*, or the reception's price (information). A quantity over what is left, or a price beyond the tolerance, keeps the invoice from being *Posted*. A line without an item is not matched.
 
 ## Totals {#ap.invoices.totals}
 
-Subtotal (the lines), freight, taxes and invoice total. Type the taxes as they are on the supplier's invoice: they are not calculated here.
+Subtotal (the lines), freight, taxes and invoice total. The TPS and TVQ are proposed by the server, like on the POs and receptions: each line by its product's purchase tax group, the freight and the lines without a group by the supplier's numbers (a supplier without a number charges none). They stay editable: type the amount of the supplier's invoice when it differs. A tax follows the calculation (supplier, lines, freight, date) until you type another amount; from then on your amount is kept (type the calculated amount again, or clear it, to follow the calculation again). A typed amount that differs from the calculated one by more than 0.02 is shown under the totals; it is not refused.
 
 ### Freight {#ap.invoices.dTransport}
 
@@ -84,8 +92,8 @@ Shipping cost on the invoice.
 
 ### TPS {#ap.invoices.dTotalTPS}
 
-The GST on the invoice.
+The GST on the invoice: proposed by the server, editable.
 
 ### TVQ {#ap.invoices.dTotalTVP}
 
-The QST on the invoice.
+The QST on the invoice: proposed by the server, editable.
