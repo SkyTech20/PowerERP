@@ -997,7 +997,9 @@ class InvoiceService:
     is refused. An invoice with a PO is matched (PO x reception x invoice, matching.py): it is saved with its
     warnings, but it is not Posted while a line invoices more than was received and not invoiced yet, or its unit
     price differs from the PO's by more than the tolerance (company setting) - 409 match_failed. SkyAI's
-    apInvoiceWithPO.p (from_powerware / add) gets no new refusal; posting one of its drafts from the ERP is matched."""
+    apInvoiceWithPO.p (from_powerware / add) gets no reception check nor match refusal; posting one of its drafts
+    from the ERP is matched. On both paths the PO an invoice names must exist and be of its supplier (check_po,
+    decision 0027; on a save only when the PO or the supplier changes)."""
 
     def __init__(
         self,
@@ -1134,6 +1136,20 @@ class InvoiceService:
         inv["cDevise"] = inv.get("cDevise") or self.company_currency() or "CAD"
         inv["cStatut"] = inv.get("cStatut") or "Draft"
         return compute_invoice(inv, self.supplier_name)
+
+    @staticmethod
+    def check_po(inv: Row) -> None:
+        """The PO an invoice names (cNoCommAch) exists (400 unknown_ref) and is of the invoice's supplier (400
+        supplier_mismatch, detail: the PO's supplier), ignoring case (decision 0027). An invoice without a PO is
+        allowed (decision 0024). Called once BillingService.lock_for locked the PO (decision 0008 order)."""
+        cpo = text(inv.get("cNoCommAch"))
+        if not cpo:
+            return
+        po = PurchaseOrderService.view(cpo, repo.po_get(cpo))
+        if po is None:
+            raise AppError("unknown_ref", "cNoCommAch")
+        if po["cSupplierCode"] and not _same(inv.get("cNoFourn"), po["cSupplierCode"]):
+            raise AppError("supplier_mismatch", "cNoFourn", detail=po["cSupplierCode"])
 
     # ------------------------------------------------------------------ receptions and match (decision 0024)
 
@@ -1314,6 +1330,7 @@ class InvoiceService:
         p = {**p, "cStatut": self._status(p, None)}
         inv = self._from_payload(p, {"cSource": "ERP"})
         self.billing.lock_for([inv])  # its PO and receptions, before it refers to them
+        self.check_po(inv)
         self.check_receptions(inv, None)
         if inv["cStatut"] in INVOICE_LOCKED:
             self._check_match(inv, None)
@@ -1344,6 +1361,10 @@ class InvoiceService:
         before = self.billing.covered(inv)
         self._from_payload({**p, "cStatut": status}, inv)
         self.billing.lock_for([old, inv])  # every PO and reception it billed or bills, once, in order
+        if not _same(old.get("cNoCommAch"), inv.get("cNoCommAch")) or not _same(
+            old.get("cNoFourn"), inv.get("cNoFourn")
+        ):
+            self.check_po(inv)  # an older invoice whose PO is gone is still saved while neither changes (0027)
         self.check_receptions(inv, no)
         if status in INVOICE_LOCKED:
             self._check_match(inv, no)
@@ -1366,11 +1387,13 @@ class InvoiceService:
 
     def add(self, inv: Row) -> Row:
         """Number, compute, save and bill an invoice built by a service (e.g. sent by SkyAI): no reception check
-        and no match refusal (the web services' contract is unchanged). The empty accounts of the lines are filled
+        and no match refusal (the web services' contract is unchanged), but its PO must exist and be of its supplier
+        (400 unknown_ref / supplier_mismatch, decision 0027). The empty accounts of the lines are filled
         (decision 0026); the ones sent are kept."""
         self.fill_lines(inv.get("lines") or [], text(inv.get("cNoCommAch")))
         compute_invoice(inv, self.supplier_name)
         self.billing.lock_for([inv])
+        self.check_po(inv)  # the PO named must exist and be the supplier's (decision 0027)
         inv["id"] = self.numbering.next("AP_INVOICE")
         repo.inv_put(inv)
         self.billing.refresh(self.billing.covered(inv), [text(inv.get("cNoCommAch"))])
@@ -1392,7 +1415,8 @@ class InvoiceService:
             "cNoFourn": header.get("cNoFourn", ""),
             "cNoFacture": header.get("cNoFacture", ""),
             "dDateFacture": header.get("dDateFacture", "") or today(),
-            "cNoCommAch": header.get("cNoCommAch", ""),
+            # "0" is SkyAI's "no PO", as for iNoReception (decision 0027)
+            "cNoCommAch": "" if header.get("cNoCommAch", "") in ("", "0") else header.get("cNoCommAch", ""),
             "cDevise": "CAD",
             "cStatut": "Draft" if boolean(header.get("lIncomplete")) else "Posted",
             "cSource": "SkyAI",

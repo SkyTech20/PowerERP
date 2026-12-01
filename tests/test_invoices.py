@@ -1,5 +1,7 @@
 """ERP invoices: totals, duplicates, and how an invoice bills receptions and POs."""
 
+from conftest import new_po
+
 
 def _inv(**over):
     body = {
@@ -74,3 +76,73 @@ def test_update_and_delete_invoice(client):
     draft = client.post("/api/invoices", json=_inv(cNoFacture="DEL-1")).get_json()
     assert client.delete(f"/api/invoices/{draft['id']}").status_code == 200
     assert client.get(f"/api/invoices/{draft['id']}").status_code == 404
+
+
+# ------------------------------------------------------------------ the PO named must exist (decision 0027)
+
+
+def _drop_po(cpo):
+    """Take a PO out of the database behind the API (an older invoice whose PO is gone: the API refuses the delete
+    of a PO an invoice refers to). The tables are put back before the next test."""
+    from sqlalchemy import text
+
+    from powererp import database
+
+    with database.session_scope() as s:
+        s.execute(text("DELETE FROM purchase_orders WHERE po_no = :po"), {"po": cpo})  # its lines cascade
+
+
+def test_an_unknown_po_is_refused(client):
+    r = client.post("/api/invoices", json=_inv(cNoCommAch="999999"))
+    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, "unknown_ref", "cNoCommAch")
+    assert not [i for i in client.get("/api/invoices?q=T-1").get_json()["items"] if i["cNoFacture"] == "T-1"]
+    inv = client.post("/api/invoices", json=_inv()).get_json()
+    r = client.put(f"/api/invoices/{inv['id']}", json=_inv(cNoCommAch="999999"))
+    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, "unknown_ref", "cNoCommAch")
+    assert not client.get(f"/api/invoices/{inv['id']}").get_json().get("cNoCommAch")  # nothing saved
+
+
+def test_a_po_of_another_supplier_is_refused(client):
+    # 500101 is TECBUR's PO
+    r = client.post("/api/invoices", json=_inv(cNoFourn="PAPCEN", cNoCommAch="500101"))
+    body = r.get_json()
+    assert (r.status_code, body["error"], body["field"], body["detail"]) == (
+        400,
+        "supplier_mismatch",
+        "cNoFourn",
+        "TECBUR",
+    )
+    inv = client.post("/api/invoices", json=_inv(cNoCommAch="500101")).get_json()
+    r = client.put(f"/api/invoices/{inv['id']}", json=_inv(cNoFourn="PAPCEN", cNoCommAch="500101"))
+    assert (r.status_code, r.get_json()["error"]) == (400, "supplier_mismatch")
+
+
+def test_the_po_of_the_supplier_or_no_po_is_accepted(client):
+    assert client.post("/api/invoices", json=_inv()).status_code == 201  # no PO (decision 0024)
+    # the supplier is compared ignoring case
+    r = client.post("/api/invoices", json=_inv(cNoFourn="tecbur", cNoFacture="T-2", cNoCommAch="500101"))
+    assert r.status_code == 201 and r.get_json()["cNoCommAch"] == "500101"
+
+
+def test_an_invoice_whose_po_is_gone_is_still_saved_while_its_po_and_supplier_stay(client):
+    assert new_po(client, cpo="990701").status_code == 201  # TECBUR
+    inv = client.post("/api/invoices", json=_inv(cNoCommAch="990701")).get_json()
+    _drop_po("990701")
+    lines = [{"cCodeProduit": "A", "dQuantite": "3", "dCoutUnitaire": "10"}]
+    r = client.put(f"/api/invoices/{inv['id']}", json=_inv(cNoCommAch="990701", lines=lines))
+    assert r.status_code == 200 and r.get_json()["dSousTotal"] == "30.00"
+    # changing its supplier checks the PO again
+    r = client.put(f"/api/invoices/{inv['id']}", json=_inv(cNoFourn="PAPCEN", cNoCommAch="990701"))
+    assert (r.status_code, r.get_json()["error"]) == (400, "unknown_ref")
+
+
+def test_an_invoice_whose_po_is_gone_is_still_posted_and_paid(client):
+    # a line without an item is not matched (decision 0024): only the PO being gone is tested here
+    service = [{"cDescription": "Service", "dMontant": "50"}]
+    assert new_po(client, cpo="990702").status_code == 201  # TECBUR
+    inv = client.post("/api/invoices", json=_inv(cNoCommAch="990702", lines=service)).get_json()
+    _drop_po("990702")
+    r = client.put(f"/api/invoices/{inv['id']}", json=_inv(cNoCommAch="990702", lines=service, cStatut="Posted"))
+    assert r.status_code == 200 and r.get_json()["cStatut"] == "Posted", r.get_json()
+    r = client.put(f"/api/invoices/{inv['id']}", json=_inv(cNoCommAch="990702", lines=service, cStatut="Paid"))
+    assert r.status_code == 200 and r.get_json()["cStatut"] == "Paid", r.get_json()

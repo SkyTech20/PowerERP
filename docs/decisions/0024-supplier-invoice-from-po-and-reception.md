@@ -7,7 +7,8 @@
   (which left the supplier invoices out of scope) to the invoice form, with editable taxes
 - **Refined by:** 0025 (posting adjusts the stock cost and records the purchase price variance; a Posted / Paid
   invoice opens read only, rule 6's "stays editable" is replaced by the action Mark as paid; a fill declined puts the
-  field back; deleting a reception refreshes its PO's billing)
+  field back; deleting a reception refreshes its PO's billing), 0027 (the PO named must exist and be of the
+  invoice's supplier, on the screens and for SkyAI)
 
 ## Context
 On the supplier invoice form (`invoices`), the PO (`cNoCommAch`) filled nothing: the lines, the reception number
