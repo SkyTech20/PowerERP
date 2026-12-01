@@ -11,7 +11,7 @@ export const MENU = [
   { k: "help", icon: "❓", route: "/help" },
   { sep: true },
   { k: "gl", icon: "📒", items: [{ k: "gl.accounts", route: "/gl" }, "gl.journal", "gl.periods", "gl.statements", "gl.budgets", "gl.bankrec"] },
-  { k: "ap", icon: "💳", items: [{ k: "ap.suppliers", route: "/suppliers" }, { k: "ap.invoices", route: "/invoices" }, "ap.payments", "ap.chequeRun", "ap.recurring", "ap.aging"] },
+  { k: "ap", icon: "💳", items: [{ k: "ap.suppliers", route: "/suppliers" }, { k: "ap.invoices", route: "/invoices" }, { k: "ap.ppv", route: "/ap/price-variances" }, "ap.payments", "ap.chequeRun", "ap.recurring", "ap.aging"] },
   { k: "pur", icon: "🛒", items: [{ k: "pur.po", route: "/po" }, { k: "pur.receptions", route: "/receptions" }, "pur.requisitions", "pur.returns", "pur.pricelists"] },
   { k: "ar", icon: "💰", items: ["ar.invoices", "ar.receipts", "ar.credits", "ar.collections"] },
   { k: "sales", icon: "📈", items: [{ k: "sales.customers", route: "/sales/customers" }, { k: "sales.priceLists", route: "/sales/price-lists" }, { k: "sales.invoices", route: "/sales/invoices" }, "sales.quotes", "sales.orders", "sales.shipping", "sales.commissions"] },
@@ -81,6 +81,7 @@ export function canOpen(path) {
   if (parts.slice(0, 2).join("/") === "prod/traceability") return can("prod.traceability");
   if (parts.join("/") === "qa/lots") return can("qa.lots");
   if (parts.join("/") === "rep/scor") return can("rep.scor");
+  if (parts.join("/") === "ap/price-variances") return can("ap.ppv");
   const hit = routeOf(parts.join("/"));
   return !hit || canOn(RES[hit.key]);
 }
@@ -88,6 +89,7 @@ export function activeMenuRoute(path) {
   if (path.startsWith("/prod/traceability")) return "/prod/traceability";
   if (path === "/qa/lots") return "/qa/lots";
   if (path === "/rep/scor") return "/rep/scor";
+  if (path === "/ap/price-variances") return "/ap/price-variances";
   const hit = routeOf(path);
   if (!hit) return path;
   const R = RES[hit.key];

@@ -547,6 +547,9 @@ def inv_replace_all(invoices):
 
 
 def inv_clear():
+    _session().execute(
+        delete(m.purchase_price_variances).where(m.purchase_price_variances.c.company_id == company_id())
+    )
     _session().execute(delete(m.ap_invoices).where(m.ap_invoices.c.company_id == company_id()))
     set_next_number("AP_INVOICE", 1)
 
@@ -740,3 +743,88 @@ def po_wide_invoiced(pos, exclude_invoice=None) -> set:
     )
     q = select(i.c.po_no).where(*_other_invoices(exclude_invoice), i.c.po_no.in_(pos), ~named)
     return {r[0] for r in _session().execute(q)}
+
+
+# ------------------------------------------------------------------ purchase price variance (decision 0025)
+
+PPV_COLUMNS = tuple(c.name for c in m.purchase_price_variances.c if c.name not in ("id", "company_id", "invoice_id"))
+
+
+def posted_invoices_naming(no, statuses=("Posted", "Paid")) -> list:
+    """The invoices in `statuses` with a line naming the reception `no`, by ERP number (the receptions put in the stock
+    after their invoice was posted)."""
+    i, lt = m.ap_invoices, m.ap_invoice_lines
+    q = (
+        select(i.c.invoice_no)
+        .where(
+            i.c.company_id == company_id(),
+            i.c.status.in_(list(statuses)),
+            select(lt.c.id).where(lt.c.parent_id == i.c.id, lt.c.reception_no == str(no)).exists(),
+        )
+        .order_by(i.c.invoice_no)
+    )
+    return [inv for n in _session().scalars(q) if (inv := inv_get(n)) is not None]
+
+
+def savepoint():
+    """A savepoint in the request's transaction (begin_nested): commit() keeps what was written since, rollback()
+    undoes only that."""
+    return _session().begin_nested()
+
+
+def ppv_insert(invoice_no, rows) -> None:
+    """Add the variance rows of an invoice (column names of purchase_price_variances, without the ids)."""
+    if not rows:
+        return
+    s = _session()
+    cid = company_id()
+    t = m.ap_invoices
+    inv_id = s.scalar(select(t.c.id).where(t.c.company_id == cid, t.c.invoice_no == int(invoice_no)))
+    if inv_id is None:
+        raise ValueError(f"no supplier invoice {invoice_no}")
+    values = [{"company_id": cid, "invoice_id": inv_id, **{c: r.get(c) for c in PPV_COLUMNS if c in r}} for r in rows]
+    s.execute(insert(m.purchase_price_variances).values(values))
+
+
+def ppv_adjusted(numbers) -> dict:
+    """{(NoReception, line): quantity} already adjusted by the posted invoices on these receptions' lines."""
+    nums = sorted({str(n) for n in numbers if n})
+    if not nums:
+        return {}
+    t = m.purchase_price_variances
+    q = (
+        select(t.c.reception_no, t.c.reception_line, func.sum(t.c.qty))
+        .where(t.c.company_id == company_id(), t.c.reception_no.in_(nums))
+        .group_by(t.c.reception_no, t.c.reception_line)
+    )
+    return {(r[0], int(r[1])): Decimal(r[2] or 0) for r in _session().execute(q)}
+
+
+def _ppv_rows(q) -> list:
+    return [dict(r) for r in _session().execute(q).mappings()]
+
+
+def ppv_of_invoice(invoice_no) -> list:
+    """The variance rows of an invoice (by its ERP number), in the order of its lines."""
+    t = m.purchase_price_variances
+    q = (
+        select(t)
+        .where(t.c.company_id == company_id(), t.c.invoice_no == int(invoice_no))
+        .order_by(t.c.invoice_line, t.c.reception_no, t.c.reception_line, t.c.id)
+    )
+    return _ppv_rows(q)
+
+
+def ppv_report(date_from=None, date_to=None, supplier="") -> list:
+    """The variance rows with a difference (total_diff <> 0: absorbed by the stock and / or variance) of a period
+    (invoice date) and / or a supplier (ignoring case), by invoice date and number."""
+    t = m.purchase_price_variances
+    q = select(t).where(t.c.company_id == company_id(), t.c.total_diff != 0)
+    if date_from:
+        q = q.where(t.c.invoice_date >= date_from)
+    if date_to:
+        q = q.where(t.c.invoice_date <= date_to)
+    if supplier:
+        q = q.where(func.lower(t.c.supplier_code) == str(supplier).lower())
+    q = q.order_by(t.c.invoice_date, t.c.invoice_no, t.c.invoice_line, t.c.reception_no, t.c.reception_line, t.c.id)
+    return _ppv_rows(q)

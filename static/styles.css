@@ -265,6 +265,7 @@ input[readonly] { background: var(--surface-2); color: var(--muted); }
 .badge.mv-TRF { background: #e6f0fb; color: #1f5fa8; }
 .badge.mv-ADJ { background: #fff4e0; color: #9a5b00; }
 .badge.mv-RSV { background: #efe9fb; color: #6b46c1; }
+.badge.mv-VAL { background: #eef2f7; color: #475569; }
 .low { color: var(--danger); font-weight: 600; }
 table.grid.lines tr.diff td { background: #fff8e6; }
 .lines input[type=checkbox] { width: 16px; height: 16px; }

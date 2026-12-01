@@ -12,6 +12,7 @@ The statuses of a supplier invoice and what each one allows: decision 0008.
 from __future__ import annotations
 
 import copy
+import logging
 from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
 from typing import Any
@@ -31,6 +32,7 @@ Warnings = list[str]  # the taxes without a rate at the date (purchasing/taxes.p
 NameOf = Callable[[str], str]
 Quantities = list[tuple[str, str]]
 Matches = list[Row | None]  # the match of each line of an invoice (matching.match_lines)
+logger = logging.getLogger(__name__)
 
 DEFAULT_COMPANY = "MA2"  # PowerWARE company of the demo data
 EPS = 1e-9
@@ -619,8 +621,18 @@ class ReceptionService:
         return view
 
     def delete(self, no: str) -> None:
-        self.not_posted(no, lock=True)
+        """Delete a reception not in the stock yet; its PO is billed again from its other receptions (a PO whose
+        last unbilled reception is deleted is billed). Lock order (decision 0008): the PO, then the reception."""
+        before = self.find(no)
+        cpo = text((before or {}).get("NoBonCommande"))
+        if cpo:
+            repo.po_lock(cpo)
+        current = self.not_posted(no, lock=True)
+        if not _same(current.get("NoBonCommande"), cpo):  # moved to another PO meanwhile: that PO is not locked
+            raise AppError("conflict", "NoBonCommande", 409)
         repo.rec_put(no, None, None)
+        if self.refresh_billing is not None and cpo:
+            self.refresh_billing([], [cpo])
 
     def not_posted(self, no: str, lock: bool = False) -> Row:
         """The reception, while it is not in the stock yet: once posted it is no longer changed or deleted (409).
@@ -910,6 +922,11 @@ class InvoiceService:
         self.taxes: PurchaseTaxes | None = None
         # the price tolerance of the match, in percent (company setting dMatchTolerancePct), set by the module
         self.tolerance: Callable[[], Decimal] = lambda: DEFAULT_TOLERANCE
+        # decision 0025, set by the module (CostAdjustmentService): on_posted(invoice) adjusts the stock cost when an
+        # invoice enters Posted (or is created Posted / Paid); cost_info(invoice) gives its view costAdjustments and
+        # costWarnings. None in the unit tests: nothing is adjusted.
+        self.on_posted: Callable[[Row], Any] | None = None
+        self.cost_info: Callable[[Row], Row] | None = None
 
     @staticmethod
     def with_count(inv: Row) -> Row:
@@ -936,7 +953,16 @@ class InvoiceService:
         for ln, m in zip(out.get("lines") or [], matches or Matches(), strict=False):
             ln["match"] = m
         out["matchSummary"] = matching.summary(matches, tolerance) if matches is not None else None
+        # Posted / Paid: in the books, read only on the form (only Posted -> Paid); what the posting did to the costs
+        out["lPosted"] = text(out.get("cStatut")) in INVOICE_LOCKED
+        out.update(self.cost_info(out) if self.cost_info is not None else {"costAdjustments": [], "costWarnings": []})
         return out
+
+    def _posted(self, inv: Row) -> None:
+        """The invoice just entered Posted (or was created Posted / Paid): the stock cost follows its prices (decision
+        0025). Called after it is written and billed, its POs and receptions locked."""
+        if self.on_posted is not None:
+            self.on_posted(inv)
 
     def _taxes(self, out: Row, lines: Rows, keep: bool) -> None:
         """The TPS / TVQ of the purchase (decision 0023) into dTotalTPSCalc / dTotalTVPCalc, taxDiff and
@@ -1171,6 +1197,8 @@ class InvoiceService:
         inv["id"] = self.numbering.next("AP_INVOICE")
         repo.inv_put(inv)
         self.billing.refresh(self.billing.covered(inv), [text(inv.get("cNoCommAch"))])
+        if inv["cStatut"] in INVOICE_LOCKED:
+            self._posted(inv)
         return self.view(inv)
 
     def update(self, no: int, p: Row) -> Row:
@@ -1199,6 +1227,8 @@ class InvoiceService:
         repo.inv_put(inv)
         pos = {text(old.get("cNoCommAch")), text(inv.get("cNoCommAch"))}
         self.billing.refresh(before | self.billing.covered(inv), pos)
+        if status in INVOICE_LOCKED:  # from Draft / Approved (a Posted invoice returned above: Paid adjusts nothing)
+            self._posted(inv)
         return self.view(inv)
 
     def delete(self, no: int) -> None:
@@ -1219,6 +1249,16 @@ class InvoiceService:
         inv["id"] = self.numbering.next("AP_INVOICE")
         repo.inv_put(inv)
         self.billing.refresh(self.billing.covered(inv), [text(inv.get("cNoCommAch"))])
+        if text(inv.get("cStatut")) in INVOICE_LOCKED and self.on_posted is not None:
+            # SkyAI's posted invoice (its answer does not change): the invoice is kept even when the cost adjustment
+            # fails unexpectedly (a savepoint undoes only the adjustment; logged); the screens' path stays strict
+            point = repo.savepoint()
+            try:
+                self._posted(inv)
+                point.commit()
+            except Exception:
+                point.rollback()
+                logger.exception("apInvoice: stock cost of invoice %s not adjusted", inv.get("id"))
         return inv
 
     def from_powerware(self, header: Row, lines: Iterable[Row]) -> Row:

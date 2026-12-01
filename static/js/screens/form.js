@@ -20,6 +20,23 @@ export function hasTyped(lines, keys) {
   return (lines || []).some((ln) => (keys || []).some((k) => String(ln[k] == null ? "" : ln[k]).trim() !== ""));
 }
 
+// What a fill from another record (onPick as a function: { values, lines, empty }) does to the record. With lines
+// coming back and lines already typed (`typed` fields), ask() is asked first: when the user keeps the lines typed,
+// nothing of the record picked is applied and the field picked (`f`) gets back its value from before the pick
+// (`before`), so the form does not show a PO whose lines it does not have. Returns { applied, empty }: empty, the
+// text key to show when no line came back ("" for none).
+export function applyFill(model, f, before, res, typed, ask) {
+  if (!res) return { applied: false, empty: "" };
+  const lines = res.lines && res.lines.length ? res.lines : null;
+  if (lines && hasTyped(model.lines, typed) && !ask()) {
+    model[f] = before == null ? "" : before;
+    return { applied: false, empty: "" };
+  }
+  Object.assign(model, res.values || {});
+  if (lines) model.lines = lines;
+  return { applied: true, empty: lines ? "" : res.empty || "" };
+}
+
 // The answer of a recalculation (R.recalc) with what the user typed while it was out put back: edits.fields are
 // fields of the record, edits.lines [grid key, line, field] cells of a line; sent[key] holds the lines of each grid
 // as they were sent (the answer's line i is the line sent at i). cur is the record as it is now.
@@ -349,20 +366,18 @@ export function formView(key, id) {
     } catch (e) { /* unknown PO: leave the form as typed */ }
   }
 
-  // fd.onPick as a function: the record picked fills the form (see the field options above); then the server
-  // calculates it again (R.recalc), also when nothing came back (e.g. the PO was cleared: no match any more)
-  async function fillFrom(fd, code) {
+  // fd.onPick as a function: the record picked fills the form (see the field options above and applyFill: kept
+  // lines put the field back to `before`, its value before the pick); then the server calculates it again (R.recalc),
+  // also when nothing came back (e.g. the PO was cleared: no match any more)
+  async function fillFrom(fd, code, before) {
     let res = null;
     try { res = await fd.onPick(code, model); } catch (e) { if (live()) showError(e); return; }
     if (!live()) return;
     if (res) {
-      const lines = res.lines && res.lines.length ? res.lines : null;
-      // asked first: when the user keeps the lines typed, nothing of the record picked is applied (header or lines)
-      if (!lines || !hasTyped(model.lines, R.lines && R.lines.typed) || confirm(t("common.replaceLines"))) {
-        Object.assign(model, res.values || {});
-        if (lines) model.lines = lines;
-        else if (res.empty) toast(t(res.empty));
-      }
+      const done = applyFill(model, fd.f, before, res, R.lines && R.lines.typed, () => confirm(t("common.replaceLines")));
+      // declined: the field is back to its value, so it is no longer an edit made during a recalculation
+      if (!done.applied && pending) pending.fields.delete(fd.f);
+      if (done.empty) toast(t(done.empty));
       render();
     }
     recalc(fd.f, null);
@@ -481,6 +496,7 @@ export function formView(key, id) {
       }
       if (fd.lookup && !fd.free && el.tagName === "SELECT") {
         const fill = bindLookup(el, fd.lookup, (code, label) => {
+          const before = model[fd.f]; // a fill the user declines puts it back (applyFill)
           model[fd.f] = code;
           touch(fd.f);
           if (fd.fill && label) {
@@ -490,7 +506,7 @@ export function formView(key, id) {
             if (target) target.value = label;
           }
           if (fd.onPick === "fillFromPo") fillFromPo(code);
-          if (typeof fd.onPick === "function") fillFrom(fd, code);
+          if (typeof fd.onPick === "function") fillFrom(fd, code, before);
           else if (fd.recalc) recalc(fd.f, null);
         }, fd.lookupParams ? () => fd.lookupParams(model) : null);
         if (fd.lookupParams) refreshers.push(fill);

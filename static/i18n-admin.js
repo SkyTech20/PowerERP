@@ -194,6 +194,7 @@
     "pv.doc.sales_invoices.posted_by": "Invoices: posted by",
     "pv.doc.stock_counts.user": "Stock counts",
     "pv.doc.stock_movements.user": "Stock movements",
+    "pv.doc.purchase_price_variances.user": "Supplier invoices: price variances posted",
   });
   Object.assign(I.fr, {
     "menu.admin.backups": "Sauvegardes",
@@ -389,5 +390,6 @@
     "pv.doc.sales_invoices.posted_by": "Factures : comptabilisées par",
     "pv.doc.stock_counts.user": "Inventaires physiques",
     "pv.doc.stock_movements.user": "Mouvements de stock",
+    "pv.doc.purchase_price_variances.user": "Factures fournisseurs : écarts sur prix comptabilisés",
   });
 })(window.ERP_I18N);

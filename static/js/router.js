@@ -7,6 +7,7 @@ import { accountView } from "./screens/account.js";
 import { auditView } from "./screens/audit.js";
 import { backupView } from "./screens/backups.js";
 import { privacyView } from "./screens/privacy.js";
+import { ppvView } from "./screens/ppv.js";
 import { dashboardView } from "./screens/dashboard.js";
 import { formView } from "./screens/form.js";
 import { helpView } from "./screens/help.js";
@@ -38,6 +39,7 @@ export function resolve(path) {
   if (parts.slice(0, 3).join("/") === "inv/stock/card" && parts.length >= 5) return can("inv.stock") ? stockCardView(parts[3], parts[4], parts[5], parts[6], parts[7]) : dashboardView();
   if (parts.join("/") === "qa/lots") return can("qa.lots") ? lotsView() : dashboardView();
   if (parts.join("/") === "rep/scor") return can("rep.scor") ? scorView() : dashboardView();
+  if (parts.join("/") === "ap/price-variances") return can("ap.ppv") ? ppvView() : dashboardView();
   if (parts[0] === "admin" && parts[1] === "roles") {
     if (!isAdmin()) return dashboardView();
     if (parts.length === 2) return rolesListView();
