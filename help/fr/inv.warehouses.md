@@ -6,7 +6,7 @@ Les entrepôts, et les emplacements à l'intérieur (zone > allée > rangée > n
 
 ## Entrepôts {#inv.warehouses.list}
 
-Colonnes : Code, Nom, Type, Ville, Gère les emplacements et Actif. **Nouveau** crée un entrepôt. Un entrepôt utilisé par le stock ne peut pas être supprimé.
+Colonnes : Code, Nom, Type, Ville, Gère les emplacements et Actif. **Nouveau** crée un entrepôt. Un entrepôt utilisé par le stock, nommé sur une ligne de matière d'une recette ou par un ordre de fabrication ne peut pas être supprimé.
 
 ### Code {#inv.warehouses.cCode}
 

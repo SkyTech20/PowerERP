@@ -225,6 +225,9 @@ class WarehouseService(CrudService):
         self.locations = locations
         self.params_repo = params_repo
         self.stock = stock
+        # set by the module: other modules say whether a warehouse is used (ReferenceRegistry, kind "warehouse":
+        # the material lines of the recipes and the production orders, docs/decisions/0028)
+        self.references: Any = None
 
     def validate(self, row: Row, is_new: bool) -> None:
         require(row, "cNameFR")
@@ -275,6 +278,8 @@ class WarehouseService(CrudService):
 
     def before_delete(self, row: Row) -> None:
         in_use(self.stock is not None and self.stock.warehouse_used(row["cCode"]))
+        if self.references is not None:
+            self.references.check("warehouse", row["cCode"])
         code = row["cCode"].upper()
         for loc in self.locations.repo.all(lines=False):
             if loc["cWarehouse"].upper() == code:

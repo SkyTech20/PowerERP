@@ -731,8 +731,9 @@ Object.assign(RES, {
           { f: "dScrapPct", l: "mfg.f.dScrapPct", w: "w-xs", n: true }, { f: "lFixedQty", l: "mfg.f.lFixedQty", w: "w-xs", type: "check" },
           { f: "iOpSeq", l: "mfg.f.iOpSeq", w: "w-xs", n: true },
           { f: "cIssueMethod", l: "mfg.f.cIssueMethod", w: "w-md", type: "select", options: opts("mfg.o.issue.", ISSUE_METHODS) },
+          { f: "cWarehouse", l: "f.inv.cWarehouse", w: "w-md", lookup: "warehouses" }, // empty: the component's default warehouse, else the order's (0028)
         ],
-        newLine: (m) => ({ iSeq: ((m.materials || []).length + 1) * 10, cComponent: "", dQtyPer: "", cUOM: "", dScrapPct: "", lFixedQty: false, iOpSeq: (m.operations || [])[0] ? m.operations[0].iOpSeq : 0, cIssueMethod: "manual" }) },
+        newLine: (m) => ({ iSeq: ((m.materials || []).length + 1) * 10, cComponent: "", dQtyPer: "", cUOM: "", dScrapPct: "", lFixedQty: false, iOpSeq: (m.operations || [])[0] ? m.operations[0].iOpSeq : 0, cIssueMethod: "manual", cWarehouse: "" }) },
       { key: "steps", tab: "steps", title: "mfg.st.tab", help: "mfg.st.help",
         cols: [
           { f: "iStep", l: "mfg.f.iStep", n: true },

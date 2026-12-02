@@ -177,6 +177,10 @@ L'opération où la matière est consommée. Ce doit être une opération de la 
 
 *Manuelle* (sortie à la main), *Consommation auto* (prise du stock automatiquement quand l'opération est déclarée) ou *Liste de prélèvement* (préparée à l'avance).
 
+### Entrepôt {#prod.recipes.materials.cWarehouse}
+
+L'entrepôt d'où la matière est prise sur les ordres de fabrication : sa disponibilité y est vérifiée, et elle en est sortie (ou consommée automatiquement). Vide : l'entrepôt par défaut du composant (Inventaire > Articles, onglet *Inventaire*) ; si le composant n'en a pas non plus, l'entrepôt de l'ordre. Remplissez-le seulement quand la matière n'est pas prise dans son entrepôt habituel (par exemple un semi-fini gardé dans un autre entrepôt pour cette recette).
+
 ## Étapes {#prod.recipes.steps}
 
 Le pas à pas de chaque opération, dans l'ordre, comme l'opérateur le suivra à l'atelier. À gauche, les étapes groupées par opération ; cliquez-en une pour la modifier à droite. **Ajouter une étape** en ajoute une après l'étape choisie. Les champs montrés dépendent du type de l'étape.

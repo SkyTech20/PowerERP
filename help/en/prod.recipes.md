@@ -177,6 +177,10 @@ The operation where the material is consumed. It must be an operation of the rec
 
 *Manual* (issued by hand), *Backflush* (taken from stock automatically when the operation is reported) or *Picking list* (prepared in advance).
 
+### Warehouse {#prod.recipes.materials.cWarehouse}
+
+The warehouse the material is taken from on the production orders: its availability is checked there, and it is issued (or backflushed) from there. Empty: the default warehouse of the component (Inventory > Items, *Inventory* tab); when the component has none either, the warehouse of the order. Fill it only when the material is not taken from its usual warehouse (for example a semi-finished product kept in another warehouse for this recipe).
+
 ## Steps {#prod.recipes.steps}
 
 The step-by-step of each operation, in order, as the operator will follow it on the shop floor. On the left, the steps grouped by operation; click one to edit it on the right. **Add step** adds one after the selected step. The fields shown depend on the kind of the step.

@@ -1,7 +1,8 @@
 """The shop floor of a production order (M3b): issue the materials by lot, give them back, report the product made.
 
 An order released (or in progress) moves the stock, one stock movement per lot, document PROD with the order number:
-- issue: the materials go out of their warehouse (the material's, else the order's), lot by lot in the order of the
+- issue: the materials go out of their warehouse (the one written on the order's material: the recipe line's, else
+  the component's default warehouse, docs/decisions/0028; empty: the order's), lot by lot in the order of the
   product's pick policy (FEFO for a product with an expiry date, inventory/picking.py); an expired lot or a blocked
   location is never used; by default each material followed in the stock and not backflushed takes what is left to
   issue (required - issued). issue_check() shows the lots it would take, without moving anything;

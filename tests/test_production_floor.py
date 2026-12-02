@@ -369,3 +369,95 @@ def test_the_share_of_a_co_product_not_stocked_is_never_taken_again(client, admi
     assert reported == Decimal(o["dActCost"])
     assert Decimal(str(first)) + Decimal(str(second)) == reported - round_half_up(reported * Decimal("0.2"), 2)
     assert float(o["dActUnitCost"]) == pytest.approx(float(o["dActCost"]) * 0.8 / 400, abs=1e-3)
+
+
+# ------------------------------------------------------------------ where each material comes from (decision 0028)
+def _released(client, **over):
+    body = {"cProduct": "PAIN-BL-675", "dQty": "400", "dStart": day(), "cWarehouse": "ENT-02", **over}
+    o = client.post(URL, json=body)
+    assert o.status_code == 201, o.get_json()
+    no = o.get_json()["iNo"]
+    r = client.post(f"{URL}/{no}/release", json={})
+    assert r.status_code == 200, r.get_json()
+    return r.get_json()
+
+
+def test_a_material_with_no_warehouse_on_the_line_comes_from_its_default_warehouse(client):
+    """The order is made in ENT-02; the flour (no warehouse on the recipe line, default warehouse ENT-01) is
+    available, shown, issued and backflushed from ENT-01, not from the order's warehouse. The bread goes into ENT-02."""
+    _stock(client)
+    o = _released(client)
+    mats = {m["cComponent"]: m for m in o["materials"]}
+    assert {m["cWarehouse"] for m in mats.values()} == {"ENT-01"}  # every material's default warehouse
+    flour = mats["FARINE-T55"]
+    assert (float(flour["dAvailable"]), float(flour["dShort"])) == (200, 0)  # what ENT-01 holds
+    assert o["lShort"] is False
+    # Show the lots: the lots of ENT-01, first to expire first
+    r = client.post(f"{URL}/{o['iNo']}/issue/check", json={"dDate": day()}).get_json()
+    assert r["ok"], r
+    taken = [
+        (a["cWarehouse"], a["cLot"], float(a["dQty"])) for a in r["allocations"] if a["cComponent"] == "FARINE-T55"
+    ]
+    assert taken == [("ENT-01", "F-SOON", 100.0), ("ENT-01", "F-LATE", pytest.approx(73.4694))]
+    # Issue: out of ENT-01
+    r = client.post(f"{URL}/{o['iNo']}/issue", json={"dDate": day()})
+    assert r.status_code == 200, r.get_json()
+    assert {i["cWarehouse"] for i in r.get_json()["issues"]} == {"ENT-01"}
+    # Report: the bags are backflushed from ENT-01, the bread goes into the order's warehouse ENT-02
+    r = client.post(f"{URL}/{o['iNo']}/report", json={"dQty": "100", "dDate": day()})
+    assert r.status_code == 200, r.get_json()
+    o = r.get_json()
+    bags = [i for i in o["issues"] if i["cKind"] == "backflush"]
+    assert len(bags) == 1 and bags[0]["cWarehouse"] == "ENT-01"
+    assert o["outputs"][0]["cWarehouse"] == "ENT-02"
+    moves = {(m["cType"], m["cProduct"], m["cWarehouse"]) for m in _moves(client, o["iNo"])}
+    assert ("OUT", "FARINE-T55", "ENT-01") in moves and ("OUT", "SAC-PAIN", "ENT-01") in moves
+    assert ("IN", "PAIN-BL-675", "ENT-02") in moves
+
+
+def test_the_warehouse_of_the_recipe_line_comes_first(client, admin):
+    _stock(client)
+    recipe = client.get("/api/recipes/PAIN-BL-675/A").get_json()
+    lines = [{**m, "cWarehouse": "ent-02"} if m["cComponent"] == "FARINE-T55" else m for m in recipe["materials"]]
+    rev = _approved_copy(client, admin, {"materials": lines})
+    saved = client.get(f"/api/recipes/PAIN-BL-675/{rev}").get_json()["materials"]
+    assert [m["cWarehouse"] for m in saved if m["cComponent"] == "FARINE-T55"] == ["ENT-02"]  # as coded
+    o = _released(client, cRevision=rev, cWarehouse="ENT-01")
+    mats = {m["cComponent"]: m for m in o["materials"]}
+    assert (mats["FARINE-T55"]["cWarehouse"], float(mats["FARINE-T55"]["dAvailable"])) == ("ENT-02", 0)
+    assert float(mats["FARINE-T55"]["dShort"]) == pytest.approx(173.4694) and o["lShort"] is True
+    r = client.post(f"{URL}/{o['iNo']}/issue/check", json={"dDate": day()}).get_json()
+    assert not r["ok"] and r["problems"][0]["cComponent"] == "FARINE-T55"  # ENT-02 has no flour
+    assert {a["cWarehouse"] for a in r["allocations"]} == {"ENT-01"}  # the others: their default warehouse
+    # an unknown warehouse on a recipe line is refused
+    bad = [{**m, "cWarehouse": "NOWH"} for m in lines]
+    draft = client.post("/api/recipes/PAIN-BL-675/A/copy", json={}).get_json()["cRevision"]
+    r = client.put(f"/api/recipes/PAIN-BL-675/{draft}", json={"materials": bad})
+    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, "unknown_ref", "materials")
+
+
+def test_a_material_with_no_default_warehouse_comes_from_the_orders(client):
+    _stock(client)
+    r = client.put("/api/products/FARINE-T55", json={"cDefaultWarehouse": ""})
+    assert r.status_code == 200, r.get_json()
+    o = _released(client)
+    mats = {m["cComponent"]: m for m in o["materials"]}
+    assert mats["FARINE-T55"]["cWarehouse"] == ""  # the order's warehouse, ENT-02
+    assert (float(mats["FARINE-T55"]["dAvailable"]), mats["LEVURE"]["cWarehouse"]) == (0, "ENT-01")
+    r = client.post(f"{URL}/{o['iNo']}/issue/check", json={"dDate": day()}).get_json()
+    assert [p["cComponent"] for p in r["problems"]] == ["FARINE-T55"]
+
+
+def test_a_warehouse_named_by_a_recipe_line_or_a_production_order_is_not_deleted(client, admin):
+    for code in ("TMP-R", "TMP-O", "TMP-X"):
+        assert client.post("/api/warehouses", json={"cCode": code, "cNameFR": code}).status_code == 201
+    recipe = client.get("/api/recipes/PAIN-BL-675/A").get_json()
+    lines = [{**m, "cWarehouse": "TMP-R"} if m["cComponent"] == "SEL-FIN" else m for m in recipe["materials"]]
+    _approved_copy(client, admin, {"materials": lines})  # only a recipe line names TMP-R
+    o = client.post(URL, json={"cProduct": "PAIN-BL-675", "dQty": "400", "cRevision": "A", "cWarehouse": "TMP-O"})
+    assert o.status_code == 201, o.get_json()  # only a (draft) production order names TMP-O
+    for code in ("TMP-R", "TMP-O"):
+        r = client.delete(f"/api/warehouses/{code}")
+        assert (r.status_code, r.get_json()["error"]) == (409, "in_use"), code
+        assert client.get(f"/api/warehouses/{code}").status_code == 200
+    assert client.delete("/api/warehouses/TMP-X").status_code == 200  # named by nothing
