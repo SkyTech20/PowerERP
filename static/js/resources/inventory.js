@@ -32,6 +32,45 @@ export const MANUAL_MOVE_TYPES = MOVE_TYPES.filter((c) => c !== "VAL");
 export const DOC_TYPES = ["MAN", "PO", "REC", "INV", "SO", "CNT", "PROD"];
 export const LOCATION_TYPES = ["picking", "reserve", "receiving", "shipping", "quarantine", "staging"];
 export const MV_IN = (m) => m.cType === "IN" || ((m.cType === "ADJ" || m.cType === "CNT") && num(m.dQty) > 0);
+// The Lot of a movement: the lots with stock at the place (lookup stock_lots). A movement of stock already there
+// (out, transfer, reservation) picks one of them; one that may bring a new lot (in, adjustment, count: decided by
+// the type) may also type one (free: a text input with the lots as suggestions), and so may a movement out of a
+// warehouse that allows negative stock (lWhNegative, set when the warehouse is picked). The lot picked fills its
+// expiry, its location and, for a movement of stock already there, its serial (fillBlanks: never what was typed).
+export const LOT_PICK_TYPES = ["OUT", "TRF", "RSV"];
+export const lotIsTyped = (m) => !LOT_PICK_TYPES.includes(m.cType) || !!m.lWhNegative;
+export const lotFills = (m) => (MV_IN(m) ? ["dExpiry", "cLocation"] : ["dExpiry", "cSerial", "cLocation"]);
+// pickInto of the warehouse: true when the lot field must be drawn again
+export const warehousePicked = (row, m) => {
+  const negative = !!(row && row.lAllowNegative);
+  if (!!m.lWhNegative === negative) return false;
+  m.lWhNegative = negative;
+  return true;
+};
+export const lotParams = (m) => ({ product: m.cProduct || "", warehouse: m.cWarehouse || "", location: m.cLocation || "" });
+// The location that receives the stock of a movement (the To location of a transfer; the location of an IN or a
+// positive adjustment / count), or null: { field, warehouse, location }
+export function movementDestination(m) {
+  if (m.cType === "TRF") return { field: "cLocTo", warehouse: m.cWhTo || "", location: m.cLocTo || "" };
+  if (MV_IN(m)) return { field: "cLocation", warehouse: m.cWarehouse || "", location: m.cLocation || "" };
+  return null;
+}
+// The location lists mark the locations that cannot receive the product / lot (the rules of a save) on the side
+// that receives the stock
+const destParams = (m, field, wh) => {
+  const d = movementDestination(m);
+  return d && d.field === field && m.cProduct ? { wh: wh || "", product: m.cProduct, lot: m.cLot || "" } : { wh: wh || "" };
+};
+// Before Save: can the destination receive this lot of the product? The server's check uses the same rules as the
+// save (GET /stock-movements/check-destination), shown under the destination field; Save still decides.
+export function movementWarnings(m) {
+  const d = movementDestination(m);
+  if (!d || !m.cProduct || !d.warehouse || !d.location) return {};
+  const q = `product=${enc(m.cProduct)}&warehouse=${enc(d.warehouse)}&location=${enc(d.location)}&lot=${enc(m.cLot || "")}`;
+  return api("stock-movements/check-destination?" + q).then((r) => (r && r.ok === false
+    ? { [d.field]: t("err." + r.error) + (r.detail ? " (" + r.detail + ")" : "") }
+    : {}));
+}
 
 Object.assign(RES, {
   taxcodes: {
@@ -391,6 +430,7 @@ Object.assign(RES, {
       { f: "cDocNo", l: "f.mv.doc", fmt: (v, r) => esc(t("o.doc." + r.cDocType) + (v ? " " + v : "")) }, { f: "cUser", l: "f.mv.cUser" },
     ],
     defaults: () => ({ cType: "IN", dDate: today(), cDocType: "MAN", cWarehouse: "ENT-01", dQty: "1" }),
+    warnings: movementWarnings,
     sections: [
       { t: "common.general", fields: [
         // a new movement: the types that may be typed; a saved one (read only) shows its own, VAL included
@@ -405,13 +445,14 @@ Object.assign(RES, {
         { f: "dAvgCostAfter", l: "f.mv.dAvgCostAfter", readonly: true, show: (m, n) => !n },
       ] },
       { t: "mv.place", fields: [
-        { f: "cWarehouse", l: "f.inv.cWarehouse", req: true, lookup: "warehouses" },
-        { f: "cLocation", l: "f.mv.cLocation", lookup: "locations", lookupParams: (m) => ({ wh: m.cWarehouse }) },
+        { f: "cWarehouse", l: "f.inv.cWarehouse", req: true, lookup: "warehouses", pickInto: warehousePicked },
+        { f: "cLocation", l: "f.mv.cLocation", lookup: "locations", lookupParams: (m) => destParams(m, "cLocation", m.cWarehouse) },
         { f: "cWhTo", l: "f.mv.cWhTo", req: true, lookup: "warehouses", show: (m) => m.cType === "TRF" },
-        { f: "cLocTo", l: "f.mv.cLocTo", lookup: "locations", lookupParams: (m) => ({ wh: m.cWhTo }), show: (m) => m.cType === "TRF" },
+        { f: "cLocTo", l: "f.mv.cLocTo", lookup: "locations", lookupParams: (m) => destParams(m, "cLocTo", m.cWhTo), show: (m) => m.cType === "TRF" },
       ] },
       { t: "mv.tracking", help: "mv.trackingHelp", fields: [
-        { f: "cLot", l: "f.mv.cLot" }, { f: "cSerial", l: "f.mv.cSerial" }, { f: "dExpiry", l: "f.mv.dExpiry", type: "date" },
+        { f: "cLot", l: "f.mv.cLot", lookup: "stock_lots", free: lotIsTyped, lookupParams: lotParams, fillBlank: lotFills, help: "mv.lotHelp" },
+        { f: "cSerial", l: "f.mv.cSerial" }, { f: "dExpiry", l: "f.mv.dExpiry", type: "date" },
       ] },
       { t: "mv.reference", fields: [
         // a movement typed here is always a manual one (MAN): the documents post their own

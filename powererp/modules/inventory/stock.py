@@ -27,6 +27,28 @@ def increases_stock(m: Row) -> bool:
     return m["cType"] == "IN" or (m["cType"] in ("ADJ", "CNT") and number(m["dQty"]) > 0)
 
 
+def location_closed(loc: Row) -> bool:
+    """A blocked or inactive location: no movement may use it (blocked_location)."""
+    return bool(loc.get("lBlocked") or not loc.get("lActive", True))
+
+
+def mixing_refusal(product: str, lot: str, warehouse: str, loc: Row, bal: Balances) -> tuple[str, str] | None:
+    """The mixing rules of a location that receives stock: why `loc` (of `warehouse`) cannot receive `lot` of
+    `product` with the balances `bal`, as (error code, detail), or None when it can. The same rules for a save
+    (StockService.check) and for the screen's check before it (StockService.destination_check):
+    location_mixed: the location takes one product (lMixProducts false) and holds another one;
+    location_mixed_lots: it holds another lot of the same product (one lot of a product per location), detail =
+    that lot ("-" for the stock without a lot)."""
+    p, w, at, lt = product.upper(), warehouse.upper(), text(loc.get("cCode")).upper(), text(lot).upper()
+    others = [k for k, v in bal.items() if k[1] == w and k[2] == at and v["qty"] > EPS]
+    if not loc.get("lMixProducts", True) and any(k[0] != p for k in others):
+        return "location_mixed", ""
+    other_lot = next((k[3] for k in others if k[0] == p and k[3] != lt), None)
+    if other_lot is not None:
+        return "location_mixed_lots", other_lot or "-"
+    return None
+
+
 class StockService:
     """Movements and balances of a ledger (database or memory), against the master files of these repositories."""
 
@@ -115,6 +137,99 @@ class StockService:
             if w == warehouse.upper() and loc == location.upper()
         )
 
+    def lots_at(
+        self,
+        product: str,
+        warehouse: str,
+        location: str = "",
+        status_label: Callable[[str, str], str] = lambda product, lot: "",
+    ) -> list[Row]:
+        """The lots of a product with stock on hand in a warehouse (in one location of it, or in all of them when
+        location is ""): the list of the Lot field of a manual movement (lookup stock_lots).
+        One row per lot (codes compared ignoring case): code = the lot, label = "available UOM · expiry · locations
+        (when no location is given) · status (status_label(product, lot): "" for a released lot)"; the quantity shown
+        is the available one (on hand - reserved: what a save checks), dQty is on hand, dAvailable available;
+        dExpiry (the earliest of its balances), cSerial (when the lot has one serial with stock there) and cLocation
+        (when it is in one location) fill the movement. Only the balances with a positive quantity on hand count. Sorted by expiry (first to expire first, none last), then
+        by lot. Empty without a product or a warehouse."""
+        p, w, loc = text(product).upper(), text(warehouse).upper(), text(location).upper()
+        if not p or not w:
+            return []
+        lots: dict[str, Row] = {}
+        for (bp, bw, bloc, blot, _bserial), b in self.balances().items():
+            if bp != p or bw != w or not blot or (loc and bloc != loc) or b["qty"] <= EPS:
+                continue
+            r = lots.setdefault(
+                blot, {"cLot": b["cLot"], "qty": 0.0, "free": 0.0, "dExpiry": "", "places": [], "serials": []}
+            )
+            r["qty"] += b["qty"]
+            r["free"] += b["qty"] - b["reserved"]
+            expiry = text(b.get("dExpiry"))[:10]
+            if expiry and (not r["dExpiry"] or expiry < r["dExpiry"]):
+                r["dExpiry"] = expiry
+            if b["cLocation"] not in r["places"]:
+                r["places"].append(b["cLocation"])
+            if b["cSerial"] not in r["serials"]:
+                r["serials"].append(b["cSerial"])  # "" too: stock without a serial makes the serial unknown
+        uom = text((self.product(product) or {}).get("cStockUOM"))
+        rows = []
+        for r in lots.values():
+            places = sorted(x for x in r["places"] if x)
+            parts = [
+                f"{quantity(r['free'])} {uom}".strip(),
+                r["dExpiry"],
+                "" if loc else ", ".join(places),
+                status_label(product, r["cLot"]),
+            ]
+            rows.append(
+                {
+                    "code": r["cLot"],
+                    "label": " · ".join(x for x in parts if x),
+                    "dQty": quantity(r["qty"]),
+                    "dAvailable": quantity(r["free"]),
+                    "dExpiry": r["dExpiry"],
+                    "cSerial": r["serials"][0] if len(r["serials"]) == 1 else "",  # "" when none
+                    "cLocation": r["places"][0] if len(r["places"]) == 1 else "",
+                }
+            )
+        rows.sort(key=lambda r: (not r["dExpiry"], r["dExpiry"], r["code"].upper()))
+        return rows
+
+    def destination_check(self, product: str, warehouse: str, location: str, lot: str = "") -> Row:
+        """Can this location receive this lot of the product (an IN, a positive adjustment, the destination of a
+        transfer)? Read only, the rules of a save (location_closed, mixing_refusal): {"ok": true} or {"ok": false,
+        "error": unknown_ref | blocked_location | location_mixed | location_mixed_lots, "detail"}. Nothing to check
+        (ok) without a product, a warehouse or a location."""
+        if not (text(product) and text(warehouse) and text(location)):
+            return {"ok": True}
+        wh = self.warehouse(warehouse)
+        loc = self.locations.find_in(wh["cCode"], location) if wh else None
+        if wh is None or loc is None:
+            return {"ok": False, "error": "unknown_ref", "detail": ""}
+        refusal = self._refusal_at(product, lot, wh["cCode"], loc, self.balances())
+        return {"ok": True} if refusal is None else {"ok": False, "error": refusal[0], "detail": refusal[1]}
+
+    def destination_refusals(self, product: str, warehouse: str, lot: str = "") -> dict[str, tuple[str, str]]:
+        """The locations of a warehouse that cannot receive this lot of the product: LOCATION (upper case) ->
+        (error code, detail), the rules of destination_check (one read of the balances)."""
+        wh = self.warehouse(warehouse) if text(product) and text(warehouse) else None
+        if wh is None:
+            return {}
+        bal = self.balances()
+        out = {}
+        for loc in self.locations.repo.all(lines=False):
+            if loc["cWarehouse"].upper() == wh["cCode"].upper():
+                refusal = self._refusal_at(product, lot, wh["cCode"], loc, bal)
+                if refusal:
+                    out[loc["cCode"].upper()] = refusal
+        return out
+
+    def _refusal_at(self, product: str, lot: str, warehouse: str, loc: Row, bal: Balances) -> tuple[str, str] | None:
+        if location_closed(loc):
+            return "blocked_location", ""
+        prod = self.product(product)
+        return mixing_refusal(prod["cCode"] if prod else text(product), text(lot), warehouse, loc, bal)
+
     # ---------------------------------------------------------- uses (before deleting a master record)
     def product_used(self, code: str) -> bool:
         return self.ledger.used(product=code)
@@ -153,7 +268,7 @@ class StockService:
             if loc is None:
                 raise AppError("unknown_ref", lf)
             m[lf] = loc["cCode"]
-            if loc.get("lBlocked") or not loc.get("lActive", True):
+            if location_closed(loc):
                 raise AppError("blocked_location", lf)
             return wh, loc
         return wh, None
@@ -229,20 +344,10 @@ class StockService:
         if incoming and incoming[1] is not None:
             iw, il = incoming
             assert il is not None
-            others = [
-                k
-                for k, v in bal.items()
-                if k[1] == iw["cCode"].upper() and k[2] == il["cCode"].upper() and v["qty"] > EPS
-            ]
-            field = "cLocTo" if m["cType"] == "TRF" else "cLocation"
-            if not il.get("lMixProducts", True) and any(k[0] != prod["cCode"].upper() for k in others):
-                raise AppError("location_mixed", field)
-            # One lot of a product per location, always: another lot of the same product must go elsewhere
-            other_lot = next(
-                (k[3] for k in others if k[0] == prod["cCode"].upper() and k[3] != text(m.get("cLot")).upper()), None
-            )
-            if other_lot is not None:
-                raise AppError("location_mixed_lots", field, detail=other_lot or "-")
+            refusal = mixing_refusal(prod["cCode"], text(m.get("cLot")), iw["cCode"], il, bal)
+            if refusal:
+                field = "cLocTo" if m["cType"] == "TRF" else "cLocation"
+                raise AppError(refusal[0], field, detail=refusal[1] or None)
         return prod
 
     def post(self, m: Row, prod: Row) -> Row:
