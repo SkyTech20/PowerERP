@@ -68,19 +68,30 @@ L'entrepôt du stock (l'origine, pour un transfert). Obligatoire.
 
 L'emplacement dans l'entrepôt. Obligatoire dans un entrepôt qui gère les emplacements. Un emplacement bloqué ou inactif est refusé. Un emplacement qui n'accepte pas plusieurs produits en refuse un deuxième. Un emplacement ne contient qu'un seul lot d'un produit : un autre lot du même produit est refusé.
 
+Avant l'enregistrement, le formulaire vérifie l'emplacement qui reçoit le stock (cet emplacement pour une entrée ou un ajustement positif, *Vers l'emplacement* pour un transfert) avec les mêmes règles que l'enregistrement : une fois le produit et l'emplacement choisis, un emplacement qui ne peut pas recevoir le produit ou son lot affiche la raison sous le champ (les messages de [Messages d'erreur fréquents](#inv.movements.errors)). Dans la liste des emplacements, ceux qui ne peuvent pas le recevoir affichent la raison après leur nom (⚠). Ils restent choisissables : l'enregistrement décide.
+
 ### Vers l'entrepôt {#inv.movements.cWhTo}
 
 Transferts seulement : l'entrepôt où va le stock. Obligatoire.
 
 ### Vers l'emplacement {#inv.movements.cLocTo}
 
-Transferts seulement : l'emplacement où va le stock. La destination ne peut pas être la même que l'origine.
+Transferts seulement : l'emplacement où va le stock. La destination ne peut pas être la même que l'origine. Comme pour l'emplacement d'une entrée, le formulaire indique avant l'enregistrement s'il peut recevoir le produit et son lot.
 
 ## Traçabilité {#inv.movements.tracking}
 
 ### Lot {#inv.movements.cLot}
 
-Obligatoire quand le produit a *Numéros de lot* coché. Le solde est tenu par lot. Un emplacement contient un seul lot d'un produit à la fois : une entrée, un transfert ou un inventaire qui fait entrer un deuxième lot du produit dans un emplacement qui a encore le premier est refusé ; utilisez un autre emplacement.
+Obligatoire quand le produit a *Numéros de lot* coché. Le solde est tenu par lot.
+
+La liste montre les lots du produit qui ont du stock en main à l'endroit choisi (l'entrepôt, et l'emplacement s'il est choisi ; sinon tous les emplacements de l'entrepôt), le premier à expirer d'abord. Chaque lot indique sa quantité disponible (en main − réservé : ce que vérifie l'enregistrement), sa date d'expiration, ses emplacements (si aucun emplacement n'est choisi) et son statut qualité s'il n'est pas libéré (*En attente*, *Quarantaine*, *Rejeté* ; voir [Statut des lots](#qa.lots)). Un lot sans stock à cet endroit n'est pas listé. La liste n'est montrée qu'à un rôle qui peut voir les Mouvements de stock ou le Stock en main.
+
+- **Sortie, transfert, réservation :** choisissez le lot dans la liste (ils prennent du stock déjà là). Dans un entrepôt qui permet le stock négatif, un lot peut aussi être tapé.
+- **Entrée, ajustement, inventaire :** choisissez un lot de la liste ou tapez-en un nouveau (selon le type, pas le signe de la quantité).
+
+Le lot choisi remplit sa date d'expiration, son emplacement (si le lot n'est que dans un emplacement) et, pour une sortie, un transfert ou une réservation, son numéro de série (si le lot n'en a qu'un). Il ne remplit que les champs vides : ce que vous avez tapé est gardé. Choisir un autre lot remplace ce que le choix précédent avait rempli.
+
+Un emplacement contient un seul lot d'un produit à la fois : une entrée, un transfert ou un inventaire qui fait entrer un deuxième lot du produit dans un emplacement qui a encore le premier est refusé ; utilisez un autre emplacement.
 
 ### Numéro de série {#inv.movements.cSerial}
 

@@ -1,6 +1,6 @@
 /* PowerERP: Generic form screen of a resource (create / edit). */
 import { $, $$, api, decimalShown, enc, esc, isDecimalField, money, num, numOnly, sourceBadge, t, toast } from "../core.js";
-import { bindLookup, lookupOptions, lookupRows } from "../lookups.js";
+import { bindDatalist, bindLookup, lookupOptions, lookupRows } from "../lookups.js";
 import { decorateHelp, helpButton } from "../helpui.js";
 import { canOn } from "../routes.js";
 import { RES } from "../registry.js";
@@ -103,9 +103,52 @@ export function focusSelector(key) {
   return `[id="${q(key.id)}"]`;
 }
 
+// fd.fillBlank (a list of fields, or a function of the record giving it): the fields of the lookup row picked that
+// fill the form when they are empty, e.g. the expiry and serial of a lot picked. A value the user typed is kept; a
+// value the previous pick filled (prev: field -> value it filled, kept by the form for the field) is replaced by
+// the new row's, or cleared when the new row has none. No row (the code cleared, or typed past the one picked: not a
+// code of the list) clears only what the previous pick filled. Returns the fields changed; prev is updated.
+export function fillBlanks(model, row, fields, prev = {}) {
+  const done = [];
+  if (!fields) return done;
+  row = row || {};
+  for (const f of fields) {
+    const cur = model[f] == null ? "" : String(model[f]).trim();
+    const ours = cur !== "" && f in prev && String(prev[f]) === cur;
+    if (cur !== "" && !ours) { delete prev[f]; continue; } // typed by the user: kept
+    const v = row[f] == null ? "" : String(row[f]);
+    if (v === cur) continue;
+    model[f] = v;
+    done.push(f);
+    if (v) prev[f] = v; else delete prev[f];
+  }
+  return done;
+}
+export const fillFields = (fd, model) => (typeof fd.fillBlank === "function" ? fd.fillBlank(model) : fd.fillBlank);
+// A field a pick filled that fd.fillBlank no longer lists (e.g. the serial of a lot, once the movement brings stock in)
+// is cleared when it still holds that value (a value typed since is kept). Returns the fields cleared; prev is updated.
+export function dropFills(model, fields, prev) {
+  const done = [];
+  for (const f of Object.keys(prev)) {
+    if ((fields || []).includes(f)) continue;
+    if (String(model[f] == null ? "" : model[f]).trim() === String(prev[f])) { model[f] = ""; done.push(f); }
+    delete prev[f];
+  }
+  return done;
+}
+
+// fd.free may be a function of the record: a typed code is allowed only in some cases (e.g. the lot of a movement
+// that brings stock in), else the user picks from the list
+export const isFree = (fd, model) => (typeof fd.free === "function" ? !!fd.free(model) : !!fd.free);
+
 // ---------- Generic form
 // Field options: req, reqNew, key (read-only once saved), readonly, type (text | number | date | select | check |
-// textarea | password | email), lookup (+ fill, lookupParams(model, line), onPick: "fillFromPo", or a function
+// textarea | password | email), lookup (+ fill, fillBlank (see fillBlanks), free (true or a function of the record: a
+// text input with the list as suggestions; the lists that depend on it follow when it is left, not at each key),
+// pickInto(row, model) -> true when it changed the record (the row picked, or the row of a new record's default, sets
+// other values of the record; the form is drawn again only then; a value given by the screen that opened the form
+// (prefill) does not run it until it is picked again; not for a field whose onPick is async: the redraw would come
+// before its answer), lookupParams(model, line), onPick: "fillFromPo", or a function
 // (code, model) -> Promise of { values, lines, empty } | null that fills the form from the record picked: values are
 // set, lines replace the lines (after a confirmation when R.lines.typed fields were typed), empty: the text key shown
 // when no line comes back; then R.recalc), show(model, isNew), rerender (redraw on change),
@@ -137,6 +180,7 @@ export function formView(key, id) {
   setReturnTo(null);
   const homeTab = opener ? opener.tab : R.parentTab;
   let refreshers = []; // lookups whose list depends on other fields
+  const pickFills = {}; // field with fillBlank -> { field: value its last pick filled } (fillBlanks)
   const picked = {}; // grid with a detail -> index of the line shown in its panel
   let lineError = null; // { key, i, f, code }: the line (and its field) refused on save
   clearLookups();
@@ -175,7 +219,7 @@ export function formView(key, id) {
     }
     let input;
     const blank = (x) => (x == null ? "" : String(x));
-    if (fd.lookup && fd.free && !ro) {
+    if (fd.lookup && isFree(fd, model) && !ro) {
       // a code typed freely, with the codes already used as suggestions (e.g. payment terms)
       input = `<input type="text" id="f-${fd.f}" data-f="${fd.f}" value="${esc(v)}" list="dl-${fd.f}" autocomplete="off"><datalist id="dl-${fd.f}"></datalist>`;
     } else if (fd.lookup && !ro) {
@@ -417,6 +461,10 @@ export function formView(key, id) {
       if (homeTab) $$("[data-home]").forEach((a) => a.addEventListener("click", () => setFormTab(homeTab)));
       return;
     }
+    // what a pick filled that its field no longer fills (e.g. the type changed): cleared before it is drawn
+    R.sections.flatMap((s) => s.fields).forEach((fd) => {
+      if (fd.fillBlank && pickFills[fd.f]) dropFills(model, fillFields(fd, model), pickFills[fd.f]).forEach(touch);
+    });
     // read-only: the record says so (e.g. a posted invoice), or the role may not change it
     locked = !!(R.locked && R.locked(model, isNew)) || (!isNew && !canOn(R, "edit"));
     const title = isNew ? t(R.newTitle) : `${t(R.oneOf ? R.oneOf(model) : R.one)} ${R.label(model)}`;
@@ -498,30 +546,36 @@ export function formView(key, id) {
       if (!visible(fd)) return; // a hidden field may share its name with a visible one (e.g. a lookup per type)
       const el = $(`[data-f="${fd.f}"]`, $("#form"));
       if (!el) return;
+      const free = fd.lookup && isFree(fd, model);
+      // a code typed freely: the lists that depend on it are asked again when it is left, not at each key
+      const typedCode = free && el.tagName === "INPUT";
       const update = () => {
         model[fd.f] = fd.type === "check" ? el.checked : fd.int ? parseInt(el.value, 10) : fd.type === "number" ? numOnly(el) : el.value;
         touch(fd.f);
         if (fd.f === "cDevise" || fd.f === "Devise") refreshAmounts();
-        if (fd.rerender) render(); else refresh();
+        if (fd.rerender) render(); else if (!typedCode) refresh();
       };
       el.addEventListener(fd.type === "check" || el.tagName === "SELECT" ? "change" : "input", update);
+      if (typedCode && !fd.rerender) el.addEventListener("change", refresh);
       if (fd.type === "number" && !fd.int && isDecimalField(fd.f)) el.addEventListener("change", () => formatDecimal(el, update));
-      if (fd.recalc && !(fd.lookup && !fd.free && el.tagName === "SELECT")) el.addEventListener("change", () => recalc(fd.f, null));
-      if (fd.lookup && fd.free) {
-        let rows = [];
-        lookupRows(fd.lookup).then((r) => {
-          rows = r;
-          const dl = $(`#dl-${fd.f}`);
-          if (dl) dl.innerHTML = rows.map((x) => `<option value="${esc(x.code)}">${esc(x.label || "")}</option>`).join("");
-        });
-        el.addEventListener("input", () => {
-          const r = rows.find((x) => x.code === el.value);
+      if (fd.recalc && !(fd.lookup && !free && el.tagName === "SELECT")) el.addEventListener("change", () => recalc(fd.f, null));
+      // the fields fd.fillBlank of the row picked, when still empty; the lists that depend on them follow
+      const fillRow = (row) => {
+        const done = fillBlanks(model, row, fillFields(fd, model), (pickFills[fd.f] = pickFills[fd.f] || {}));
+        done.forEach((f) => { touch(f); const target = $(`[data-f="${f}"]`, $("#form")); if (target) target.value = model[f]; });
+        if (done.length) refresh();
+      };
+      const dl = free && $(`#dl-${fd.f}`);
+      if (dl) {
+        const fill = bindDatalist(el, dl, fd.lookup, (code, label, row) => {
           const target = fd.fill && $(`[data-f="${fd.fill}"]`);
-          if (r && r.label && target) { model[fd.fill] = r.label; target.value = r.label; touch(fd.fill); }
-        });
+          if (label && target) { model[fd.fill] = label; target.value = label; touch(fd.fill); }
+          fillRow(row);
+        }, fd.lookupParams ? () => fd.lookupParams(model) : null);
+        if (fd.lookupParams) refreshers.push(fill);
       }
-      if (fd.lookup && !fd.free && el.tagName === "SELECT") {
-        const fill = bindLookup(el, fd.lookup, (code, label) => {
+      if (fd.lookup && !free && el.tagName === "SELECT") {
+        const fill = bindLookup(el, fd.lookup, (code, label, row) => {
           const before = model[fd.f]; // a fill the user declines puts it back (applyFill)
           model[fd.f] = code;
           touch(fd.f);
@@ -531,9 +585,12 @@ export function formView(key, id) {
             const target = $(`[data-f="${fd.fill}"]`);
             if (target) target.value = label;
           }
+          fillRow(row);
+          const redraw = !!(fd.pickInto && fd.pickInto(row, model));
           if (fd.onPick === "fillFromPo") fillFromPo(code);
           if (typeof fd.onPick === "function") fillFrom(fd, code, before);
           else if (fd.recalc) recalc(fd.f, null);
+          if (redraw) render();
         }, fd.lookupParams ? () => fd.lookupParams(model) : null);
         if (fd.lookupParams) refreshers.push(fill);
       }
@@ -798,7 +855,9 @@ export function formView(key, id) {
       const v = model[fd.f] == null ? "" : String(model[fd.f]);
       if (!v) return;
       const rows = await lookupRows(fd.lookup);
-      if (!rows.some((r) => r.code === v)) model[fd.f] = "";
+      const row = rows.find((r) => r.code === v);
+      if (!row) model[fd.f] = "";
+      else if (fd.pickInto) fd.pickInto(row, model); // the default is picked: what it sets is set too
     }));
   }
 
