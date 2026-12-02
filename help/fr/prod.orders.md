@@ -39,7 +39,7 @@ Lecture seule. L'unité de la recette, dans laquelle la quantité est donnée.
 
 ### Entrepôt {#prod.orders.cWarehouse}
 
-D'où les matières sont prises et où le produit entrera. Vide : l'entrepôt par défaut du produit (Inventaire > Articles). La disponibilité des matières est vérifiée dans cet entrepôt.
+Où le produit fabriqué entrera. Vide : l'entrepôt par défaut du produit (Inventaire > Articles). Chaque matière est prise dans l'entrepôt de sa ligne de recette, sinon dans l'entrepôt par défaut de la matière ; seule une matière qui n'a ni l'un ni l'autre est prise dans cet entrepôt (et sa disponibilité y est vérifiée). La carte *Matières* montre l'entrepôt de chaque matière quand il diffère de celui de l'ordre. Un brouillon enregistré avant un changement de ces entrepôts montre les nouveaux après son prochain enregistrement, recalcul ou lancement.
 
 ### Révision {#prod.orders.cRevision}
 

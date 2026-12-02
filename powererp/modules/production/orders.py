@@ -5,7 +5,9 @@ recipe is the version given (cRevision: approved and valid on the start date), e
 start date (the default approved recipe valid that day, RecipeFlow.current). The materials (in stock units), the
 operations (time on their resource), the co-products and by-products (coproducts, in their stock units) and the
 estimated cost are the recipe exploded for the quantity (RecipeService.explode), and are calculated again on every
-change while the order is a draft. A quantity below the minimum batch of the recipe is refused.
+change while the order is a draft. A quantity below the minimum batch of the recipe is refused. Each material comes
+from the warehouse of its recipe line, else the default warehouse of the component, else the order's warehouse
+(docs/decisions/0028); the order's warehouse is always where the product goes in.
 
 Life of an order:
     draft --release--> released --(first issue or report, floor.py)--> in_progress --complete--> completed --close--> closed
@@ -287,7 +289,7 @@ class ProductionOrderService:
                 "cDescEN": m["cDescEN"],
                 "iOpSeq": m["iOpSeq"],
                 "cIssueMethod": text(mats.get(m["iSeq"], {}).get("cIssueMethod")) or "manual",
-                "cWarehouse": text(mats.get(m["iSeq"], {}).get("cWarehouse")),
+                "cWarehouse": self._material_warehouse(mats.get(m["iSeq"], {}), m["cComponent"]),
                 "dQtyRequired": quantity(m["dStockQty"]),
                 "cUOM": m["cStockUOM"] or m["cUOM"],
                 "dQtyIssued": issued.get(m["iSeq"]) or "0",
@@ -331,6 +333,18 @@ class ProductionOrderService:
         order["dEstUnitCost"] = unit_cost(e["dUnitCost"])
         order["dTotalMin"] = quantity(e["dTotalMin"])
         return order
+
+    def _material_warehouse(self, line: Row, component: str) -> str:
+        """Where a material comes from (docs/decisions/0028): the warehouse of the recipe line, else the default
+        warehouse of the component (Inventory > Items, Inventory tab) as the warehouse is coded, else "" = the order's
+        warehouse (also when that default warehouse no longer exists). Written on the order when it is calculated
+        (draft, release), so the availability, the issue and the backflush read it."""
+        own = text(line.get("cWarehouse"))  # checked when the recipe was saved
+        if own:
+            return own
+        default = text((self.refs["products"](component) or {}).get("cDefaultWarehouse"))
+        wh = self.refs["warehouses"](default) if default else None
+        return text(wh["cCode"]) if wh else ""
 
     def _recipe(self, order: Row) -> Row:
         """The recipe of the order: the revision given (approved), else the current one on the start date."""

@@ -39,7 +39,7 @@ Read-only. The unit of the recipe, in which the quantity is given.
 
 ### Warehouse {#prod.orders.cWarehouse}
 
-Where the materials are taken from and where the product will go in. Empty: the default warehouse of the product (Inventory > Items). The availability of the materials is checked in this warehouse.
+Where the product made will go in. Empty: the default warehouse of the product (Inventory > Items). Each material is taken from the warehouse of its recipe line, else from the default warehouse of the material; only a material with neither is taken from (and its availability checked in) this warehouse. The *Materials* card shows the warehouse of each material when one differs from the order's. A draft saved before a change of these warehouses shows the new ones after its next save, recalculation or release.
 
 ### Revision {#prod.orders.cRevision}
 

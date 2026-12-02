@@ -102,6 +102,14 @@ test("an added material lists the materials of the operation of the step", () =>
   assert.deepEqual(mat(step({ cKind: "material_add", iOpSeq: 20 })), ["0", "20"]);
 });
 
+test("a material line of a recipe has its warehouse after the issue method (decision 0028)", () => {
+  const G = RES.recipes.grids.find((x) => x.key === "materials");
+  const at = G.cols.findIndex((c) => c.f === "cWarehouse");
+  assert.equal(G.cols[at - 1].f, "cIssueMethod");
+  assert.deepEqual([G.cols[at].l, G.cols[at].lookup], ["f.inv.cWarehouse", "warehouses"]);
+  assert.equal(G.newLine({ materials: [], operations: [] }).cWarehouse, ""); // empty: the component's default warehouse
+});
+
 test("a step refused on save opens on its field", () => {
   const { detail } = RES.recipes.grids.find((G) => G.key === "steps");
   const rows = [step({ iOpSeq: 20, iStep: 10 }), step({ iOpSeq: 10, iStep: 20 })];

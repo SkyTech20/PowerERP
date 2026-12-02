@@ -6,7 +6,7 @@ The warehouses, and the locations inside them (zone > aisle > rack > level > bin
 
 ## Warehouses {#inv.warehouses.list}
 
-Columns: Code, Name, Type, City, Uses locations and Active. **New** creates a warehouse. A warehouse used by the stock cannot be deleted.
+Columns: Code, Name, Type, City, Uses locations and Active. **New** creates a warehouse. A warehouse used by the stock, named on a material line of a recipe or by a production order cannot be deleted.
 
 ### Code {#inv.warehouses.cCode}
 

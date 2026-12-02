@@ -246,3 +246,15 @@ def test_references_and_locked_versions(svc):
 def test_prepare_demo():
     rows = prepare_demo([{**BREAD, "cStatus": "approved"}], LISTS)
     assert rows[0]["cStatus"] == "approved" and rows[0]["operations"][0]["cDescFR"] == "Pétrissage"
+
+
+def test_the_warehouse_of_a_material_line_is_checked_and_counts_as_used(svc):
+    s, registry = svc
+    s.refs["warehouses"] = memory([{"cCode": "MP"}]).get
+    mats = [{"cComponent": "farine", "dQtyPer": "85", "iOpSeq": 10, "cWarehouse": "mp"}]
+    r = s.create({**BREAD, "materials": mats})
+    assert r["materials"][0]["cWarehouse"] == "MP"  # written as the warehouse is coded
+    # the registry answers "used" (WarehouseService.before_delete refuses the delete: tests/test_production_floor.py)
+    assert registry.is_used("warehouse", "mp") and not registry.is_used("warehouse", "INT")
+    bad = [{"cComponent": "farine", "dQtyPer": "85", "iOpSeq": 10, "cWarehouse": "NOWH"}]
+    assert code_of(s.create, {**BREAD, "cRevision": "B", "materials": bad}) == ("unknown_ref", "materials")
