@@ -120,7 +120,12 @@ SCREENS: tuple[Screen, ...] = (
         actions=("view",),
         routes={"inventory.inventory_stock": "view", "inventory.inventory_stock_card": "view"},
     ),
-    Screen("inv.movements", "inv", crud=("inventory.movements",)),
+    Screen(
+        "inv.movements",
+        "inv",
+        crud=("inventory.movements",),
+        routes={"inventory.movements_check_destination": "view"},  # read only: the form's check before Save
+    ),
     Screen(
         "inv.replenishment",
         "inv",

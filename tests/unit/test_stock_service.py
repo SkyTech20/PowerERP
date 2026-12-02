@@ -24,7 +24,15 @@ def svc():
         ),
         "products": MemoryRepository(
             [
-                {"cCode": "P1", "lStocked": True, "cCostMethod": "avg", "dAvgCost": "", "dLastCost": "", "lines": []},
+                {
+                    "cCode": "P1",
+                    "lStocked": True,
+                    "cCostMethod": "avg",
+                    "dAvgCost": "",
+                    "dLastCost": "",
+                    "cStockUOM": "UN",
+                    "lines": [],
+                },
                 {"cCode": "P2", "lStocked": True, "cCostMethod": "avg", "dAvgCost": "", "lines": []},
                 {"cCode": "SVC", "lStocked": False},
             ]
@@ -92,6 +100,60 @@ def test_one_lot_of_a_product_per_location(svc):
     move(svc, cType="OUT", dQty="7", cLot="L1")  # A-1 has no more L1: L2 can come in
     move(svc, cType="TRF", cLot="L2", cLocation="B-1", cWhTo="W1", cLocTo="A-1")
     assert svc.quantity_at("W1", "A-1") == 2
+
+
+def test_lots_at_a_place(svc):
+    move(svc, dQty="5", cLot="L1", dExpiry="2027-05-01", cSerial="S1")
+    move(svc, dQty="2", cLot="L2", cLocation="B-1")
+    move(svc, dQty="1", cLot="L3", cLocation="A-1", cProduct="P2")  # another product
+    rows = svc.lots_at("p1", "w1", status_label=lambda p, lot: "On hold" if lot == "L2" else "")
+    assert [r["code"] for r in rows] == ["L1", "L2"]  # with an expiry first
+    assert rows[0] == {
+        "code": "L1",
+        "label": "5 UN · 2027-05-01 · A-1",
+        "dQty": "5",
+        "dAvailable": "5",
+        "dExpiry": "2027-05-01",
+        "cSerial": "S1",
+        "cLocation": "A-1",
+    }
+    assert rows[1]["label"] == "2 UN · B-1 · On hold"
+    assert [r["label"] for r in svc.lots_at("P1", "W1", "a-1")] == ["5 UN · 2027-05-01"]  # no location named
+    move(svc, cType="OUT", dQty="2", cLot="L2", cLocation="B-1")
+    assert [r["code"] for r in svc.lots_at("P1", "W1")] == ["L1"]  # used up: not listed
+    assert svc.lots_at("", "W1") == [] and svc.lots_at("P1", "") == []
+
+
+def test_lots_at_show_the_available_quantity_and_the_earliest_expiry(svc):
+    move(svc, dQty="5", cLot="L1", dExpiry="2027-05-01")
+    move(svc, dQty="2", cLot="L1", cLocation="B-1", dExpiry="2027-03-01")  # the same lot elsewhere, older
+    move(svc, cType="RSV", dQty="3", cLot="L1")
+    (row,) = svc.lots_at("P1", "W1")
+    assert (row["dQty"], row["dAvailable"], row["dExpiry"], row["cLocation"]) == ("7", "4", "2027-03-01", "")
+    assert row["label"] == "4 UN · 2027-03-01 · A-1, B-1"  # what a save can still take out
+
+
+def test_destination_check_follows_the_rules_of_a_save(svc):
+    move(svc, dQty="5", cLot="L1")
+    move(svc, cProduct="P2", cLocation="B-1")  # B-1 takes one product
+    cases = [
+        ("P1", "A-1", "L2", "location_mixed_lots", "L1"),
+        ("P1", "B-1", "", "location_mixed", ""),
+        ("P1", "X-1", "", "blocked_location", ""),
+    ]
+    for product, loc, lot, code, detail in cases:
+        assert svc.destination_check(product, "W1", loc, lot) == {"ok": False, "error": code, "detail": detail}
+        with pytest.raises(AppError) as e:
+            move(svc, cProduct=product, cLocation=loc, cLot=lot)
+        assert (e.value.code, e.value.detail or "") == (code, detail)
+    assert svc.destination_check("P1", "W1", "a-1", "l1") == {"ok": True}
+    assert svc.destination_check("P1", "W1", "NOPE")["error"] == "unknown_ref"
+    assert svc.destination_check("P1", "W1", "") == {"ok": True}
+    assert svc.destination_refusals("P1", "W1", "L2") == {
+        "A-1": ("location_mixed_lots", "L1"),
+        "B-1": ("location_mixed", ""),
+        "X-1": ("blocked_location", ""),
+    }
 
 
 def test_transfer_moves_quantity_without_value(svc):

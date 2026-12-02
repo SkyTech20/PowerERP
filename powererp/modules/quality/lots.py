@@ -57,6 +57,11 @@ class LotStatusService:
         row = self.repo.get(product, lot) if text(lot) else None
         return row["cStatus"] if row else RELEASED
 
+    @staticmethod
+    def status_label(status: str, lang: str = "en") -> str:
+        """The word of a status in the lot lists of the other modules ("" for a released lot, or no status)."""
+        return STATUS_LABELS["fr" if lang == "fr" else "en"].get(status, "")
+
     def _known(self, product: str | None = None, lot: str | None = None) -> dict[Key, Row]:
         """The lots the stock knows (a movement with a lot): name, expiry, product. Only the movements of a product
         (or of one lot of it) are read when they are given."""
