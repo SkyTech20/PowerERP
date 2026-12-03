@@ -93,7 +93,8 @@ class RecipeService(CrudService):
 
     def __init__(self, repo: Store, refs: dict[str, Any], references: ReferenceRegistry):
         """refs: finders given by the container: products, product_mfg, operations, work_centers, resources,
-        capabilities, suppliers; with_capability(code) lists the able resources, preferred first."""
+        capabilities, suppliers, warehouses (the warehouse of a material line); with_capability(code) lists the able
+        resources, preferred first."""
         super().__init__(repo, S.RECIPE, S.DEFAULTS["recipes"])
         self.refs = refs
         self.references = references
@@ -102,11 +103,12 @@ class RecipeService(CrudService):
         references.register("work_center", lambda code: self._uses_in("operations", "cWorkCenter", code))
         references.register("resource", lambda code: self._uses_in("operations", "cResource", code))
         references.register("capability", lambda code: self._uses_in("operations", "cCapability", code))
+        references.register("warehouse", lambda code: self._uses_in("materials", "cWarehouse", code))
 
     # ---------------------------------------------------------- references
     def _uses_in(self, key: str, field: str, code: str) -> bool:
         c = code.upper()
-        return any(ln[field].upper() == c for r in self.repo.all() for ln in r.get(key, []))
+        return any(text(ln.get(field)).upper() == c for r in self.repo.all() for ln in r.get(key, []))
 
     def _uses_product(self, code: str) -> bool:
         c = code.upper()
@@ -307,6 +309,11 @@ class RecipeService(CrudService):
                 raise AppError("out_of_range", "materials", detail=f"{where}: dScrapPct")
             if m["iOpSeq"] and m["iOpSeq"] not in seqs:
                 raise AppError("unknown_ref", "materials", detail=f"{where}: op {m['iOpSeq']}")
+            if text(m["cWarehouse"]):
+                wh = self.refs["warehouses"](m["cWarehouse"])
+                if wh is None:
+                    raise AppError("unknown_ref", "materials", detail=f"{where}: {m['cWarehouse']}")
+                m["cWarehouse"] = wh["cCode"]
             m["iSeq"] = m["iSeq"] or i * 10
         row["materials"] = sorted(row.get("materials", []), key=lambda x: x["iSeq"])
 
@@ -550,7 +557,8 @@ class RecipeService(CrudService):
 
 def prepare_demo(recipes: list[Row], seed: dict[str, list[Row]]) -> list[Row]:
     """The demo recipes completed like an edit would (standard operation values, units, order), on memory
-    copies of the demo lists: products, product_mfg, operations, work_centers, resources, capabilities."""
+    copies of the demo lists: products, product_mfg, operations, work_centers, resources, capabilities, suppliers,
+    warehouses."""
     from powererp.modules.common.memory import MemoryRepository
 
     def finder(key: str, keys: tuple[str, ...] = ("cCode",)):
@@ -564,6 +572,7 @@ def prepare_demo(recipes: list[Row], seed: dict[str, list[Row]]) -> list[Row]:
         "resources": finder("resources"),
         "capabilities": finder("capabilities"),
         "suppliers": finder("suppliers"),
+        "warehouses": finder("warehouses"),
     }
     repo = cast(Store, MemoryRepository([], keys=("cProduct", "cRevision")))  # the same methods as a Store
     service = RecipeService(repo, refs, ReferenceRegistry())

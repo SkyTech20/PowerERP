@@ -146,6 +146,17 @@ def _blueprint(s: dict, counts: CountService, replenishment: ReplenishmentServic
         may_reserve = current_can("inv.movements:reserve")
         return jsonify(stock.view(stock.add_manual(json_payload(), may_reserve=may_reserve))), 201
 
+    @bp.route("/api/stock-movements/check-destination")
+    def movements_check_destination():
+        """?product=&warehouse=&location=&lot= can the location receive that lot of the product (before Save; the
+        save checks it again with the same rules): {"ok": true} or {"ok": false, "error", "detail"}."""
+        a = request.args
+        return jsonify(
+            stock.destination_check(
+                text(a.get("product")), text(a.get("warehouse")), text(a.get("location")), text(a.get("lot"))
+            )
+        )
+
     @bp.route("/api/stock-movements/<int:no>", methods=["GET", "PUT", "DELETE"])
     def movements_item(no):
         m = stock.get_movement(no)
@@ -249,7 +260,8 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     stock = c.register("stock", s["stock"])
     products = c.register("products", s["products"])
     products.references = c.get("references")
-    c.register("warehouses", s["warehouses"])
+    warehouses = c.register("warehouses", s["warehouses"])
+    warehouses.references = c.get("references")
     c.register("locations", s["locations"])
     c.register("stock_params", s["params"])
     counts = c.register("counts", CountService(counts_repo, stock, repos["warehouses"], numbering, current_username))
@@ -280,13 +292,30 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     lookups.register(
         "stockproducts", label_lookup(products, DESC_FR, DESC_EN, keep=lambda r: r.get("lStocked"), limit=30)
     )
-    lookups.register("warehouses", label_lookup(s["warehouses"], ("cNameFR",), ("cNameEN", "cNameFR")))
+    warehouse_labels = label_lookup(s["warehouses"], ("cNameFR",), ("cNameEN", "cNameFR"))
 
-    def locations_lookup():
+    def warehouses_lookup(args: Any) -> tuple[list[dict], int]:
+        """The warehouses, with lAllowNegative (the Lot of a movement out of such a warehouse may be typed)."""
+        rows, limit = warehouse_labels(args)
+        negative = {w["cCode"].upper() for w in s["warehouses"].repo.all(lines=False) if w.get("lAllowNegative")}
+        for r in rows:
+            r["lAllowNegative"] = r["code"].upper() in negative
+        return rows, limit
+
+    lookups.register("warehouses", warehouses_lookup)
+
+    def sees_stock() -> bool:
+        """The lookups that show what is in stock where (lots, quantities, what a location holds) answer only to a
+        role that may see the stock: the Stock movements or the Stock on hand screen."""
+        return current_can("inv.movements:view") or current_can("inv.stock:view")
+
+    def locations_lookup(args: Any) -> tuple[list[dict], int]:
         """?wh= the locations of one warehouse; ?type= only that type (receiving, shipping...), and then only the
-        locations that can be chosen (active, not blocked): the receiving / shipping location of a warehouse."""
-        wh = text(request.args.get("wh")).upper()
-        kind = text(request.args.get("type")).lower()
+        locations that can be chosen (active, not blocked): the receiving / shipping location of a warehouse.
+        ?product= (with wh, and ?lot=): a location that cannot receive that lot of the product (the rules of a save,
+        StockService.destination_refusals) has "refusal" (the error code of the save) and "detail"."""
+        wh = text(args.get("wh")).upper()
+        kind = text(args.get("type")).lower()
         rows = [
             {
                 "code": loc["cCode"],
@@ -302,9 +331,32 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         ]
         if kind:  # the short list of one type: by code; the full list keeps the picking order (iPickSeq)
             rows.sort(key=lambda r: r["code"].upper())
+        if wh and text(args.get("product")) and sees_stock():
+            refused = stock.destination_refusals(text(args.get("product")), wh, text(args.get("lot")))
+            for r in rows:
+                if r["code"].upper() in refused:
+                    r["refusal"], r["detail"] = refused[r["code"].upper()]
         return rows, 200
 
     lookups.register("locations", locations_lookup)
+
+    def stock_lots_lookup(args: Any) -> tuple[list[dict], int]:
+        """?product=&warehouse=&location= the lots with stock there (the Lot field of a manual movement); the
+        quality status of a lot that is not released is in its label (quality module, when it is registered)."""
+        if not sees_stock():
+            return [], 200
+        quality = c.get("lot_status") if "lot_status" in c else None
+        lang = text(args.get("lang")) or "fr"
+        statuses = quality.statuses() if quality is not None else {}
+
+        def label(product: str, lot: str) -> str:
+            status = statuses.get((product.upper(), lot.upper()), "")
+            return quality.status_label(status, lang) if quality is not None and status else ""
+
+        rows = stock.lots_at(text(args.get("product")), text(args.get("warehouse")), text(args.get("location")), label)
+        return rows, 200
+
+    lookups.register("stock_lots", stock_lots_lookup)
 
     def dashboard():
         return {

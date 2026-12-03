@@ -102,6 +102,14 @@ test("an added material lists the materials of the operation of the step", () =>
   assert.deepEqual(mat(step({ cKind: "material_add", iOpSeq: 20 })), ["0", "20"]);
 });
 
+test("a material line of a recipe has its warehouse after the issue method (decision 0028)", () => {
+  const G = RES.recipes.grids.find((x) => x.key === "materials");
+  const at = G.cols.findIndex((c) => c.f === "cWarehouse");
+  assert.equal(G.cols[at - 1].f, "cIssueMethod");
+  assert.deepEqual([G.cols[at].l, G.cols[at].lookup], ["f.inv.cWarehouse", "warehouses"]);
+  assert.equal(G.newLine({ materials: [], operations: [] }).cWarehouse, ""); // empty: the component's default warehouse
+});
+
 test("a step refused on save opens on its field", () => {
   const { detail } = RES.recipes.grids.find((G) => G.key === "steps");
   const rows = [step({ iOpSeq: 20, iStep: 10 }), step({ iOpSeq: 10, iStep: 20 })];
@@ -451,4 +459,171 @@ test("document lines: a fill keeps what was typed, and lines without a GL accoun
   const panel = RES.salesinvoices.panel;
   assert.ok(panel.html({ lines: [{ cProduct: "A", cGL: "" }], taxes: [] }).includes(t("common.noGL", { list: "1" })));
   assert.ok(!panel.html({ lines: [{ cProduct: "A", cGL: "4000" }], taxes: [] }).includes("warn"));
+});
+
+test("stock movement: the Lot lists the lots in stock at the place; a lot picked fills what is still empty", async () => {
+  const { fillBlanks, isFree } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  const lot = RES.movements.sections.flatMap((s) => s.fields).find((fd) => fd.f === "cLot");
+  assert.equal(lot.lookup, "stock_lots");
+  assert.deepEqual(lot.lookupParams({ cProduct: "EXT-5LB", cWarehouse: "ENT-01", cLocation: "B-01-02-A", cLot: "x" }),
+    { product: "EXT-5LB", warehouse: "ENT-01", location: "B-01-02-A" });
+  assert.deepEqual(lot.lookupParams({}), { product: "", warehouse: "", location: "" });
+  // stock already there: picked from the list; stock that may come in: a new lot can be typed
+  for (const type of ["OUT", "TRF", "RSV"]) assert.equal(isFree(lot, { cType: type }), false, type);
+  for (const type of ["IN", "ADJ", "CNT"]) assert.equal(isFree(lot, { cType: type }), true, type);
+  // a warehouse that allows negative stock: a lot may be typed on a movement out too (set when it is picked)
+  const I = await import(pathToFileURL(join(STATIC, "js", "resources", "inventory.js")).href);
+  const wh = RES.movements.sections.flatMap((s) => s.fields).find((fd) => fd.f === "cWarehouse");
+  assert.equal(wh.pickInto, I.warehousePicked);
+  const neg = { cType: "OUT" };
+  assert.equal(wh.pickInto({ code: "W", lAllowNegative: true }, neg), true); // changed: the form is drawn again
+  assert.equal(isFree(lot, neg), true);
+  assert.equal(wh.pickInto({ code: "W2", lAllowNegative: true }, neg), false); // nothing changed: no redraw
+  assert.equal(wh.pickInto({ code: "X", lAllowNegative: false }, neg), true);
+  assert.equal(isFree(lot, neg), false);
+  // the serial is filled only for stock already there (an IN brings a new serial)
+  const { fillFields } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  assert.deepEqual(fillFields(lot, { cType: "OUT" }), ["dExpiry", "cSerial", "cLocation"]);
+  assert.deepEqual(fillFields(lot, { cType: "IN" }), ["dExpiry", "cLocation"]);
+  assert.deepEqual(fillFields(lot, { cType: "ADJ", dQty: "2" }), ["dExpiry", "cLocation"]);
+  assert.deepEqual(fillFields(lot, { cType: "ADJ", dQty: "-2" }), ["dExpiry", "cSerial", "cLocation"]);
+  const fields = ["dExpiry", "cSerial", "cLocation"];
+  const model = { cLot: "L1", dExpiry: "", cSerial: "TYPED", cLocation: "" };
+  const prev = {};
+  assert.deepEqual(fillBlanks(model, { dExpiry: "2027-01-01", cSerial: "S9", cLocation: "A-1" }, fields, prev), ["dExpiry", "cLocation"]);
+  assert.deepEqual(model, { cLot: "L1", dExpiry: "2027-01-01", cSerial: "TYPED", cLocation: "A-1" }); // typed values kept
+  // another lot picked: what the previous pick filled is replaced (or cleared), what was typed is still kept
+  assert.deepEqual(fillBlanks(model, { dExpiry: "2028-02-02", cSerial: "S1", cLocation: "" }, fields, prev), ["dExpiry", "cLocation"]);
+  assert.deepEqual(model, { cLot: "L1", dExpiry: "2028-02-02", cSerial: "TYPED", cLocation: "" });
+  model.dExpiry = "2029-09-09"; // typed over the filled value: the user's now
+  assert.deepEqual(fillBlanks(model, { dExpiry: "2030-01-01", cLocation: "B-2" }, fields, prev), ["cLocation"]);
+  assert.equal(model.dExpiry, "2029-09-09");
+  // no row (the lot cleared, or a new lot typed): only what the pick filled goes
+  assert.deepEqual(fillBlanks(model, undefined, fields, prev), ["cLocation"]);
+  assert.deepEqual(model, { cLot: "L1", dExpiry: "2029-09-09", cSerial: "TYPED", cLocation: "" });
+  assert.deepEqual(fillBlanks(model, null, undefined, prev), []); // a field without fillBlank
+  // the free lookups that existed keep working (a boolean)
+  assert.equal(isFree({ free: true }, {}), true);
+  assert.equal(isFree({}, {}), false);
+});
+
+test("a code typed in a free lookup matches its row ignoring case", async () => {
+  const { bindDatalist } = await import(pathToFileURL(join(STATIC, "js", "lookups.js")).href);
+  const { clearLookups } = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
+  clearLookups();
+  const before = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => [{ code: "L2026-09", label: "5 UN", dExpiry: "2027-01-01" }] });
+  try {
+    const handlers = {};
+    const input = { value: "", addEventListener: (ev, fn) => { handlers[ev] = fn; } };
+    const list = { isConnected: true, innerHTML: "" };
+    const picked = [];
+    const refresh = bindDatalist(input, list, "stock_lots", (code, label, row) => picked.push([code, row ? row.dExpiry : undefined]), () => ({ product: "P" }));
+    await refresh(); // the first list is asked at bind: same params, nothing asked again
+    await new Promise((r) => setTimeout(r, 0));
+    assert.match(list.innerHTML, /L2026-09/);
+    input.value = "l2026-09 ";
+    handlers.input();
+    assert.deepEqual(picked, [["L2026-09", "2027-01-01"]]);
+    input.value = "L2026";
+    handlers.input(); // not a code of the list: no row (what the last pick filled is taken back by the form)
+    assert.deepEqual(picked[1], ["L2026", undefined]);
+  } finally {
+    globalThis.fetch = before;
+  }
+});
+
+test("a new lot typed past one of the list takes back what that one filled, never what was typed", async () => {
+  const { bindDatalist } = await import(pathToFileURL(join(STATIC, "js", "lookups.js")).href);
+  const { fillBlanks, fillFields, dropFills } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  const { clearLookups } = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
+  const lot = RES.movements.sections.flatMap((s) => s.fields).find((fd) => fd.f === "cLot");
+  clearLookups();
+  const before = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => [{ code: "L1", label: "5 UN", dExpiry: "2027-01-01", cLocation: "A-1", cSerial: "S1" }] });
+  try {
+    const model = { cType: "IN", cLot: "", dExpiry: "", cLocation: "", cSerial: "MY-SERIAL" };
+    const prev = {};
+    const handlers = {};
+    const input = { value: "", addEventListener: (ev, fn) => { handlers[ev] = fn; } };
+    // the form's handler: the row picked (or none) through fillBlanks, as fillRow does
+    bindDatalist(input, { isConnected: true, innerHTML: "" }, "stock_lots", (code, label, row) => {
+      model.cLot = code;
+      fillBlanks(model, row, fillFields(lot, model), prev);
+    }, () => ({ product: "P", warehouse: "W", location: "" }));
+    await new Promise((r) => setTimeout(r, 0));
+    input.value = "L1";
+    handlers.input();
+    assert.deepEqual(model, { cType: "IN", cLot: "L1", dExpiry: "2027-01-01", cLocation: "A-1", cSerial: "MY-SERIAL" });
+    input.value = "L10"; // a new lot: L1's expiry and location are not its own
+    handlers.input();
+    assert.deepEqual(model, { cType: "IN", cLot: "L10", dExpiry: "", cLocation: "", cSerial: "MY-SERIAL" });
+    // the same with a value typed after the pick: it stays
+    input.value = "L1";
+    handlers.input();
+    model.dExpiry = "2030-12-31";
+    input.value = "L10";
+    handlers.input();
+    assert.deepEqual(model, { cType: "IN", cLot: "L10", dExpiry: "2030-12-31", cLocation: "", cSerial: "MY-SERIAL" });
+  } finally {
+    globalThis.fetch = before;
+  }
+  // the type changes so that the lot no longer fills the serial: the serial a pick filled goes, a typed one stays
+  const out = { cType: "OUT", cLot: "L1", dExpiry: "", cLocation: "", cSerial: "" };
+  const prev = {};
+  fillBlanks(out, { dExpiry: "2027-01-01", cLocation: "A-1", cSerial: "S1" }, fillFields(lot, out), prev);
+  assert.equal(out.cSerial, "S1");
+  out.cType = "IN";
+  assert.deepEqual(dropFills(out, fillFields(lot, out), prev), ["cSerial"]);
+  assert.deepEqual(out, { cType: "IN", cLot: "L1", dExpiry: "2027-01-01", cLocation: "A-1", cSerial: "" });
+  const typed = { cType: "OUT", cSerial: "" };
+  const p2 = {};
+  fillBlanks(typed, { cSerial: "S1" }, fillFields(lot, typed), p2);
+  typed.cSerial = "S7"; // typed over it
+  typed.cType = "IN";
+  assert.deepEqual(dropFills(typed, fillFields(lot, typed), p2), []);
+  assert.equal(typed.cSerial, "S7");
+});
+
+test("stock movement: the location that receives the stock is checked before Save", async () => {
+  const I = await import(pathToFileURL(join(STATIC, "js", "resources", "inventory.js")).href);
+  const { rowLabel } = await import(pathToFileURL(join(STATIC, "js", "lookups.js")).href);
+  const { t } = await import(pathToFileURL(join(STATIC, "js", "core.js")).href);
+  assert.deepEqual(I.movementDestination({ cType: "TRF", cWhTo: "QUAR", cLocTo: "Q-1", cWarehouse: "ENT-01", cLocation: "A" }),
+    { field: "cLocTo", warehouse: "QUAR", location: "Q-1" });
+  assert.deepEqual(I.movementDestination({ cType: "IN", cWarehouse: "ENT-01", cLocation: "A" }), { field: "cLocation", warehouse: "ENT-01", location: "A" });
+  assert.equal(I.movementDestination({ cType: "ADJ", dQty: "-2" }), null); // takes stock out: nothing comes in
+  assert.equal(I.movementDestination({ cType: "OUT" }), null);
+  assert.equal(RES.movements.warnings, I.movementWarnings);
+  // the location lists ask the refusals of the side that receives the stock only
+  const fields = RES.movements.sections.flatMap((s) => s.fields);
+  const loc = fields.find((fd) => fd.f === "cLocation");
+  const locTo = fields.find((fd) => fd.f === "cLocTo");
+  assert.deepEqual(loc.lookupParams({ cType: "IN", cWarehouse: "ENT-01", cProduct: "P", cLot: "L" }), { wh: "ENT-01", product: "P", lot: "L" });
+  assert.deepEqual(loc.lookupParams({ cType: "OUT", cWarehouse: "ENT-01", cProduct: "P", cLot: "L" }), { wh: "ENT-01" });
+  assert.deepEqual(loc.lookupParams({ cType: "TRF", cWarehouse: "ENT-01", cProduct: "P" }), { wh: "ENT-01" });
+  assert.deepEqual(locTo.lookupParams({ cType: "TRF", cWhTo: "QUAR", cProduct: "P" }), { wh: "QUAR", product: "P", lot: "" });
+  // a refused location keeps its label and shows why (the save's message)
+  assert.equal(rowLabel({ code: "B", label: "ENT-01 · reserve", refusal: "location_mixed_lots", detail: "L9" }),
+    "ENT-01 · reserve · ⚠ " + t("lk.refusal.location_mixed_lots") + " (L9)"); // short: the full text is under the field
+  for (const code of ["blocked_location", "location_mixed", "location_mixed_lots"]) {
+    for (const l of ["en", "fr"]) assert.ok(`lk.refusal.${code}` in I18N[l], `${l}: ${code}`);
+  }
+  assert.equal(rowLabel({ code: "A", label: "ENT-01" }), "ENT-01");
+  // nothing asked until product and destination are there; then the server's answer under the destination field
+  assert.deepEqual(await I.movementWarnings({ cType: "IN", cWarehouse: "ENT-01", cLocation: "", cProduct: "P" }), {});
+  assert.deepEqual(await I.movementWarnings({ cType: "IN", cWarehouse: "ENT-01", cLocation: "A" }), {});
+  const before = globalThis.fetch;
+  const urls = [];
+  let answer = { ok: false, error: "location_mixed_lots", detail: "L9" };
+  globalThis.fetch = async (url) => { urls.push(String(url)); return { ok: true, status: 200, json: async () => answer }; };
+  try {
+    const w = await I.movementWarnings({ cType: "TRF", cWarehouse: "ENT-01", cLocation: "A", cWhTo: "ENT-01", cLocTo: "B", cProduct: "EXT-5LB", cLot: "L 2" });
+    assert.deepEqual(w, { cLocTo: t("err.location_mixed_lots") + " (L9)" });
+    assert.equal(urls[0], "api/stock-movements/check-destination?product=EXT-5LB&warehouse=ENT-01&location=B&lot=L%202");
+    answer = { ok: true };
+    assert.deepEqual(await I.movementWarnings({ cType: "IN", cWarehouse: "ENT-01", cLocation: "A", cProduct: "P" }), {});
+  } finally {
+    globalThis.fetch = before;
+  }
 });

@@ -68,19 +68,30 @@ The warehouse of the stock (the origin, for a transfer). Required.
 
 The location inside the warehouse. Required in a warehouse that uses locations. A blocked or inactive location is refused. A location that does not accept several products refuses a second one. A location holds one lot of a product only: another lot of the same product is refused.
 
+Before you save, the form checks the location that receives the stock (this location for a receipt or a positive adjustment, the *To location* for a transfer) with the same rules as Save: once the product and the location are chosen, a location that cannot take the product or its lot shows the reason under the field (the messages of [Common error messages](#inv.movements.errors)). In the list of locations, those that cannot take it show the reason after their name (⚠). They can still be chosen: Save decides.
+
 ### To warehouse {#inv.movements.cWhTo}
 
 Transfers only: the warehouse the stock goes to. Required.
 
 ### To location {#inv.movements.cLocTo}
 
-Transfers only: the location the stock goes to. The destination cannot be the same as the origin.
+Transfers only: the location the stock goes to. The destination cannot be the same as the origin. As for the location of a receipt, the form shows before Save whether it can take the product and its lot.
 
 ## Traceability {#inv.movements.tracking}
 
 ### Lot {#inv.movements.cLot}
 
-Required when the product has *Lot numbers* checked. The balance is kept by lot. A location holds one lot of a product at a time: a receipt, transfer or count bringing a second lot of the product into a location that still has the first one is refused; put it in another location.
+Required when the product has *Lot numbers* checked. The balance is kept by lot.
+
+The list shows the lots of the product with stock on hand at the place chosen (the warehouse, and the location when one is chosen; otherwise every location of the warehouse), the first to expire first. Each lot shows its available quantity (on hand − reserved: what Save checks), its expiry date, its locations (when no location is chosen) and its quality status when it is not released (*On hold*, *Quarantine*, *Rejected*; see [Lot status](#qa.lots)). A lot with no stock there is not listed. The list is shown only to a role that can see Stock movements or Stock on hand.
+
+- **Issue, transfer, reservation:** pick the lot in the list (they take stock that is already there). In a warehouse that allows negative stock, a lot can also be typed.
+- **Receipt, adjustment, count:** pick a lot of the list or type a new one (decided by the type, not by the sign of the quantity).
+
+A lot picked fills its expiry date, its location (when the lot is in one location only) and, for an issue, transfer or reservation, its serial number (when the lot has only one). It fills only empty fields: what you typed is kept. Picking another lot replaces what the previous pick filled.
+
+A location holds one lot of a product at a time: a receipt, transfer or count bringing a second lot of the product into a location that still has the first one is refused; put it in another location.
 
 ### Serial number {#inv.movements.cSerial}
 

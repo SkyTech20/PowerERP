@@ -28,7 +28,7 @@ class Stock:
 @pytest.fixture
 def world():
     keys = {"product_mfg": ("cProduct",)}
-    lists = {**LISTS, "products": PRODUCTS, "product_mfg": MFG}
+    lists = {**LISTS, "products": PRODUCTS, "product_mfg": MFG, "warehouses": WAREHOUSES}
     refs = {k: memory(v, keys=keys.get(k, ("cCode",))).get for k, v in lists.items()}
     recipes = RecipeService(memory([], keys=("cProduct", "cRevision")), refs, ReferenceRegistry())
     flow = RecipeFlow(recipes, lambda: "marie", lambda: True, lambda: True)  # an administrator may self-approve
@@ -165,3 +165,28 @@ def test_references(world):
     svc.create({"cProduct": "PAIN", "dQty": "200", "cWarehouse": "W1"})
     assert svc._uses_product("sac") and svc._uses_product("PAIN") and not svc._uses_product("VIS")
     assert svc._uses("cWarehouse", "w1") and not svc._uses("cWarehouse", "W2")
+
+
+def test_a_material_comes_from_its_line_else_its_default_warehouse_else_the_orders(world):
+    """docs/decisions/0028: recipe line > default warehouse of the component > warehouse of the order."""
+    svc, recipes, flow, _refs = world
+    find = svc.refs["products"]
+    defaults = {"FARINE": "w1", "SAC": "GONE"}  # SAC's default warehouse was deleted since
+    svc.refs["products"] = lambda code: (
+        {**p, "cDefaultWarehouse": defaults.get(p["cCode"], "")} if (p := find(code)) else None
+    )
+    o = svc.create({"cProduct": "pain", "dQty": "400", "cWarehouse": "w2", "dStart": "2026-12-01"})
+    mats = {m["cComponent"]: m for m in o["materials"]}
+    assert (mats["FARINE"]["cWarehouse"], float(mats["FARINE"]["dAvailable"])) == ("W1", 40)  # the default, as coded
+    assert (mats["SAC"]["cWarehouse"], float(mats["SAC"]["dAvailable"])) == ("", 0)  # unknown: the order's W2
+    lines = [
+        {"cComponent": "farine", "dQtyPer": "85", "iOpSeq": 10, "cWarehouse": "W2"},
+        {"cComponent": "SAC", "dQtyPer": "200", "iOpSeq": 20, "cWarehouse": "W1"},
+    ]
+    recipes.create({**BREAD, "cRevision": "B", "materials": lines})
+    flow.submit("PAIN", "B")
+    flow.approve("PAIN", "B")
+    o = svc.create({"cProduct": "pain", "cRevision": "B", "dQty": "400", "cWarehouse": "w2", "dStart": "2026-12-01"})
+    mats = {m["cComponent"]: m for m in o["materials"]}
+    assert (mats["FARINE"]["cWarehouse"], float(mats["FARINE"]["dAvailable"])) == ("W2", 0)  # the line beats W1
+    assert (mats["SAC"]["cWarehouse"], float(mats["SAC"]["dAvailable"])) == ("W1", 500)

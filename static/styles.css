@@ -507,7 +507,10 @@ tr.qa-detail td { white-space: normal; }
 .st-records li { padding: 4px 0; border-top: 1px dashed #e2e8f0; }
 .st-records li.st-bad { color: #9b2c2c; }
 .st-why { color: #6b4a00; margin-left: 18px; }
-.st-form { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-top: 12px; }
+/* aligned on the top: the limits under the value field (min · target · max) must not lift its label and input above
+   the others; the button after a field gets an empty label line so it sits on the inputs' line (alone: no line) */
+.st-form { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-start; margin-top: 12px; }
+.st-form .st-go:not(:first-child)::before { content: "\00a0"; font-size: 12px; font-weight: 600; }
 .st-form .field { margin: 0; min-width: 140px; }
 .st-form .field.st-wide { flex: 1 1 260px; }
 .st-form .field.st-need input { border-color: #c53030; box-shadow: 0 0 0 2px #fed7d7; }

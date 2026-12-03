@@ -293,3 +293,22 @@ def test_generate_locations_needs_create(login, admin):
     assert viewer.post("/api/warehouses/PF/generate-locations", json={"cAisleFrom": "A"}).status_code == 403
     maker = login(["inv.warehouses:view", "inv.warehouses:create"])
     assert maker.post("/api/warehouses/PF/generate-locations", json={"cAisleFrom": "A"}).status_code == 201
+
+
+def test_the_destination_check_of_a_movement_needs_the_view_of_the_movements(login):
+    url = "/api/stock-movements/check-destination?product=EXT-5LB&warehouse=ENT-01&location=A-01-01-A"
+    assert login(["inv.stock:view"]).get(url).status_code == 403
+    assert login(["inv.movements:view"]).get(url).get_json() == {"ok": True}
+
+
+def test_the_lookups_that_show_the_stock_need_a_view_of_the_stock(login):
+    lots = "/api/lookups/stock_lots?all=1&product=EXT-5LB&warehouse=ENT-01"
+    locs = "/api/lookups/locations?all=1&wh=ENT-01&product=EXT-5LB&lot=NEW"
+    other = login(["sales.customers:view"])
+    assert other.get(lots).get_json() == []
+    rows = other.get(locs).get_json()
+    assert rows and all("refusal" not in r for r in rows)  # the list itself stays (other screens use it)
+    for perms in (["inv.movements:view"], ["inv.stock:view"]):
+        c = login(perms)
+        assert [r["code"] for r in c.get(lots).get_json()] == ["L2026-09"], perms
+        assert any(r.get("refusal") == "location_mixed_lots" for r in c.get(locs).get_json()), perms

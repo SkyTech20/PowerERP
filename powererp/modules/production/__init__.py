@@ -272,6 +272,7 @@ def _register_recipes(bp: Blueprint, c: Container, seed: dict) -> None:
         "resources": c.get("resources").find,
         "capabilities": c.get("capabilities").find,
         "suppliers": c.get("suppliers").find,
+        "warehouses": c.get("warehouses").find,
         "with_capability": c.get("resources").with_capability,
         "unit_factor": c.get("unit_converter").factor,
     }
@@ -285,7 +286,8 @@ def _register_recipes(bp: Blueprint, c: Container, seed: dict) -> None:
             recipes.explode(product, revision, _number_arg("qty", 0) or _base_qty(recipes, product, revision))
         )
 
-    demo_lists = {**seed, "products": c.get("demo").inventory.get("products", [])}
+    inventory = c.get("demo").inventory
+    demo_lists = {**seed, "products": inventory.get("products", []), "warehouses": inventory.get("warehouses", [])}
 
     @bp.route("/api/recipes/<product>/<revision>/steps/check", methods=["POST"])
     def recipe_step_check(product, revision):
