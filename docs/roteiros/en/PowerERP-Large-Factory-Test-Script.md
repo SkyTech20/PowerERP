@@ -376,14 +376,16 @@ One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Pref
 | Step | Expected |
 |---|---|
 | Card *Materials* | FRAISE-IQF 105 KG from MP. Estimated cost $536.83 (5.3683 / KG). |
-| **Save**, **Release**, **Show the lots** | 105 KG of lot 700001-1 (R-A-01-1). |
-| **Issue** | Materials issued. |
+| **Save**, **Release** | The order opens on its **Shop floor** tab: progress bar *1 Materials*, *2 Recipe steps*, *3 Production 0 / 100 KG*, *4 Complete*. |
+| Card *1*, **Issue what is left** | The window shows 105 KG of lot 700001-1 (R-A-01-1). |
+| **Confirm the issue** | Materials issued; the card is one line "✓ All materials issued". |
 | Step 10 (pour) and step 20 temperature **92** | Within the limits. |
-| **Report**: *Quantity made* 100, *Location* T-A-01 | Lot MO&lt;n&gt; (e.g. MO16), expiry today + 30 days, cost 5.3683 / KG. |
-| **Complete** and **Close** | Actual cost $536.83: materials 441.00 + operations 95.83. |
+| Card *3 Report the production*: INT has no receiving location: when PUREE-FRAISE has no default location there either, the lot / expiry / location / date fields are open with the warning "No default or receiving location in this warehouse…"; **Report** with no location marks *Location* in red. Then *Quantity made* 100, *Location* T-A-01, **Report** | Lot MO&lt;n&gt; (e.g. MO16), expiry today + 30 days, cost 5.3683 / KG. |
+| Card *3* after the report | The card is one line "✓ 100 KG made" with **Report more ▸**; a click opens the form again, *Quantity made* empty. |
+| Card *4 Complete*: **Complete the order**, then **Close** | Actual cost $536.83 (tab *Lots & cost*): materials 441.00 + operations 95.83. |
 | A second identical order; temperature **81** without a comment | "The value is out of its limits: write the corrective action". |
 | Temperature **81** with the comment "Brûleur 2 en panne"; **Report** 98 KG in T-A-02 | The step stays in deviation and the new lot goes **on hold automatically**. Lots used: 95 KG of 700001-1 and 10 KG of 700001-2 (FEFO). |
-| **Complete** | Refused: "Required steps of the recipe are not done yet" (10/20 Cooking temperature). The order stays *In progress* until quality decides (section 13 and the end of 14). |
+| Card *4 Complete* | No button: "Before completing: … critical steps out of their limits". **Complete** (button on top) is refused: "Required steps of the recipe are not done yet" (10/20 Cooking temperature). The order stays *In progress* until quality decides (section 13 and the end of 14). |
 | **Quality > Lot status** | The second order's lot *On hold*, reason "Order &lt;n&gt;, step 10/20 Cooking temperature (85 °C or more): 81 °C". |
 
 ## 13. Quality: nonconformance
@@ -409,10 +411,10 @@ One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Pref
 | Order | Steps | Expected |
 |---|---|---|
 | CONF-FRAISE-250 100 UN, *Warehouse* PF | Materials | PUREE-FRAISE 15 KG from INT, SUCRE 12 KG, PECTINE 0.3 KG, jars, lids and labels 100 UN. Estimated cost $208.87. |
-| | **Show the lots** | The puree comes from the **good** lot (the first order's, in T-A-01). The held lot is never used. |
-| | **Issue**; Brix 60 without a comment | "The value is out of its limits: write the corrective action". With the comment "Trop liquide" it is saved, but **Report** refuses: "A critical step is out of its limits: record it again within its limits first". |
+| | **Issue what is left** (Shop floor tab) | The window shows the puree from the **good** lot (the first order's, in T-A-01). The held lot is never used. |
+| | **Confirm the issue**; Brix 60 without a comment | "The value is out of its limits: write the corrective action". With the comment "Trop liquide" it is saved, but **Report** refuses: "A critical step is out of its limits: record it again within its limits first". |
 | | Brix 63; *Pots bien scellés* = Yes; **Report** 100 in F-A-01-1 | Lot MO&lt;n&gt;, expiry today + 540 days. Jars, lids and labels go out by themselves (*backflush*). |
-| | **Complete**, **Close** | Actual $208.87: materials 150.12 + operations 58.75 = 2.0887 / UN. |
+| | **Complete the order**, **Close** | Actual $208.87: materials 150.12 + operations 58.75 = 2.0887 / UN. |
 | PATE-FRUIT-200 100 UN, PF | **Report** 100 in F-B-01-1 | Expiry today + 365 days. Actual $197.33: materials 88.58 + operations 108.75 = 1.9733 / UN. |
 | Back on the second puree order (cooked again) | Step 20: temperature **90** with the comment "Purée recuite après réparation du brûleur" | Step *done*. The lot stays *On hold*: only quality releases it. |
 | | **Complete**, **Close** | Actual cost $534.91 = 5.4583 / KG (98 KG made). |

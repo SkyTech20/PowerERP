@@ -518,6 +518,42 @@ tr.qa-detail td { white-space: normal; }
 .st-form .st-err:empty { display: none; }
 .st-again { margin-top: 10px; }
 .st-again summary { cursor: pointer; color: var(--primary, #1f5fa8); font-size: 13px; }
+/* a step of the order is a details: the head is its summary (one line when closed) */
+details.step-card > summary { cursor: pointer; list-style: none; }
+details.step-card > summary::-webkit-details-marker { display: none; }
+details.step-card > summary::after { content: "▸"; margin-left: auto; color: var(--muted); transition: transform .15s; }
+details.step-card[open] > summary::after { transform: rotate(90deg); }
+
+/* Production orders: the Shop floor tab, a guide in 4 steps */
+.fl-guide { display: grid; gap: 16px; margin-bottom: 16px; }
+.fl-guide .card + .card, .fl-guide > div > .card { margin: 0; }
+.fl-progress { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.fl-progress li { flex: 1 1 160px; }
+.fl-progress button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); color: var(--muted); font: inherit; cursor: pointer; text-align: left; }
+.fl-progress li.done button { border-color: #b9e2ca; background: #e7f6ee; color: var(--success); }
+.fl-progress li.current button { border-color: var(--primary); color: var(--primary); font-weight: 600; box-shadow: 0 0 0 1px var(--primary); }
+.fl-dot, .fl-num { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; border-radius: 12px;
+  background: #eef2f6; color: #475569; font-size: 12px; font-weight: 700; }
+.fl-progress li.done .fl-dot, .fl-num.done { background: var(--success); color: #fff; }
+.fl-progress li.current .fl-dot { background: var(--primary); color: #fff; }
+.card-head h2 .fl-num { margin-right: 4px; }
+.fl-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fl-row + .fl-row, .fl-more .fl-row { margin-top: 10px; }
+.fl-row.fl-end { justify-content: flex-end; margin-top: 14px; }
+.fl-report { align-items: flex-end; margin-top: 10px; }
+.fl-report .field { width: 200px; }
+.fl-link { background: none; border: 0; padding: 2px 4px; color: var(--primary); font: inherit; cursor: pointer; }
+.fl-link:hover { text-decoration: underline; }
+.fl-more { margin-top: 12px; }
+.fl-sum { margin-top: 10px; color: var(--muted); font-size: 13px; }
+.fl-sum + .alert { margin-top: 10px; }
+.fl-done > summary { cursor: pointer; font-weight: 600; color: var(--success); }
+.fl-done[open] > summary { margin-bottom: 10px; }
+.fl-made { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-weight: 600; margin-bottom: 8px; }
+.fl-bar { flex: 1 1 160px; max-width: 320px; height: 8px; border-radius: 4px; background: #eef2f6; overflow: hidden; }
+.fl-bar > span { display: block; height: 100%; background: var(--success); }
+.modal.fl-modal { width: min(760px, calc(100vw - 32px)); }
 
 /* Reports > Supply chain indicators */
 .scor-filters { flex-wrap: wrap; }

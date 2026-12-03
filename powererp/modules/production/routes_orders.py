@@ -30,6 +30,7 @@ def _fields() -> tuple[str, ...]:
 def register_orders(bp: Blueprint, c: Container) -> None:
     refs = {
         "products": c.get("products").find,
+        "stocked": c.get("products").stocked,  # the materials followed in the stock, read at once (order view)
         "product_mfg": c.get("product_mfg").find,
         "warehouses": c.get("warehouses").find,
         "recipes": c.get("recipes"),
@@ -77,6 +78,7 @@ def register_orders(bp: Blueprint, c: Container) -> None:
         ),
     )
     orders.records = records
+    orders.floor = floor
 
     @bp.route("/api/production-orders/<int:no>/steps")
     def production_order_steps(no):

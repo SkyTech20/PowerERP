@@ -28,7 +28,7 @@ co-product's share is no false overrun), and kept on the order when it is closed
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -120,6 +120,7 @@ class ProductionOrderService:
         self.refs = refs
         self.numbering = numbering
         self.records: Any = None  # the StepRecordService (M4): the recipe steps recorded on the shop floor
+        self.floor: Any = None  # the ShopFloorService (M3b): where a report of the product made goes
         self.username = username
         self.form = RecordForm(S.PRODUCTION_ORDER)
         references.register("product", self._uses_product)
@@ -172,8 +173,12 @@ class ProductionOrderService:
         return out
 
     def view(self, order: Row) -> Row:
-        """The order with the stock available for each material in its warehouse (dAvailable, dShort)."""
+        """The order with the stock available for each material in its warehouse (dAvailable, dShort) and whether its
+        product is stocked (lStocked: a material not stocked never goes out on the shop floor)."""
         out = copy.deepcopy(order)
+        stocked = self._stocked(m["cComponent"] for m in out.get("materials", []))
+        for m in out.get("materials", []):
+            m["lStocked"] = text(m["cComponent"]).upper() in stocked
         if out["cStatus"] in ("draft", "released", "in_progress"):
             avail = self._available()
             for m in out.get("materials", []):
@@ -187,7 +192,18 @@ class ProductionOrderService:
             out.update(actuals(out))
         if self.records is not None and out["cStatus"] != "draft":
             out["shopSteps"] = self.records.board(out)
+        if self.floor is not None and out["cStatus"] in ("released", "in_progress"):
+            out["reportLocation"] = self.floor.report_location(out)  # where an "Automatic" report goes first
         return out
+
+    def _stocked(self, codes: Iterable[str]) -> set[str]:
+        """The codes (upper case) of these products that are followed in the stock, read at once when the products
+        offer it (refs["stocked"]), else one by one (each code once)."""
+        wanted = {text(c) for c in codes if text(c)}
+        many = self.refs.get("stocked")
+        if many is not None:
+            return {c.upper() for c in many(wanted)}
+        return {c.upper() for c in wanted if (self.refs["products"](c) or {}).get("lStocked")}
 
     def _available(self) -> dict[tuple[str, str], float]:
         """Available stock (on hand - reserved) by product and warehouse; expired lots and the lots that are not

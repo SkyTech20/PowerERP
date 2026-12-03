@@ -137,6 +137,16 @@ export function dropFills(model, fields, prev) {
   return done;
 }
 
+// The tab a form opens on (R.formTabs): the one the screen that opened it asked for (setFormTab), else the record's own
+// (R.defaultTab(model), e.g. the shop floor of a production order in progress), else the first. null: no tabs.
+export function initialTab(R, asked, model) {
+  if (!R.formTabs) return null;
+  const known = (k) => R.formTabs.some(([x]) => x === k);
+  if (asked && known(asked)) return asked;
+  const own = model && R.defaultTab ? R.defaultTab(model) : null;
+  return own && known(own) ? own : R.formTabs[0][0];
+}
+
 // fd.free may be a function of the record: a typed code is allowed only in some cases (e.g. the lot of a movement
 // that brings stock in), else the user picks from the list
 export const isFree = (fd, model) => (typeof fd.free === "function" ? !!fd.free(model) : !!fd.free);
@@ -152,11 +162,11 @@ export const isFree = (fd, model) => (typeof fd.free === "function" ? !!fd.free(
 // (code, model) -> Promise of { values, lines, empty } | null that fills the form from the record picked: values are
 // set, lines replace the lines (after a confirmation when R.lines.typed fields were typed), empty: the text key shown
 // when no line comes back; then R.recalc), show(model, isNew), rerender (redraw on change),
-// fmt(value) (how a read-only value is shown).
+// fmt(value) (how a read-only value is shown). R.defaultTab(model): the tab a saved record opens on (see initialTab).
 // Resource options: parent(model) (the route that Back / Cancel / Delete go to, e.g. a location's warehouse; else
 // R.route; parentTab: the tab of the parent's form to open, parentLabel(model): its name in the crumbs), lines (recalcOnRemove: R.recalc after a line is removed), grids (other child lists: [{ key, title, help, cols, newLine, show, tab }]), totals ({ sub, extras, total, readonly: extras only shown (calculated by the server), recalc: extras whose change calls R.recalc, note: key of a help text under them, warnings: field of the record with the warnings of the server's calculation }), recalcOnOpen (R.recalc once when a saved, editable record opens; true or a function of the record),
 // a line column's ph (placeholder text key), a line column's fmt(value, line, model) -> HTML (a value calculated by the
-// server, shown and never typed: e.g. the match of a supplier invoice line), lines.minWidth (px: a wide grid scrolls instead of squeezing its columns), locked(model, isNew), actions (a field's readonly and a line column's show can be functions of the record), panel { html(model), bind(model, { path, reload(record), error(e) }), tab, onNew } and panels (more of them); stayAfterCreate (afterSave: open the record after Create instead of going back to the list).
+// server, shown and never typed: e.g. the match of a supplier invoice line), lines.minWidth (px: a wide grid scrolls instead of squeezing its columns), locked(model, isNew), actions (a field's readonly and a line column's show can be functions of the record), panel { html(model), bind(model, { path, live(), reload(record) -> drawn (bool), error(e), action(id) }), tab, onNew } and panels (more of them); stayAfterCreate (afterSave: open the record after Create instead of going back to the list).
 // warnings(model) -> Promise of { field: message }: shown under those fields (not errors: saving still decides),
 // checked again on every change of the form (e.g. a product unit with no conversion to its stock unit).
 // recalc(model, { path, field, line }) -> Promise of the model calculated by the server: called when a field or a
@@ -173,7 +183,8 @@ export function formView(key, id) {
   let missing = false;
   let locked = false;
   // R.formTabs: sections shown as tabs; the screen that opened the form may ask for one (setFormTab)
-  let activeTab = R.formTabs ? (R.formTabs.some(([k]) => k === formTab) ? formTab : R.formTabs[0][0]) : null;
+  const askedTab = formTab;
+  let activeTab = initialTab(R, askedTab, null);
   setFormTab(null);
   // opened from another screen (setReturnTo): Back / Cancel / Save / Delete go back there, on its tab
   const opener = returnTo && returnTo.key === key ? returnTo : null;
@@ -516,7 +527,16 @@ export function formView(key, id) {
     if ($("#totals")) { $("#totals").innerHTML = totalsHtml(); bindTotals(); }
     bind();
     // a panel's bind gets the record and what it may do: its API path, show the record the server sent back, show an error
-    const panelCtx = { path: isNew ? null : apiPath(), reload: (res) => { model = res; render(); }, error: (e) => showError(e) };
+    // reload(res): false (nothing drawn) when the user has moved to another screen meanwhile (decision 0016), else true;
+    // the panel shows its success message only on true. live(): is the screen still the one on view.
+    // action(id): runs the action of R.actions with that id (its confirm and done toast), when shown and allowed
+    const panelCtx = {
+      path: isNew ? null : apiPath(),
+      live,
+      reload: (res) => { if (!live()) return false; model = res; render(); return true; },
+      error: (e) => { if (live()) showError(e); },
+      action: (id) => runAction(shownAction(id)),
+    };
     shownPanels.forEach((P) => P.bind && P.bind(model, panelCtx));
     decorateHelp(R);
     // R.recalcOnOpen: a saved record that can be edited shows, once opened, what a save would store (the taxes of a
@@ -603,24 +623,38 @@ export function formView(key, id) {
     if (sv) sv.addEventListener("click", save);
     const del = $("#deleteBtn");
     if (del) del.addEventListener("click", remove);
-    $$("[data-action]").forEach((b) => b.addEventListener("click", async () => {
-      const a = R.actions.find((x) => x.id === b.dataset.action);
-      if (busy || b.disabled) return;
-      if (a.confirm && !confirm(t(a.confirm))) return;
-      setBusy(true); // one request at a time: no save, delete or other action while this one is out
-      try {
-        const res = await a.run(model, { path: apiPath() });
-        if (!live()) return;
-        if (res && typeof res === "object") model = res;
-        if (a.done) toast(t(a.done), "success");
-        setBusy(false);
-        render();
-      } catch (e) {
-        if (!live()) return;
-        setBusy(false);
-        showError(e);
+    $$("[data-action]").forEach((b) => b.addEventListener("click", () => { if (!b.disabled) runAction(R.actions.find((x) => x.id === b.dataset.action)); }));
+  }
+
+  // The action with this id, when the record shows it and the role may run it (else null)
+  const shownAction = (id) => (R.actions || []).find((a) => a.id === id && (!a.show || a.show(model, isNew)) && (!a.perm || canOn(R, a.perm))) || null;
+
+  async function runAction(a) {
+    if (!a || busy) return;
+    if (a.confirm && !confirm(t(a.confirm))) return;
+    setBusy(true); // one request at a time: no save, delete or other action while this one is out
+    try {
+      const res = await a.run(model, { path: apiPath() });
+      if (!live()) return;
+      if (res && typeof res === "object") {
+        // an action that moved the record to a status with another tab of its own (R.defaultTab: Release -> the shop
+        // floor, Complete -> the order) opens that tab; else (and for a panel's reload) the tab stays
+        const before = model;
+        model = res;
+        if (R.formTabs && R.defaultTab && before && res.cStatus !== before.cStatus) {
+          const was = R.defaultTab(before);
+          const now = R.defaultTab(res);
+          if (now !== was && R.formTabs.some(([k]) => k === now)) activeTab = now;
+        }
       }
-    }));
+      if (a.done) toast(t(a.done), "success");
+      setBusy(false);
+      render();
+    } catch (e) {
+      if (!live()) return;
+      setBusy(false);
+      showError(e);
+    }
   }
 
   // Events of a grid with a detail: pick a line, edit the fields of its panel, remove a line, add a line
@@ -871,6 +905,7 @@ export function formView(key, id) {
         return;
       }
       try { model = await api(apiPath()); } catch (e) { if (e.status === 404) missing = true; else throw e; }
+      if (model) activeTab = initialTab(R, askedTab, model); // the record's own tab, unless the opener asked for one
     },
     render,
   };

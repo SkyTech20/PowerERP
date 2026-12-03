@@ -81,19 +81,25 @@ Restore the demo. Create an order of SYRUP-STD, 100 KG (order 14), **Save** and 
 
 | Step | Expected |
 |---|---|
-| Card *Shop floor*, part *1. Issue the materials* | SYRUP-BULK-AMB 101 KG, with *To issue* already filled in. FILTER-PAPER is *backflush*: it goes out by itself when the production is reported. |
-| **Show the lots** | "Ready: the stock is there." and the table, FEFO (expires first, out first): 95 KG of barrel 900102-4 (BAR-04) and 6 KG of barrel 900106-2 (BAR-10). Nothing moves (check **Inventory > Stock movements**). |
-| **Issue** | Message *Materials issued*. Badge *In progress*. History with "Production started". Column *Issued* of the *Materials* card filled in. |
-| Card *Lots made and lots used* | Under *Lots used*: 2 *Issue* lines with their value ($701.46 and $44.30) and the movement number; clicking it opens the movement. |
+| After **Release** | The order opens on the **Shop floor** tab (tabs *Order*, *Shop floor*, *History*). At the top, the progress bar *1 Materials* (current), *3 Production 0 / 100 KG*, *4 Complete* (no *Recipe steps*: SYRUP-STD has none). |
+| Card *1 Issue the materials* | "1 material(s) to issue", the button **Issue what is left** and the link **Adjust quantities ▸**. |
+| **Adjust quantities ▸** | The table opens: SYRUP-BULK-AMB 101 KG with *To issue* already filled in; FILTER-PAPER is *backflush* ("Automatic at report"): it goes out by itself when the production is reported. Click it again to close it. |
+| **Issue what is left** | A window opens with the date (today) and "Ready: the stock is there." and the table, FEFO (expires first, out first): 95 KG of barrel 900102-4 (BAR-04) and 6 KG of barrel 900106-2 (BAR-10). Nothing moves yet (check **Inventory > Stock movements**). **Esc** or **Cancel** closes it without moving anything. |
+| **Issue what is left** again, **Confirm the issue** | Message *Materials issued*. Badge *In progress*. The card is one line "✓ All materials issued" (it opens the table, read only) and *Materials* is ✓ in the progress bar. The order stays on the *Shop floor* tab. Tab *History* with "Production started"; tab *Order*, column *Issued* of the *Materials* card filled in. |
+| Tab *Lots & cost*, card *Lots made and lots used* | Under *Lots used*: 2 *Issue* lines with their value ($701.46 and $44.30) and the movement number; clicking it opens the movement. |
 | **Inventory > Stock movements** | 2 movements out with document *Production* 14. |
-| **Issue** again | Error "Nothing to issue: every material is issued, or the quantities are empty." |
+| Back on the order | No issue button any more: "Nothing to issue" is never shown. |
 
 ## 10. Report the production
 
 | Step | Expected |
 |---|---|
-| Part *2. Report the production*: *Quantity made* 99; leave *Lot*, *Expiry* and *Location* automatic; **Report** | Message *Production reported*. Under *Lots made*: lot MO14, 99 KG, in REC (standardized syrup has no default location), expiry 2027-11-26 (365 days), unit cost 8.0764, value $799.56. To put it in a tank, type *Location* TANK-01 (empty) before **Report**. |
-| Card *Tracking* | *Lot made* MO14 and *Quantity made* 99. |
+| Card *3 Report the production* | "Made so far: 0 KG of 100 KG", *Quantity made* 100 (what is left) and the line "Lot MO14 · Expiry automatic · Location REC (receiving location) · Today" with **Change ▸**. |
+| **Change ▸** | The *Lot*, *Expiry*, *Location* and *Date* fields open. The *Location* list starts with "Automatic: REC (receiving location)" (standardized syrup has no default location). Typing a lot or choosing a location changes the line above. |
+| Empty *Quantity made*, **Report** | The field is marked in red ("Required"); nothing is sent. |
+| *Quantity made* 99; leave *Lot*, *Expiry* and *Location* automatic; **Report** | Message *Production reported*. The card shows "Made so far: 99 KG of 100 KG" and *Quantity made* is back to 1 (what is left). Tab *Lots & cost*, under *Lots made*: lot MO14, 99 KG, in REC, expiry 2027-11-26 (365 days), unit cost 8.0764, value $799.56. To put it in a tank, choose *Location* TANK-01 (empty) in **Change ▸** before **Report**. |
+| *Date* (in **Change ▸**) before the release day, **Report** | The *Date* field is marked in red with the message, and the error message is shown; nothing moves. |
+| Tab *Order*, card *Tracking* | *Lot made* MO14 and *Quantity made* 99. |
 | **Inventory > Stock on hand**, SYRUP-STD | Lot MO14 with 99 KG, besides MO7 (146 KG in TANK-02). |
 | List of the orders | Column *Made* with 99 KG. |
 
@@ -101,15 +107,17 @@ Restore the demo. Create an order of SYRUP-STD, 100 KG (order 14), **Save** and 
 
 | Step | Expected |
 |---|---|
-| Under *Lots used*, line of barrel 900106-2, **Return**, type 2 | Return message. New *Return* line with -2 KG and -$14.77. *Issued* of SYRUP-BULK-AMB = 99 KG. The barrel goes back to BAR-10. |
+| Tab *Lots & cost*, under *Lots used*, line of barrel 900106-2, **Return**, type 2 | Return message. New *Return* line with -2 KG and -$14.77. *Issued* of SYRUP-BULK-AMB = 99 KG. The barrel goes back to BAR-10. |
 | **Return** of 50 KG on the same line | Error "More than what went out of the stock for this line." (4 KG of that barrel are left). |
 
 ## 12. Complete and close
 
 | Step | Expected |
 |---|---|
-| Card *Actual cost* | Materials $732.35, operations $59.90 (for 99 KG), actual cost $792.25, per unit 8.0025 / KG, estimated 8.0764 / KG, variance -$7.32 (green). |
-| **Complete** and confirm | Badge *Completed*. The *Shop floor* card is gone. Buttons **Reopen** and **Close**. |
+| Tab *Lots & cost*, card *Actual cost* | Materials $732.35, operations $59.90 (for 99 KG), actual cost $792.25, per unit 8.0025 / KG, estimated 8.0764 / KG, variance -$7.32 (green). |
+| Tab *Shop floor*, card *4 Complete* | "Before completing: 1 KG left to make". |
+| Report 1 KG more | Card *4 Complete*: "✓ Everything is done." and the button **Complete the order**. |
+| **Complete the order** and confirm (same confirmation as the **Complete** button on top) | Message *Order completed*. Badge *Completed*. The *Shop floor* tab is gone: the order shows the *Order* tab. Buttons **Reopen** and **Close**. |
 | **Reopen** | Back to *In progress*. **Complete** again. |
 | **Close** and confirm | Badge *Closed*, no buttons. *Actual cost* says "Kept when the order was closed". History: Created, Released, Production started, Completed, Reopened, Completed, Closed. |
 | **Cancel order** on an order that moved stock | Not shown; through the API the answer is 409. |
@@ -119,11 +127,12 @@ Restore the demo. Create an order of SYRUP-STD, 100 KG (order 14), **Save** and 
 
 | What to do | Expected |
 |---|---|
-| A released order of MAPLE-FUDGE-250 100 UN, **Show the lots** | The cream comes out of lot 900107-1: lot 900105-1 (12 L) expired on 2026-10-27 and is never used. The butter comes out 1 KG of lot 900105-2 (expires first) and 0.5 KG of 900107-2. |
-| On the same order, *To issue* of SYRUP-STD 500 | **Show the lots** lists the problem "Not enough stock available" (500 > 146 KG); **Issue** refuses and nothing moves. |
-| A normal **Issue**, then **Complete** without reporting | "Report a quantity made before completing the order." |
-| A draft order | The *Shop floor* card is not shown. |
-| A role without the *Shop floor* action (Administration > Roles) | The *Shop floor* card and the **Return** buttons are not shown. |
+| A released order of MAPLE-FUDGE-250 100 UN, **Issue what is left** | The window shows the cream out of lot 900107-1: lot 900105-1 (12 L) expired on 2026-10-27 and is never used. The butter comes out 1 KG of lot 900105-2 (expires first) and 0.5 KG of 900107-2. **Cancel**. |
+| On the same order, **Adjust quantities ▸**, *To issue* of SYRUP-STD 500, **Issue these quantities** | The window lists the problem "Not enough stock available" (500 > 146 KG); **Confirm the issue** stays disabled and nothing moves. |
+| **Adjust quantities ▸**, every *To issue* at 0, **Issue these quantities** | "Type a quantity to issue on at least one material." under the button; no window, nothing sent. |
+| A normal issue, then **Complete** (button on top) without reporting | "Report a quantity made before completing the order." |
+| A draft order | No *Shop floor* tab: tabs *Order* and *History*. |
+| A role without the *Shop floor* action (Administration > Roles) | The *Shop floor* tab shows the progress bar (and the recipe steps, read only) but no issue, report or complete button; the **Return** buttons are not shown. |
 
 ## 14. Help
 
