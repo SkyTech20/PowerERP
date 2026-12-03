@@ -335,7 +335,7 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 | CONF-FRAISE-250 | 10 | REMPLIR |
 | PATE-FRUIT-200 | 10 | MOULER |
 
-**3. Materials**: **+ Add line** para cada componente. Todos na *Op.* 10, *Scrap %* vazio, *Fixed* desmarcado. A ordem de produção tira cada material do depósito padrão do produto (MP; a purée do INT).
+**3. Materials**: **+ Add line** para cada componente. Todos na *Op.* 10, *Scrap %* vazio, *Fixed* desmarcado. *Warehouse* vazio: a ordem de produção tira cada material do depósito padrão do próprio material (MP; a purée do INT). Só se preenche quando o material sai de outro depósito.
 
 | Product | Seq. | Component | Quantity | Unit | Issue |
 |---|---|---|---|---|---|
@@ -438,20 +438,34 @@ O objetivo é testar a regra da seção 2: uma conta com *Requires a cost center
 
 ## 12. Produção da purée (INT) e o desvio de temperatura
 
-**Production > Production orders**, **New**: PUREE-FRAISE 100 KG, *Warehouse* INT, início e prazo hoje.
+**Production > Production orders > + New**. A tela tem, de cima para baixo: *What to make*, *Materials*, *Recipe steps*, *Shop floor* (1. Issue the materials, 2. Report the production), *Operations and cost* e *History*. Use sempre a data do dia.
 
-| Passo | Esperado |
-|---|---|
-| Card *Materials* | FRAISE-IQF 105 KG do MP. Custo estimado 536,83 $ (5,3683 / KG). |
-| **Save**, **Release**, **Show the lots** | 105 KG do lote 700001-1 (R-A-01-1). |
-| **Issue** | Materiais consumidos. |
-| Passo 10 (verser) e passo 20 temperatura **92** | Dentro do limite. |
-| **Report**: *Quantity made* 100, *Location* T-A-01 | Lote MO&lt;n&gt; (ex.: MO16), validade hoje + 30 dias, custo 5,3683 / KG. |
-| **Complete** e **Close** | Custo real 536,83 $: materiais 441,00 + operações 95,83. |
-| Segunda ordem igual; temperatura **81** sem comentário | "The value is out of its limits: write the corrective action". |
-| Temperatura **81** com o comentário "Brûleur 2 en panne"; **Report** 98 KG em T-A-02 | O passo fica em desvio e o lote novo vai **automaticamente para *On hold***. Os lotes usados: 95 KG do 700001-1 e 10 KG do 700001-2 (FEFO). |
-| **Complete** | Recusado: "Required steps of the recipe are not done yet" (10/20 Cooking temperature). A ordem fica *In progress* até a qualidade decidir (seção 13 e fim da 14). |
-| **Quality > Lot status** | O lote da 2ª ordem *On hold*, motivo "Order &lt;n&gt;, step 10/20 Cooking temperature (85 °C or more): 81 °C". |
+**1ª ordem: tudo dentro do limite**
+
+| Onde | O que fazer | Esperado |
+|---|---|---|
+| *What to make* | *Product* PUREE-FRAISE, *Quantity to make* 100, *Warehouse* INT, *Revision* vazio (vem A ★), *Start* e *Due* hoje | *Unit* KG. |
+| *Materials* | Só conferir | FRAISE-IQF 105 KG, *Warehouse* **MP**, *Available* 400 KG, "All the materials are available in the warehouse". |
+| *Operations and cost* | Só conferir | CUIRE em CUISSON, 20 min + 90 min; materiais 441,00 $, operações 95,83 $, *Estimated cost* 536,83 $ = 5,3683 / KG. |
+| Topo | **Save**, depois **Release** | A ordem fica aberta, *Released*; o *History* mostra Created e Released. |
+| *Shop floor* > 1. Issue the materials | *To issue* 105 (já vem), **Show the lots** | 105 KG do lote 700001-1 (R-A-01-1): o lote que vence primeiro. |
+| | **Issue** | *Issued* 105 KG; a ordem passa a *In progress*. |
+| *Recipe steps*, passo 10 "Pour the strawberries" | **Mark as done** | Passo feito. |
+| *Recipe steps*, passo 20 "Cooking temperature" | TEMP_CUISSON **92**, *Lot* e *Corrective action* vazios, **Record** | Dentro do limite (mín. 85, alvo 90, máx. 98); "Required steps: 1 of 1 done". |
+| *Shop floor* > 2. Report the production | *Quantity made* 100, *Lot* vazio (Automatic: MO&lt;n&gt;), *Expiry date* vazio, *Location* **T-A-01**, **Report** | Lote MO&lt;n&gt; no INT, T-A-01, validade hoje + 30 dias, custo 5,3683 / KG. |
+| Topo | **Complete** e depois **Close** | Custo real 536,83 $: materiais 441,00 + operações 95,83. |
+
+**2ª ordem: o queimador falha**
+
+| Onde | O que fazer | Esperado |
+|---|---|---|
+| Nova ordem igual à 1ª | **Save**, **Release**, **Show the lots** e **Issue** | 95 KG do lote 700001-1 e 10 KG do 700001-2 (FEFO: termina um lote antes de abrir o outro). |
+| Passo 10 | **Mark as done** | Feito. |
+| Passo 20 | TEMP_CUISSON **81**, *Corrective action* vazio, **Record** | Recusado: "The value is out of its limits: write the corrective action". |
+| Passo 20 | TEMP_CUISSON **81**, *Corrective action* "Brûleur 2 en panne", **Record** | Gravado **em desvio** (fora do limite, crítico, *the lot is held*). |
+| 2. Report the production | *Quantity made* **98**, *Location* **T-A-02**, **Report** | O lote novo vai **sozinho para *On hold***. |
+| Topo | **Complete** | Recusado: "Required steps of the recipe are not done yet" (10/20 Cooking temperature). A ordem fica *In progress* até a qualidade decidir (seção 13 e fim da 14). |
+| **Quality > Lot status** | Só conferir | O lote da 2ª ordem *On hold*, motivo "Order &lt;n&gt;, step 10/20 Cooking temperature (85 °C or more): 81 °C". |
 
 ## 13. Qualidade: não conformidade
 

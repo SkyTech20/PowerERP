@@ -335,7 +335,7 @@ One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Pref
 | CONF-FRAISE-250 | 10 | REMPLIR |
 | PATE-FRUIT-200 | 10 | MOULER |
 
-**3. Materials**: **+ Add line** for each component. All on *Op.* 10, *Scrap %* empty, *Fixed* unticked. The production order takes each material from the product's default warehouse (MP; the puree from INT).
+**3. Materials**: **+ Add line** for each component. All on *Op.* 10, *Scrap %* empty, *Fixed* unticked. *Warehouse* empty: the production order takes each material from the material's own default warehouse (MP; the puree from INT). Fill it only when the material comes from another warehouse.
 
 | Product | Seq. | Component | Quantity | Unit | Issue |
 |---|---|---|---|---|---|
@@ -438,20 +438,34 @@ The goal is to test the rule from section 2: an account with *Requires a cost ce
 
 ## 12. Making the puree (INT) and the temperature deviation
 
-**Production > Production orders**, **New**: PUREE-FRAISE 100 KG, *Warehouse* INT, start and due today.
+**Production > Production orders > + New**. From top to bottom the screen has: *What to make*, *Materials*, *Recipe steps*, *Shop floor* (1. Issue the materials, 2. Report the production), *Operations and cost* and *History*. Always use today's date.
 
-| Step | Expected |
-|---|---|
-| Card *Materials* | FRAISE-IQF 105 KG from MP. Estimated cost $536.83 (5.3683 / KG). |
-| **Save**, **Release**, **Show the lots** | 105 KG of lot 700001-1 (R-A-01-1). |
-| **Issue** | Materials issued. |
-| Step 10 (pour) and step 20 temperature **92** | Within the limits. |
-| **Report**: *Quantity made* 100, *Location* T-A-01 | Lot MO&lt;n&gt; (e.g. MO16), expiry today + 30 days, cost 5.3683 / KG. |
-| **Complete** and **Close** | Actual cost $536.83: materials 441.00 + operations 95.83. |
-| A second identical order; temperature **81** without a comment | "The value is out of its limits: write the corrective action". |
-| Temperature **81** with the comment "Brûleur 2 en panne"; **Report** 98 KG in T-A-02 | The step stays in deviation and the new lot goes **on hold automatically**. Lots used: 95 KG of 700001-1 and 10 KG of 700001-2 (FEFO). |
-| **Complete** | Refused: "Required steps of the recipe are not done yet" (10/20 Cooking temperature). The order stays *In progress* until quality decides (section 13 and the end of 14). |
-| **Quality > Lot status** | The second order's lot *On hold*, reason "Order &lt;n&gt;, step 10/20 Cooking temperature (85 °C or more): 81 °C". |
+**1st order: everything within the limits**
+
+| Where | What to do | Expected |
+|---|---|---|
+| *What to make* | *Product* PUREE-FRAISE, *Quantity to make* 100, *Warehouse* INT, *Revision* empty (A ★ comes), *Start* and *Due* today | *Unit* KG. |
+| *Materials* | Check only | FRAISE-IQF 105 KG, *Warehouse* **MP**, *Available* 400 KG, "All the materials are available in the warehouse". |
+| *Operations and cost* | Check only | CUIRE on CUISSON, 20 min + 90 min; materials $441.00, operations $95.83, *Estimated cost* $536.83 = 5.3683 / KG. |
+| Top | **Save**, then **Release** | The order stays open, *Released*; *History* shows Created and Released. |
+| *Shop floor* > 1. Issue the materials | *To issue* 105 (it comes filled), **Show the lots** | 105 KG of lot 700001-1 (R-A-01-1): the lot that expires first. |
+| | **Issue** | *Issued* 105 KG; the order becomes *In progress*. |
+| *Recipe steps*, step 10 "Pour the strawberries" | **Mark as done** | Step done. |
+| *Recipe steps*, step 20 "Cooking temperature" | TEMP_CUISSON **92**, *Lot* and *Corrective action* empty, **Record** | Within the limits (min 85, target 90, max 98); "Required steps: 1 of 1 done". |
+| *Shop floor* > 2. Report the production | *Quantity made* 100, *Lot* empty (Automatic: MO&lt;n&gt;), *Expiry date* empty, *Location* **T-A-01**, **Report** | Lot MO&lt;n&gt; in INT, T-A-01, expiry today + 30 days, cost 5.3683 / KG. |
+| Top | **Complete**, then **Close** | Actual cost $536.83: materials 441.00 + operations 95.83. |
+
+**2nd order: the burner fails**
+
+| Where | What to do | Expected |
+|---|---|---|
+| A new order like the 1st | **Save**, **Release**, **Show the lots** and **Issue** | 95 KG of lot 700001-1 and 10 KG of 700001-2 (FEFO: one lot is finished before the next is opened). |
+| Step 10 | **Mark as done** | Done. |
+| Step 20 | TEMP_CUISSON **81**, *Corrective action* empty, **Record** | Refused: "The value is out of its limits: write the corrective action". |
+| Step 20 | TEMP_CUISSON **81**, *Corrective action* "Brûleur 2 en panne", **Record** | Saved **as a deviation** (out of the limits, critical, *the lot is held*). |
+| 2. Report the production | *Quantity made* **98**, *Location* **T-A-02**, **Report** | The new lot goes **on hold by itself**. |
+| Top | **Complete** | Refused: "Required steps of the recipe are not done yet" (10/20 Cooking temperature). The order stays *In progress* until quality decides (section 13 and the end of 14). |
+| **Quality > Lot status** | Check only | The second order's lot *On hold*, reason "Order &lt;n&gt;, step 10/20 Cooking temperature (85 °C or more): 81 °C". |
 
 ## 13. Quality: nonconformance
 
