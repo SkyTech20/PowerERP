@@ -1,6 +1,7 @@
 /* PowerERP: Production: list / form definitions. P1: the reference lists of the shop floor; P2: calendars. */
 import { $, $$, api, enc, esc, fmtDateTime, lang, localDate, money, num, numOnly, onDateFilter, t, toast, yesNo } from "../core.js";
 import { RES } from "../registry.js";
+import { decorateHelp } from "../helpui.js";
 import { can, setReturnTo } from "../state.js";
 import { descCol, dl, newWith, optBadge, opts, today } from "./inventory.js";
 
@@ -776,6 +777,7 @@ const isOpen = (m) => ["draft", "released", "in_progress"].includes(m.cStatus);
 
 // The materials of the order: what the recipe needs for the quantity, and what the warehouse has
 const orderMaterials = {
+  tab: "order",
   onNew: true,
   html: (m) => {
     const mats = m.materials || [];
@@ -802,6 +804,7 @@ const orderMaterials = {
 
 // The operations (time on their resource) and the estimated cost of the order
 const orderOperations = {
+  tab: "order",
   onNew: true,
   html: (m) => {
     if (!(m.materials || []).length && !(m.operations || []).length) return "";
@@ -823,6 +826,7 @@ const orderOperations = {
 
 // The co-products and by-products of the recipe for the quantity of the order (docs/decisions/0010)
 const orderCoproducts = {
+  tab: "order",
   onNew: true,
   html: (m) => {
     const rows = m.coproducts || [];
@@ -839,6 +843,7 @@ const orderCoproducts = {
 
 // Who changed the status of the order, when, and why
 const orderHistory = {
+  tab: "history",
   html: (m) => `<div class="card"><div class="card-head"><h2>${esc(t("prod.ord.history"))}</h2></div><div class="table-wrap"><table class="grid"><thead><tr>
       <th>${esc(t("mfg.ap.when"))}</th><th>${esc(t("mfg.ap.who"))}</th><th>${esc(t("mfg.ap.action"))}</th><th>${esc(t("mfg.ap.fromTo"))}</th><th>${esc(t("mfg.ap.comment"))}</th></tr></thead><tbody>
       ${(m.history || []).map((h) => `<tr><td>${esc(fmtDateTime(h.dAt))}</td><td>${esc(h.cUser)}</td><td>${esc(t("prod.ord.a." + h.cAction))}</td>
@@ -851,76 +856,383 @@ const mvLink = (no) => (no ? `<a href="#/inv/movements/${esc(no)}">${esc(no)}</a
 const left = (x) => Math.max((Number(x.dQtyRequired) || 0) - (Number(x.dQtyIssued) || 0), 0);
 const round4 = (v) => String(Math.round(v * 10000) / 10000);
 
-// Issue the materials (by lot, first to expire first) and report the quantity made
-const floorPanel = {
-  html: (m) => {
-    if (!onFloor(m) || !can("prod.orders", "report")) return "";
-    const rows = (m.materials || []).map((x) => {
-      const flush = x.cIssueMethod === "backflush";
-      return `<tr><td>${esc(x.cComponent)}</td><td>${esc(dl(x, "cDesc"))}</td><td>${esc(t("mfg.o.issue." + x.cIssueMethod))}</td>
-        <td class="num">${qtyUom(x.dQtyRequired, x.cUOM)}</td><td class="num">${qtyUom(x.dQtyIssued, x.cUOM)}</td><td class="num">${qtyUom(left(x), x.cUOM)}</td>
-        <td class="num">${flush ? `<span class="muted">${esc(t("prod.fl.auto"))}</span>`
-          : `<input type="text" inputmode="decimal" data-issue="${esc(x.iSeq)}" data-help-f="floor.issueQty" value="${esc(left(x) ? round4(left(x)) : "")}" style="width:110px;text-align:right" aria-label="${esc(t("prod.fl.toIssue"))}">`}</td></tr>`;
-    }).join("");
-    const todo = Math.max((Number(m.dQty) || 0) - (Number(m.dQtyDone) || 0), 0);
-    return `<div class="card"><div class="card-head"><h2>${esc(t("prod.fl.title"))}</h2><span class="help muted">${esc(t("prod.fl.help"))}</span></div>
+const EPS = 1e-9;
+// A material whose product is not stocked never goes out (lStocked false; absent on an older server: stocked)
+const notStocked = (x) => x.lStocked === false;
+// The materials issued by hand (not backflushed), stocked, of which something is left to issue
+const toIssue = (m) => (m.materials || []).filter((x) => x.cIssueMethod !== "backflush" && !notStocked(x) && left(x) > EPS);
+
+// The tab an order opens on: the shop floor while it is released or in progress, else the order itself
+export const orderDefaultTab = (m) => (onFloor(m) ? "floor" : "order");
+
+// Where the shop floor of an order stands: the materials to issue by hand, the required recipe steps (null: the
+// recipe has none), the quantity made, and whether everything is done (made in full, steps done, none blocking)
+export function floorProgress(m) {
+  const manual = (m.materials || []).filter((x) => x.cIssueMethod !== "backflush");
+  const pending = toIssue(m).length;
+  const b = m.shopSteps;
+  const steps = b && (b.steps || []).length ? { done: Number(b.iRequiredDone) || 0, of: Number(b.iRequired) || 0 } : null;
+  const qty = Number(m.dQty) || 0;
+  const made = Number(m.dQtyDone) || 0;
+  const madeAll = qty > 0 && made >= qty - EPS;
+  const stepsDone = !steps || steps.done >= steps.of;
+  const blocked = ((b && b.blocking) || []).length > 0;
+  return { manual: manual.length, pending, materialsDone: pending === 0, steps, stepsDone, blocked, qty, made, madeAll, complete: madeAll && stepsDone && !blocked };
+}
+
+// What is still missing before the order can be completed (texts), for the muted line of step 4
+export function missingToComplete(m) {
+  const p = floorProgress(m);
+  const out = [];
+  if (!p.madeAll) out.push(t("prod.fl.missing.qty", { n: `${fmtNum(Math.max(p.qty - p.made, 0))} ${m.cUOM || ""}`.trim() }));
+  if (!p.stepsDone) out.push(t("prod.fl.missing.steps", { n: p.steps.of - p.steps.done }));
+  if (p.blocked) out.push(t("prod.fl.missing.blocked"));
+  return out;
+}
+
+// The text of the "Automatic" location of a report (m.reportLocation from the server; absent on an older server)
+export function autoLocationText(rl) {
+  if (!rl) return t("prod.fl.autoLocation");
+  return rl.cLocation ? t("prod.fl.autoAt", { loc: rl.cLocation, src: t("prod.fl.src." + (rl.cSource || "default")) }) : t("prod.fl.autoNone");
+}
+
+// The values a report will use, in one sentence: "Lot MO125 · Expiry automatic · Location REC-01 (receiving
+// location) · Today". v: what is typed in the fields (cLot, dExpiry, cLocation, dDate); day: today.
+export function reportSummary(m, v, day) {
+  const rl = m.reportLocation;
+  const lot = t("prod.fl.sum.lot", { lot: v.cLot || m.cLot || "MO" + m.iNo });
+  const expiry = v.dExpiry ? t("prod.fl.sum.expiry", { d: v.dExpiry }) : t("prod.fl.sum.expiryAuto");
+  const location = v.cLocation ? t("prod.fl.sum.location", { loc: v.cLocation })
+    : !rl ? t("prod.fl.sum.locAuto")
+      : rl.cLocation ? t("prod.fl.sum.location", { loc: `${rl.cLocation} (${t("prod.fl.src." + (rl.cSource || "default"))})` })
+        : t(rl.lRequired ? "prod.fl.sum.chooseLocation" : "prod.fl.sum.noLocation");
+  const date = !v.dDate || v.dDate === day ? t("prod.fl.sum.today") : v.dDate;
+  return [lot, expiry, location, date].join(" · ");
+}
+
+// The message of an error of the server, as the form shows it in its toast; the input of the report it names
+const errText = (e) => (t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic")) + (e.detail ? ` (${e.detail})` : "");
+const REPORT_INPUT = { dQty: "flQty", cLot: "flLot", dExpiry: "flExpiry", cLocation: "flLoc", dDate: "flDate" };
+
+// A field of the shop floor marked in error (like the form: class invalid + the message under it), opened and focused
+function markField(id, code) {
+  const input = $("#" + id);
+  const field = input && input.closest(".field");
+  if (!field) return;
+  field.classList.add("invalid");
+  if (!$(".err", field)) field.insertAdjacentHTML("beforeend", `<span class="err">${esc(t("err." + code))}</span>`);
+  const more = input.closest("[data-more]");
+  if (more && more.hidden) { more.hidden = false; const btn = $(`[aria-controls="${more.id}"]`); if (btn) btn.setAttribute("aria-expanded", "true"); }
+  input.focus();
+}
+function clearMarks(root) {
+  if (!root) return;
+  $$(".field.invalid", root).forEach((f) => { f.classList.remove("invalid"); $$(".err", f).forEach((e) => e.remove()); });
+}
+
+// The materials of the order with what is left to issue; editable: a "To issue" input on each stocked material
+// issued by hand (a material not stocked shows "Not stocked" instead: nothing goes out)
+function issueTable(m, editable) {
+  const rows = (m.materials || []).map((x) => {
+    const flush = x.cIssueMethod === "backflush";
+    const none = !flush && notStocked(x);
+    const muted = `<span class="muted">${esc(t("prod.fl.notStocked"))}</span>`;
+    const input = !editable ? "" : `<td class="num">${flush ? `<span class="muted">${esc(t("prod.fl.auto"))}</span>` : none ? muted
+      : `<input type="text" inputmode="decimal" data-issue="${esc(x.iSeq)}" data-help-f="floor.issueQty" value="${esc(left(x) ? round4(left(x)) : "")}" style="width:110px;text-align:right" aria-label="${esc(t("prod.fl.toIssue"))} ${esc(x.cComponent)}">`}</td>`;
+    return `<tr><td>${esc(x.cComponent)}</td><td>${esc(dl(x, "cDesc"))}</td><td>${esc(t("mfg.o.issue." + x.cIssueMethod))}</td>
+      <td class="num">${qtyUom(x.dQtyRequired, x.cUOM)}</td><td class="num">${qtyUom(x.dQtyIssued, x.cUOM)}</td><td class="num">${flush ? "" : none ? muted : qtyUom(left(x), x.cUOM)}</td>${input}</tr>`;
+  }).join("");
+  return `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("mfg.f.cComponent"))}</th><th>${esc(t("f.cDescription"))}</th><th>${esc(t("mfg.f.cIssueMethod"))}</th>
+    <th class="num">${esc(t("prod.ord.required"))}</th><th class="num">${esc(t("prod.ord.issued"))}</th><th class="num">${esc(t("prod.fl.left"))}</th>${editable ? `<th class="num">${esc(t("prod.fl.toIssue"))}</th>` : ""}</tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+
+// The 4 steps on top of the shop floor: done (✓), the current one, the ones to come
+function progressHtml(m, p) {
+  const items = [
+    ["flMat", p.materialsDone, t("prod.fl.p.materials")],
+    ...(p.steps ? [["flSteps", p.stepsDone, t("prod.fl.p.steps", { n: p.steps.done, of: p.steps.of })]] : []),
+    ["flRep", p.madeAll, t("prod.fl.p.made", { n: fmtNum(p.made), of: fmtNum(p.qty), uom: m.cUOM || "" })],
+    ["flEnd", false, t("prod.fl.p.complete")],
+  ];
+  const current = items.findIndex(([, done]) => !done);
+  return `<ol class="fl-progress" aria-label="${esc(t("prod.fl.p.aria"))}">${items.map(([target, done, label], i) =>
+    `<li class="${done ? "done" : i === current ? "current" : ""}" ${i === current ? 'aria-current="step"' : ""}><button type="button" data-goto="${target}">
+      <span class="fl-dot">${done ? "✓" : i + 1}</span><span>${esc(label)}</span></button></li>`).join("")}</ol>`;
+}
+
+const stepHead = (n, title, done) => `<div class="card-head"><h2><span class="fl-num ${done ? "done" : ""}">${done ? "✓" : n}</span> ${esc(t(title))}</h2></div>`;
+
+// Step 1: issue what is left in one click (a dialog shows the lots first), or adjust the quantities
+function materialsCard(m, p, n, act) {
+  let body;
+  if (!(m.materials || []).length) body = `<p class="help">${esc(t("prod.ord.noMaterials"))}</p>`;
+  else if (!p.manual) body = `<p class="help">${esc(t("prod.fl.onlyBackflush"))}</p>`;
+  else if (p.pending && act) {
+    body = `<div class="fl-row"><span>${esc(t("prod.fl.toIssueN", { n: p.pending }))}</span>
+        <button type="button" class="btn primary" id="flIssueAll">${esc(t("prod.fl.issueAll"))}</button>
+        <button type="button" class="fl-link" id="flAdjust" aria-expanded="false" aria-controls="flAdjustBox">${esc(t("prod.fl.adjust"))} ▸</button></div>
+      <div id="flAdjustBox" class="fl-more" hidden><p class="help muted">${esc(t("prod.fl.issue.help"))}</p>${issueTable(m, true)}
+        <div class="fl-row"><button type="button" class="btn primary" id="flIssue">${esc(t("prod.fl.issueTyped"))}</button><span class="err" id="flIssueErr" role="alert"></span></div></div>`;
+  } else if (p.pending) body = `<p>${esc(t("prod.fl.toIssueN", { n: p.pending }))}</p>${issueTable(m, false)}`;
+  else body = `<details class="fl-done"><summary><span class="badge yes">✓</span> ${esc(t("prod.fl.allIssued"))}</summary>${issueTable(m, false)}</details>`;
+  return `<div class="card" id="flMat">${stepHead(n, "prod.fl.issue", p.materialsDone && p.manual > 0)}<div class="card-body">${body}</div></div>`;
+}
+
+// The report form the user opened with Report more: it stays open when the order is drawn again with the same
+// quantity made (an error, another panel reloading); a report that changes the quantity made closes it again
+let repOpen = null;
+const repKey = (m) => `${m.iNo}:${m.dQtyDone}`;
+
+// Step 3: the quantity made, and the values the report will use (shown in one sentence; Change opens them)
+function reportCard(m, p, n, act) {
+  const pct = p.qty > 0 ? Math.min(100, Math.round((p.made / p.qty) * 100)) : 0;
+  const made = `<div class="fl-made"><span>${esc(t("prod.fl.madeSoFar", { n: `${fmtNum(p.made)} ${m.cUOM || ""}`.trim(), of: `${fmtNum(p.qty)} ${m.cUOM || ""}`.trim() }))}</span>
+    <div class="fl-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(t("prod.fl.p.made", { n: fmtNum(p.made), of: fmtNum(p.qty), uom: m.cUOM || "" }))}"><span style="width:${pct}%"></span></div></div>`;
+  if (!act) return `<div class="card" id="flRep">${stepHead(n, "prod.fl.report", p.madeAll)}<div class="card-body">${made}</div></div>`;
+  const todo = Math.max(p.qty - p.made, 0);
+  const rl = m.reportLocation;
+  const need = !!(rl && rl.lRequired);
+  const min = String(m.dReleased || "").slice(0, 10);
+  // the planned quantity made: one line, like step 1 when all is issued; Report more opens the form (kept open, see repOpen)
+  const closed = p.madeAll && repOpen !== repKey(m);
+  const head = p.madeAll ? `<div class="fl-row" id="flRepDone"><span class="badge yes">✓</span> <span>${esc(t("prod.fl.madeAll", { n: `${fmtNum(p.made)} ${m.cUOM || ""}`.trim() }))}</span>
+      <button type="button" class="fl-link" id="flRepMore" aria-expanded="${!closed}" aria-controls="flRepForm">${esc(t("prod.fl.reportMore"))} ▸</button></div>` : "";
+  return `<div class="card" id="flRep">${stepHead(n, "prod.fl.report", p.madeAll)}<div class="card-body">${head}<div id="flRepForm"${closed ? " hidden" : ""}>${made}
+    <p class="help muted">${esc(t("prod.fl.report.help"))}</p>
+    ${(m.shopSteps?.blocking || []).length ? `<div class="alert error">⛔ ${esc(t("prod.st.blocked"))} ${esc(m.shopSteps.blocking.join(", "))}</div>` : ""}
+    <div class="fl-row fl-report">
+      <div class="field"><label for="flQty">${esc(t("prod.fl.qtyMade"))} (${esc(m.cUOM)})<span class="req">*</span></label><input type="text" id="flQty" data-help-f="floor.reportQty" inputmode="decimal" style="text-align:right" value="${esc(todo ? round4(todo) : "")}"></div>
+      <button type="button" class="btn primary" id="flReport">${esc(t("prod.fl.reportBtn"))}</button>
+    </div>
+    <div class="fl-sum"><span id="flSum"></span> <button type="button" class="fl-link" id="flChange" aria-expanded="${need}" aria-controls="flMore">${esc(t("prod.fl.change"))} ▸</button></div>
+    ${need ? `<div class="alert warn">⚠ ${esc(t("prod.fl.locRequired"))}</div>` : ""}
+    <div class="form-grid fl-more" id="flMore" data-more ${need ? "" : "hidden"}>
+      <div class="field"><label for="flLot">${esc(t("f.mv.cLot"))}</label><input type="text" id="flLot" data-help-f="floor.reportLot" placeholder="${esc(t("prod.fl.autoLot", { lot: m.cLot || "MO" + m.iNo }))}"></div>
+      <div class="field"><label for="flExpiry">${esc(t("f.mv.dExpiry"))}</label><input type="date" id="flExpiry" data-help-f="floor.reportExpiry"><span class="help">${esc(t("prod.fl.autoExpiry"))}</span></div>
+      <div class="field"><label for="flLoc">${esc(t("f.mv.cLocation"))}${need ? '<span class="req">*</span>' : ""}</label><select id="flLoc" data-help-f="floor.reportLocation"><option value="">${esc(need ? t("prod.fl.chooseLoc") : autoLocationText(rl))}</option></select></div>
+      <div class="field"><label for="flDate">${esc(t("prod.fl.date"))}</label><input type="date" id="flDate" data-help-f="floor.reportDate" value="${esc(today())}" max="${esc(today())}" min="${esc(min)}"><span class="help">${esc(t("prod.fl.dateRule"))}</span></div>
+    </div></div></div></div>`;
+}
+
+// Step 4: complete the order once everything is done (the Complete action of the order), else what is missing
+function completeCard(m, p, n) {
+  const btn = p.complete && m.cStatus === "in_progress" && can("prod.orders", "complete")
+    ? `<button type="button" class="btn primary" id="flComplete">${esc(t("prod.fl.completeBtn"))}</button>` : "";
+  // made in part (less than planned): not a hard stop, the Complete action of the order completes a short order
+  const short = p.made > EPS && !p.madeAll && m.cStatus === "in_progress" && can("prod.orders", "complete");
+  const rest = `${fmtNum(Math.max(p.qty - p.made, 0))} ${m.cUOM || ""}`.trim();
+  const body = p.complete ? `<div class="fl-row"><span class="badge yes">✓</span> <strong>${esc(t("prod.fl.allDone"))}</strong> ${btn}</div>`
+    : short && p.stepsDone && !p.blocked ? `<p>${esc(t("prod.fl.shortLeft", { n: rest }))}</p><p class="help muted">${esc(t("prod.fl.short"))}</p>`
+      : `<p class="muted">${esc(t("prod.fl.missing", { list: missingToComplete(m).join(" · ") }))}</p>${short ? `<p class="help muted">${esc(t("prod.fl.shortLater"))}</p>` : ""}`;
+  return `<div class="card" id="flEnd">${stepHead(n, "prod.fl.p.complete", false)}<div class="card-body">${body}</div></div>`;
+}
+
+// The dialog of an issue: the lots that will go out (POST issue/check), its date, then Confirm (POST issue).
+// lines null: "Issue what is left": no lines are sent, the server takes what is left of each material on the locked
+// order (a second issue gets nothing_to_issue, never the stock twice); else the quantities typed ({iSeq, dQty}).
+// While the issue is posted nothing in the dialog moves: Confirm, the date, Cancel, ✕, Esc and the backdrop wait.
+function issueDialog(m, ctx, lines, opener) {
+  const min = String(m.dReleased || "").slice(0, 10);
+  $("#view").insertAdjacentHTML("beforeend", `<div class="modal-shade" id="flShade"></div>
+    <div class="modal fl-modal" id="flDlg" role="dialog" aria-modal="true" aria-labelledby="flDlgTitle">
+      <div class="card-head"><h2 id="flDlgTitle">${esc(t("prod.fl.issue"))}</h2><button type="button" class="btn small" id="flDlgClose" aria-label="${esc(t("common.cancel"))}">✕</button></div>
       <div class="card-body">
-        <h3>1. ${esc(t("prod.fl.issue"))}</h3><p class="help muted">${esc(t("prod.fl.issue.help"))}</p>
-        <div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("mfg.f.cComponent"))}</th><th>${esc(t("f.cDescription"))}</th><th>${esc(t("mfg.f.cIssueMethod"))}</th>
-          <th class="num">${esc(t("prod.ord.required"))}</th><th class="num">${esc(t("prod.ord.issued"))}</th><th class="num">${esc(t("prod.fl.left"))}</th><th class="num">${esc(t("prod.fl.toIssue"))}</th></tr></thead>
-          <tbody>${rows}</tbody></table></div>
-        <div class="form-grid" style="margin-top:10px"><div class="field"><label for="flIssueDate">${esc(t("prod.fl.date"))}</label><input type="date" id="flIssueDate" data-help-f="floor.issueDate" value="${esc(today())}" max="${esc(today())}" min="${esc(String(m.dReleased || "").slice(0, 10))}"><span class="help">${esc(t("prod.fl.dateRule"))}</span></div></div>
-        <div style="display:flex;gap:8px;margin:10px 0"><button type="button" class="btn" id="flCheck">${esc(t("prod.fl.showLots"))}</button><button type="button" class="btn primary" id="flIssue">${esc(t("prod.fl.issueBtn"))}</button></div>
-        <div id="flLots"></div>
-        <h3 style="margin-top:18px">2. ${esc(t("prod.fl.report"))}</h3><p class="help muted">${esc(t("prod.fl.report.help"))}</p>
-        <div class="form-grid">
-          <div class="field"><label for="flQty">${esc(t("prod.fl.qtyMade"))} (${esc(m.cUOM)})</label><input type="text" id="flQty" data-help-f="floor.reportQty" inputmode="decimal" style="text-align:right" value="${esc(todo ? round4(todo) : "")}"></div>
-          <div class="field"><label for="flLot">${esc(t("f.mv.cLot"))}</label><input type="text" id="flLot" data-help-f="floor.reportLot" placeholder="${esc(t("prod.fl.autoLot", { lot: m.cLot || "MO" + m.iNo }))}"></div>
-          <div class="field"><label for="flExpiry">${esc(t("f.mv.dExpiry"))}</label><input type="date" id="flExpiry" data-help-f="floor.reportExpiry"><span class="help">${esc(t("prod.fl.autoExpiry"))}</span></div>
-          <div class="field"><label for="flLoc">${esc(t("f.mv.cLocation"))}</label><select id="flLoc" data-help-f="floor.reportLocation"><option value="">${esc(t("prod.fl.autoLocation"))}</option></select></div>
-          <div class="field"><label for="flDate">${esc(t("prod.fl.date"))}</label><input type="date" id="flDate" data-help-f="floor.reportDate" value="${esc(today())}" max="${esc(today())}" min="${esc(String(m.dReleased || "").slice(0, 10))}"><span class="help">${esc(t("prod.fl.dateRule"))}</span></div>
-        </div>
-        ${(m.shopSteps?.blocking || []).length ? `<div class="alert error" style="margin-top:10px">⛔ ${esc(t("prod.st.blocked"))} ${esc(m.shopSteps.blocking.join(", "))}</div>` : ""}
-        <div style="margin-top:10px"><button type="button" class="btn primary" id="flReport">${esc(t("prod.fl.reportBtn"))}</button></div>
-      </div></div>`;
-  },
-  bind: (m, ctx) => {
-    if (!$("#flIssue")) return;
-    const lines = () => $$("[data-issue]").map((el) => ({ iSeq: Number(el.dataset.issue), dQty: el.value || "0" }));
-    const body = () => ({ lines: lines(), dDate: $("#flIssueDate").value });
-    $$("[data-issue]").forEach((el) => el.addEventListener("input", () => numOnly(el)));
-    $("#flQty").addEventListener("input", (e) => numOnly(e.target));
-    api(`lookups/locations?all=1&wh=${enc(m.cWarehouse)}`).then((rows) => {
-      $("#flLoc").innerHTML += rows.map((r) => `<option value="${esc(r.code)}">${esc(r.code)}${r.label ? " — " + esc(r.label) : ""}</option>`).join("");
-    }).catch(() => {});
-    $("#flCheck").addEventListener("click", async () => {
-      try {
-        const r = await api(ctx.path + "/issue/check", { method: "POST", body: body() });
-        const problems = r.problems.length ? `<div class="alert error"><ul>${r.problems.map((p) =>
-          `<li>${esc(p.cComponent)} ${esc(t("err." + p.code))}${p.detail ? " — " + esc(p.detail) : ""}</li>`).join("")}</ul></div>` : `<div class="alert success">${esc(t("prod.fl.ready"))}</div>`;
-        $("#flLots").innerHTML = problems + (r.allocations.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("mfg.f.cComponent"))}</th>
+        <div class="form-grid"><div class="field"><label for="flIssueDate">${esc(t("prod.fl.date"))}</label><input type="date" id="flIssueDate" data-help-f="floor.issueDate" value="${esc(today())}" max="${esc(today())}" min="${esc(min)}"><span class="help">${esc(t("prod.fl.dateRule"))}</span></div></div>
+        <p class="help muted">${esc(t("prod.fl.dlg.help"))}</p>
+        <div id="flLots" aria-live="polite"></div>
+        <div class="fl-row fl-end"><button type="button" class="btn" id="flDlgCancel">${esc(t("common.cancel"))}</button><button type="button" class="btn primary" id="flConfirm" disabled>${esc(t("prod.fl.dlg.confirm"))}</button></div>
+      </div></div>`);
+  decorateHelp(RES.prodorders);
+  const dlg = $("#flDlg");
+  const date = $("#flIssueDate");
+  const ok = $("#flConfirm");
+  const box = $("#flLots");
+  const quit = [$("#flDlgClose"), $("#flDlgCancel")];
+  const body = () => (lines ? { lines, dDate: date.value } : { dDate: date.value });
+  let posting = false; // the issue is out: the dialog can neither be closed nor confirmed again
+  const setPosting = (on) => {
+    posting = on;
+    date.disabled = on;
+    quit.forEach((b) => { b.disabled = on; });
+    if (on) ok.disabled = true;
+  };
+  const onKey = (e) => {
+    if (!dlg.isConnected) { document.removeEventListener("keydown", onKey, true); return; } // gone with its screen
+    if (e.key === "Escape") {
+      if ($("#helpPanel")) return; // the help panel (F1) is open: Esc closes it only (helpui.js), the dialog stays
+      e.preventDefault();
+      e.stopPropagation(); // the other listeners of the page do not see this Esc
+      if (!posting) close();
+      return;
+    }
+    if (e.key !== "Tab") return; // the focus stays inside the dialog
+    const all = $$("button:not([disabled]), input:not([disabled]), select:not([disabled])", dlg);
+    if (!all.length) { e.preventDefault(); return; }
+    const [first, last] = [all[0], all[all.length - 1]];
+    if (!dlg.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  // on the document, in the capture phase, while the dialog is open: it runs before the page's own listeners
+  document.addEventListener("keydown", onKey, true);
+  function close() {
+    document.removeEventListener("keydown", onKey, true);
+    $("#flShade")?.remove();
+    dlg.remove();
+    if (opener && opener.isConnected) opener.focus();
+  }
+  let seq = 0; // the latest check: an older answer that comes back late is dropped
+  const check = async () => {
+    const n = ++seq;
+    ok.disabled = true;
+    clearMarks(dlg);
+    box.innerHTML = `<p class="muted">${esc(t("prod.fl.dlg.loading"))}</p>`;
+    try {
+      const r = await api(ctx.path + "/issue/check", { method: "POST", body: body() });
+      if (n !== seq || !dlg.isConnected) return;
+      const problems = r.problems.filter((x) => x.code !== "nothing_to_issue");
+      box.innerHTML = (problems.length ? `<div class="alert error"><ul>${problems.map((x) =>
+        `<li>${esc(x.cComponent)} ${esc(t("err." + x.code))}${x.detail ? " — " + esc(x.detail) : ""}</li>`).join("")}</ul></div>`
+        : r.allocations.length ? `<div class="alert success">${esc(t("prod.fl.ready"))}</div>` : `<div class="alert warn">${esc(t("err.nothing_to_issue"))}</div>`)
+        + (r.allocations.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("mfg.f.cComponent"))}</th>
           <th>${esc(t("f.mv.cLocation"))}</th><th>${esc(t("f.mv.cLot"))}</th><th>${esc(t("f.mv.dExpiry"))}</th><th class="num">${esc(t("mfg.op.qty"))}</th></tr></thead><tbody>
           ${r.allocations.map((a) => `<tr><td>${esc(a.cComponent)}</td><td>${esc(a.cLocation)}</td><td>${esc(a.cLot)}</td><td>${esc(a.dExpiry)}</td><td class="num">${qtyUom(a.dQty, a.cUOM)}</td></tr>`).join("")}
           </tbody></table></div>` : "");
-      } catch (e) { ctx.error(e); }
-    });
-    const run = (btn, step, payload, done) => $(btn).addEventListener("click", async () => {
-      $(btn).disabled = true;
-      try {
-        const r = await api(ctx.path + "/" + step, { method: "POST", body: payload() });
-        ctx.reload(r);
-        toast(t(done), "success");
-        // a report with lot-controlled materials not issued: the genealogy of the lot made misses them
-        if ((r.warnings || []).length) toast(t("prod.fl.notIssued", { c: r.warnings.map((w) => w.cComponent).join(", ") }), "error");
-      } catch (e) { $(btn).disabled = false; ctx.error(e); }
-    });
-    run("#flIssue", "issue", body, "prod.fl.issued");
-    run("#flReport", "report", () => ({ dQty: $("#flQty").value, cLot: $("#flLot").value, dExpiry: $("#flExpiry").value, cLocation: $("#flLoc").value, dDate: $("#flDate").value }), "prod.fl.reported");
+      if (!posting) ok.disabled = !!problems.length || !r.allocations.length;
+    } catch (e) {
+      if (n !== seq || !dlg.isConnected) return;
+      box.innerHTML = `<div class="alert error">${esc(errText(e))}</div>`;
+      if (e.field === "dDate") markField("flIssueDate", e.code);
+    }
+  };
+  ok.addEventListener("click", async () => {
+    if (posting || ok.disabled) return; // one issue at a time (a double click posts once)
+    setPosting(true);
+    try {
+      const r = await api(ctx.path + "/issue", { method: "POST", body: body() });
+      close();
+      if (ctx.reload(r)) toast(t("prod.fl.issued"), "success"); // false: the user is on another screen now
+    } catch (e) {
+      // the dialog is gone (the screen was drawn again): the error still shows, when the screen is still on view
+      if (!dlg.isConnected) { ctx.error({ code: e.code, detail: e.detail }); return; }
+      setPosting(false);
+      ctx.error({ code: e.code, detail: e.detail }); // the toast; no field: the form is not drawn again under the dialog
+      check(); // what the stock allows now (the problem, or the date refused, is shown again in the dialog)
+    }
+  });
+  [...quit, $("#flShade")].forEach((b) => b.addEventListener("click", () => { if (!posting) close(); }));
+  onDateFilter(date, () => { if (!posting) check(); });
+  date.focus();
+  check();
+}
+
+// The shop floor tab of a released / in-progress order: a progress bar, then one card per step
+const shopFloor = {
+  tab: "floor",
+  html: (m) => {
+    if (!onFloor(m)) return "";
+    const act = can("prod.orders", "report");
+    const p = floorProgress(m);
+    const steps = p.steps ? stepsPanel.html(m, { n: 2, done: p.stepsDone }) : "";
+    const nRep = steps ? 3 : 2; // the numbers of the progress bar
+    return `<div class="fl-guide">${progressHtml(m, p)}
+      ${materialsCard(m, p, 1, act)}
+      ${steps ? `<div id="flSteps">${steps}</div>` : ""}
+      ${reportCard(m, p, nRep, act)}
+      ${completeCard(m, p, nRep + 1)}</div>`;
   },
+  bind: (m, ctx) => {
+    if (!onFloor(m)) return;
+    $$("[data-goto]").forEach((b) => b.addEventListener("click", () => {
+      const card = $("#" + b.dataset.goto);
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+    if (m.shopSteps) stepsPanel.bind(m, ctx);
+    // step 1: issue what is left, or the quantities typed; both through the dialog
+    const all = $("#flIssueAll");
+    // no lines: the server issues what is left on the locked order (a repeat gets nothing to issue, never twice)
+    if (all) all.addEventListener("click", () => issueDialog(m, ctx, null, all));
+    const adjust = $("#flAdjust");
+    if (adjust) adjust.addEventListener("click", () => {
+      const box = $("#flAdjustBox");
+      box.hidden = !box.hidden;
+      adjust.setAttribute("aria-expanded", String(!box.hidden));
+      if (!box.hidden) { const first = $("[data-issue]", box); if (first) first.focus(); }
+    });
+    $$("[data-issue]").forEach((el) => el.addEventListener("input", () => { numOnly(el); $("#flIssueErr").textContent = ""; }));
+    const typed = $("#flIssue");
+    if (typed) typed.addEventListener("click", () => {
+      const lines = $$("[data-issue]").map((el) => ({ iSeq: Number(el.dataset.issue), dQty: el.value || "0" }));
+      if (!lines.some((l) => num(l.dQty) > 0)) { $("#flIssueErr").textContent = t("prod.fl.typeQty"); return; } // never the server's "Nothing to issue"
+      issueDialog(m, ctx, lines, typed);
+    });
+    // step 3: report the production
+    const rep = $("#flReport");
+    if (rep) {
+      const rl = m.reportLocation;
+      const values = () => ({ dQty: $("#flQty").value, cLot: $("#flLot").value.trim(), dExpiry: $("#flExpiry").value, cLocation: $("#flLoc").value, dDate: $("#flDate").value });
+      const summary = () => { $("#flSum").textContent = reportSummary(m, values(), today()); };
+      summary();
+      ["#flLot", "#flExpiry", "#flLoc", "#flDate"].forEach((id) => $(id).addEventListener(id === "#flLot" ? "input" : "change", summary));
+      $("#flQty").addEventListener("input", (e) => numOnly(e.target));
+      const moreRep = $("#flRepMore"); // the planned quantity made: the form behind Report more
+      if (moreRep) moreRep.addEventListener("click", () => {
+        const form = $("#flRepForm");
+        form.hidden = !form.hidden;
+        repOpen = form.hidden ? null : repKey(m);
+        moreRep.setAttribute("aria-expanded", String(!form.hidden));
+        if (!form.hidden) $("#flQty").focus();
+      });
+      $("#flChange").addEventListener("click", () => {
+        const more = $("#flMore");
+        more.hidden = !more.hidden;
+        $("#flChange").setAttribute("aria-expanded", String(!more.hidden));
+        if (!more.hidden) $("#flLot").focus();
+      });
+      api(`lookups/locations?all=1&wh=${enc(m.cWarehouse)}`).then((rows) => {
+        const sel = $("#flLoc");
+        if (!sel || !sel.isConnected) return;
+        sel.insertAdjacentHTML("beforeend", rows.map((r) => `<option value="${esc(r.code)}">${esc(r.code)}${r.label ? " — " + esc(r.label) : ""}</option>`).join(""));
+      }).catch(() => {});
+      rep.addEventListener("click", async () => {
+        const card = $("#flRep");
+        clearMarks(card);
+        const v = values();
+        if (!v.dQty.trim()) { markField("flQty", "required"); return; }
+        if (rl && rl.lRequired && !v.cLocation) { markField("flLoc", "required"); return; }
+        rep.disabled = true;
+        if (moreRep) moreRep.disabled = true; // the form cannot be folded while the report is out
+        try {
+          const r = await api(ctx.path + "/report", { method: "POST", body: v });
+          if (!ctx.reload(r)) return; // drawn again (the quantity starts again at what is left); false: another screen
+          toast(t("prod.fl.reported"), "success");
+          // a report with lot-controlled materials not issued: the genealogy of the lot made misses them
+          if ((r.warnings || []).length) toast(t("prod.fl.notIssued", { c: r.warnings.map((w) => w.cComponent).join(", ") }), "error");
+        } catch (e) {
+          if (ctx.live && !ctx.live()) return; // an answer that came once the user had moved to another screen
+          rep.disabled = false;
+          if (moreRep) moreRep.disabled = false;
+          if (REPORT_INPUT[e.field]) markField(REPORT_INPUT[e.field], e.code);
+          ctx.error({ code: e.code, detail: e.detail }); // the toast; the field is marked here, not on the order's form
+        }
+      });
+    }
+    // step 4: the Complete action of the order (its confirmation, permission and message)
+    const end = $("#flComplete");
+    if (end) end.addEventListener("click", () => ctx.action("complete"));
+  },
+};
+
+// The step records of an order that left the shop floor (completed, closed, cancelled): read in its History tab
+const stepsRecord = {
+  tab: "history",
+  html: (m) => (onFloor(m) || m.cStatus === "draft" ? "" : stepsPanel.html(m)),
 };
 
 // The genealogy of the order: the lots made, and the lots of the materials used (a return gives a quantity back)
 const lotsPanel = {
+  tab: "lots",
   html: (m) => {
     const outs = m.outputs || [];
     const ins = m.issues || [];
@@ -946,8 +1258,7 @@ const lotsPanel = {
       const q = prompt(t("prod.fl.returnHow", { c: i.cComponent, lot: i.cLot || "-", uom: i.cUOM }));
       if (!q) return;
       try {
-        ctx.reload(await api(ctx.path + "/return", { method: "POST", body: { iSeq: i.iSeq, cLot: i.cLot, cLocation: i.cLocation, cSerial: i.cSerial, dQty: q } }));
-        toast(t("prod.fl.returned"), "success");
+        if (ctx.reload(await api(ctx.path + "/return", { method: "POST", body: { iSeq: i.iSeq, cLot: i.cLot, cLocation: i.cLocation, cSerial: i.cSerial, dQty: q } }))) toast(t("prod.fl.returned"), "success");
       } catch (e) { ctx.error(e); }
     }));
   },
@@ -955,6 +1266,7 @@ const lotsPanel = {
 
 // The actual cost against the estimate, once the stock moved
 const actualPanel = {
+  tab: "lots",
   html: (m) => {
     if (!(m.issues || []).length && !(m.outputs || []).length) return "";
     const done = Number(m.dQtyDone) || 0;
@@ -1009,13 +1321,16 @@ const stepForm = (s, i, m) => {
   </div>`;
 };
 
+// html(m, step): step {n, done} numbers the card as a step of the shop floor guide (① ② ③ ④)
 const stepsPanel = {
-  html: (m) => {
+  html: (m, step = null) => {
     const b = m.shopSteps;
     if (!b || !b.steps.length) return "";
     const live = onFloor(m) && can("prod.orders", "report");
     const ops = Object.fromEntries((m.operations || []).map((o) => [String(o.iOpSeq), `${o.iOpSeq} — ${dl(o, "cDesc") || o.cOperation || ""}`]));
     let lastOp = null;
+    // the next step to do and the steps out of their limits are open; the others are one line that opens (details)
+    const next = b.steps.findIndex((s) => s.cState === "todo");
     const cards = b.steps.map((s, i) => {
       const head = String(s.iOpSeq) !== lastOp ? `<h3 class="st-op">${esc(ops[String(s.iOpSeq)] || `${t("mfg.op.one")} ${s.iOpSeq}`)}</h3>` : "";
       lastOp = String(s.iOpSeq);
@@ -1023,23 +1338,26 @@ const stepsPanel = {
       const many = s.cFrequency !== "once" && s.iNeeded > 1 ? ` (${s.iGood}/${s.iNeeded})` : "";
       const form = !live || s.cState === "skipped" ? "" : s.cState === "done"
         ? `<details class="st-again"><summary>${esc(t("prod.st.again"))}</summary>${stepForm(s, i, m)}</details>` : stepForm(s, i, m);
-      return head + `<div class="step-card st-${esc(s.cState)} ${s.lCritical ? "critical" : ""}" id="st${i}">
-        <div class="step-head"><span class="step-no">${esc(s.iStep)}</span><span class="step-icon">${STEP_ICON[s.cKind] || ""}</span><strong>${esc(stepTitle(s))}</strong>
+      // an order that left the shop floor (History tab): every step open, its records in view
+      const open = !onFloor(m) || (live && i === next) || s.cState === "deviation" || s.lBlocking;
+      return head + `<details class="step-card st-${esc(s.cState)} ${s.lCritical ? "critical" : ""}" id="st${i}" ${open ? "open" : ""}>
+        <summary class="step-head"><span class="step-no">${esc(s.iStep)}</span><span class="step-icon">${STEP_ICON[s.cKind] || ""}</span><strong>${esc(stepTitle(s))}</strong>
           <span class="badge ${STEP_STATE_CLASS[s.cState]}">${esc(t("prod.st.state." + s.cState))}${esc(many)}</span>
           ${s.lCritical ? `<span class="badge no">${esc(t("mfg.f.lCritical"))} · ${esc(t("mfg.st.a." + s.cOnFail))}</span>` : ""}
           ${s.lRequired ? `<span class="badge">${esc(t("prod.st.required"))}</span>` : ""}
           ${s.lSecondSignature || s.cKind === "signature" ? `<span class="badge">✍️ ${esc(t("mfg.f.lSecondSignature"))}</span>` : ""}
-          ${s.cRequiredRole ? `<span class="badge">${esc(t("prod.st.role", { r: s.cRequiredRole }))}</span>` : ""}</div>
+          ${s.cRequiredRole ? `<span class="badge">${esc(t("prod.st.role", { r: s.cRequiredRole }))}</span>` : ""}</summary>
         ${s.cCondition ? `<div class="muted">${esc(t("mfg.st.onlyIf", { c: s.cCondition }))}</div>` : ""}
         ${stepText(s) ? `<p>${esc(stepText(s))}</p>` : ""}
         ${s.cKind === "timer" ? `<p>⏱️ ${esc(minutesText(s.dDurationMin))}</p>` : ""}
         ${s.cFrequency !== "once" ? `<div class="muted">${esc(t("mfg.o.fq." + s.cFrequency))}${num(s.dFrequencyValue) ? " " + esc(fmtNum(s.dFrequencyValue)) : ""}</div>` : ""}
         ${s.lBlocking ? `<div class="alert error">⛔ ${esc(t("prod.st.blocking"))}</div>` : ""}
         ${recs.length ? `<ul class="st-records">${recs.slice().reverse().map(recordLine).join("")}</ul>` : ""}
-        ${form}</div>`;
+        ${form}</details>`;
     }).join("");
     const done = b.iRequiredDone >= b.iRequired;
-    return `<div class="card"><div class="card-head"><h2>${esc(t("prod.st.title"))}</h2><span class="help muted">${esc(t("prod.st.help"))}</span></div>
+    const stepNo = step ? `<span class="fl-num ${step.done ? "done" : ""}">${step.done ? "✓" : esc(step.n)}</span> ` : "";
+    return `<div class="card"><div class="card-head"><h2>${stepNo}${esc(t("prod.st.title"))}</h2><span class="help muted">${esc(t("prod.st.help"))}</span></div>
       <div class="card-body">
         <div class="st-summary"><span class="badge ${done ? "yes" : ""}">${esc(t("prod.st.progress", { n: b.iRequiredDone, of: b.iRequired }))}</span>
           ${b.iDeviations ? `<span class="badge warn">${esc(t("prod.st.deviations", { n: b.iDeviations }))}</span>` : ""}</div>
@@ -1071,14 +1389,16 @@ const stepsPanel = {
         const get = (id) => ($(id) ? $(id).value : "");
         btn.disabled = true;
         try {
-          ctx.reload(await api(ctx.path + "/steps/record", { method: "POST", body: {
+          const drawn = ctx.reload(await api(ctx.path + "/steps/record", { method: "POST", body: {
             iOpSeq: s.iOpSeq, iStep: s.iStep, cValue: get(`#stV${i}`), cLot: get(`#stL${i}`), cComment: get(`#stC${i}`).trim(),
             cSecondUser: get(`#stU${i}`).trim(), cSecondPassword: get(`#stP${i}`) } }));
+          if (!drawn) return; // the user is on another screen now
           toast(t("prod.st.recorded"), "success");
           const card = $(`#st${i}`);
           if (card) card.scrollIntoView({ block: "nearest" });
         } catch (e) {
           // shown on the step itself: what was typed stays (the screen is not drawn again)
+          if (ctx.live && !ctx.live()) return; // an answer that came once the user had moved to another screen
           btn.disabled = false;
           let msg = t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic");
           if (e.detail) msg += " (" + (e.code === "corrective_action" ? t("mfg.st.r." + e.detail) : e.detail) + ")";
@@ -1140,8 +1460,11 @@ Object.assign(RES, {
       { id: "close", l: "prod.ord.close", perm: "close", primary: true, show: (m, isNew) => !isNew && m.cStatus === "completed", confirm: "prod.ord.close.confirm", done: "prod.ord.closed",
         run: move("close") },
     ],
+    // the order in tabs; a released or in-progress order opens on its shop floor
+    formTabs: [["order", "prod.ord.tab.order"], ["floor", "prod.ord.tab.floor"], ["lots", "prod.ord.tab.lots"], ["history", "prod.ord.tab.history"]],
+    defaultTab: orderDefaultTab,
     sections: [
-      { t: "prod.ord.what", help: "prod.ord.what.help", fields: [
+      { tab: "order", t: "prod.ord.what", help: "prod.ord.what.help", fields: [
         { f: "cProduct", l: "mfg.f.cProduct", req: true, lookup: "made_products", recalc: true, span: 2 },
         { f: "dQty", l: "prod.ord.f.dQty", type: "number", req: true, recalc: true },
         { f: "cUOM", l: "mfg.f.cUOM", readonly: true },
@@ -1151,7 +1474,7 @@ Object.assign(RES, {
         { f: "dDue", l: "prod.ord.f.dDue", type: "date", recalc: true },
         { f: "cNotes", l: "mfg.f.cNotes", type: "textarea", span: 4 },
       ] },
-      { t: "prod.ord.tracking", fields: [
+      { tab: "order", t: "prod.ord.tracking", fields: [
         { f: "cUser", l: "prod.ord.f.cUser", readonly: true, show: (m) => !!m.iNo },
         { f: "dCreated", l: "prod.ord.f.dCreated", readonly: true, fmt: fmtDateTime, show: (m) => !!m.iNo },
         { f: "cReleasedBy", l: "prod.ord.f.cReleasedBy", readonly: true, show: (m) => !!m.dReleased },
@@ -1165,6 +1488,6 @@ Object.assign(RES, {
       ] },
     ],
     panel: orderMaterials,
-    panels: [orderCoproducts, stepsPanel, floorPanel, lotsPanel, actualPanel, orderOperations, orderHistory],
+    panels: [orderCoproducts, orderOperations, shopFloor, lotsPanel, actualPanel, stepsRecord, orderHistory],
   },
 });

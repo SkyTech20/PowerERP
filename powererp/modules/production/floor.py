@@ -362,14 +362,36 @@ class ShopFloorService:
 
     def _location(self, prod: Row, wh: Row) -> str:
         """The default location of the product in the warehouse, else the warehouse's receiving location."""
-        for p in self.stock.params_repo.all():
-            if (
-                text(p.get("cProduct")).upper() == prod.get("cCode", "").upper()
-                and text(p.get("cWarehouse")).upper() == wh["cCode"].upper()
-                and text(p.get("cDefaultLocation"))
-            ):
-                return text(p["cDefaultLocation"])
-        return text(wh.get("cReceivingLoc"))
+        return self._location_source(prod, wh)[0]
+
+    def _location_source(self, prod: Row, wh: Row) -> tuple[str, str]:
+        """(location, source) of an "Automatic" output: source "default" (the product's default location in the
+        warehouse), "receiving" (the warehouse's receiving location) or "" (none). The replenishment parameters are
+        read by their key (product, warehouse), ignoring case."""
+        code, wh_code = text(prod.get("cCode")), text(wh.get("cCode"))
+        par = self.stock.params_repo.get(code, wh_code) if code and wh_code else None
+        default = text((par or {}).get("cDefaultLocation"))
+        if default:
+            return default, "default"
+        receiving = text(wh.get("cReceivingLoc"))
+        return receiving, "receiving" if receiving else ""
+
+    def report_location(self, order: Row) -> Row:
+        """Where a report of the main product left on "Automatic" goes first: {cLocation (spelled as the location
+        record writes it, "" when none), cSource ("default" | "receiving" | ""), lRequired (no location while the
+        warehouse uses locations: the report would be refused with required on cLocation)}. Read only, nothing is
+        locked. At report time a default location holding another lot still falls back to the receiving one. A
+        default location whose record no longer exists is still announced as it is written in the parameters: the
+        report then fails with unknown_ref on cLocation (the parameters must be corrected)."""
+        prod = self.refs["products"](order["cProduct"]) or {"cCode": order["cProduct"]}
+        wh = self.refs["warehouses"](order["cWarehouse"]) or {"cCode": order["cWarehouse"]}
+        code, source = self._location_source(prod, wh)
+        locations = self.stock.locations
+        if code:
+            loc = locations.find_in(wh["cCode"], code)
+            code = loc["cCode"] if loc else code
+        required = not code and bool(wh.get("lUseLocations")) and bool(locations.has_locations(wh["cCode"]))
+        return {"cLocation": code, "cSource": source, "lRequired": required}
 
     # ---------------------------------------------------------- cost of a report
     def _report_cost(self, order: Row, qty: float) -> Decimal:
