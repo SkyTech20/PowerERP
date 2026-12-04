@@ -22,11 +22,33 @@ export function rowLabel(r) {
   const warn = r.refusal ? "⚠ " + refusalText(r.refusal) + (r.detail ? " (" + r.detail + ")" : "") : "";
   return [r.label || "", warn].filter(Boolean).join(" · ");
 }
-export function lookupOptions(rows, value) {
+// short: the option selected shows its code only (a narrow select of a grid line: "UN", not "UN — Unit"); its full
+// text is kept in data-full and comes back when the list is opened (expandSelect)
+export function lookupOptions(rows, value, short) {
   const v = value == null ? "" : String(value);
   const known = !v || rows.some((r) => r.code === v);
   return `<option value=""></option>${known ? "" : `<option value="${esc(v)}" selected>${esc(v)}</option>`}`
-    + rows.map((r) => { const l = rowLabel(r); return `<option value="${esc(r.code)}" ${r.code === v ? "selected" : ""}>${esc(r.code)}${l ? " — " + esc(l) : ""}</option>`; }).join("");
+    + rows.map((r) => {
+      const l = rowLabel(r);
+      const full = `${r.code}${l ? " — " + l : ""}`;
+      const sel = r.code === v;
+      return sel && short && l ? `<option value="${esc(r.code)}" selected data-full="${esc(full)}">${esc(r.code)}</option>`
+        : `<option value="${esc(r.code)}" ${sel ? "selected" : ""}>${esc(full)}</option>`;
+    }).join("");
+}
+// A select marked data-short: closed, its option selected shows the code only; opened (focus, click, the keys that
+// open it), every option shows "code — label"
+export function shortenSelect(sel) {
+  expandSelect(sel);
+  delete sel.dataset.open;
+  const o = sel.options[sel.selectedIndex];
+  if (o && o.value && o.textContent !== o.value) { o.dataset.full = o.textContent; o.textContent = o.value; }
+}
+export function expandSelect(sel) {
+  sel.dataset.open = "1";
+  for (const o of sel.options) {
+    if (o.dataset.full != null) { o.textContent = o.dataset.full; delete o.dataset.full; }
+  }
 }
 // A text input with a <datalist> of a lookup (a field with free: a code may be typed that is not in the list).
 // onPick(code, label, row) when the text typed is a code of the list, ignoring case (the codes are compared so by the
@@ -74,7 +96,7 @@ export function bindLookup(sel, kind, onPick, params) {
     if (n !== seq || !sel.isConnected) return;
     rows = r;
     const v = sel.value;
-    sel.innerHTML = lookupOptions(rows, v);
+    sel.innerHTML = lookupOptions(rows, v, sel.dataset.short && !sel.dataset.open); // short, unless its list is open
     sel.value = v;
   };
   fill();

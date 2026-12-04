@@ -21,6 +21,7 @@ function fakeEl(sel) {
     sel, innerHTML: "", value: "", hidden: false, disabled: false, isConnected: true, dataset: {}, style: {},
     classList: { add() {}, remove() {}, toggle() {} }, firstElementChild: null, on: {},
     addEventListener(type, fn) { this.on[type] = fn; }, // the last handler of each event (a test can call it)
+    setAttribute(k, v) { this.attrs = { ...(this.attrs || {}), [k]: String(v) }; },
     focus() {}, setSelectionRange() {}, insertAdjacentHTML() {}, scrollIntoView() {}, appendChild() {},
     querySelector: (s) => el(s), querySelectorAll: () => [],
   };
@@ -463,6 +464,312 @@ test("form: a record opens on its own tab, stays on it after a panel's reload; c
   } finally {
     delete RES.tabtest;
     document.querySelector = query;
+    calls = [];
+  }
+});
+
+// ---- the lines of a document: the accounting in a row under each line (closed), the calculated values as text
+const salesInvoice = (over = {}) => ({
+  iNo: 5, cType: "invoice", cStatus: "draft", cCustomer: "C1", cCustomerName: "Client", dDate: "2026-12-01", taxes: [], dSubTotal: "15.00", dTotal: "15.00",
+  lines: [
+    { cProduct: "CONF-FRAISE-250", cDescription: "Strawberry jam 250 g", dQty: "2", cUOM: "UN", dPrice: "5.00", dDiscountPct: "", dNetPrice: "5.00", dAmount: "10.00", cTaxGroup: "ZERO", cGL: "4000", cCC1: "200", cCC2: "", cProject: "" },
+    { cProduct: "TUBE-T8", cDescription: "Tube", dQty: "1", cUOM: "UN", dPrice: "5.00", dDiscountPct: "", dNetPrice: "5.00", dAmount: "5.00", cTaxGroup: "ZERO", cGL: "", cCC1: "", cCC2: "", cProject: "" },
+    { cProduct: "", cDescription: "", dQty: "1", cUOM: "", dPrice: "", dDiscountPct: "", dNetPrice: "", dAmount: "", cTaxGroup: "", cGL: "" }, // just added
+  ],
+  ...over,
+});
+const view = () => el("#view").innerHTML;
+const subRow = (i) => (view().match(new RegExp(`<tr class="sub-row" data-sub="${i}" id="sub-lines-${i}" ?(hidden)?>`)) || [])[0];
+// the stand-in page has every element: #totals only for a form with R.totals (the sales invoice draws its own)
+const realQuery = document.querySelector;
+const totalsOf = (key) => { document.querySelector = (sel) => (sel === "#totals" && !(RES[key] && RES[key].totals) ? null : el(sel)); };
+const clickOn = (card, attr, value) => el(card).on.click({ target: { closest: (sel) => (sel === `[${attr}]` ? { dataset: value } : null) } });
+
+test("lines: the accounting is not a column; each line has its row under it, closed, opened by ⚙ (⚠ without a GL)", async () => {
+  totalsOf("salesinvoices");
+  try {
+    await openForm("salesinvoices", "5", salesInvoice());
+    const html = view();
+    for (const f of ["cGL", "cCC1", "cCC2", "cProject"]) assert.doesNotMatch(html, new RegExp(`<th[^>]*data-col="${f}"`), f);
+    for (const f of ["cProduct", "dQty", "cUOM", "dNetPrice", "dAmount", "cTaxGroup"]) assert.match(html, new RegExp(`<th[^>]*data-col="${f}"`), f);
+    assert.match(subRow(0), /hidden/);
+    assert.match(subRow(1), /hidden/);
+    // the fields of the row: labelled, the lookups of the accounting
+    assert.match(html, /<label for="sl-lines-0-cGL">GL<\/label><select data-lf="cGL" data-lookup="gl"\s+id="sl-lines-0-cGL"/);
+    assert.match(html, /<label for="sl-lines-1-cProject">/);
+    // line 1 has its GL: ⚙ "Accounting"; line 2 has none: ⚠ "No GL account"
+    assert.match(html, /class="sub-btn" data-sub-toggle="0" aria-expanded="false" aria-controls="sub-lines-0"\s+title="Accounting" aria-label="Accounting">⚙</);
+    assert.match(html, /class="sub-btn warn" data-sub-toggle="1" aria-expanded="false" aria-controls="sub-lines-1"\s+title="No GL account" aria-label="Accounting — No GL account">⚠</);
+    // a new empty line (no product yet) has no ⚠: only the lines the totals list
+    assert.match(html, /class="sub-btn" data-sub-toggle="2"[^>]*>⚙</);
+    assert.match(html, /data-sub-all aria-pressed="false" style="margin-left:auto">Show accounting</);
+    // the titles over the ⚙ and ✕ columns
+    assert.match(html, /<th class="sub-col btn-col">Accounting<\/th><th class="del-col btn-col">Delete<\/th><\/tr><\/thead>/);
+    // the calculated values are text (no grey input), the numbers right-aligned in their cell
+    for (const f of ["dNetPrice", "dAmount", "cTaxGroup"]) {
+      assert.match(html, new RegExp(`<span class="cell-ro" data-ro="${f}">`), f);
+      assert.doesNotMatch(html, new RegExp(`data-lf="${f}"`), f);
+    }
+    assert.match(html, /<td class="w-sm num "><span class="cell-ro" data-ro="dAmount">10.00<\/span>/);
+    assert.match(html, /<span class="cell-ro" data-ro="cTaxGroup">ZERO<\/span>/);
+    // the product and the unit: their code in the select (short); no name under the product (Description has it)
+    assert.match(html, /<td class="w-prod  "><select data-lf="cProduct" data-lookup="sellable_products" data-short="1" aria-label="Product"><option value=""><\/option><option value="CONF-FRAISE-250" selected>CONF-FRAISE-250<\/option><\/select><\/td>/);
+    assert.doesNotMatch(html, /cell-name|data-name|aria-describedby/);
+    assert.match(html, /<td class="w-code  "><select data-lf="cUOM" data-lookup="product_uoms" data-short="1"/);
+    // the header has the cells' width classes
+    assert.match(html, /<th class="w-prod " data-col="cProduct">/);
+    assert.match(html, /<th class="w-code " data-col="cUOM">/);
+    // the totals at the bottom of the lines card, not a card of their own; the line without a GL listed beside them
+    assert.match(html, /data-grid="lines"[\s\S]*<div class="totals" data-sales-totals>[\s\S]*Lines without a GL account: 2/);
+    assert.doesNotMatch(html, /<h2>Totals<\/h2>/);
+    // no fixed minimum width over the screen: the grid of 9 columns fits 1280 px
+    const min = +(html.match(/<table class="grid lines" style="min-width:(\d+)px"/) || [])[1];
+    assert.ok(min > 0 && min <= 952, String(min));
+  } finally {
+    document.querySelector = realQuery;
+    calls = [];
+  }
+});
+
+test("lines: a row opened stays open across a redraw (a recalculation); Show accounting opens all, then hides all", async () => {
+  totalsOf("salesinvoices");
+  try {
+    const v = await openForm("salesinvoices", "5", salesInvoice());
+    clickOn('[data-grid="lines"]', "data-sub-toggle", { subToggle: "1" });
+    v.render(); // what a recalculation does
+    assert.doesNotMatch(subRow(1), /hidden/);
+    assert.match(subRow(0), /hidden/);
+    assert.match(view(), /data-sub-toggle="1" aria-expanded="true"/);
+    v.render();
+    assert.doesNotMatch(subRow(1), /hidden/, "still open");
+    clickOn('[data-grid="lines"]', "data-sub-all", {});
+    v.render();
+    assert.doesNotMatch(subRow(0), /hidden/);
+    assert.doesNotMatch(subRow(1), /hidden/);
+    assert.match(view(), /data-sub-all aria-pressed="true" style="margin-left:auto">Hide accounting</);
+    clickOn('[data-grid="lines"]', "data-sub-all", {});
+    v.render();
+    assert.match(subRow(0), /hidden/);
+    assert.match(subRow(1), /hidden/);
+    clickOn('[data-grid="lines"]', "data-sub-toggle", { subToggle: "0" });
+    clickOn('[data-grid="lines"]', "data-sub-toggle", { subToggle: "0" }); // closed again
+    v.render();
+    assert.match(subRow(0), /hidden/);
+  } finally {
+    document.querySelector = realQuery;
+    calls = [];
+  }
+});
+
+test("lines: a save refused on a field of the accounting opens that line's row on the field", async () => {
+  totalsOf("salesinvoices");
+  try {
+    const v = await openForm("salesinvoices", "5", salesInvoice());
+    el("#saveBtn").disabled = false;
+    el("#saveBtn").on.click();
+    await settle();
+    take("sales-invoices/5").reply(400, { error: "unknown_cc", field: "lines", detail: "1: 999" });
+    await settle();
+    assert.doesNotMatch(subRow(0), /hidden/);
+    assert.match(subRow(1), /hidden/);
+    assert.match(view(), /<tr data-line="0" class=" invalid">/);
+    assert.match(view(), /<div class="field invalid"><label for="sl-lines-0-cCC1">/);
+    assert.match(view(), /<span class="err">/);
+    // closed again by the user: its ⚙ keeps the warn style while the error is there
+    clickOn('[data-grid="lines"]', "data-sub-toggle", { subToggle: "0" });
+    v.render();
+    assert.match(subRow(0), /hidden/);
+    assert.match(view(), /class="sub-btn warn" data-sub-toggle="0"[^>]*>⚙</);
+    // an error no column claims (a tax group of a line): the toast only, no line marked, nothing opened
+    el("#saveBtn").disabled = false;
+    el("#saveBtn").on.click();
+    await settle();
+    take("sales-invoices/5").reply(400, { error: "no_tax_rate", field: "lines", detail: "2: unknown tax group" });
+    await settle();
+    assert.doesNotMatch(view(), /class=" invalid"/);
+    assert.match(subRow(1), /hidden/);
+  } finally {
+    document.querySelector = realQuery;
+    calls = [];
+  }
+});
+
+// The stand-in page finds nothing with querySelectorAll: here the card gives line 2 (index 1), its row the GL select,
+// and the line its Description input, as a page would
+test("lines: a GL picked in the row turns ⚠ into ⚙ in place", async () => {
+  totalsOf("salesinvoices");
+  const card = el('[data-grid="lines"]');
+  const subTr = el('tr[data-sub="1"]');
+  const was = [card.querySelectorAll, subTr.querySelectorAll];
+  const gl = { ...fakeEl("gl"), tagName: "SELECT", type: "select-one", value: "", options: [], dataset: { lf: "cGL", lookup: "gl" } };
+  const desc = { ...fakeEl("desc"), tagName: "INPUT", type: "text", value: "Tube", dataset: { lf: "cDescription" } };
+  const tr = { ...fakeEl("tr1"), dataset: { line: "1" }, querySelectorAll: (s) => (s === "[data-lf]" ? [desc] : []) };
+  card.querySelectorAll = (s) => (s === "tr[data-line]" ? [tr] : []);
+  subTr.querySelectorAll = (s) => (s === "[data-lf]" ? [gl] : []);
+  try {
+    await openForm("salesinvoices", "5", salesInvoice());
+    const btn = el('[data-sub-toggle="1"]');
+    gl.value = "4000";
+    gl.on.change(); // bindLookup: the GL picked
+    assert.equal(btn.textContent, "⚙");
+    assert.equal(btn.className, "sub-btn");
+    assert.equal(btn.title, "Accounting");
+    assert.equal(btn.attrs["aria-label"], "Accounting");
+    gl.value = "";
+    gl.on.change(); // cleared: ⚠ again
+    assert.deepEqual([btn.textContent, btn.className, btn.title, btn.attrs["aria-label"]], ["⚠", "sub-btn warn", "No GL account", "Accounting — No GL account"]);
+    desc.value = "Fluorescent tube T8";
+    desc.on.input(); // a Description typed: nothing drawn under the product
+    assert.ok(!els.has('[data-name="cProduct"]'));
+  } finally {
+    [card.querySelectorAll, subTr.querySelectorAll] = was;
+    document.querySelector = realQuery;
+    calls = [];
+  }
+});
+
+test("lines: a posted invoice shows its accounting read only, closed until opened", async () => {
+  totalsOf("salesinvoices");
+  try {
+    const v = await openForm("salesinvoices", "5", salesInvoice({ cStatus: "posted" }));
+    assert.match(subRow(0), /hidden/);
+    assert.doesNotMatch(view(), /data-remove=/);
+    clickOn('[data-grid="lines"]', "data-sub-toggle", { subToggle: "0" });
+    v.render();
+    assert.doesNotMatch(subRow(0), /hidden/);
+    assert.match(view(), /<input type="text" data-lf="cGL" value="4000"\s+readonly id="sl-lines-0-cGL"/);
+    assert.doesNotMatch(view(), /<select data-lf="cGL"/);
+  } finally {
+    document.querySelector = realQuery;
+    calls = [];
+  }
+});
+
+test("lines: the PO, the reception and the supplier invoice have the same row; their totals beside the warnings", async () => {
+  const records = {
+    po: ["PO-1", { cPO: "PO-1", cSupplierCode: "S1", cSupplierName: "Sup", dFreight: "0", dGST: "0", dPST: "0", lines: [{ cUnique: "1", cProductcode: "A", cProductDesc: "Item A", dQuantity: "1", dUnitCost: "2", cGL: "" }] }],
+    receptions: ["700001", { NoReception: "700001", NoBonCommande: "PO-1", Transport: "0", TPS: "0", TVQ: "0", lStockPosted: false, lines: [{ CodeArticle: "A", Description: "Item A", QuantiteRecue: "1", PrixUnitaire: "2", cGL: "5100" }] }],
+    invoices: ["7", { id: 7, cNoFacture: "F-1", cNoFourn: "S1", cStatut: "Draft", cDevise: "CAD", dTransport: "0", dTotalTPS: "0", dTotalTVP: "0", lines: [{ cCodeProduit: "A", cDescription: "Item A", dQuantite: "1", dCoutUnitaire: "2", cGL: "" }] }],
+  };
+  try {
+    for (const [key, [id, rec]] of Object.entries(records)) {
+      totalsOf(key);
+      await openForm(key, id, rec);
+      const html = view();
+      for (const f of ["cGL", "cCC1", "cCC2", "cProject"]) assert.doesNotMatch(html, new RegExp(`<th[^>]*data-col="${f}"`), `${key} ${f}`);
+      assert.match(subRow(0), /hidden/, key);
+      assert.match(html, /<label for="sl-lines-0-cCC2">/, key);
+      assert.match(html, new RegExp(`data-sub-toggle="0"[^>]*>${rec.lines[0].cGL ? "⚙" : "⚠"}<`), key);
+      assert.match(html, /<div class="totals" id="totals">/, key);
+      // the totals: the warnings and the note on the left of the table
+      const totals = el("#totals").innerHTML;
+      assert.ok(totals.indexOf('class="totals-side"') >= 0 && totals.indexOf('class="totals-side"') < totals.indexOf("<table>"), key);
+      if (!rec.lines[0].cGL) assert.match(totals, /Lines without a GL account: 1/, key);
+    }
+    // the reception's grid is no longer 2000 px wide
+    await openForm("receptions", "700001", records.receptions[1]);
+    assert.doesNotMatch(view(), /min-width:2000px/);
+  } finally {
+    document.querySelector = realQuery;
+    calls = [];
+  }
+});
+
+test("every form with lines or grids still draws (new record), and only the accounting is moved out", async () => {
+  let drawn = 0;
+  try {
+    for (const [key, R] of Object.entries(RES)) {
+      if (!R.sections || (!R.lines && !R.grids)) continue;
+      totalsOf(key);
+      S.nextNav();
+      const v = formView(key, null);
+      const loading = v.load();
+      await settle();
+      calls.filter((c) => c.url.includes("lookups/")).forEach((c) => c.ok([]));
+      await loading;
+      assert.doesNotThrow(() => v.render(), key);
+      drawn += 1;
+      const html = view();
+      const subs = [...(R.lines ? R.lines.cols : []), ...(R.grids || []).flatMap((G) => G.cols)].filter((c) => c.sub);
+      assert.equal(/data-sub-toggle/.test(html), subs.length > 0 && /<tr data-line=/.test(html) && !!R.lines && !R.lines.detail, key);
+      // every header drawn has its cells' width class: the columns are the same with no line as with lines
+      for (const G of [R.lines, ...(R.grids || [])].filter((x) => x && !x.detail)) {
+        for (const c of G.cols.filter((x) => x.w && !x.sub)) {
+          if (html.includes(`data-col="${c.f}"`)) assert.match(html, new RegExp(`<th class="${c.w} [^"]*" data-col="${c.f}">`), `${key} ${c.f}`);
+        }
+      }
+      calls = [];
+    }
+    assert.ok(drawn >= 15, String(drawn)); // 15 forms today
+  } finally {
+    document.querySelector = realQuery;
+    calls = [];
+  }
+});
+
+// ---- the sales invoice without its customer: nothing is calculated, the lines card says why
+test("lines: an empty grid has the same header widths as one with lines", async () => {
+  totalsOf("salesinvoices");
+  try {
+    await openForm("salesinvoices", "5", salesInvoice({ lines: [] }));
+    const html = view();
+    assert.doesNotMatch(html, /<tr data-line=/);
+    for (const [f, w] of [["cProduct", "w-prod"], ["cDescription", "w-desc"], ["dQty", "w-xs"], ["cUOM", "w-code"], ["dPrice", "w-sm"], ["dNetPrice", "w-sm"], ["cTaxGroup", "w-xs"]]) {
+      assert.match(html, new RegExp(`<th class="${w} [^"]*" data-col="${f}">`), f);
+    }
+    assert.match(html, /<th class="sub-col btn-col">Accounting<\/th><th class="del-col btn-col">Delete<\/th>/);
+  } finally {
+    document.querySelector = realQuery;
+    calls = [];
+  }
+});
+
+test("lines: a line added or a product picked without the customer says to pick it first; the customer picked clears it", async () => {
+  totalsOf("salesinvoices");
+  const msg = "Pick the customer first: the price, discount, taxes and description come from it.";
+  const card = el('[data-grid="lines"]');
+  const was = card.querySelectorAll;
+  const cust = el('[data-f="cCustomer"]');
+  const prod = { ...fakeEl("prod"), tagName: "SELECT", type: "select-one", value: "", options: [], dataset: { lf: "cProduct", lookup: "sellable_products" } };
+  const tr = { ...fakeEl("tr0"), dataset: { line: "0" }, querySelectorAll: (s) => (s === "[data-lf]" ? [prod] : []) };
+  try {
+    // a product picked on a line (the stand-in page gives the line its product select)
+    card.querySelectorAll = (s) => (s === "tr[data-line]" ? [tr] : []);
+    await openForm("salesinvoices", "5", salesInvoice({ cCustomer: "", lines: [{ cProduct: "", cDescription: "", dQty: "1", cUOM: "", cGL: "" }] }));
+    assert.doesNotMatch(view(), /data-needs-first/);
+    prod.value = "TUBE-T8";
+    prod.on.change();
+    await settle();
+    assert.ok(view().includes(`<span class="help warn" data-needs-first role="status">${msg}</span>`));
+    assert.match(view(), /<div class="field span-2 invalid"><label for="f-cCustomer">/);
+    assert.ok(!calls.some((c) => c.url.includes("/calc")), "nothing asked to the server without a customer");
+    card.querySelectorAll = was;
+
+    // a line added
+    cust.tagName = "SELECT";
+    await openForm("salesinvoices", "5", salesInvoice({ cCustomer: "", lines: [] }));
+    assert.doesNotMatch(view(), /data-needs-first/);
+    el("[data-add]").on.click();
+    assert.ok(view().includes(msg));
+    assert.match(view(), /<div class="field span-2 invalid"><label for="f-cCustomer">/);
+    // the customer picked: the message goes, the lines are calculated with it
+    cust.value = "C1";
+    cust.on.change();
+    await settle();
+    const c = take("sales-invoices/5/calc");
+    assert.equal(c.method, "POST");
+    c.ok(salesInvoice({ cCustomer: "C1", lines: [{ cProduct: "", cDescription: "", dQty: "1", cUOM: "", cGL: "" }] }));
+    await settle();
+    assert.doesNotMatch(view(), /data-needs-first/);
+    assert.doesNotMatch(view(), /<div class="field span-2 invalid"><label for="f-cCustomer">/);
+    // a customer already there: no message when a line is added
+    el("[data-add]").on.click();
+    assert.doesNotMatch(view(), /data-needs-first/);
+  } finally {
+    card.querySelectorAll = was;
+    delete cust.tagName;
+    cust.value = "";
+    document.querySelector = realQuery;
     calls = [];
   }
 });

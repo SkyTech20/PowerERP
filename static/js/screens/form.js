@@ -1,6 +1,6 @@
 /* PowerERP: Generic form screen of a resource (create / edit). */
 import { $, $$, api, decimalShown, enc, esc, isDecimalField, money, num, numOnly, sourceBadge, t, toast } from "../core.js";
-import { bindDatalist, bindLookup, lookupOptions, lookupRows } from "../lookups.js";
+import { bindDatalist, bindLookup, expandSelect, lookupOptions, lookupRows, shortenSelect } from "../lookups.js";
 import { decorateHelp, helpButton } from "../helpui.js";
 import { canOn } from "../routes.js";
 import { RES } from "../registry.js";
@@ -58,6 +58,46 @@ export function glWarnings(lines, productField) {
   return missing.length ? [t("common.noGL", { list: missing.join(", ") })] : [];
 }
 
+// The secondary columns of a grid (c.sub: the GL account, cost center and project of a document line) are not
+// columns: each line has a row under it with them, closed until its button opens it. The open rows are kept by line
+// index; shiftOpen: the open rows once the line `removed` is taken out (the lines after it move up one).
+export function shiftOpen(open, removed) {
+  return new Set([...(open || [])].filter((i) => i !== removed).map((i) => (i > removed ? i - 1 : i)));
+}
+// The ⚠ of a line instead of its ⚙: the text key (c.flag) of the first secondary column left empty on it (the GL
+// account), else null. With `product` (L.product, the product field of the line), only a line with a product is
+// flagged: the same lines as the totals' "Lines without a GL account" (linesWithoutGL).
+export function subFlag(subs, ln, product) {
+  if (product && blank(ln[product])) return null;
+  const c = (subs || []).find((x) => x.flag && blank(ln[x.f]));
+  return c ? c.flag : null;
+}
+// What the ⚙ / ⚠ button of a line shows: its icon, whether it has the warn style (flagged, or a save error on a field
+// of its row), its title and its aria-label
+export function subToggle(subs, ln, product, subError) {
+  const flag = subFlag(subs, ln, product);
+  const title = flag ? t(flag) : t("common.accounting");
+  return { text: flag ? "⚠" : "⚙", warn: !!flag || !!subError, title, label: flag ? `${t("common.accounting")} — ${title}` : title };
+}
+// The line a save error points at, in a grid without a detail: the server's detail starts with its number (from 1,
+// "2: 9999"), and the field is the column whose c.codes lists the error code. null: no such line, or no column claims
+// the code (e.g. a tax group error of a sales line: not a field of the grid, the toast says it).
+export function lineErrorAt(L, code, detail, rows) {
+  const m = /^\s*(\d+)\s*:/.exec(String(detail == null ? "" : detail));
+  if (!L || L.detail || !m) return null;
+  const i = +m[1] - 1;
+  if (i < 0 || i >= (rows || []).length) return null;
+  const col = L.cols.find((c) => (c.codes || []).includes(code));
+  return col ? { i, f: col.f } : null;
+}
+// The narrowest a grid's table is drawn when it has many columns (its columns by their width class; a lookup that
+// shows "code — label" 220px); a narrower screen scrolls the table instead of squeezing it
+// (w-code: a short code with its select arrow; w-prod / w-desc: the product and description, sharing what is left)
+const COL_WIDTH = { "w-xs": 64, "w-code": 96, "w-sm": 90, "w-md": 130, "w-lg": 140, "w-prod": 100, "w-desc": 100 };
+export function gridMinWidth(cols, extra = 0) {
+  return cols.reduce((s, c) => s + (c.lookup && !c.short ? Math.max(220, COL_WIDTH[c.w] || 0) : COL_WIDTH[c.w] || 110), 0) + extra;
+}
+
 // The answer of a recalculation (R.recalc) with what the user typed while it was out put back: edits.fields are
 // fields of the record, edits.lines [grid key, line, field] cells of a line; sent[key] holds the lines of each grid
 // as they were sent (the answer's line i is the line sent at i). cur is the record as it is now.
@@ -84,7 +124,9 @@ export function focusKey(el) {
   if (el.dataset.lf) {
     const grid = up("[data-grid]");
     const tr = up("tr[data-line]");
-    if (!grid || (!tr && !up("[data-panel]"))) return null;
+    const sub = tr ? null : up("tr[data-sub]"); // a field of the secondary row of a line
+    if (!grid || (!tr && !sub && !up("[data-panel]"))) return null;
+    if (sub) return { grid: grid.dataset.grid, line: sub.dataset.sub, sub: true, lf: el.dataset.lf, ...sel };
     return { grid: grid.dataset.grid, line: tr ? tr.dataset.line : null, lf: el.dataset.lf, ...sel };
   }
   if (el.dataset.f) return { f: el.dataset.f, totals: !!up("#totals"), ...sel };
@@ -96,7 +138,7 @@ export function focusSelector(key) {
   if (!key) return null;
   const q = (v) => String(v).replace(/["\\]/g, "\\$&");
   if (key.lf) {
-    const where = key.line == null ? "[data-panel]" : `tr[data-line="${q(key.line)}"]`;
+    const where = key.line == null ? "[data-panel]" : `tr[${key.sub ? "data-sub" : "data-line"}="${q(key.line)}"]`;
     return `[data-grid="${q(key.grid)}"] ${where} [data-lf="${q(key.lf)}"]`;
   }
   if (key.f) return `${key.totals ? "#totals" : "#form"} [data-f="${q(key.f)}"]`;
@@ -166,7 +208,15 @@ export const isFree = (fd, model) => (typeof fd.free === "function" ? !!fd.free(
 // Resource options: parent(model) (the route that Back / Cancel / Delete go to, e.g. a location's warehouse; else
 // R.route; parentTab: the tab of the parent's form to open, parentLabel(model): its name in the crumbs), lines (recalcOnRemove: R.recalc after a line is removed), grids (other child lists: [{ key, title, help, cols, newLine, show, tab }]), totals ({ sub, extras, total, readonly: extras only shown (calculated by the server), recalc: extras whose change calls R.recalc, note: key of a help text under them, warnings: field of the record with the warnings of the server's calculation }), recalcOnOpen (R.recalc once when a saved, editable record opens; true or a function of the record),
 // a line column's ph (placeholder text key), a line column's fmt(value, line, model) -> HTML (a value calculated by the
-// server, shown and never typed: e.g. the match of a supplier invoice line), lines.minWidth (px: a wide grid scrolls instead of squeezing its columns), locked(model, isNew), actions (a field's readonly and a line column's show can be functions of the record), panel { html(model), bind(model, { path, live(), reload(record) -> drawn (bool), error(e), action(id) }), tab, onNew } and panels (more of them); stayAfterCreate (afterSave: open the record after Create instead of going back to the list).
+// server, shown and never typed: e.g. the match of a supplier invoice line), a line column's ro (calculated: shown as
+// text, data-ro), sub (a secondary column: in the row under the line, opened by its ⚙; flag: the text key of the ⚠ shown
+// instead when it is empty; codes: the save error codes that point at it, see lineErrorAt), short (a lookup showing its
+// code only while closed),
+// lines.foot(model) (HTML at the bottom of the lines card, e.g. the totals of a sales invoice), lines.product (the
+// product field of a line: only a line with a product gets the ⚠ of its flag column), needsFirst { f, msg } (a field
+// the lines need before anything is calculated, e.g. the customer of a sales invoice: a line added or a line field
+// with recalc changed while it is empty shows msg in the lines card and marks the field, without blocking anything),
+// lines.minWidth (px: a wide grid scrolls instead of squeezing its columns; else gridMinWidth), locked(model, isNew), actions (a field's readonly and a line column's show can be functions of the record), panel { html(model), bind(model, { path, live(), reload(record) -> drawn (bool), error(e), action(id) }), tab, onNew } and panels (more of them); stayAfterCreate (afterSave: open the record after Create instead of going back to the list).
 // warnings(model) -> Promise of { field: message }: shown under those fields (not errors: saving still decides),
 // checked again on every change of the form (e.g. a product unit with no conversion to its stock unit).
 // recalc(model, { path, field, line }) -> Promise of the model calculated by the server: called when a field or a
@@ -194,10 +244,21 @@ export function formView(key, id) {
   const pickFills = {}; // field with fillBlank -> { field: value its last pick filled } (fillBlanks)
   const picked = {}; // grid with a detail -> index of the line shown in its panel
   let lineError = null; // { key, i, f, code }: the line (and its field) refused on save
+  const subOpen = {}; // grid key -> Set of the line indexes whose secondary row (c.sub columns) is open
+  const openOf = (key) => (subOpen[key] = subOpen[key] || new Set());
   clearLookups();
   const live = navGuard(); // false once the user has moved to another screen: nothing is drawn any more
   let openRecalcDone = false; // R.recalcOnOpen: asked once, at the first drawing of the record
   let busy = false; // a save or a delete is out: its buttons are disabled, a second click does nothing
+  // R.needsFirst: the lines were touched while its field is empty (the customer of a sales invoice): its message shows
+  let needFirst = false;
+  const needsNow = () => needFirst && !!R.needsFirst && blank(model[R.needsFirst.f]);
+  // a line added or changed: true when the message has to be drawn now (it was not shown yet)
+  const askFirst = () => {
+    if (!R.needsFirst || locked || needFirst || !blank(model[R.needsFirst.f])) return false;
+    needFirst = true;
+    return true;
+  };
   // While a recalculation is out: what the user changes meanwhile (merged into its answer, see mergeEdits)
   let pending = null;
   const touch = (f) => { if (pending) pending.fields.add(f); };
@@ -224,7 +285,9 @@ export function formView(key, id) {
     const label = `<label for="f-${fd.f}">${esc(t(fd.l))}${required ? '<span class="req">*</span>' : ""}</label>`;
     const err = errors[fd.f] ? `<span class="err">${esc(t("err." + errors[fd.f]))}</span>` : "";
     const help = fd.help ? `<span class="help">${esc(t(fd.help))}</span>` : "";
-    const cls = `field ${fd.span === 4 ? "span-4" : fd.span >= 2 ? "span-2" : ""} ${errors[fd.f] ? "invalid" : ""}`;
+    // a field the lines need first is marked (no error: nothing is blocked)
+    const need = needsNow() && R.needsFirst.f === fd.f;
+    const cls = `field ${fd.span === 4 ? "span-4" : fd.span >= 2 ? "span-2" : ""} ${errors[fd.f] || need ? "invalid" : ""}`;
     if (fd.type === "check") {
       return `<div class="${cls}"><label class="check"><input type="checkbox" id="f-${fd.f}" data-f="${fd.f}" ${v ? "checked" : ""} ${ro ? "disabled" : ""}> ${esc(t(fd.l))}</label>${help}${err}</div>`;
     }
@@ -269,16 +332,20 @@ export function formView(key, id) {
     }).catch(() => {});
   }
 
-  function lineCell(c, ln) {
+  // A cell of a line (id: the input's id, for the label of a field of the secondary row)
+  function lineCell(c, ln, id) {
     if (c.fmt) return `<span class="cell-calc" data-cell="${c.f}">${c.fmt(ln[c.f], ln, model)}</span>`;
+    const shown = c.n && isDecimalField(c.f) ? decimalShown(ln[c.f]) : ln[c.f];
+    // calculated by the server (net price, amount, tax...): text, not a grey input
+    if (c.ro && c.type !== "check" && c.type !== "select") return `<span class="cell-ro" data-ro="${c.f}">${esc(shown)}</span>`;
     const ro = locked || c.ro;
-    const aria = `aria-label="${esc(c.raw ? c.l : t(c.l))}"`;
+    const aria = `${id ? `id="${id}" ` : ""}aria-label="${esc(c.raw ? c.l : t(c.l))}"`;
     if (c.type === "check") return `<input type="checkbox" data-lf="${c.f}" ${ln[c.f] ? "checked" : ""} ${ro ? "disabled" : ""} ${aria}>`;
     if (c.type === "select") {
       return `<select data-lf="${c.f}" ${ro ? "disabled" : ""} ${aria}>${c.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ln[c.f] == null ? "" : ln[c.f]) === ov ? "selected" : ""}>${esc(c.rawOpt ? ol : t(ol))}</option>`).join("")}</select>`;
     }
-    if (c.lookup && !ro) return `<select data-lf="${c.f}" data-lookup="${c.lookup}" ${aria}>${lookupOptions([], ln[c.f])}</select>`;
-    return `<input type="${c.type === "date" || c.type === "time" ? c.type : "text"}" data-lf="${c.f}" value="${esc(c.n && isDecimalField(c.f) ? decimalShown(ln[c.f]) : ln[c.f])}" ${c.n ? 'inputmode="decimal" data-num="1" style="text-align:right"' : ""} ${c.ph && !ro ? `placeholder="${esc(t(c.ph))}"` : ""} ${ro ? "readonly" : ""} ${aria}>`;
+    if (c.lookup && !ro) return `<select data-lf="${c.f}" data-lookup="${c.lookup}" ${c.short ? 'data-short="1"' : ""} ${aria}>${lookupOptions([], ln[c.f], c.short)}</select>`;
+    return `<input type="${c.type === "date" || c.type === "time" ? c.type : "text"}" data-lf="${c.f}" value="${esc(shown)}" ${c.n ? 'inputmode="decimal" data-num="1" style="text-align:right"' : ""} ${c.ph && !ro ? `placeholder="${esc(t(c.ph))}"` : ""} ${ro ? "readonly" : ""} ${aria}>`;
   }
 
   // A field of the line shown in the panel of a grid with a detail
@@ -346,18 +413,71 @@ export function formView(key, id) {
     if (L.detail) return detailHtml(L, key);
     const rows = model[key] || [];
     const amount = key === "lines" && L.amount;
-    const cols = L.cols.filter((c) => !c.show || c.show(model)); // a column can depend on the record (show)
-    const head = cols.map((c) => `<th class="${c.n ? "num" : ""}" data-col="${c.f}">${esc(c.raw ? c.l : t(c.l))}</th>`).join("")
-      + (amount ? `<th class="num">${esc(t(L.amountLabel))}</th>` : "") + (locked ? "" : "<th></th>");
-    const body = rows.map((ln, i) => `<tr data-line="${i}" class="${L.rowClass ? L.rowClass(ln) : ""}">${cols.map((c) => `<td class="${c.w}">${lineCell(c, ln)}</td>`).join("")}
-      ${amount ? `<td class="num" data-amount>${esc(money(L.amount(ln), cur()))}</td>` : ""}
-      ${locked ? "" : `<td><button type="button" class="link-btn" data-remove="${i}" title="${esc(t("common.removeLine"))}">✕</button></td>`}</tr>`).join("");
-    const addBtn = locked ? "" : `<button type="button" class="btn small" ${key === "lines" ? 'id="addLine"' : ""} data-add style="margin-left:auto">＋ ${esc(t("common.addLine"))}</button>`;
+    const shownCols = L.cols.filter((c) => !c.show || c.show(model)); // a column can depend on the record (show)
+    const cols = shownCols.filter((c) => !c.sub);
+    const subs = shownCols.filter((c) => c.sub); // in the secondary row of each line
+    const open = openOf(key);
+    [...open].forEach((i) => { if (i >= rows.length) open.delete(i); });
+    const label = (c) => esc(c.raw ? c.l : t(c.l));
+    // the width class on the header too: an empty grid has the same columns as one with lines
+    const head = cols.map((c) => `<th class="${c.w || ""} ${c.n ? "num" : ""}" data-col="${c.f}">${label(c)}</th>`).join("")
+      + (amount ? `<th class="num">${esc(t(L.amountLabel))}</th>` : "")
+      // the titles of the ⚙ and ✕ columns, in small
+      + (subs.length ? `<th class="sub-col btn-col">${esc(t("common.accounting"))}</th>` : "") + (locked ? "" : `<th class="del-col btn-col">${esc(t("common.delete"))}</th>`);
+    const span = cols.length + (amount ? 1 : 0) + (subs.length ? 1 : 0) + (locked ? 0 : 1);
+    const bad = (i, f) => !!lineError && lineError.key === key && lineError.i === i && (f === undefined || lineError.f === f);
+    const errText = () => `<span class="err">${esc(t("err." + lineError.code))}</span>`;
+    const subBad = (i) => bad(i) && subs.some((c) => c.f === lineError.f); // a save error in the row of the line
+    const body = rows.map((ln, i) => {
+      const isOpen = open.has(i);
+      const tg = subToggle(subs, ln, L.product, subBad(i));
+      const toggle = subs.length ? `<td class="sub-col"><button type="button" class="sub-btn${tg.warn ? " warn" : ""}" data-sub-toggle="${i}" aria-expanded="${isOpen}" aria-controls="sub-${key}-${i}"
+        title="${esc(tg.title)}" aria-label="${esc(tg.label)}">${tg.text}</button></td>` : "";
+      const subRow = subs.length ? `<tr class="sub-row" data-sub="${i}" id="sub-${key}-${i}" ${isOpen ? "" : "hidden"}><td colspan="${span}"><div class="sub-fields">${subs.map((c) => {
+        const id = `sl-${key}-${i}-${c.f}`;
+        return `<div class="field ${bad(i, c.f) ? "invalid" : ""}"><label for="${id}">${label(c)}</label>${lineCell(c, ln, id)}${bad(i, c.f) ? errText() : ""}</div>`;
+      }).join("")}</div></td></tr>` : "";
+      return `<tr data-line="${i}" class="${L.rowClass ? L.rowClass(ln) : ""} ${bad(i) ? "invalid" : ""}">${cols.map((c) => `<td class="${c.w || ""} ${c.n ? "num" : ""} ${bad(i, c.f) ? "invalid" : ""}">${lineCell(c, ln)}</td>`).join("")}
+      ${amount ? `<td class="num" data-amount>${esc(money(L.amount(ln), cur()))}</td>` : ""}${toggle}
+      ${locked ? "" : `<td><button type="button" class="link-btn" data-remove="${i}" title="${esc(t("common.removeLine"))}">✕</button></td>`}</tr>${subRow}`;
+    }).join("");
+    const allOpen = rows.length > 0 && rows.every((_, i) => open.has(i));
+    const subAll = subs.length && rows.length
+      ? `<button type="button" class="btn small" data-sub-all aria-pressed="${allOpen}" style="margin-left:auto">${esc(t(allOpen ? "common.hideAccounting" : "common.showAccounting"))}</button>` : "";
+    const addBtn = locked ? "" : `<button type="button" class="btn small" ${key === "lines" ? 'id="addLine"' : ""} data-add ${subAll ? "" : 'style="margin-left:auto"'}>＋ ${esc(t("common.addLine"))}</button>`;
     const help = L.helpOf ? L.helpOf(model) : L.help;
-    return `<div class="card" data-grid="${key}"><div class="card-head"><h2>${esc(t(L.title || "common.lines"))}</h2>${help ? `<span class="help muted">${esc(t(help))}</span>` : ""}${addBtn}</div>
-      <div class="table-wrap"><table class="grid lines" ${L.minWidth || cols.length > 8 ? `style="min-width:${L.minWidth || cols.length * 115}px"` : ""}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
+    const minWidth = L.minWidth || (cols.length > 8 ? gridMinWidth(cols, (amount ? 100 : 0) + (subs.length ? 64 : 0) + (locked ? 0 : 56)) : 0);
+    return `<div class="card" data-grid="${key}"><div class="card-head"><h2>${esc(t(L.title || "common.lines"))}</h2>${help ? `<span class="help muted">${esc(t(help))}</span>` : ""}${key === "lines" && needsNow() ? `<span class="help warn" data-needs-first role="status">${esc(t(R.needsFirst.msg))}</span>` : ""}${subAll}${addBtn}</div>
+      <div class="table-wrap"><table class="grid lines" ${minWidth ? `style="min-width:${minWidth}px"` : ""}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
       ${rows.length ? "" : `<div class="empty">${esc(t("common.noLines"))}</div>`}</div>
-      ${key === "lines" && R.totals ? '<div class="totals" id="totals"></div>' : ""}</div>`;
+      ${key === "lines" && R.totals ? '<div class="totals" id="totals"></div>' : ""}${L.foot ? L.foot(model) : ""}</div>`;
+  }
+
+  // The secondary rows of a grid drawn again in place (open / closed, the buttons' state): the focus stays on the button
+  function showSubs(card, key) {
+    const open = openOf(key);
+    const n = (model[key] || []).length;
+    $$("tr[data-sub]", card).forEach((tr) => { tr.hidden = !open.has(+tr.dataset.sub); });
+    $$("[data-sub-toggle]", card).forEach((b) => b.setAttribute("aria-expanded", String(open.has(+b.dataset.subToggle))));
+    const all = $("[data-sub-all]", card);
+    if (!all) return;
+    const every = n > 0 && [...Array(n).keys()].every((i) => open.has(i));
+    all.textContent = t(every ? "common.hideAccounting" : "common.showAccounting");
+    all.setAttribute("aria-pressed", String(every));
+  }
+
+  // The ⚙ / ⚠ of line i drawn again in place, once a field of the line changed (a GL account picked in its row)
+  function refreshToggle(card, L, key, i) {
+    const b = $(`[data-sub-toggle="${i}"]`, card);
+    const ln = (model[key] || [])[i];
+    if (!b || !ln) return;
+    const subs = L.cols.filter((c) => c.sub && (!c.show || c.show(model)));
+    const bad = !!lineError && lineError.key === key && lineError.i === i && subs.some((c) => c.f === lineError.f);
+    const tg = subToggle(subs, ln, L.product, bad);
+    b.textContent = tg.text;
+    b.className = "sub-btn" + (tg.warn ? " warn" : "");
+    b.title = tg.title;
+    b.setAttribute("aria-label", tg.label);
   }
 
   function totalsFigures() {
@@ -383,11 +503,12 @@ export function formView(key, id) {
     // the field being typed in keeps its text, the others show their decimals
     const typing = document.activeElement && document.activeElement.id;
     const shown = (f) => (typing === "t-" + f ? model[f] : decimalShown(model[f]));
-    return `<table><tr><td>${esc(t("f." + T.sub))}</td><td data-total-sub>${esc(money(sub, cur()))}</td></tr>
+    // the warnings and the note beside the table, on its left; the block sits at the right under the lines
+    return `<div class="totals-side"><div data-total-warn>${totalsWarnHtml()}</div>
+      ${T.note ? `<p class="help tax-note">${esc(t(T.note))}</p>` : ""}</div>
+      <table><tr><td>${esc(t("f." + T.sub))}</td><td data-total-sub>${esc(money(sub, cur()))}</td></tr>
       ${T.extras.map((f) => `<tr><td><label for="t-${f}">${esc(t("f." + f))}</label></td><td><input type="text" id="t-${f}" data-f="${f}" inputmode="decimal" value="${esc(shown(f))}" ${shownOnly(f) ? "readonly" : ""}></td></tr>`).join("")}
-      <tr class="grand"><td>${esc(t("f." + T.total))}</td><td data-total-grand>${esc(money(total, cur()))}</td></tr></table>
-      <div data-total-warn>${totalsWarnHtml()}</div>
-      ${T.note ? `<p class="help tax-note">${esc(t(T.note))}</p>` : ""}`;
+      <tr class="grand"><td>${esc(t("f." + T.total))}</td><td data-total-grand>${esc(money(total, cur()))}</td></tr></table>`;
   }
 
   // The amounts and totals after a key typed: updated in place. The totals' inputs are never replaced here, so the
@@ -441,6 +562,7 @@ export function formView(key, id) {
       if (!model.CodeFournisseur) { model.CodeFournisseur = p.cSupplierCode; model.Fournisseur = p.cSupplierName; }
       if (!(model.lines || []).some((l) => l.CodeArticle || l.Description)) {
         model.lines = receptionLinesFromPo(p.lines);
+        delete subOpen.lines; // other lines: none open
       }
       render();
       recalc("NoBonCommande", null); // the server's taxes of the lines just filled in
@@ -458,6 +580,7 @@ export function formView(key, id) {
       const done = applyFill(model, fd.f, before, res, R.lines && R.lines.typed, () => confirm(t("common.replaceLines")));
       // declined: the field is back to its value, so it is no longer an edit made during a recalculation
       if (!done.applied && pending) pending.fields.delete(fd.f);
+      if (done.applied && res.lines && res.lines.length) delete subOpen.lines; // other lines: none open
       if (done.empty) toast(t(done.empty));
       render();
     }
@@ -476,6 +599,7 @@ export function formView(key, id) {
     R.sections.flatMap((s) => s.fields).forEach((fd) => {
       if (fd.fillBlank && pickFills[fd.f]) dropFills(model, fillFields(fd, model), pickFills[fd.f]).forEach(touch);
     });
+    if (needFirst && R.needsFirst && !blank(model[R.needsFirst.f])) needFirst = false; // given: the message goes
     // read-only: the record says so (e.g. a posted invoice), or the role may not change it
     locked = !!(R.locked && R.locked(model, isNew)) || (!isNew && !canOn(R, "edit"));
     const title = isNew ? t(R.newTitle) : `${t(R.oneOf ? R.oneOf(model) : R.one)} ${R.label(model)}`;
@@ -714,14 +838,46 @@ export function formView(key, id) {
     const card = $(`[data-grid="${key}"]`);
     if (!card) return;
     if (L.detail) { bindDetail(L, key, card); return; }
+    // the ⚙ of a line opens / closes its secondary row; "Show accounting" all of them (drawn again in place)
+    card.addEventListener("click", (e) => {
+      const at = e.target && e.target.closest ? e.target : null;
+      const one = at && at.closest("[data-sub-toggle]");
+      const all = at && !one && at.closest("[data-sub-all]");
+      if (!one && !all) return;
+      const open = openOf(key);
+      const n = (model[key] || []).length;
+      if (one) {
+        const i = +one.dataset.subToggle;
+        if (open.has(i)) open.delete(i); else open.add(i);
+      } else if (n && [...Array(n).keys()].every((i) => open.has(i))) open.clear();
+      else for (let i = 0; i < n; i++) open.add(i);
+      showSubs(card, key);
+    });
+    // the fields whose change can turn the ⚙ of a line into ⚠ or back (the GL account, the product)
+    const flagging = [...L.cols.filter((c) => c.sub && c.flag).map((c) => c.f), ...(L.product ? [L.product] : [])];
     $$("tr[data-line]", card).forEach((tr) => {
-      const ln = model[key][+tr.dataset.line];
-      $$("[data-lf]", tr).forEach((el) => {
+      const i = +tr.dataset.line;
+      const ln = model[key][i];
+      const sub = $(`tr[data-sub="${tr.dataset.line}"]`, card); // the fields of its secondary row are its cells too
+      [...$$("[data-lf]", tr), ...(sub ? $$("[data-lf]", sub) : [])].forEach((el) => {
         const col = L.cols.find((c) => c.f === el.dataset.lf) || {};
+        const changed = () => { if (flagging.includes(el.dataset.lf)) refreshToggle(card, L, key, i); };
+        if (el.dataset.short) { // closed: the code only; opened (click, touch, the keys that open it): "code — label"
+          const expand = () => expandSelect(el);
+          ["mousedown", "pointerdown", "touchstart"].forEach((ev) => el.addEventListener(ev, expand));
+          el.addEventListener("keydown", (e) => { if (["F4", " ", "Enter", "ArrowDown", "ArrowUp"].includes(e.key)) expand(); });
+          el.addEventListener("blur", () => shortenSelect(el));
+          el.addEventListener("change", () => shortenSelect(el));
+        }
         if (el.type === "checkbox" || el.tagName === "SELECT") {
-          el.addEventListener("change", () => { ln[el.dataset.lf] = el.type === "checkbox" ? el.checked : el.value; touchLine(key, ln, el.dataset.lf); });
+          el.addEventListener("change", () => { ln[el.dataset.lf] = el.type === "checkbox" ? el.checked : el.value; touchLine(key, ln, el.dataset.lf); changed(); });
         } else {
-          const onInput = () => { ln[el.dataset.lf] = el.dataset.num ? numOnly(el) : el.value; touchLine(key, ln, el.dataset.lf); refreshAmounts(); };
+          const onInput = () => {
+            ln[el.dataset.lf] = el.dataset.num ? numOnly(el) : el.value;
+            touchLine(key, ln, el.dataset.lf);
+            refreshAmounts();
+            changed();
+          };
           el.addEventListener("input", onInput);
           if (el.dataset.num && !col.int && isDecimalField(el.dataset.lf)) el.addEventListener("change", () => formatDecimal(el, onInput));
         }
@@ -734,8 +890,10 @@ export function formView(key, id) {
               ln[col.fill] = label;
               touchLine(key, ln, col.fill);
               const target = $(`[data-lf="${col.fill}"]`, tr);
-              if (target) target.value = label;
+              const text = $(`[data-ro="${col.fill}"]`, tr); // a read-only column: text
+              if (target) target.value = label; else if (text) text.textContent = label;
             }
+            changed();
             if (col.recalc) recalc(el.dataset.lf, ln);
             else refreshers.forEach((f) => f()); // e.g. the units of the product just picked on this line
           }, col.lookupParams ? () => col.lookupParams(model, ln) : null);
@@ -744,7 +902,10 @@ export function formView(key, id) {
       });
     });
     $$("[data-remove]", card).forEach((b) => b.addEventListener("click", () => {
-      model[key].splice(+b.dataset.remove, 1);
+      const r = +b.dataset.remove;
+      model[key].splice(r, 1);
+      subOpen[key] = shiftOpen(subOpen[key], r); // the open rows follow their lines
+      if (lineError && lineError.key === key) lineError = null;
       touchRows();
       render();
       if (L.recalcOnRemove) recalc(null, null); // e.g. the taxes of a PO without that line
@@ -755,6 +916,7 @@ export function formView(key, id) {
         model[key] = model[key] || [];
         model[key].push(L.newLine ? L.newLine(model) : {});
         touchRows();
+        if (key === "lines") askFirst();
         render();
         const rows = $$("tr[data-line]", $(`[data-grid="${key}"]`));
         const first = rows.length && $("input[data-lf]:not([data-lf=cUnique]):not([readonly])", rows[rows.length - 1]);
@@ -769,6 +931,18 @@ export function formView(key, id) {
   let recalcToken = 0;
   async function recalc(field, line) {
     if (!R.recalc || locked) return;
+    if (line && askFirst()) { // a line changed with the customer still empty: say so (the focus stays where it was)
+      const active = document.activeElement;
+      const keep = $("#form") && active && $("#form").contains(active) ? focusKey(active) : null;
+      render();
+      restoreFocus(keep);
+    } else if (needFirst && R.needsFirst && field === R.needsFirst.f && !blank(model[field])) {
+      needFirst = false; // given: the message goes at once (the answer draws the form again)
+      $$("[data-needs-first]").forEach((el) => el.remove());
+      const input = $(`#f-${field}`);
+      const box = input && input.closest ? input.closest(".field") : null;
+      if (box) box.classList.remove("invalid");
+    }
     const token = ++recalcToken;
     const sent = {};
     Object.keys(model).forEach((k) => { if (Array.isArray(model[k])) sent[k] = [...model[k]]; });
@@ -820,6 +994,13 @@ export function formView(key, id) {
     const G = e.field && (R.grids || []).find((g) => g.key === e.field && g.detail && g.detail.errorAt);
     const at = G && e.detail ? G.detail.errorAt(e.detail, model[G.key] || [], e.code) : null;
     if (at && at.i >= 0) { picked[G.key] = at.i; lineError = { key: G.key, i: at.i, f: at.f, code: e.code }; }
+    // a line of a grid without a detail ("2: 9999"): marked, and its secondary row opened when the field is there
+    const P = e.field && !G ? (e.field === "lines" && R.lines ? R.lines : (R.grids || []).find((g) => g.key === e.field)) : null;
+    const line = P ? lineErrorAt(P, e.code, e.detail, model[e.field] || []) : null;
+    if (line) {
+      lineError = { key: e.field, i: line.i, f: line.f, code: e.code };
+      if (P.cols.some((c) => c.sub && c.f === line.f)) openOf(e.field).add(line.i);
+    }
     if (e.field) { errors[e.field] = e.code; render(); }
     let msg = t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic");
     if (e.detail) msg += " (" + e.detail + ")";

@@ -195,11 +195,45 @@ input[readonly] { background: var(--surface-2); color: var(--muted); }
 .lines input { padding: 5px 7px; font-size: 13px; }
 .lines td { padding: 4px 6px; }
 .lines th { padding: 6px; }
-.lines .w-xs { width: 70px; }
-.lines .w-sm { width: 100px; }
-.lines .w-md { width: 140px; }
-.lines .w-lg { min-width: 220px; }
-.totals { display: flex; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--border); }
+/* widths by content: numbers and codes narrow, the text columns (w-lg) share what is left; headers may wrap */
+.lines th { white-space: normal; vertical-align: bottom; }
+/* every cell from the top: a product with its name under it makes its row taller, the other cells stay level */
+.lines td { vertical-align: top; }
+.lines .w-xs { width: 64px; }
+.lines .w-code { width: 96px; } /* a 2-4 letter code and the select arrow */
+.lines .w-sm { width: 90px; }
+.lines .w-md { width: 130px; }
+.lines .w-lg { min-width: 140px; }
+/* the product and the description share the space left (the percentages keep a long list from widening the product) */
+.lines .w-prod { width: 30%; min-width: 100px; }
+.lines .w-desc { width: 35%; min-width: 100px; }
+.lines select { max-width: 100%; }
+/* a calculated value (ro): text on the baseline of the inputs' text (border 1 + padding 5), right-aligned for a number */
+.lines .cell-ro { display: block; padding: 6px 0; font-size: 13px; line-height: normal; font-variant-numeric: tabular-nums; }
+.lines td > input[type=checkbox] { margin-top: 7px; }
+.lines td > .link-btn { margin-top: 3px; }
+/* the titles over the ⚙ and ✕ columns: small, they do not widen them much */
+.lines th.btn-col { font-size: 10px; text-transform: none; letter-spacing: 0; text-align: center; padding: 6px 2px; }
+/* a field the lines need first (the customer of a sales invoice): the message in the head of the lines card */
+.card-head .help.warn { color: var(--warning); font-size: 12px; font-weight: 600; }
+.lines td.invalid input, .lines td.invalid select { border-color: var(--danger); }
+table.grid.lines tr.invalid > td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+/* the secondary row of a line (its accounting): closed until its ⚙ opens it */
+.lines th.sub-col, .lines td.sub-col { width: 36px; padding-left: 2px; padding-right: 2px; text-align: center; }
+.lines th.del-col { width: 40px; }
+.sub-btn { background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; font-size: 15px; line-height: 1; padding: 4px 6px; margin-top: 2px; color: var(--muted); }
+.sub-btn:hover, .sub-btn[aria-expanded="true"] { border-color: var(--border); background: var(--surface-2); color: var(--text); }
+.sub-btn.warn { color: var(--warning); }
+table.grid.lines tr.sub-row > td { background: var(--surface-2); padding: 6px 12px 10px 24px; white-space: normal; }
+table.grid.lines tr:has(+ tr.sub-row:not([hidden])) > td { border-bottom-color: transparent; }
+.sub-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; max-width: 1100px; }
+.sub-fields .field label { font-size: 12px; }
+table.grid.lines .sub-row select[data-lookup] { min-width: 0; }
+/* the totals under the lines, on the right; their warnings and note beside them, on their left */
+.totals { display: flex; justify-content: flex-end; align-items: flex-start; gap: 24px; padding: 12px 16px; border-top: 1px solid var(--border); }
+.totals-side { flex: 0 1 460px; min-width: 0; font-size: 11px; }
+.totals-side p { margin: 0 0 6px; }
+.totals-side .warn { color: var(--warning); font-size: 12px; }
 .totals table td { padding: 3px 10px; }
 .totals table td:last-child { text-align: right; font-variant-numeric: tabular-nums; min-width: 120px; }
 .totals tr.grand td { font-weight: 700; font-size: 15px; border-top: 1px solid var(--border); padding-top: 6px; }
@@ -250,10 +284,10 @@ input[readonly] { background: var(--surface-2); color: var(--muted); }
   .field.span-2 { grid-column: auto; }
   .toolbar input[type=search] { width: 100%; }
 }
-.totals { flex-wrap: wrap; }
-.totals .tax-note { flex-basis: 100%; text-align: right; margin: 6px 10px 0; font-size: 11px; color: var(--muted); }
-.totals [data-total-warn] { flex-basis: 100%; text-align: right; margin: 6px 10px 0; font-size: 11px; color: var(--warning); }
+.totals .tax-note { font-size: 11px; color: var(--muted); }
+.totals [data-total-warn] { color: var(--warning); }
 .totals [data-total-warn]:empty { display: none; }
+@media (max-width: 760px) { .totals { flex-wrap: wrap; } .totals-side { flex-basis: 100%; } }
 
 .muted { color: #94a3b8; }
 
@@ -273,8 +307,15 @@ table.grid.lines tr.diff td { background: #fff8e6; }
 .lines .cell-calc { font-size: 12px; white-space: normal; }
 .lines .cell-calc .ok { color: var(--success, #1a7f37); font-weight: 600; }
 .lines .cell-calc .warn { color: var(--warning); }
-/* a lookup in a line shows "code — description": wide enough to read it; the column grows and .table-wrap scrolls */
-.lines select[data-lookup] { min-width: 220px; }
+/* a lookup in a line shows "code — description": wide enough to read it; the column grows and .table-wrap scrolls
+   (data-short: the code only while closed, its column stays narrow) */
+.lines select[data-lookup]:not([data-short]) { min-width: 220px; }
+/* a select showing its code only (data-short): its own arrow in a known place, small paddings, so a narrow column shows
+   "UN" or "CAISSE" whole (the browser's arrow and paddings took most of 84 px) */
+.lines select[data-short] {
+  width: 100%; appearance: none; -webkit-appearance: none; padding: 5px 22px 5px 6px; font-size: 13px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%2364748b'/%3E%3C/svg%3E") no-repeat right 7px center / 10px 6px;
+}
 .notice { border-color: #b7e3c8; background: #f1fbf5; }
 .notice .card-body { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sim-result { margin-top: 14px; }

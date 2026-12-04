@@ -147,6 +147,15 @@ class SalesInvoiceService:
             inv["lines"] = self.line_form.lines(payload, lambda ln: bool(text(ln.get("cProduct"))))
         return inv
 
+    @staticmethod
+    def _shown(payload: Row) -> Sequence[int] | None:
+        """The position in the request (as on the screen, from 1) of each line _apply keeps (a line without a
+        product is dropped); None: the payload does not change the lines (they are numbered as saved)."""
+        if "lines" not in payload:
+            return None
+        rows = payload.get("lines") or []
+        return [n for n, ln in enumerate(rows, 1) if isinstance(ln, dict) and text(ln.get("cProduct"))]
+
     def blank(self) -> Row:
         inv = self.form.blank()
         inv.update(
@@ -172,28 +181,32 @@ class SalesInvoiceService:
         )
         return inv
 
-    def calc(self, inv: Row, strict: bool = True) -> Row:
+    def calc(self, inv: Row, strict: bool = True, shown: Sequence[int] | None = None) -> Row:
         """Check the draft and fill in everything calculated (see the module's docstring). Changes inv in place.
-        strict=False (the preview): a tax rate missing is listed in inv["warnings"] instead of an error."""
+        strict=False (the preview): a tax rate missing is listed in inv["warnings"] instead of an error.
+        shown (_shown()): the screen's number of each line, used in the errors; None: their place in inv."""
+        lines = inv.get("lines", [])
+        if shown is None or len(shown) != len(lines):
+            shown = list(range(1, len(lines) + 1))
         if inv.get("cType") == "credit":
             orig = self._credit_header(inv)
             done = self._credited(orig, inv.get("iNo") or 0)
             products: dict[str, Row] = {}
-            for i, ln in enumerate(inv.get("lines", []), 1):
-                self._credit_line(inv, orig, ln, i, done, products)
+            for i, ln in enumerate(lines, 1):
+                self._credit_line(inv, orig, ln, i, done, products, shown[i - 1])
             # the invoice line credited first (decision 0026)
             credited = orig.get("lines", [])
             self._fill_accounts(inv, products, lambda ln: [credited[int(ln["iOrigLine"]) - 1]])
-            self._check_accounts(inv, strict)
+            self._check_accounts(inv, strict, shown)
             return self._totals(inv, orig["dDate"], strict, (orig, done))
         customer = self._header(inv)
         group = self.refs["tax_groups"].find(inv["cTaxGroup"]) if inv["cTaxGroup"] else None
         invoice_taxable = group is None or group.get("cTreatment") == "taxable"
         products = {}
-        for i, ln in enumerate(inv.get("lines", []), 1):
-            self._line(inv, customer, ln, i, invoice_taxable, products)
+        for ln, n in zip(lines, shown, strict=True):
+            self._line(inv, customer, ln, n, invoice_taxable, products)
         self._fill_accounts(inv, products)
-        self._check_accounts(inv, strict)
+        self._check_accounts(inv, strict, shown)
         return self._totals(inv, inv["dDate"], strict)
 
     def _fill_accounts(self, inv: Row, products: dict[str, Row], sources: Callable[[Row], Rows] | None = None) -> None:
@@ -203,11 +216,15 @@ class SalesInvoiceService:
         if fill is not None:
             fill(inv.get("lines", []), "cProduct", "sales", sources, products)
 
-    def _check_accounts(self, inv: Row, strict: bool) -> None:
-        """The accounts of the lines exist and are active (a save, a check, a post; the preview does not refuse)."""
+    def _check_accounts(self, inv: Row, strict: bool, shown: Sequence[int]) -> None:
+        """The accounts of the lines exist and are active (a save, a check, a post; the preview does not refuse).
+        A line the save dropped is an empty placeholder, so the error detail keeps the screen's number (shown)."""
         check = self.refs.get("check_lines")
         if strict and check is not None:
-            check(inv.get("lines", []))
+            rows: list[Row] = [{} for _ in range(max(shown, default=0))]
+            for ln, n in zip(inv.get("lines", []), shown, strict=True):
+                rows[n - 1] = ln
+            check(rows)
 
     def _totals(self, inv: Row, tax_date: str, strict: bool, credit: tuple[Row, Row] | None = None) -> Row:
         """The taxes on the total of the lines of each tax group (at tax_date), the totals (Decimal)."""
@@ -287,9 +304,10 @@ class SalesInvoiceService:
         return dict(customer)
 
     def _line(
-        self, inv: Row, customer: Row, ln: Row, i: int, invoice_taxable: bool, products: dict[str, Row] | None = None
+        self, inv: Row, customer: Row, ln: Row, n: int, invoice_taxable: bool, products: dict[str, Row] | None = None
     ) -> None:
-        where = f"line {i}"
+        """One line checked and priced; n: its number on the screen (the error details)."""
+        where = f"line {n}"
         prod = self.refs["products"].find(ln["cProduct"])
         if prod is None:
             raise AppError("unknown_ref", "lines", detail=f"{where}: {ln['cProduct']}")
@@ -385,9 +403,18 @@ class SalesInvoiceService:
         return orig
 
     def _credit_line(
-        self, inv: Row, orig: Row, ln: Row, i: int, done: Row, products: dict[str, Row] | None = None
+        self,
+        inv: Row,
+        orig: Row,
+        ln: Row,
+        i: int,
+        done: Row,
+        products: dict[str, Row] | None = None,
+        shown: int | None = None,
     ) -> None:
-        where = f"line {i}"
+        """Line i of the credit note (its place in inv["lines"]) checked and priced; shown: its number on the screen
+        (the error details), i if None."""
+        where = f"line {shown or i}"
         lines = orig.get("lines", [])
         n = int(ln.get("iOrigLine") or 0)
         if not n:  # the first line of the invoice with that product
@@ -476,11 +503,11 @@ class SalesInvoiceService:
         """The draft calculated from a payload, without saving it (the screen shows the prices and taxes); a tax
         rate missing is a warning here (inv["warnings"]), an error when it is saved or posted."""
         inv = copy.deepcopy(self.draft(no)) if no else self.blank()
-        return self.calc(self._apply(inv, payload), strict=False)
+        return self.calc(self._apply(inv, payload), strict=False, shown=self._shown(payload))
 
     # ---------------------------------------------------------- write
     def create(self, payload: Row) -> Row:
-        inv = self.calc(self._apply(self.blank(), payload))
+        inv = self.calc(self._apply(self.blank(), payload), shown=self._shown(payload))
         inv["iNo"] = self.numbering.next(DRAFT_SEQUENCE)
         inv["cUser"] = self.username()
         inv["dCreated"] = now()
@@ -489,7 +516,7 @@ class SalesInvoiceService:
 
     def update(self, no: int, payload: Row) -> Row:
         current = self.draft(no, lock=True)  # a post running at the same time: wait, then see it posted
-        inv = self.calc(self._apply(copy.deepcopy(current), payload))
+        inv = self.calc(self._apply(copy.deepcopy(current), payload), shown=self._shown(payload))
         self.repo.update(inv, [current["iNo"]])
         return inv
 

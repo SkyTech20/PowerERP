@@ -78,6 +78,8 @@ L'utilisateur qui a mis la réception en stock.
 
 Une ligne par article reçu. Une ligne sans article ni description est retirée à l'enregistrement. Le montant d'une ligne est la quantité reçue × le coût unitaire. Les quantités sont dans l'**unité de stock** du produit (comme les lignes du BC).
 
+Le compte GL, le centre de coûts (CC1, CC2) et le projet d'une ligne sont dans une rangée sous elle, fermée : le ⚙ au bout de la ligne l'ouvre (⚠ quand la ligne a un produit et pas de compte GL), **Afficher la comptabilité** les ouvre toutes. Un enregistrement refusé à cause de l'un d'eux ouvre la rangée de cette ligne.
+
 Pour recevoir un article en deux lots, ajoutez une deuxième ligne avec le même article et partagez la quantité.
 
 ### Article {#pur.receptions.lines.CodeArticle}
