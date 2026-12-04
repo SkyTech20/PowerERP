@@ -491,7 +491,21 @@ The goal is to test the rule from section 2: an account with *Requires a cost ce
 
 ## 15. Customers and price list
 
-**Sales > Price lists**: GROCERS, Épiceries / Grocers: CONF-FRAISE-250 3.95 from 1 and **3.75 from 48**; PATE-FRUIT-200 4.95.
+**Sales > Price lists > + New**, tab by tab:
+
+**1. General**: *Code* **GROCERS**, *Description (French)* **Épiceries**, *Description (English)* **Grocers**. *Valid from* and *Valid to* empty (always valid), *Active* ticked, *Notes* empty.
+
+**2. Prices**: **+ Add line** for each line. *Unit* empty (the product's sales unit, UN) and *Discount %* empty. Two lines for the jam: the price drops to 3.75 from 48 jars.
+
+| Product | From qty | Unit price |
+|---|---|---|
+| CONF-FRAISE-250 | 1 | 3.95 |
+| CONF-FRAISE-250 | 48 | 3.75 |
+| PATE-FRUIT-200 | 1 | 4.95 |
+
+**3. Discounts by category**: no lines. **Save**.
+
+Customers with this list (*Price list* GROCERS on the customer) pay these prices; the others pay the product's *Price 1 (list)* (4.25 and 5.50).
 
 **Sales > Customers**:
 

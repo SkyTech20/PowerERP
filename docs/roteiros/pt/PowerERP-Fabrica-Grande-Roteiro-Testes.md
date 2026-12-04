@@ -491,7 +491,21 @@ O objetivo é testar a regra da seção 2: uma conta com *Requires a cost center
 
 ## 15. Clientes e lista de preços
 
-**Sales > Price lists**: GROCERS, Épiceries / Grocers: CONF-FRAISE-250 3,95 a partir de 1 e **3,75 a partir de 48**; PATE-FRUIT-200 4,95.
+**Sales > Price lists > + New**, aba por aba:
+
+**1. General**: *Code* **GROCERS**, *Description (French)* **Épiceries**, *Description (English)* **Grocers**. *Valid from* e *Valid to* vazios (vale sempre), *Active* marcado, *Notes* vazio.
+
+**2. Prices**: **+ Add line** para cada linha. *Unit* vazio (a unidade de venda do produto, UN) e *Discount %* vazio. Duas linhas da geleia: o preço cai para 3,75 a partir de 48 potes.
+
+| Product | From qty | Unit price |
+|---|---|---|
+| CONF-FRAISE-250 | 1 | 3,95 |
+| CONF-FRAISE-250 | 48 | 3,75 |
+| PATE-FRUIT-200 | 1 | 4,95 |
+
+**3. Discounts by category**: nenhuma linha. **Save**.
+
+Os clientes com essa lista (*Price list* GROCERS no cliente) pagam estes preços; os outros pagam o *Price 1 (list)* do produto (4,25 e 5,50).
 
 **Sales > Customers**:
 
