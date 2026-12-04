@@ -109,12 +109,14 @@ Tab *Cost centers*:
 
 | Step | Value / expected |
 |---|---|
-| *Tax code* TPS | *Kind* GST, jurisdiction CA, number 701234567 RT0001, GL collected 2330, GL recoverable 2310, 100 % recoverable, rate 5 % from 2008-01-01. |
-| *Tax code* TVQ | *Kind* PST, jurisdiction QC, number 1201234567 TQ0001, GL 2340 / 2320, rate 9.975 % from 2013-01-01. |
+| *Tax code* TPS | *Description (French)* Taxe sur les produits et services, *Description (English)* Goods and Services Tax, *Kind* GST, jurisdiction CA, number 701234567 RT0001, GL collected 2330, GL recoverable 2310, 100 % recoverable, rate 5 % from 2008-01-01. |
+| *Tax code* TVQ | *Description (French)* Taxe de vente du Québec, *Description (English)* Quebec Sales Tax, *Kind* PST, jurisdiction QC, number 1201234567 TQ0001, GL 2340 / 2320, rate 9.975 % from 2013-01-01. |
 | *Tax group* QC | Québec - TPS + TVQ, *Treatment* Taxable, lines TPS and TVQ (no tax on tax). |
 | *Tax group* ZERO | Détaxé (aliments de base), *Treatment* Zero-rated, no lines. |
 | Calculate $100.00 with group QC | TPS 5.00 + TVQ 9.98 = $114.98. |
 | **Administration > System settings**, *Tax registration numbers* | The TPS and TVQ numbers show (they are printed on the invoice). |
+
+On the printed invoice, the tax line shows the description, the code and the rate: "Taxe sur les produits et services (TPS) 5 %". With "TPS" as the description, it prints "TPS (TPS) 5 %".
 
 ## 5. Units and categories
 
