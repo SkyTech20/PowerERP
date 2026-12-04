@@ -81,19 +81,25 @@ Restaure o demo. Crie uma ordem de SYRUP-STD, 100 KG (ordem 14), **Save** e **Re
 
 | Passo | Esperado |
 |---|---|
-| Card *Shop floor*, parte *1. Issue the materials* | SYRUP-BULK-AMB 101 KG, com *To issue* já preenchido. O FILTER-PAPER é *backflush*: sai sozinho quando a produção é apontada. |
-| **Show the lots** | "Ready: the stock is there." e a tabela, na ordem FEFO (vence antes, sai antes): 95 KG do barril 900102-4 (BAR-04) e 6 KG do barril 900106-2 (BAR-10). Nada se move (confira em **Inventory > Stock movements**). |
-| **Issue** | Mensagem *Materials issued*. Badge *In progress*. Histórico com "Production started". Coluna *Issued* do card *Materials* preenchida. |
-| Card *Lots made and lots used* | Em *Lots used*: 2 linhas *Issue* com valor (701,46 $ e 44,30 $) e o número do movimento; o clique abre o movimento. |
+| Depois do **Release** | A ordem abre na aba **Shop floor** (abas *Order*, *Shop floor*, *History*). No alto, a barra de progresso *1 Materials* (atual), *3 Production 0 / 100 KG*, *4 Complete* (sem *Recipe steps*: o SYRUP-STD não tem). |
+| Card *1 Issue the materials* | "1 material(s) to issue", o botão **Issue what is left** e o link **Adjust quantities ▸**. |
+| **Adjust quantities ▸** | A tabela abre: SYRUP-BULK-AMB 101 KG com *To issue* já preenchido; o FILTER-PAPER é *backflush* ("Automatic at report"): sai sozinho quando a produção é apontada. Clicar de novo fecha. |
+| **Issue what is left** | Abre uma janela com a data (hoje), "Ready: the stock is there." e a tabela, na ordem FEFO (vence antes, sai antes): 95 KG do barril 900102-4 (BAR-04) e 6 KG do barril 900106-2 (BAR-10). Nada se move ainda (confira em **Inventory > Stock movements**). **Esc** ou **Cancel** fecha sem mover nada. |
+| **Issue what is left** de novo, **Confirm the issue** | Mensagem *Materials issued*. Badge *In progress*. O card vira uma linha "✓ All materials issued" (abre a tabela, só leitura) e *Materials* fica ✓ na barra. A ordem continua na aba *Shop floor*. Aba *History* com "Production started"; aba *Order*, coluna *Issued* do card *Materials* preenchida. |
+| Aba *Lots & cost*, card *Lots made and lots used* | Em *Lots used*: 2 linhas *Issue* com valor (701,46 $ e 44,30 $) e o número do movimento; o clique abre o movimento. |
 | **Inventory > Stock movements** | 2 saídas com documento *Production* 14. |
-| **Issue** de novo | Erro "Nothing to issue: every material is issued, or the quantities are empty." |
+| De volta na ordem | Não há mais botão de consumo: "Nothing to issue" nunca aparece. |
 
 ## 10. Apontar a produção
 
 | Passo | Esperado |
 |---|---|
-| Parte *2. Report the production*: *Quantity made* 99; deixar *Lot*, *Expiry* e *Location* em automático; **Report** | Mensagem *Production reported*. Em *Lots made*: lote MO14, 99 KG, em REC (o sirop padronizado não tem localização padrão), validade 2027-11-26 (365 dias), custo unitário 8,0764, valor 799,56 $. Para pôr numa cuba, digite *Location* TANK-01 (vazia) antes do **Report**. |
-| Card *Tracking* | *Lot made* MO14 e *Quantity made* 99. |
+| Card *3 Report the production* | "Made so far: 0 KG of 100 KG", *Quantity made* 100 (o que falta) e a linha "Lot MO14 · Expiry automatic · Location REC (receiving location) · Today" com **Change ▸**. |
+| **Change ▸** | Abrem os campos *Lot*, *Expiry*, *Location* e *Date*. A lista *Location* começa com "Automatic: REC (receiving location)" (o sirop padronizado não tem localização padrão). Digitar um lote ou escolher uma localização muda a linha de cima. |
+| *Quantity made* vazio, **Report** | O campo fica marcado em vermelho ("Required"); nada é enviado. |
+| *Quantity made* 99; deixar *Lot*, *Expiry* e *Location* em automático; **Report** | Mensagem *Production reported*. O card mostra "Made so far: 99 KG of 100 KG" e *Quantity made* volta a 1 (o que falta). Aba *Lots & cost*, em *Lots made*: lote MO14, 99 KG, em REC, validade 2027-11-26 (365 dias), custo unitário 8,0764, valor 799,56 $. Para pôr numa cuba, escolha *Location* TANK-01 (vazia) em **Change ▸** antes do **Report**. |
+| *Date* (em **Change ▸**) antes do dia da liberação, **Report** | O campo *Date* fica marcado em vermelho com a mensagem, e a mensagem de erro aparece; nada se move. |
+| Aba *Order*, card *Tracking* | *Lot made* MO14 e *Quantity made* 99. |
 | **Inventory > Stock on hand**, SYRUP-STD | Lote MO14 com 99 KG, além do MO7 (146 KG em TANK-02). |
 | Lista das ordens | Coluna *Made* com 99 KG. |
 
@@ -101,15 +107,17 @@ Restaure o demo. Crie uma ordem de SYRUP-STD, 100 KG (ordem 14), **Save** e **Re
 
 | Passo | Esperado |
 |---|---|
-| Em *Lots used*, linha do barril 900106-2, **Return**, digitar 2 | Mensagem de devolução. Nova linha *Return* com -2 KG e -14,77 $. *Issued* de SYRUP-BULK-AMB = 99 KG. O barril volta para BAR-10. |
+| Aba *Lots & cost*, em *Lots used*, linha do barril 900106-2, **Return**, digitar 2 | Mensagem de devolução. Nova linha *Return* com -2 KG e -14,77 $. *Issued* de SYRUP-BULK-AMB = 99 KG. O barril volta para BAR-10. |
 | **Return** de 50 KG na mesma linha | Erro "More than what went out of the stock for this line." (sobram 4 KG desse barril). |
 
 ## 12. Concluir e fechar
 
 | Passo | Esperado |
 |---|---|
-| Card *Actual cost* | Materiais 732,35 $, operações 59,90 $ (para 99 KG), custo real 792,25 $, por unidade 8,0025 / KG, estimado 8,0764 / KG, variação -7,32 $ (verde). |
-| **Complete** e confirmar | Badge *Completed*. O card *Shop floor* some. Botões **Reopen** e **Close**. |
+| Aba *Lots & cost*, card *Actual cost* | Materiais 732,35 $, operações 59,90 $ (para 99 KG), custo real 792,25 $, por unidade 8,0025 / KG, estimado 8,0764 / KG, variação -7,32 $ (verde). |
+| Aba *Shop floor*, card *4 Complete* | "Before completing: 1 KG left to make". |
+| Apontar mais 1 KG | Card *4 Complete*: "✓ Everything is done." e o botão **Complete the order**. |
+| **Complete the order** e confirmar (a mesma confirmação do botão **Complete** do alto) | Mensagem *Order completed*. Badge *Completed*. A aba *Shop floor* some: a ordem mostra a aba *Order*. Botões **Reopen** e **Close**. |
 | **Reopen** | Volta a *In progress*. **Complete** de novo. |
 | **Close** e confirmar | Badge *Closed*, sem botões. *Actual cost* diz "Kept when the order was closed". Histórico: Created, Released, Production started, Completed, Reopened, Completed, Closed. |
 | **Cancel order** numa ordem que já moveu estoque | Não aparece; pela API a resposta é 409. |
@@ -119,11 +127,12 @@ Restaure o demo. Crie uma ordem de SYRUP-STD, 100 KG (ordem 14), **Save** e **Re
 
 | O que fazer | Esperado |
 |---|---|
-| Ordem de MAPLE-FUDGE-250 100 UN liberada, **Show the lots** | A crème sai do lote 900107-1: o lote 900105-1 (12 L) venceu em 2026-10-27 e nunca é usado. A manteiga sai 1 KG do lote 900105-2 (vence antes) e 0,5 KG do 900107-2. |
-| Na mesma ordem, *To issue* de SYRUP-STD 500 | **Show the lots** lista o problema "Not enough stock available" (500 > 146 KG); **Issue** recusa e nada se move. |
-| **Issue** normal e **Complete** sem apontar nada | "Report a quantity made before completing the order." |
-| Ordem em rascunho | O card *Shop floor* não aparece. |
-| Perfil sem a ação *Shop floor* (Administration > Roles) | O card *Shop floor* e os botões **Return** não aparecem. |
+| Ordem de MAPLE-FUDGE-250 100 UN liberada, **Issue what is left** | A janela mostra a crème saindo do lote 900107-1: o lote 900105-1 (12 L) venceu em 2026-10-27 e nunca é usado. A manteiga sai 1 KG do lote 900105-2 (vence antes) e 0,5 KG do 900107-2. **Cancel**. |
+| Na mesma ordem, **Adjust quantities ▸**, *To issue* de SYRUP-STD 500, **Issue these quantities** | A janela lista o problema "Not enough stock available" (500 > 146 KG); **Confirm the issue** fica desabilitado e nada se move. |
+| **Adjust quantities ▸**, todos os *To issue* em 0, **Issue these quantities** | "Type a quantity to issue on at least one material." abaixo do botão; sem janela, nada é enviado. |
+| Consumo normal e **Complete** (botão do alto) sem apontar nada | "Report a quantity made before completing the order." |
+| Ordem em rascunho | Sem aba *Shop floor*: abas *Order* e *History*. |
+| Perfil sem a ação *Shop floor* (Administration > Roles) | A aba *Shop floor* mostra a barra de progresso (e os passos da receita, só leitura), mas nenhum botão de consumo, apontamento ou conclusão; os botões **Return** não aparecem. |
 
 ## 14. Ajuda
 

@@ -397,6 +397,15 @@ class ProductService(CrudService):
             r["cCode"].upper(): text(r.get("cPurchaseTaxGroup")) for r in rows if text(r["cCode"]).lower() in wanted
         }
 
+    def stocked(self, codes: Iterable[str]) -> set[str]:
+        """The codes (as the products write them) of these products that are followed in the stock, read at once
+        (the materials of a production order, decision 0030); an unknown code is not in the answer."""
+        wanted = {text(c).lower() for c in codes if text(c)}
+        if not wanted:
+            return set()
+        rows = self.repo.all(lines=False, where=lambda c: [func.lower(c["cCode"]).in_(sorted(wanted))])
+        return {r["cCode"] for r in rows if text(r["cCode"]).lower() in wanted and r.get("lStocked")}
+
     def uses(self, fields: tuple[str, ...], code: str) -> bool:
         """Is `code` in one of these fields of a product (tax group, unit, category)?"""
         cu = code.upper()

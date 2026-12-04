@@ -4,6 +4,8 @@ Un ordre de fabrication dit quoi fabriquer, combien, dans quel entrepôt et quan
 
 **Où :** **Production > Ordres de fabrication**.
 
+Le formulaire d'un ordre a des onglets : **Ordre** (quoi fabriquer, suivi, matières, coproduits, opérations et coût), **Atelier** (ordres lancés et en cours seulement), **Lots et coût** (dès que le stock a bougé) et **Historique**. Un ordre lancé ou en cours s'ouvre sur son onglet **Atelier**, les autres sur **Ordre**.
+
 ## Liste {#prod.orders.list}
 
 Colonnes : N° d'ordre, Statut, Produit, Description, Quantité, Fabriqué (quantité déclarée), Entrepôt, Début, Échéance, Révision et Coût estimé.
@@ -111,7 +113,7 @@ Les matières de la recette pour la quantité de l'ordre, en unités de stock (l
 
 ## Étapes de la recette {#prod.orders.steps}
 
-Affichées sur les ordres lancés, en cours, terminés et fermés : les étapes de la recette de l'ordre (**Production > Recettes**, onglet *Étapes*), groupées par opération, comme l'opérateur les suit. Chaque étape montre son état :
+Affichées sur les ordres lancés et en cours à l'étape 2 de l'onglet **Atelier**, et sur les ordres terminés et fermés dans l'onglet **Historique** : les étapes de la recette de l'ordre (**Production > Recettes**, onglet *Étapes*), groupées par opération, comme l'opérateur les suit. La prochaine étape à faire et les étapes hors limites sont ouvertes ; les autres tiennent sur une ligne (numéro, titre, état) qui s'ouvre d'un clic. Chaque étape montre son état :
 
 - **À faire :** pas encore enregistrée (ou pas assez d'enregistrements : voir la fréquence plus bas).
 - **Fait :** enregistrée dans ses limites.
@@ -156,23 +158,27 @@ Enregistre l'étape avec qui (l'utilisateur connecté), quand, la valeur, les li
 
 ## Atelier {#prod.orders.floor}
 
-Affiché sur les ordres lancés et en cours, pour les rôles qui ont la permission *Atelier*. Chaque étape fait des mouvements de stock de l'ordre ; rien ne bouge tant qu'il reste un problème.
+Un onglet des ordres lancés et en cours : un guide par étapes. En haut, une barre d'avancement : **1 Matières** (✓ quand toutes les matières sorties à la main sont sorties), **2 Étapes de la recette** (étapes obligatoires faites / obligatoires ; seulement quand la recette a des étapes), **3 Production** (quantité fabriquée / quantité de l'ordre) et **4 Terminer** ; un clic sur l'une mène à sa carte. Les matières, la déclaration et la fin de l'ordre demandent la permission *Atelier* du rôle (sans elle, l'onglet montre l'avancement et les étapes). Chaque étape fait des mouvements de stock de l'ordre ; rien ne bouge tant qu'il reste un problème.
 
-### 1. Sortir les matières {#prod.orders.floor.issue}
+### Sortir les matières {#prod.orders.floor.issue}
 
-Sort les matières du stock, lot par lot, de l'entrepôt de l'ordre (ou de la matière). Les lots qui expirent en premier partent en premier (la politique de prélèvement du produit : PEPS par expiration, PEPS ou DEPS) ; un lot expiré et un emplacement bloqué ne sont jamais utilisés. **Voir les lots** liste les lots, emplacements et quantités qui seraient pris, sans rien bouger, ou ce qui manque. **Sortir** les sort.
+Sort les matières du stock, lot par lot, de l'entrepôt de l'ordre (ou de la matière). Les lots qui expirent en premier partent en premier (la politique de prélèvement du produit : PEPS par expiration, PEPS ou DEPS) ; un lot expiré et un emplacement bloqué ne sont jamais utilisés.
 
-Les matières en consommation auto (méthode *Consommation auto*) ne sont pas sorties ici : elles sortent automatiquement à la déclaration de la production.
+La carte dit combien de matières restent à sortir. **Sortir le reste** ouvre une fenêtre avec les lots, emplacements, dates d'expiration et quantités qui sortiront (ou ce qui manque), et la date de la sortie ; rien ne bouge avant **Confirmer la sortie**. **Ajuster les quantités** ouvre le tableau des matières avec une quantité *À sortir* sur chacune ; **Sortir ces quantités** ouvre la même fenêtre pour ces quantités. Quand tout est sorti, la carte tient sur une ligne, *Toutes les matières sont sorties*, qui ouvre le tableau (en lecture).
+
+Les matières en consommation auto (méthode *Consommation auto*) ne sont pas sorties ici : elles sortent automatiquement à la déclaration de la production. Quand toutes les matières sont en consommation auto, la carte le dit.
 
 ### À sortir {#prod.orders.floor.issueQty}
 
-La quantité de chaque matière à sortir, dans son unité de stock. Elle commence à ce qui reste à sortir (requis − sorti). Changez-la pour en sortir une partie, ou laissez 0.
+Dans **Ajuster les quantités** : la quantité de chaque matière à sortir, dans son unité de stock. Elle commence à ce qui reste à sortir (requis − sorti). Changez-la pour en sortir une partie, ou laissez 0.
 
 ### Date (sortie) {#prod.orders.floor.issueDate}
 
-La date des mouvements de stock : aujourd'hui, ou un jour passé jusqu'au lancement de l'ordre ; jamais dans le futur. L'expiration des lots pris est toujours vérifiée à la date d'aujourd'hui, quelle que soit la date tapée.
+Dans la fenêtre de la sortie : la date des mouvements de stock, aujourd'hui, ou un jour passé jusqu'au lancement de l'ordre ; jamais dans le futur. L'expiration des lots pris est toujours vérifiée à la date d'aujourd'hui, quelle que soit la date tapée.
 
-### 2. Déclarer la production {#prod.orders.floor.report}
+### Déclarer la production {#prod.orders.floor.report}
+
+La carte montre ce qui a été fabriqué jusqu'ici (par exemple *Fabriqué jusqu'ici : 60 KG sur 100 KG*) avec une barre. Saisissez la **Quantité fabriquée** et cliquez sur **Déclarer**. Dessous, une ligne dit les valeurs que la déclaration utilisera, par exemple *Lot MO125 · Expiration automatique · Emplacement REC-01 (emplacement de réception) · Aujourd'hui* ; **Modifier** ouvre le lot, l'expiration, l'emplacement et la date. Quand l'entrepôt a des emplacements mais ni emplacement par défaut pour le produit ni emplacement de réception, ces champs sont ouverts dès le départ et un emplacement doit être choisi. Une valeur refusée est marquée en rouge sous son champ. Une fois la quantité de l'ordre fabriquée, la carte se replie en une ligne (par exemple *✓ 100 UN fabriqués*) ; **Déclarer plus** rouvre le formulaire, avec la quantité vide.
 
 Met la quantité fabriquée dans le stock de l'entrepôt de l'ordre. Les matières en consommation auto sortent en même temps, pour cette quantité (requis × quantité déclarée / quantité de l'ordre). Les [coproduits et sous-produits](#prod.orders.coproducts) de la recette entrent avec elle, avec le même lot. La déclaration met en stock le coût réel de l'ordre (matières sorties + opérations pour la quantité fabriquée, pour la part de l'ordre fabriquée), partagé selon la part du coût de chaque produit. On peut déclarer plusieurs fois (par exemple une fois par quart).
 
@@ -192,11 +198,15 @@ La date d'expiration du lot fabriqué. Vide : la date + la durée de conservatio
 
 ### Emplacement (déclaration) {#prod.orders.floor.reportLocation}
 
-Où le produit entre dans l'entrepôt. *Automatique* : l'emplacement par défaut du produit dans l'entrepôt (Inventaire > Paramètres de réapprovisionnement), sinon l'emplacement de réception de l'entrepôt ; l'emplacement de réception est aussi pris quand l'emplacement par défaut contient un autre lot du produit (un lot par emplacement).
+Où le produit entre dans l'entrepôt. *Automatique* : l'emplacement par défaut du produit dans l'entrepôt (Inventaire > Paramètres de réapprovisionnement), sinon l'emplacement de réception de l'entrepôt ; l'option dit lequel (par exemple *Automatique : REC-01 (emplacement de réception)*). L'emplacement de réception est aussi pris quand l'emplacement par défaut contient un autre lot du produit (un lot par emplacement). Sans l'un ni l'autre dans un entrepôt qui a des emplacements, il n'y a pas d'*Automatique* : choisissez l'emplacement.
 
 ### Date (déclaration) {#prod.orders.floor.reportDate}
 
 La date des mouvements de stock (aujourd'hui, ou jusqu'au lancement de l'ordre ; jamais dans le futur) ; l'expiration du lot fabriqué est comptée à partir d'elle.
+
+### Terminer l'ordre {#prod.orders.floor.complete}
+
+Quand la quantité de l'ordre est fabriquée et que les étapes obligatoires sont enregistrées (aucune bloquante), la carte dit *Tout est fait* et **Terminer l'ordre** fait la même chose que [Terminer](#prod.orders.complete). Avant, elle dit ce qui manque.
 
 ## Coproduits et sous-produits {#prod.orders.coproducts}
 

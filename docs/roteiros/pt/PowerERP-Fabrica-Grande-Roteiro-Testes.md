@@ -438,34 +438,22 @@ O objetivo é testar a regra da seção 2: uma conta com *Requires a cost center
 
 ## 12. Produção da purée (INT) e o desvio de temperatura
 
-**Production > Production orders > + New**. A tela tem, de cima para baixo: *What to make*, *Materials*, *Recipe steps*, *Shop floor* (1. Issue the materials, 2. Report the production), *Operations and cost* e *History*. Use sempre a data do dia.
+**Production > Production orders > + New**: PUREE-FRAISE 100 KG, *Warehouse* INT, *Start* e *Due* hoje (use sempre a data do dia).
 
-**1ª ordem: tudo dentro do limite**
-
-| Onde | O que fazer | Esperado |
-|---|---|---|
-| *What to make* | *Product* PUREE-FRAISE, *Quantity to make* 100, *Warehouse* INT, *Revision* vazio (vem A ★), *Start* e *Due* hoje | *Unit* KG. |
-| *Materials* | Só conferir | FRAISE-IQF 105 KG, *Warehouse* **MP**, *Available* 400 KG, "All the materials are available in the warehouse". |
-| *Operations and cost* | Só conferir | CUIRE em CUISSON, 20 min + 90 min; materiais 441,00 $, operações 95,83 $, *Estimated cost* 536,83 $ = 5,3683 / KG. |
-| Topo | **Save**, depois **Release** | A ordem fica aberta, *Released*; o *History* mostra Created e Released. |
-| *Shop floor* > 1. Issue the materials | *To issue* 105 (já vem), **Show the lots** | 105 KG do lote 700001-1 (R-A-01-1): o lote que vence primeiro. |
-| | **Issue** | *Issued* 105 KG; a ordem passa a *In progress*. |
-| *Recipe steps*, passo 10 "Pour the strawberries" | **Mark as done** | Passo feito. |
-| *Recipe steps*, passo 20 "Cooking temperature" | TEMP_CUISSON **92**, *Lot* e *Corrective action* vazios, **Record** | Dentro do limite (mín. 85, alvo 90, máx. 98); "Required steps: 1 of 1 done". |
-| *Shop floor* > 2. Report the production | *Quantity made* 100, *Lot* vazio (Automatic: MO&lt;n&gt;), *Expiry date* vazio, *Location* **T-A-01**, **Report** | Lote MO&lt;n&gt; no INT, T-A-01, validade hoje + 30 dias, custo 5,3683 / KG. |
-| Topo | **Complete** e depois **Close** | Custo real 536,83 $: materiais 441,00 + operações 95,83. |
-
-**2ª ordem: o queimador falha**
-
-| Onde | O que fazer | Esperado |
-|---|---|---|
-| Nova ordem igual à 1ª | **Save**, **Release**, **Show the lots** e **Issue** | 95 KG do lote 700001-1 e 10 KG do 700001-2 (FEFO: termina um lote antes de abrir o outro). |
-| Passo 10 | **Mark as done** | Feito. |
-| Passo 20 | TEMP_CUISSON **81**, *Corrective action* vazio, **Record** | Recusado: "The value is out of its limits: write the corrective action". |
-| Passo 20 | TEMP_CUISSON **81**, *Corrective action* "Brûleur 2 en panne", **Record** | Gravado **em desvio** (fora do limite, crítico, *the lot is held*). |
-| 2. Report the production | *Quantity made* **98**, *Location* **T-A-02**, **Report** | O lote novo vai **sozinho para *On hold***. |
-| Topo | **Complete** | Recusado: "Required steps of the recipe are not done yet" (10/20 Cooking temperature). A ordem fica *In progress* até a qualidade decidir (seção 13 e fim da 14). |
-| **Quality > Lot status** | Só conferir | O lote da 2ª ordem *On hold*, motivo "Order &lt;n&gt;, step 10/20 Cooking temperature (85 °C or more): 81 °C". |
+| Passo | Esperado |
+|---|---|
+| Card *Materials* | FRAISE-IQF 105 KG do MP. Custo estimado 536,83 $ (5,3683 / KG). |
+| **Save**, **Release** | A ordem abre na aba **Shop floor**: barra de progresso *1 Materials*, *2 Recipe steps*, *3 Production 0 / 100 KG*, *4 Complete*. |
+| Card *1*, **Issue what is left** | A janela mostra 105 KG do lote 700001-1 (R-A-01-1). |
+| **Confirm the issue** | Materiais consumidos; o card vira uma linha "✓ All materials issued". |
+| Passo 10 (verser) e passo 20 temperatura **92** | Dentro do limite. |
+| Card *3 Report the production*: o INT não tem localização de recepção: quando o PUREE-FRAISE também não tem localização padrão lá, os campos lote / validade / localização / data já vêm abertos com o aviso "No default or receiving location in this warehouse…"; **Report** sem localização marca *Location* em vermelho. Depois *Quantity made* 100, *Location* T-A-01, **Report** | Lote MO&lt;n&gt; (ex.: MO16), validade hoje + 30 dias, custo 5,3683 / KG. |
+| Card *3* depois do Report | O card vira uma linha "✓ 100 KG made" com **Report more ▸**; um clique reabre o formulário, *Quantity made* vazio. |
+| Card *4 Complete*: **Complete the order**, depois **Close** | Custo real 536,83 $ (aba *Lots & cost*): materiais 441,00 + operações 95,83. |
+| Segunda ordem igual; temperatura **81** sem comentário | "The value is out of its limits: write the corrective action". |
+| Temperatura **81** com o comentário "Brûleur 2 en panne"; **Report** 98 KG em T-A-02 | O passo fica em desvio e o lote novo vai **automaticamente para *On hold***. Os lotes usados: 95 KG do 700001-1 e 10 KG do 700001-2 (FEFO). |
+| Card *4 Complete* | Sem botão: "Before completing: … critical steps out of their limits". O **Complete** do alto é recusado: "Required steps of the recipe are not done yet" (10/20 Cooking temperature). A ordem fica *In progress* até a qualidade decidir (seção 13 e fim da 14). |
+| **Quality > Lot status** | O lote da 2ª ordem *On hold*, motivo "Order &lt;n&gt;, step 10/20 Cooking temperature (85 °C or more): 81 °C". |
 
 ## 13. Qualidade: não conformidade
 
@@ -490,10 +478,10 @@ O objetivo é testar a regra da seção 2: uma conta com *Requires a cost center
 | Ordem | Passos | Esperado |
 |---|---|---|
 | CONF-FRAISE-250 100 UN, *Warehouse* PF | Materiais | PUREE-FRAISE 15 KG do INT, SUCRE 12 KG, PECTINE 0,3 KG, potes, tampas e etiquetas 100 UN. Custo estimado 208,87 $. |
-| | **Show the lots** | A purée sai do lote **bom** (o da 1ª ordem, em T-A-01). O lote retido nunca é usado. |
-| | **Issue**; Brix 60 sem comentário | "The value is out of its limits: write the corrective action". Com o comentário "Trop liquide" grava, mas o **Report** recusa: "A critical step is out of its limits: record it again within its limits first". |
+| | **Issue what is left** (aba Shop floor) | A janela mostra a purée saindo do lote **bom** (o da 1ª ordem, em T-A-01). O lote retido nunca é usado. |
+| | **Confirm the issue**; Brix 60 sem comentário | "The value is out of its limits: write the corrective action". Com o comentário "Trop liquide" grava, mas o **Report** recusa: "A critical step is out of its limits: record it again within its limits first". |
 | | Brix 63; *Pots bien scellés* = Yes; **Report** 100 em F-A-01-1 | Lote MO&lt;n&gt;, validade hoje + 540 dias. Potes, tampas e etiquetas saem sozinhos (*backflush*). |
-| | **Complete**, **Close** | Real 208,87 $: materiais 150,12 + operações 58,75 = 2,0887 / UN. |
+| | **Complete the order**, **Close** | Real 208,87 $: materiais 150,12 + operações 58,75 = 2,0887 / UN. |
 | PATE-FRUIT-200 100 UN, PF | **Report** 100 em F-B-01-1 | Validade hoje + 365 dias. Real 197,33 $: materiais 88,58 + operações 108,75 = 1,9733 / UN. |
 | Voltar à 2ª ordem de purée (recozida) | Passo 20: temperatura **90** com o comentário "Purée recuite après réparation du brûleur" | Passo *done*. O lote continua *On hold*: só a qualidade libera. |
 | | **Complete**, **Close** | Custo real 534,91 $ = 5,4583 / KG (98 KG feitos). |

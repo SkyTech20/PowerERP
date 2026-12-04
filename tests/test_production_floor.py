@@ -27,8 +27,8 @@ STOCK = [  # product, location, lot, expiry, qty, cost
 ]
 
 
-def _stock(client):
-    for prod, loc, lot, exp, qty, cost in STOCK:
+def _stock(client, skip=()):
+    for prod, loc, lot, exp, qty, cost in (x for x in STOCK if x[0] not in skip):
         body = {"cType": "IN", "cProduct": prod, "dQty": qty, "cWarehouse": "ENT-01", "cLocation": loc}
         body.update({"cLot": lot, "dExpiry": exp, "dUnitCost": cost, "dDate": "2026-11-20"})
         r = client.post("/api/stock-movements", json=body)
@@ -164,6 +164,24 @@ def test_issue_lines_and_return(client, order):
     assert over.status_code == 409 and over.get_json()["error"] == "over_return"
     none = client.post(f"{URL}/{order}/return", json={"iSeq": 20, "cLot": "LV1", "cLocation": "A-01-01-B", "dQty": "1"})
     assert none.get_json()["error"] == "not_issued"
+
+
+def test_an_issue_without_lines_takes_what_is_left_once(client, order):
+    """No lines = what is left of each stocked material issued by hand, computed on the locked order: the check
+    shows the same lots as the issue, and a second issue (a double click) gets nothing_to_issue."""
+    check = client.post(f"{URL}/{order}/issue/check", json={"dDate": day()}).get_json()
+    assert check["ok"], check
+    r = client.post(f"{URL}/{order}/issue", json={"dDate": day()})
+    assert r.status_code == 200, r.get_json()
+    key = ("iSeq", "cComponent", "cLocation", "cLot", "dQty")
+    assert [tuple(a[k] for k in key) for a in check["allocations"]] == [
+        tuple(i[k] for k in key) for i in r.get_json()["issues"]
+    ]
+    again = client.post(f"{URL}/{order}/issue", json={"dDate": day()})
+    assert (again.status_code, again.get_json()["error"]) == (409, "nothing_to_issue")
+    left = client.post(f"{URL}/{order}/issue/check", json={"dDate": day()}).get_json()
+    assert left["allocations"] == [] and [p["code"] for p in left["problems"]] == ["nothing_to_issue"]
+    assert len(_moves(client, order)) == len(check["allocations"])
 
 
 @pytest.mark.parametrize(
@@ -461,3 +479,88 @@ def test_a_warehouse_named_by_a_recipe_line_or_a_production_order_is_not_deleted
         assert (r.status_code, r.get_json()["error"]) == (409, "in_use"), code
         assert client.get(f"/api/warehouses/{code}").status_code == 200
     assert client.delete("/api/warehouses/TMP-X").status_code == 200  # named by nothing
+
+
+# ------------------------------------------------------------------ where an "Automatic" report goes (reportLocation)
+def test_the_order_shows_the_default_location_of_the_product_first(client):
+    r = client.post("/api/stock-params", json={"cProduct": "PAIN-BL-675", "cWarehouse": "ENT-01"})
+    assert r.status_code in (200, 201), r.get_json()
+    r = client.put("/api/stock-params/PAIN-BL-675/ENT-01", json={"cDefaultLocation": "a-02-01-a"})
+    assert r.status_code == 200, r.get_json()
+    o = _released(client, cWarehouse="ENT-01")
+    # spelled as the location record writes it
+    assert o["reportLocation"] == {"cLocation": "A-02-01-A", "cSource": "default", "lRequired": False}
+    assert client.get(f"{URL}/{o['iNo']}").get_json()["reportLocation"]["cSource"] == "default"
+
+
+def test_the_order_shows_the_receiving_location_and_the_report_carries_it(client, order):
+    first = {"cLocation": "REC-01", "cSource": "receiving", "lRequired": False}
+    assert client.get(f"{URL}/{order}").get_json()["reportLocation"] == first
+    r = client.post(f"{URL}/{order}/report", json={"dQty": "10", "dDate": day()})
+    assert r.status_code == 200, r.get_json()
+    o = r.get_json()
+    assert o["cStatus"] == "in_progress" and o["reportLocation"] == first
+    assert o["outputs"][0]["cLocation"] == "REC-01"
+
+
+def test_a_default_location_holding_another_lot_gives_way_to_the_receiving_location(client, order):
+    """The view announces the default location (its first choice); the report left on "Automatic" finds another lot
+    of the product there (one lot per location) and goes to the receiving location instead."""
+    r = client.post("/api/stock-params", json={"cProduct": "PAIN-BL-675", "cWarehouse": "ENT-01"})
+    assert r.status_code in (200, 201), r.get_json()
+    r = client.put("/api/stock-params/PAIN-BL-675/ENT-01", json={"cDefaultLocation": "A-02-01-A"})
+    assert r.status_code == 200, r.get_json()
+    body = {"cType": "IN", "cProduct": "PAIN-BL-675", "dQty": "5", "cWarehouse": "ENT-01", "cLocation": "A-02-01-A"}
+    body.update({"cLot": "OLD-1", "dExpiry": day(5), "dUnitCost": "1", "dDate": day()})
+    r = client.post("/api/stock-movements", json=body)
+    assert r.status_code in (200, 201), r.get_json()
+    first = {"cLocation": "A-02-01-A", "cSource": "default", "lRequired": False}
+    assert client.get(f"{URL}/{order}").get_json()["reportLocation"] == first
+    r = client.post(f"{URL}/{order}/report", json={"dQty": "10", "dDate": day()})
+    assert r.status_code == 200, r.get_json()
+    out = r.get_json()["outputs"][0]
+    assert (out["cLot"], out["cLocation"]) == ("MO1", "REC-01")
+
+
+def test_no_location_in_a_warehouse_with_locations_is_required(client):
+    _stock(client)  # the bags backflushed by the report
+    r = client.put("/api/warehouses/ENT-01", json={"cReceivingLoc": ""})
+    assert r.status_code == 200, r.get_json()
+    o = _released(client, cWarehouse="ENT-01")
+    assert o["reportLocation"] == {"cLocation": "", "cSource": "", "lRequired": True}
+    # what it announces: the report left on "Automatic" is refused on cLocation
+    r = client.post(f"{URL}/{o['iNo']}/report", json={"dQty": "1", "dDate": day()})
+    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, "required", "cLocation")
+
+
+def test_a_warehouse_without_locations_needs_none(client):
+    o = _released(client)  # ENT-02: no locations, no receiving location
+    assert o["reportLocation"] == {"cLocation": "", "cSource": "", "lRequired": False}
+
+
+def test_only_an_order_on_the_shop_floor_shows_where_a_report_goes(client, order):
+    draft = client.post(URL, json={"cProduct": "PAIN-BL-675", "dQty": "400", "dStart": day()}).get_json()
+    assert "reportLocation" not in draft
+    assert "reportLocation" not in client.get(f"{URL}/{draft['iNo']}").get_json()
+    assert client.post(f"{URL}/{order}/issue", json={"dDate": day()}).status_code == 200
+    assert client.post(f"{URL}/{order}/report", json={"dQty": "400", "dDate": day()}).status_code == 200
+    do_required_steps(client, order)
+    done = client.post(f"{URL}/{order}/complete", json={}).get_json()
+    assert done["cStatus"] == "completed" and "reportLocation" not in done
+    assert "reportLocation" not in client.get(f"{URL}/{order}").get_json()
+
+
+# ------------------------------------------------------------------ a material not stocked (lStocked in the view)
+def test_the_order_tells_which_materials_are_stocked(client):
+    """The salt not stocked never goes out on the shop floor: the order says so (lStocked), whatever its status."""
+    r = client.put("/api/products/SEL-FIN", json={"lStocked": False})
+    assert r.status_code == 200, r.get_json()
+    _stock(client, skip=("SEL-FIN",))  # a product not stocked takes no stock movement
+    draft = client.post(URL, json={"cProduct": "PAIN-BL-675", "dQty": "400", "dStart": day()}).get_json()
+    assert {m["cComponent"]: m["lStocked"] for m in draft["materials"]}["SEL-FIN"] is False
+    o = _released(client, cWarehouse="ENT-01")
+    stocked = {m["cComponent"]: m["lStocked"] for m in client.get(f"{URL}/{o['iNo']}").get_json()["materials"]}
+    assert stocked == {"FARINE-T55": True, "LEVURE": True, "SEL-FIN": False, "SAC-PAIN": True}
+    # and it is never issued: what the screen leaves out of "to issue"
+    r = client.post(f"{URL}/{o['iNo']}/issue/check", json={"dDate": day()}).get_json()
+    assert r["ok"] and {a["cComponent"] for a in r["allocations"]} == {"FARINE-T55", "LEVURE"}

@@ -51,7 +51,7 @@ const take = (part) => {
 const S = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
 const { route } = await import(pathToFileURL(join(STATIC, "js", "router.js")).href);
 const { bindLookup } = await import(pathToFileURL(join(STATIC, "js", "lookups.js")).href);
-const { afterSave, focusKey, focusSelector, formView, mergeEdits } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+const { afterSave, focusKey, focusSelector, formView, initialTab, mergeEdits } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
 const { redirectOf } = await import(pathToFileURL(join(STATIC, "js", "routes.js")).href);
 const { listRoute } = await import(pathToFileURL(join(STATIC, "js", "views.js")).href);
 const { RES } = await import(pathToFileURL(join(STATIC, "js", "registry.js")).href);
@@ -392,4 +392,77 @@ test("focus kept across a redraw: a line cell, a detail panel, a field, a total,
   assert.equal(focusKey(el({ lf: "x" })), null); // a line cell outside a grid
   assert.equal(focusKey(null), null);
   assert.equal(focusSelector(null), null);
+});
+
+// ---- the tab a form opens on (R.defaultTab), kept across a reload; a panel runs an action of the resource
+test("initialTab: the tab asked by the opener, else the record's own (R.defaultTab), else the first", () => {
+  const R = { formTabs: [["order", "x"], ["floor", "y"]], defaultTab: (m) => (m.cStatus === "released" ? "floor" : "order") };
+  assert.equal(initialTab({}, "floor", {}), null); // no tabs
+  assert.equal(initialTab(R, null, null), "order"); // before the record is read
+  assert.equal(initialTab(R, null, { cStatus: "released" }), "floor");
+  assert.equal(initialTab(R, null, { cStatus: "draft" }), "order");
+  assert.equal(initialTab(R, "order", { cStatus: "released" }), "order"); // the opener asked for it
+  assert.equal(initialTab(R, "nope", { cStatus: "released" }), "floor"); // not a tab of this form
+  assert.equal(initialTab({ ...R, defaultTab: () => "nope" }, null, {}), "order");
+  assert.equal(initialTab({ formTabs: R.formTabs }, null, { cStatus: "released" }), "order"); // no defaultTab: as before
+});
+
+test("form: a record opens on its own tab, stays on it after a panel's reload; ctx.action runs a shown action only", async () => {
+  const query = document.querySelector;
+  document.querySelector = (sel) => (sel === "#totals" ? null : el(sel));
+  let ctx = null;
+  const ran = [];
+  const to = (cStatus) => async (m) => { ran.push(cStatus); return { ...m, cStatus }; };
+  RES.tabtest = {
+    api: "tabtest", route: "/tabtest", title: "common.save", one: "common.save", newTitle: "common.save", id: (r) => r.iNo, label: (r) => String(r.iNo),
+    formTabs: [["order", "common.save"], ["floor", "common.cancel"]], defaultTab: (m) => (["released", "started"].includes(m.cStatus) ? "floor" : "order"),
+    sections: [{ tab: "order", t: "common.save", fields: [{ f: "cName", l: "common.save" }] }],
+    panels: [{ tab: "floor", html: () => "<p>floor</p>", bind: (m, c) => { ctx = c; } }],
+    actions: [
+      { id: "go", l: "common.save", show: (m) => m.cStatus === "released", run: async (m) => { ran.push("go"); return { ...m, lDone: true }; } },
+      { id: "hidden", l: "common.save", show: () => false, run: async () => { ran.push("hidden"); return null; } },
+      { id: "release", l: "common.save", run: to("released") },
+      { id: "start", l: "common.save", run: to("started") },
+      { id: "complete", l: "common.save", run: to("completed") },
+      { id: "cancel", l: "common.save", run: to("cancelled") },
+    ],
+  };
+  const active = () => (el("#view").innerHTML.match(/data-ftab="(\w+)" class="active"/) || [])[1];
+  try {
+    await openForm("tabtest", "1", { iNo: 1, cName: "A", cStatus: "released" });
+    assert.equal(active(), "floor");
+    assert.equal(ctx.live(), true);
+    assert.equal(ctx.reload({ iNo: 1, cName: "B", cStatus: "completed" }), true, "drawn");
+    assert.equal(active(), "floor", "a panel's reload keeps the tab, even when the status changed");
+    ctx.reload({ iNo: 1, cName: "B", cStatus: "released" });
+    await ctx.action("hidden");
+    await ctx.action("unknown");
+    assert.deepEqual(ran, []);
+    await ctx.action("go"); // the status does not change: the tab stays
+    assert.deepEqual(ran, ["go"]);
+    assert.equal(active(), "floor");
+    await ctx.action("start"); // another status with the same tab of its own: the tab stays
+    assert.equal(active(), "floor");
+    await ctx.action("complete"); // the status changed and its own tab is another one: that tab opens
+    assert.equal(active(), "order");
+    await openForm("tabtest", "2", { iNo: 2, cName: "C", cStatus: "draft" });
+    assert.equal(active(), "order");
+    await ctx.action("release"); // Release: the shop floor
+    assert.equal(active(), "floor");
+    await ctx.action("cancel");
+    assert.equal(active(), "order");
+    S.setFormTab("order"); // asked by the screen that opens the form
+    await openForm("tabtest", "3", { iNo: 3, cName: "D", cStatus: "released" });
+    assert.equal(active(), "order");
+    // an answer that comes once the user moved to another screen: nothing drawn, reload says so (decision 0016)
+    const before = el("#view").innerHTML;
+    S.nextNav();
+    assert.equal(ctx.live(), false);
+    assert.equal(ctx.reload({ iNo: 3, cName: "late", cStatus: "completed" }), false);
+    assert.equal(el("#view").innerHTML, before);
+  } finally {
+    delete RES.tabtest;
+    document.querySelector = query;
+    calls = [];
+  }
 });

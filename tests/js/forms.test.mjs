@@ -159,6 +159,134 @@ test("a production order: another product takes its own recipe and warehouse; ev
   assert.equal(RES.prodorders.locked({ cStatus: "released" }, false), true);
 });
 
+// The production order in tabs; the shop floor tab is a guide in steps (progress, values of the report)
+test("a production order: its tabs, the tab it opens on, and every panel in a tab", async () => {
+  const P = await import(pathToFileURL(join(STATIC, "js", "resources", "production.js")).href);
+  const R = RES.prodorders;
+  assert.deepEqual(R.formTabs.map(([k]) => k), ["order", "floor", "lots", "history"]);
+  assert.equal(R.defaultTab, P.orderDefaultTab);
+  assert.deepEqual(["draft", "released", "in_progress", "completed", "closed", "cancelled"].map((s) => P.orderDefaultTab({ cStatus: s })),
+    ["order", "floor", "floor", "order", "order", "order"]);
+  const tabs = new Set(R.formTabs.map(([k]) => k));
+  for (const x of [...R.sections, R.panel, ...R.panels]) assert.ok(tabs.has(x.tab), `a part of the order without a known tab: ${x.t || x.tab}`);
+  // the shop floor is drawn only while the order is on the floor
+  const floor = R.panels.find((x) => x.tab === "floor");
+  assert.equal(floor.html({ cStatus: "draft", materials: [] }), "");
+  assert.equal(floor.html({ cStatus: "completed", materials: [] }), "");
+});
+
+test("the shop floor: where the order stands, and what is missing before completing", async () => {
+  const P = await import(pathToFileURL(join(STATIC, "js", "resources", "production.js")).href);
+  const mat = (iSeq, req, issued, method = "manual") => ({ iSeq, cComponent: "M" + iSeq, cIssueMethod: method, dQtyRequired: req, dQtyIssued: issued, cUOM: "KG" });
+  const order = (over) => ({ cStatus: "in_progress", iNo: 125, dQty: "100", dQtyDone: "60", cUOM: "KG", materials: [mat(10, "5", "5"), mat(20, "2", "0.5"), mat(30, "3", "0", "backflush")], ...over });
+  let p = P.floorProgress(order());
+  assert.deepEqual([p.manual, p.pending, p.materialsDone, p.steps, p.stepsDone, p.madeAll, p.complete], [2, 1, false, null, true, false, false]);
+  p = P.floorProgress(order({ materials: [mat(10, "5", "5"), mat(30, "3", "0", "backflush")], dQtyDone: "100" }));
+  assert.deepEqual([p.pending, p.materialsDone, p.madeAll, p.complete], [0, true, true, true]); // a backflushed material is never "left"
+  // a material not stocked never goes out: never "left" either (lStocked absent, an older server: as before)
+  p = P.floorProgress(order({ materials: [mat(10, "5", "5"), { ...mat(20, "2", "0"), lStocked: false }, { ...mat(40, "1", "0"), lStocked: true }] }));
+  assert.deepEqual([p.manual, p.pending, p.materialsDone], [3, 1, false]);
+  p = P.floorProgress(order({ materials: [mat(10, "5", "5", "manual"), { ...mat(20, "2", "0"), lStocked: false }] }));
+  assert.deepEqual([p.pending, p.materialsDone], [0, true]);
+  // the tables show "Not stocked" for it, never an input or a quantity left
+  const html = RES.prodorders.panels.find((x) => x.tab === "floor").html(order({ materials: [mat(10, "5", "0"), { ...mat(20, "2", "0"), lStocked: false }] }));
+  assert.ok(html.includes("Not stocked"));
+  assert.ok(!html.includes('data-issue="20"'));
+  const steps = { steps: [{}], iRequired: 3, iRequiredDone: 1, blocking: [] };
+  p = P.floorProgress(order({ dQtyDone: "100", shopSteps: steps }));
+  assert.deepEqual([p.steps, p.stepsDone, p.complete], [{ done: 1, of: 3 }, false, false]);
+  p = P.floorProgress(order({ dQtyDone: "100", shopSteps: { ...steps, iRequiredDone: 3, blocking: ["10/20"] } }));
+  assert.deepEqual([p.stepsDone, p.blocked, p.complete], [true, true, false]); // a critical step out of its limits blocks
+  assert.equal(P.floorProgress(order({ shopSteps: { steps: [], iRequired: 0, iRequiredDone: 0, blocking: [] } })).steps, null);
+  assert.deepEqual(P.missingToComplete(order({ shopSteps: steps })), ["40 KG left to make", "2 required step(s) to record"]);
+  assert.deepEqual(P.missingToComplete(order({ dQtyDone: "100" })), []);
+});
+
+test("the shop floor: the Automatic location and the values a report will use, in one sentence", async () => {
+  const P = await import(pathToFileURL(join(STATIC, "js", "resources", "production.js")).href);
+  const day = "2026-12-02";
+  const none = { cLot: "", dExpiry: "", cLocation: "", dDate: day };
+  const m = (rl) => ({ iNo: 125, cLot: "", ...(rl ? { reportLocation: rl } : {}) });
+  const receiving = { cLocation: "REC-01", cSource: "receiving", lRequired: false };
+  assert.equal(P.reportSummary(m(receiving), none, day), "Lot MO125 · Expiry automatic · Location REC-01 (receiving location) · Today");
+  assert.equal(P.reportSummary(m({ cLocation: "A-01", cSource: "default", lRequired: false }), { cLot: "L7", dExpiry: "2027-01-31", cLocation: "", dDate: "2026-11-30" }, day),
+    "Lot L7 · Expiry 2027-01-31 · Location A-01 (default location of the product) · 2026-11-30");
+  assert.equal(P.reportSummary(m(receiving), { ...none, cLocation: "B-02" }, day), "Lot MO125 · Expiry automatic · Location B-02 · Today"); // chosen
+  assert.equal(P.reportSummary(m({ cLocation: "", cSource: "", lRequired: true }), none, day), "Lot MO125 · Expiry automatic · Location to choose · Today");
+  assert.equal(P.reportSummary(m({ cLocation: "", cSource: "", lRequired: false }), none, day), "Lot MO125 · Expiry automatic · No location · Today");
+  assert.equal(P.reportSummary(m(null), none, day), "Lot MO125 · Expiry automatic · Location automatic · Today"); // an older server
+  assert.equal(P.reportSummary({ ...m(null), cLot: "ORD-LOT" }, none, day).split(" · ")[0], "Lot ORD-LOT"); // the lot of the order
+  assert.equal(P.autoLocationText(receiving), "Automatic: REC-01 (receiving location)");
+  assert.equal(P.autoLocationText({ cLocation: "A-01", cSource: "default", lRequired: false }), "Automatic: A-01 (default location of the product)");
+  assert.equal(P.autoLocationText({ cLocation: "", cSource: "", lRequired: false }), "Automatic: no location");
+  assert.equal(P.autoLocationText(undefined), I18N.en["prod.fl.autoLocation"]);
+  const keys = Object.keys(I18N.en).filter((k) => /^prod\.(fl|ord\.tab)\./.test(k));
+  for (const l of ["en", "fr"]) assert.deepEqual(keys.filter((k) => !I18N[l][k]), [], l);
+});
+
+test("the shop floor: the steps card numbered as step 2, every step open after the floor, a short order can complete", async () => {
+  const S = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
+  const R = RES.prodorders;
+  const floor = R.panels.find((x) => x.tab === "floor");
+  const history = R.panels.filter((x) => x.tab === "history").map((x) => x.html);
+  const step = (iStep, cState) => ({ iOpSeq: 10, iStep, cKind: "instruction", cState, cFrequency: "once", cTitleEN: "S" + iStep, records: [] });
+  const board = (done) => ({ steps: [step(1, "done"), step(2, done ? "done" : "todo"), step(3, done ? "done" : "todo")], iRequired: 3, iRequiredDone: done ? 3 : 1, iDeviations: 0, blocking: [] });
+  const order = (over) => ({ cStatus: "in_progress", iNo: 7, cProduct: "P", dQty: "100", dQtyDone: "60", cUOM: "KG", cWarehouse: "W", materials: [], ...over });
+  S.setUser({ isAdmin: true });
+  try {
+    // the number of the step is an argument of the panel, not text put into its HTML
+    let html = floor.html(order({ shopSteps: board(false) }));
+    assert.match(html, /<div id="flSteps"><div class="card"><div class="card-head"><h2><span class="fl-num ">2<\/span> /);
+    assert.match(floor.html(order({ shopSteps: board(true) })), /<div id="flSteps"><div class="card"><div class="card-head"><h2><span class="fl-num done">✓<\/span> /);
+    // on the floor only the next step to do is open; once the order left the floor every step is open (its records)
+    const opened = (h) => (h.match(/<details class="step-card[^>]*>/g) || []).map((d) => / open>$/.test(d));
+    assert.deepEqual(opened(html), [false, true, false]);
+    const done = history.map((h) => h(order({ cStatus: "completed", shopSteps: board(false) }))).join("");
+    assert.deepEqual(opened(done), [true, true, true]);
+    assert.doesNotMatch(done, /fl-num/); // not numbered outside the guide
+    // made in part, the steps done: not a hard stop, the Complete action of the order completes it short
+    html = floor.html(order({ shopSteps: board(true) }));
+    assert.ok(html.includes(I18N.en["prod.fl.short"]) && html.includes("40 KG left to make for the planned quantity."));
+    assert.ok(!html.includes("Before completing"));
+    html = floor.html(order({ shopSteps: board(false) })); // steps missing too: what is missing, and the short order later
+    assert.ok(html.includes("Before completing") && html.includes(I18N.en["prod.fl.shortLater"]));
+    html = floor.html(order({ dQtyDone: "0", cStatus: "released", shopSteps: board(true) })); // nothing made: no short order
+    assert.ok(!html.includes(I18N.en["prod.fl.short"]) && !html.includes(I18N.en["prod.fl.shortLater"]));
+    S.setUser({ permissions: ["prod.orders:report"] }); // not allowed to complete: no hint about the Complete action
+    assert.ok(!floor.html(order({ shopSteps: board(true) })).includes(I18N.en["prod.fl.short"]));
+    // a step that repeats (per lot, every N units / minutes) is drawn on the floor and in the history
+    S.setUser({ isAdmin: true });
+    for (const cFrequency of ["per_lot", "every_n_units", "every_n_min"]) {
+      const rep = { steps: [{ ...step(1, "todo"), cFrequency, dFrequencyValue: "50", iNeeded: 2, iGood: 0 }], iRequired: 1, iRequiredDone: 0, iDeviations: 0, blocking: [] };
+      assert.match(floor.html(order({ shopSteps: rep })), /S1/, cFrequency);
+      assert.match(history.map((h) => h(order({ cStatus: "completed", shopSteps: rep }))).join(""), /S1/, cFrequency);
+    }
+  } finally {
+    S.setUser(null);
+  }
+});
+
+test("the shop floor: the planned quantity made folds the report card into one line, Report more opens the form", async () => {
+  const S = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
+  const floor = RES.prodorders.panels.find((x) => x.tab === "floor");
+  const order = (over) => ({ cStatus: "in_progress", iNo: 8, cProduct: "P", dQty: "100", dQtyDone: "60", cUOM: "UN", cWarehouse: "W", materials: [], ...over });
+  const card = (h) => h.slice(h.indexOf('id="flRep"'), h.indexOf('id="flEnd"'));
+  S.setUser({ isAdmin: true });
+  try {
+    let html = card(floor.html(order({ dQtyDone: "100", reportLocation: { cLocation: "", cSource: "", lRequired: true } })));
+    assert.match(html, /<span class="badge yes">✓<\/span> <span>100 UN made<\/span>/);
+    assert.match(html, /<button type="button" class="fl-link" id="flRepMore" aria-expanded="false" aria-controls="flRepForm">Report more ▸<\/button>/);
+    assert.match(html, /<div id="flRepForm" hidden>/); // the form is there, hidden until Report more
+    assert.match(html, /id="flQty"[^>]*value=""/); // nothing left to make: the quantity starts empty
+    html = card(floor.html(order())); // below the planned quantity: the form as before
+    assert.ok(!html.includes("flRepMore") && !html.includes("100 UN made"));
+    assert.match(html, /<div id="flRepForm">/);
+    assert.match(html, /id="flQty"[^>]*value="40"/);
+  } finally {
+    S.setUser(null);
+  }
+});
+
 test("Stock on hand: a line opens its stock card, which names each movement and links its document", async () => {
   const { stockCardLink } = await import(pathToFileURL(join(STATIC, "js", "resources", "inventory.js")).href);
   const { docOf, moveKind } = await import(pathToFileURL(join(STATIC, "js", "screens", "stockcard.js")).href);

@@ -4,6 +4,8 @@ A production order says what to make, how much, in which warehouse and when. It 
 
 **Where:** **Production > Production orders**.
 
+The form of an order has tabs: **Order** (what to make, tracking, materials, co-products, operations and cost), **Shop floor** (released and in-progress orders only), **Lots & cost** (once the stock has moved) and **History**. A released or in-progress order opens on its **Shop floor** tab, the others on **Order**.
+
 ## List {#prod.orders.list}
 
 Columns: Order #, Status, Product, Description, Quantity, Made (quantity reported), Warehouse, Start, Due, Revision and Estimated cost.
@@ -111,7 +113,7 @@ The materials of the recipe for the quantity of the order, in stock units (the c
 
 ## Recipe steps {#prod.orders.steps}
 
-Shown on released, in-progress, completed and closed orders: the steps of the recipe of the order (**Production > Recipes**, tab *Steps*), grouped by operation, as the operator follows them. Each step shows its state:
+Shown on released and in-progress orders as step 2 of the **Shop floor** tab, and on completed and closed orders in the **History** tab: the steps of the recipe of the order (**Production > Recipes**, tab *Steps*), grouped by operation, as the operator follows them. The next step to do and the steps out of their limits are open; the others are one line (number, title, state) that opens with a click. Each step shows its state:
 
 - **To do:** not recorded yet (or not enough records: see the frequency below).
 - **Done:** recorded within its limits.
@@ -156,23 +158,27 @@ Records the step with who (the user logged in), when, the value, the limits of t
 
 ## Shop floor {#prod.orders.floor}
 
-Shown on released and in-progress orders, to the roles with the *Shop floor* permission. Each step makes stock movements of the order; nothing moves while one problem is left.
+A tab of the released and in-progress orders: a guide in steps. At the top, a progress bar: **1 Materials** (✓ when every material issued by hand is issued), **2 Recipe steps** (required steps done / required; only when the recipe has steps), **3 Production** (quantity made / quantity of the order) and **4 Complete**; a click on one goes to its card. The materials, the report and the completion need the *Shop floor* permission of the role (without it, the tab shows the progress and the steps). Each step makes stock movements of the order; nothing moves while one problem is left.
 
-### 1. Issue the materials {#prod.orders.floor.issue}
+### Issue the materials {#prod.orders.floor.issue}
 
-Takes the materials out of the stock, lot by lot, from the warehouse of the order (or of the material). The lots expiring first go first (the pick policy of the product: FEFO, FIFO or LIFO); an expired lot and a blocked location are never used. **Show the lots** lists the lots, locations and quantities that would be taken, without moving anything, or what is missing. **Issue** takes them out.
+Takes the materials out of the stock, lot by lot, from the warehouse of the order (or of the material). The lots expiring first go first (the pick policy of the product: FEFO, FIFO or LIFO); an expired lot and a blocked location are never used.
 
-The backflushed materials (issue method *Backflush*) are not issued here: they go out automatically when the production is reported.
+The card says how many materials are left to issue. **Issue what is left** opens a window with the lots, locations, expiry dates and quantities that will go out (or what is missing), and the date of the issue; nothing moves until **Confirm the issue**. **Adjust quantities** opens the table of the materials with a *To issue* quantity on each one; **Issue these quantities** opens the same window for those quantities. Once everything is issued, the card is one line, *All materials issued*, that opens the table (read only).
+
+The backflushed materials (issue method *Backflush*) are not issued here: they go out automatically when the production is reported. When all the materials are backflushed, the card says so.
 
 ### To issue {#prod.orders.floor.issueQty}
 
-The quantity of each material to take out, in its stock unit. It starts at what is left to issue (required − issued). Change it to issue part of it, or leave 0.
+In **Adjust quantities**: the quantity of each material to take out, in its stock unit. It starts at what is left to issue (required − issued). Change it to issue part of it, or leave 0.
 
 ### Date (issue) {#prod.orders.floor.issueDate}
 
-The date of the stock movements: today, or a day back to the day the order was released; never in the future. The lots taken are always checked for expiry on today's date, whatever the date typed.
+In the window of the issue: the date of the stock movements, today, or a day back to the day the order was released; never in the future. The lots taken are always checked for expiry on today's date, whatever the date typed.
 
-### 2. Report the production {#prod.orders.floor.report}
+### Report the production {#prod.orders.floor.report}
+
+The card shows what was made so far (for example *Made so far: 60 KG of 100 KG*) with a bar. Type the **Quantity made** and click **Report**. Under it, one line says the values the report will use, for example *Lot MO125 · Expiry automatic · Location REC-01 (receiving location) · Today*; **Change** opens the lot, expiry, location and date. When the warehouse has locations but neither a default location for the product nor a receiving location, these fields are open from the start and a location must be chosen. A value refused is marked in red under its field. Once the quantity of the order is made, the card folds into one line (for example *✓ 100 UN made*); **Report more** opens the form again, with the quantity empty.
 
 Puts the quantity made into the stock of the order's warehouse. The backflushed materials go out at the same time, for that quantity (required × quantity reported / quantity of the order). The [co-products and by-products](#prod.orders.coproducts) of the recipe go in with it, with the same lot. The report takes the actual cost of the order into the stock (materials issued + operations for the quantity made, for the share of the order made), split by the cost share of each product. Several reports can be made (for example one per shift).
 
@@ -192,11 +198,15 @@ The expiry date of the lot made. Empty: the date + the shelf life of the product
 
 ### Location (report) {#prod.orders.floor.reportLocation}
 
-Where the product goes in the warehouse. *Automatic*: the default location of the product in the warehouse (Inventory > Replenishment parameters), else the receiving location of the warehouse; the receiving location is also taken when the default location holds another lot of the product (one lot per location).
+Where the product goes in the warehouse. *Automatic*: the default location of the product in the warehouse (Inventory > Replenishment parameters), else the receiving location of the warehouse; the option says which one (for example *Automatic: REC-01 (receiving location)*). The receiving location is also taken when the default location holds another lot of the product (one lot per location). With neither of them in a warehouse that has locations, there is no *Automatic*: choose the location.
 
 ### Date (report) {#prod.orders.floor.reportDate}
 
 The date of the stock movements (today, or back to the release of the order; never in the future); the expiry of the lot made is counted from it.
+
+### Complete the order {#prod.orders.floor.complete}
+
+When the quantity of the order is made and the required steps are recorded (none blocking), the card says *Everything is done* and **Complete the order** does the same as [Complete](#prod.orders.complete). Before that, it says what is missing.
 
 ## Co-products and by-products {#prod.orders.coproducts}
 
