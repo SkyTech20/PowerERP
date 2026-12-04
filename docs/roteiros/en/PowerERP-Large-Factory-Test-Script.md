@@ -507,12 +507,24 @@ The goal is to test the rule from section 2: an account with *Requires a cost ce
 
 Customers with this list (*Price list* GROCERS on the customer) pay these prices; the others pay the product's *Price 1 (list)* (4.25 and 5.50).
 
-**Sales > Customers**:
+**Sales > Customers > + New**, tab by tab (one customer at a time):
 
-| Code | Name | Language | Address | Tax group | Price list | Warehouse |
-|---|---|---|---|---|---|---|
-| EPICERIE-BEAUCE | Épicerie de la Beauce | French | 120, avenue du Palais, Saint-Joseph-de-Beauce, QC, G0S 2V0 | QC | GROCERS | PF |
-| CAFE-VIEUX-QC | Café du Vieux-Québec | English | 35, rue Saint-Louis, Québec, QC, G1R 3Z2 | QC | (none) | PF |
+**1. General**, in the screen order. *Active* ticked; *Address line 2*, *Phone*, *Tax exemption no.*, *Payment term*, *Term description*, *Discount %* and *Notes* empty.
+
+| Field | EPICERIE-BEAUCE | CAFE-VIEUX-QC |
+|---|---|---|
+| *Code* | EPICERIE-BEAUCE | CAFE-VIEUX-QC |
+| *Name* | Épicerie de la Beauce | Café du Vieux-Québec |
+| *Legal name* | Épicerie de la Beauce inc. | (empty) |
+| *Invoice language* | French | English |
+| *Address line 1* | 120, avenue du Palais | 35, rue Saint-Louis |
+| *City* / *Province / State* / *Country* / *Postal code* | Saint-Joseph-de-Beauce / QC / CA / G0S 2V0 | Québec / QC / CA / G1R 3Z2 |
+| *E-mail* | comptes@epicerie-beauce.ca | admin@cafevieuxqc.ca |
+| *Tax group* | QC | QC |
+| *Price list* | GROCERS | (empty: pays the product's *Price 1*) |
+| *Shipping warehouse* | **PF** | **PF** |
+
+**2. Ship-to addresses** and **3. Contacts**: no lines (the invoice goes to the customer's *E-mail*). **Save**.
 
 ## 16. Sales, printing with the logo and a credit note
 
