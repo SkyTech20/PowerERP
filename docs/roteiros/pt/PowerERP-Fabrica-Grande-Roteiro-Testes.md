@@ -528,17 +528,47 @@ Os clientes com essa lista (*Price list* GROCERS no cliente) pagam estes preços
 
 ## 16. Vendas, impressão com logo e nota de crédito
 
-**Sales > Invoices** (data de hoje):
+**Sales > Invoices > + New**, uma fatura de cada vez.
 
-| Fatura | Linhas | Esperado |
+**1. General**, na ordem da tela. *Date* hoje (já vem), *Customer PO*, *Ship to*, *Payment term*, *Term description* e *Notes* vazios. *Tax group*, *Shipping warehouse* e *Invoice language* vêm do cliente.
+
+| Campo | Fatura 1 | Fatura 2 |
 |---|---|---|
-| EPICERIE-BEAUCE | 48 confitures + 24 pâtes de fruits | Confiture 3,75 (lista, faixa de 48), sem imposto (ZERO) = 180,00; pâtes 4,95 com QC = 118,80. Subtotal 298,80, TPS 5,94, TVQ 11,85, **total 316,59 $**. |
-| | **Check** | Sai do lote da geleia em F-A-01-1 e do lote das pâtes em F-B-01-1. |
-| | **Post** | Número **5001** (ou o seguinte, ver seção 0). Custo 147,62 $. |
-| | **Print** | Logo no canto da fatura, ao lado do nome da empresa; texto em francês; números de TPS e TVQ; nota da fatura. |
-| CAFE-VIEUX-QC | 12 confitures + 6 pâtes | Preço do produto (4,25 e 5,50): 51,00 + 33,00 = 84,00, TPS 1,65, TVQ 3,29, **total 88,94 $**. **Post**: número **5002**. **Print** em inglês, com o logo. |
-| Na 5001, **Credit** | Deixar só a confiture, quantidade 2, sem *Return to stock* (potes quebrados) | Total 7,50 $ sem imposto. **Post**: NC-&lt;n&gt;. |
-| **Inventory > Stock on hand**, PF | | Geleia 40 (100 − 48 − 12), pâtes 70 (100 − 24 − 6). |
+| *Customer* | EPICERIE-BEAUCE | CAFE-VIEUX-QC |
+| *Tax group* (só leitura) | QC | QC |
+| *Shipping warehouse* | PF | PF |
+| *Invoice language* | French | English |
+
+**2. Lines**: **+ Add line** para cada produto. Só *Product* e *Quantity*: *Description*, *Unit* (UN), *Unit price*, *Tax* e as contas vêm do produto e da lista de preços. *Discount %* vazio.
+
+| Fatura | Product | Quantity | Unit price | Amount | Tax |
+|---|---|---|---|---|---|
+| 1 EPICERIE-BEAUCE | CONF-FRAISE-250 | 48 | 3,75 (lista GROCERS, faixa de 48) | 180,00 | ZERO |
+| | PATE-FRUIT-200 | 24 | 4,95 (lista GROCERS) | 118,80 | QC |
+| 2 CAFE-VIEUX-QC | CONF-FRAISE-250 | 12 | 4,25 (*Price 1* do produto) | 51,00 | ZERO |
+| | PATE-FRUIT-200 | 6 | 5,50 (*Price 1* do produto) | 33,00 | QC |
+
+A geleia é alimento básico (ZERO): sem TPS/TVQ. As pâtes de fruits pagam TPS 5 % e TVQ 9,975 %.
+
+**3. Card *Totals*** e botões, na ordem:
+
+| Passo | Fatura 1 (EPICERIE-BEAUCE) | Fatura 2 (CAFE-VIEUX-QC) |
+|---|---|---|
+| *Totals* | Subtotal 298,80, TPS 5,94, TVQ 11,85, **Total 316,59 $** | Subtotal 84,00, TPS 1,65, TVQ 3,29, **Total 88,94 $** |
+| **Save** | A fatura fica aberta em rascunho; aparecem **Print**, **Check** e **Post**. | Igual. |
+| **Check** | Card *Stock to take out*: "Ready to post: nothing to fix."; geleia do lote em F-A-01-1, pâtes do lote em F-B-01-1. | Igual, dos mesmos lotes. |
+| **Post** (confirmar) | Número **5001** (ou o seguinte, ver seção 0). *Cost of goods sold* 147,62 $ (48 × 2,0887 + 24 × 1,9733). A fatura fica travada. | Número **5002**. |
+| **Print** | Logo no canto, ao lado do nome da empresa; texto em francês; números de TPS e TVQ; a nota da fatura em francês (seção 1). | Em inglês, com o logo e a nota em inglês. |
+
+**Nota de crédito**: abrir a 5001 e clicar em **Credit note** (confirmar). Abre uma nota de crédito em rascunho com todas as linhas da fatura.
+
+| Passo | Esperado |
+|---|---|
+| Apagar a linha das pâtes; na geleia, *Quantity* **2** e *Return* desmarcado (potes quebrados: não voltam ao estoque) | *Invoice credited* 5001. *Totals*: 7,50 $, sem imposto. |
+| **Save**, **Post** | Número NC-&lt;n&gt;. Nenhum estoque volta. |
+| **Print** | "Note de crédit" em francês, com o logo. |
+
+**Inventory > Stock on hand**, depósito PF: geleia 40 (100 − 48 − 12), pâtes 70 (100 − 24 − 6).
 
 ## 17. Rastreabilidade até o fornecedor (com logo no Excel)
 

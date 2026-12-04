@@ -528,17 +528,47 @@ Customers with this list (*Price list* GROCERS on the customer) pay these prices
 
 ## 16. Sales, printing with the logo and a credit note
 
-**Sales > Invoices** (today's date):
+**Sales > Invoices > + New**, one invoice at a time.
 
-| Invoice | Lines | Expected |
+**1. General**, in screen order. *Date* today (already filled); *Customer PO*, *Ship to*, *Payment term*, *Term description* and *Notes* empty. *Tax group*, *Shipping warehouse* and *Invoice language* come from the customer.
+
+| Field | Invoice 1 | Invoice 2 |
 |---|---|---|
-| EPICERIE-BEAUCE | 48 jams + 24 fruit jellies | Jam 3.75 (price list, 48 break), no tax (ZERO) = 180.00; jellies 4.95 with QC = 118.80. Subtotal 298.80, TPS 5.94, TVQ 11.85, **total $316.59**. |
-| | **Check** | Taken from the jam lot in F-A-01-1 and the jellies lot in F-B-01-1. |
-| | **Post** | Number **5001** (or the next one, see section 0). Cost $147.62. |
-| | **Print** | The logo at the top of the invoice, next to the company name; French text; TPS and TVQ numbers; the invoice note. |
-| CAFE-VIEUX-QC | 12 jams + 6 jellies | Product price (4.25 and 5.50): 51.00 + 33.00 = 84.00, TPS 1.65, TVQ 3.29, **total $88.94**. **Post**: number **5002**. **Print** in English, with the logo. |
-| On 5001, **Credit** | Keep only the jam, quantity 2, without *Return to stock* (broken jars) | Total $7.50, no tax. **Post**: NC-&lt;n&gt;. |
-| **Inventory > Stock on hand**, PF | | Jam 40 (100 − 48 − 12), jellies 70 (100 − 24 − 6). |
+| *Customer* | EPICERIE-BEAUCE | CAFE-VIEUX-QC |
+| *Tax group* (read only) | QC | QC |
+| *Shipping warehouse* | PF | PF |
+| *Invoice language* | French | English |
+
+**2. Lines**: **+ Add line** for each product. Only *Product* and *Quantity*: *Description*, *Unit* (UN), *Unit price*, *Tax* and the accounts come from the product and the price list. *Discount %* empty.
+
+| Invoice | Product | Quantity | Unit price | Amount | Tax |
+|---|---|---|---|---|---|
+| 1 EPICERIE-BEAUCE | CONF-FRAISE-250 | 48 | 3.75 (GROCERS list, 48 break) | 180.00 | ZERO |
+| | PATE-FRUIT-200 | 24 | 4.95 (GROCERS list) | 118.80 | QC |
+| 2 CAFE-VIEUX-QC | CONF-FRAISE-250 | 12 | 4.25 (product *Price 1*) | 51.00 | ZERO |
+| | PATE-FRUIT-200 | 6 | 5.50 (product *Price 1*) | 33.00 | QC |
+
+Jam is a basic grocery (ZERO): no TPS/TVQ. Fruit jellies pay TPS 5 % and TVQ 9.975 %.
+
+**3. The *Totals* card** and the buttons, in order:
+
+| Step | Invoice 1 (EPICERIE-BEAUCE) | Invoice 2 (CAFE-VIEUX-QC) |
+|---|---|---|
+| *Totals* | Subtotal 298.80, TPS 5.94, TVQ 11.85, **Total $316.59** | Subtotal 84.00, TPS 1.65, TVQ 3.29, **Total $88.94** |
+| **Save** | The invoice stays open as a draft; **Print**, **Check** and **Post** appear. | Same. |
+| **Check** | *Stock to take out* card: "Ready to post: nothing to fix."; jam from the lot in F-A-01-1, jellies from the lot in F-B-01-1. | Same, from the same lots. |
+| **Post** (confirm) | Number **5001** (or the next one, see section 0). *Cost of goods sold* $147.62 (48 × 2.0887 + 24 × 1.9733). The invoice is locked. | Number **5002**. |
+| **Print** | The logo in the corner, next to the company name; French text; TPS and TVQ numbers; the French invoice note (section 1). | In English, with the logo and the English note. |
+
+**Credit note**: open 5001 and click **Credit note** (confirm). A draft credit note opens with every line of the invoice.
+
+| Step | Expected |
+|---|---|
+| Delete the jellies line; on the jam, *Quantity* **2** and *Return* unchecked (broken jars: they don't come back to stock) | *Invoice credited* 5001. *Totals*: $7.50, no tax. |
+| **Save**, **Post** | Number NC-&lt;n&gt;. No stock comes back. |
+| **Print** | "Note de crédit" in French, with the logo. |
+
+**Inventory > Stock on hand**, PF warehouse: jam 40 (100 − 48 − 12), jellies 70 (100 − 24 − 6).
 
 ## 17. Traceability back to the supplier (with the logo in Excel)
 
