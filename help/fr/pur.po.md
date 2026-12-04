@@ -54,6 +54,8 @@ Coché : la commande attend encore une facture fournisseur (coché sur une nouve
 
 Une ligne par article commandé. Une ligne sans article ni description est retirée à l'enregistrement. Le montant d'une ligne est la quantité × le coût unitaire.
 
+Le compte GL, le centre de coûts (CC1, CC2) et le projet d'une ligne sont dans une rangée sous elle, fermée : le ⚙ au bout de la ligne l'ouvre (⚠ quand la ligne a un produit et pas de compte GL), **Afficher la comptabilité** les ouvre toutes. Un enregistrement refusé à cause de l'un d'eux ouvre la rangée de cette ligne.
+
 ### # {#pur.po.lines.cUnique}
 
 Numéro de la ligne. Donné dans l'ordre.

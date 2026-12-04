@@ -91,6 +91,28 @@ def test_rules(client):
     assert err() == ("inactive", "cCustomer")
 
 
+def test_a_line_error_gives_the_line_number_of_the_screen(client):
+    """An empty line (dropped by the save) above the bad one: the error names the line as numbered on the screen."""
+    empty = {"cProduct": "", "dQty": "1"}
+
+    def error(lines, no=None):
+        body = {"cCustomer": "HOTEL-LAURIER", "lines": lines}
+        r = client.put(f"/api/sales-invoices/{no}", json=body) if no else client.post("/api/sales-invoices", json=body)
+        assert r.status_code == 400, r.get_json()
+        return r.get_json()["error"], r.get_json()["detail"]
+
+    bad_gl = {"cProduct": "TUBE-T8", "dQty": "1", "cGL": "0000"}
+    assert error([empty, bad_gl]) == ("unknown_gl", "2: 0000")
+    assert error([empty, {"cProduct": "TUBE-T8", "dQty": "1", "cCC1": "999"}])[1].startswith("2:")
+    assert error([empty, {"cProduct": "NOPE", "dQty": "1"}]) == ("unknown_ref", "line 2: NOPE")
+    assert error([empty, {"cProduct": "TUBE-T8"}]) == ("positive", "line 2: dQty")
+    no = new(client)["iNo"]
+    assert error([{"cProduct": "TUBE-T8", "dQty": "1"}, empty, bad_gl], no) == ("unknown_gl", "3: 0000")
+    # the empty lines are still dropped from what is saved
+    inv = new(client, lines=[empty, {"cProduct": "TUBE-T8", "dQty": "1"}])
+    assert [ln["cProduct"] for ln in inv["lines"]] == ["TUBE-T8"]
+
+
 def test_calc_without_saving(client):
     r = client.post(
         "/api/sales-invoices/calc", json={"cCustomer": "MAPLE-FOODS", "lines": [{"cProduct": "DOCK-USBC", "dQty": "1"}]}

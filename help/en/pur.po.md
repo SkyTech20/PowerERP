@@ -54,6 +54,8 @@ Checked: the order still waits for a supplier invoice (checked on a new order). 
 
 One line per item ordered. A line with no item and no description is dropped when saved. The amount of a line is the quantity × the unit cost.
 
+The GL account, cost center (CC1, CC2) and project of a line are in a row under it, closed: the ⚙ at the end of the line opens it (⚠ when the line has a product and no GL account), **Show accounting** opens them all. A save refused because of one of them opens the row of that line.
+
 ### # {#pur.po.lines.cUnique}
 
 Number of the line. Given in order.

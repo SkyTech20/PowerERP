@@ -78,6 +78,8 @@ The user who put the reception into the stock.
 
 One line per item received. A line with no item and no description is dropped when saved. The amount of a line is the quantity received × the unit cost. The quantities are in the **stock unit** of the product (like the PO lines).
 
+The GL account, cost center (CC1, CC2) and project of a line are in a row under it, closed: the ⚙ at the end of the line opens it (⚠ when the line has a product and no GL account), **Show accounting** opens them all. A save refused because of one of them opens the row of that line.
+
 To receive one item in two lots, add a second line with the same item and split the quantity.
 
 ### Item {#pur.receptions.lines.CodeArticle}

@@ -583,10 +583,10 @@ test("document lines: a fill keeps what was typed, and lines without a GL accoun
   assert.deepEqual(glWarnings([{ cProduct: "A", cGL: "4000" }], "cProduct"), []);
   assert.deepEqual(glWarnings(lines, undefined), []); // a form without totals.noGL: none
   assert.deepEqual(glWarnings(undefined, "cProduct"), []);
-  // the sales invoice shows it under its totals (its own panel), and nothing when every line has its GL
-  const panel = RES.salesinvoices.panel;
-  assert.ok(panel.html({ lines: [{ cProduct: "A", cGL: "" }], taxes: [] }).includes(t("common.noGL", { list: "1" })));
-  assert.ok(!panel.html({ lines: [{ cProduct: "A", cGL: "4000" }], taxes: [] }).includes("warn"));
+  // the sales invoice shows it beside its totals (at the bottom of its lines), and nothing when every line has its GL
+  const foot = RES.salesinvoices.lines.foot;
+  assert.ok(foot({ lines: [{ cProduct: "A", cGL: "" }], taxes: [] }).includes(t("common.noGL", { list: "1" })));
+  assert.ok(!foot({ lines: [{ cProduct: "A", cGL: "4000" }], taxes: [] }).includes("warn"));
 });
 
 test("stock movement: the Lot lists the lots in stock at the place; a lot picked fills what is still empty", async () => {
@@ -754,4 +754,82 @@ test("stock movement: the location that receives the stock is checked before Sav
   } finally {
     globalThis.fetch = before;
   }
+});
+
+// The accounting of a document line in a row under it (c.sub), the calculated values as text, the widths by content
+test("document lines: the accounting columns are secondary, in a row under each line", async () => {
+  const { ACCOUNT_COLS } = await import(pathToFileURL(join(STATIC, "js", "resources", "erp.js")).href);
+  const { gridMinWidth, lineErrorAt, shiftOpen, subFlag, subToggle } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  assert.ok(ACCOUNT_COLS.every((c) => c.sub), "every accounting column is secondary");
+  assert.deepEqual(ACCOUNT_COLS.filter((c) => c.flag).map((c) => [c.f, c.flag]), [["cGL", "common.noGLLine"]]);
+  for (const key of ["po", "receptions", "invoices", "salesinvoices"]) {
+    const subs = RES[key].lines.cols.filter((c) => c.sub).map((c) => c.f);
+    assert.deepEqual(subs, ["cGL", "cCC1", "cCC2", "cProject"], key);
+  }
+  // only the accounting is secondary: every other grid keeps its columns
+  for (const [key, R] of Object.entries(RES)) {
+    for (const G of gridsOf(R)) for (const c of G.cols.filter((x) => x.sub)) assert.ok(["cGL", "cCC1", "cCC2", "cProject"].includes(c.f), `${key}.${G.key}.${c.f}`);
+  }
+  // the ⚠ instead of the ⚙: the GL account left empty (blanks too)
+  assert.equal(subFlag(ACCOUNT_COLS, { cGL: "4000" }), null);
+  assert.equal(subFlag(ACCOUNT_COLS, { cGL: " ", cCC1: "200" }), "common.noGLLine");
+  assert.equal(subFlag(ACCOUNT_COLS, {}), "common.noGLLine");
+  assert.equal(subFlag([], {}), null);
+  // with the product field of the grid: only a line with a product (a new empty line has no ⚠), as linesWithoutGL
+  assert.equal(subFlag(ACCOUNT_COLS, { cProduct: "", cGL: "" }, "cProduct"), null);
+  assert.equal(subFlag(ACCOUNT_COLS, { cProduct: "A", cGL: "" }, "cProduct"), "common.noGLLine");
+  assert.equal(subFlag(ACCOUNT_COLS, { cProduct: "A", cGL: "4000" }, "cProduct"), null);
+  assert.deepEqual(Object.fromEntries(["po", "receptions", "invoices", "salesinvoices"].map((k) => [k, RES[k].lines.product])),
+    { po: "cProductcode", receptions: "CodeArticle", invoices: "cCodeProduit", salesinvoices: "cProduct" });
+  for (const k of ["po", "receptions", "invoices"]) assert.equal(RES[k].lines.product, RES[k].totals.noGL, k); // the same lines as the warning
+  // the button: ⚙ "Accounting", ⚠ "No GL account"; the warn style also for a save error in its row
+  assert.deepEqual(subToggle(ACCOUNT_COLS, { cProduct: "A", cGL: "4000" }, "cProduct", false), { text: "⚙", warn: false, title: "Accounting", label: "Accounting" });
+  assert.deepEqual(subToggle(ACCOUNT_COLS, { cProduct: "A", cGL: "4000" }, "cProduct", true), { text: "⚙", warn: true, title: "Accounting", label: "Accounting" });
+  assert.deepEqual(subToggle(ACCOUNT_COLS, { cProduct: "A", cGL: "" }, "cProduct", false), { text: "⚠", warn: true, title: "No GL account", label: "Accounting — No GL account" });
+  // the open rows follow their lines when one is removed
+  assert.deepEqual([...shiftOpen(new Set([0, 2, 3]), 2)], [0, 2]);
+  assert.deepEqual([...shiftOpen(new Set([0, 3]), 1)], [0, 2]);
+  assert.deepEqual([...shiftOpen(undefined, 0)], []);
+  // a save error of the AccountingCheck ("<line from 1>: <value>") points at its line and field
+  const L = RES.salesinvoices.lines;
+  const rows = [{}, {}];
+  assert.deepEqual(lineErrorAt(L, "unknown_gl", "2: 9999", rows), { i: 1, f: "cGL" });
+  assert.deepEqual(lineErrorAt(L, "cc_required", "1: 5700", rows), { i: 0, f: "cCC1" });
+  assert.deepEqual(lineErrorAt(L, "unknown_cc", "1: 999-1", rows), { i: 0, f: "cCC1" });
+  assert.deepEqual(lineErrorAt(L, "no_department", "2: 210", rows), { i: 1, f: "cCC1" });
+  assert.deepEqual(lineErrorAt(L, "unknown_project", "2: P-9", rows), { i: 1, f: "cProject" });
+  assert.equal(lineErrorAt(L, "no_tax_rate", "2: unknown tax group", rows), null); // no column claims it: no line marked
+  assert.equal(lineErrorAt(L, "unknown_gl", "3: 9999", rows), null); // no such line
+  assert.equal(lineErrorAt(L, "unknown_gl", "", rows), null);
+  assert.equal(lineErrorAt(L, "unknown_gl", undefined, rows), null);
+  assert.equal(lineErrorAt(RES.recipes.grids.find((G) => G.detail), "required", "1: x", rows), null); // a grid with a detail has its own
+  // the sales invoice: its product and unit show their code (short), no name under the product (the Description
+  // column next to it has it), the calculated
+  // values as text; without the accounting its main row fits a 1280 px screen (sidebar 260, margins 48)
+  const col = (f) => L.cols.find((c) => c.f === f);
+  assert.equal(col("cProduct").short, true);
+  assert.ok(L.cols.every((c) => !("name" in c)));
+  assert.deepEqual(RES.salesinvoices.needsFirst, { f: "cCustomer", msg: "sales.inv.customerFirst" });
+  assert.equal(fieldsOf(RES.salesinvoices).find((fd) => fd.f === "cCustomer").recalc, true); // picked: the lines are calculated
+  assert.ok(I18N.en["sales.inv.customerFirst"].startsWith("Pick the customer first") && I18N.fr["sales.inv.customerFirst"].startsWith("Choisissez d'abord le client"));
+  assert.equal(col("cUOM").short, true);
+  assert.equal(col("cUOM").w, "w-code"); // wide enough for "UN", "KG", "CAISSE" and the arrow
+  assert.deepEqual([col("cProduct").w, col("cDescription").w], ["w-prod", "w-desc"]); // they share what is left
+  for (const f of ["dNetPrice", "dAmount", "cTaxGroup"]) assert.equal(col(f).ro, true, f);
+  const main = (m) => L.cols.filter((c) => !c.sub && (!c.show || c.show(m)));
+  for (const m of [{ cType: "invoice" }, { cType: "credit" }]) assert.ok(gridMinWidth(main(m), 64 + 56) <= 1280 - 260 - 48 - 20, m.cType); // the ⚙ and ✕ columns as linesHtml adds them
+  // the reception's accounting left its grid: no fixed 2000 px any more
+  assert.equal(RES.receptions.lines.minWidth, undefined);
+  for (const k of ["common.accounting", "common.showAccounting", "common.hideAccounting", "common.noGLLine"]) assert.ok(I18N.en[k] && I18N.fr[k], k);
+  assert.equal(I18N.fr["common.accounting"], "Comptabilité");
+  assert.equal(I18N.fr["common.noGLLine"], "Aucun compte GL");
+  for (const k of ["common.delete"]) assert.ok(I18N.en[k] && I18N.fr[k], k); // the title over the ✕ column
+});
+
+test("a lookup of a line may show its code only while closed (short), the list keeps code and label", async () => {
+  const { lookupOptions } = await import(pathToFileURL(join(STATIC, "js", "lookups.js")).href);
+  const rows = [{ code: "UN", label: "Unit" }, { code: "KG", label: "Kilogram" }];
+  assert.equal(lookupOptions(rows, "UN"), '<option value=""></option><option value="UN" selected>UN — Unit</option><option value="KG" >KG — Kilogram</option>');
+  assert.equal(lookupOptions(rows, "UN", true), '<option value=""></option><option value="UN" selected data-full="UN — Unit">UN</option><option value="KG" >KG — Kilogram</option>');
+  assert.equal(lookupOptions(rows, "ZZ", true), '<option value=""></option><option value="ZZ" selected>ZZ</option><option value="UN" >UN — Unit</option><option value="KG" >KG — Kilogram</option>');
 });

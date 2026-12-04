@@ -79,6 +79,8 @@ Coût du stock sorti, au coût de chaque lot. Factures comptabilisées seulement
 
 Les prix, escomptes, taxes et totaux sont recalculés à la saisie.
 
+Le compte GL, le centre de coûts (CC1, CC2) et le projet d'une ligne sont dans une rangée sous elle, fermée : le ⚙ au bout de la ligne l'ouvre (⚠ quand la ligne a un produit et pas de compte GL), **Afficher la comptabilité** les ouvre toutes. Un enregistrement refusé à cause de l'un d'eux ouvre la rangée de cette ligne.
+
 ### Produit {#sales.invoices.lines.cProduct}
 
 Un produit vendable et actif. Le choisir remplit la description, l'unité, le prix et l'escompte du client.

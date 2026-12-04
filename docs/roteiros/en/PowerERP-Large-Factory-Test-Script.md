@@ -351,7 +351,7 @@ One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 | Step | Expected |
 |---|---|
-| Reception line: *Department* 999 | "Unknown or inactive cost center on a line". The field only lists active centers; *Sub-department* only lists those of the department picked. |
+| Reception line: ⚙ at the end of the line (its accounting row opens under it), *Department* 999 | "Unknown or inactive cost center on a line". The field only lists active centers; *Sub-department* only lists those of the department picked. |
 | **Check** of 700001 | No problem: lots 700001-1 and 700001-2, expiry today + 365 days, $4.20/KG. |
 | **Post** all three | They go into the stock. |
 | **Inventory > Stock on hand** | Each lot in its location: FRAISE-IQF 200 in R-A-01-1 and 200 in R-A-01-2, SUCRE 500, PECTINE 10, jars, lids and labels 1200, pouches 600. |
@@ -360,11 +360,11 @@ One line, only on the raw materials: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 ## 11. Supplier invoice: account and cost center
 
-**Accounts Payable > Invoices**, **New**, supplier SUCRES-LAUR, one expense line without a product (e.g. "Réparation brûleur", 1 × 250.00):
+**Accounts Payable > Invoices**, **New**, supplier SUCRES-LAUR, one expense line without a product (e.g. "Réparation brûleur", 1 × 250.00). The GL account, department, sub-department and project are not columns: the ⚙ at the end of the line opens its accounting row under it (a line with a product and no GL account shows ⚠ instead; this line has no product).
 
 | Step | Expected |
 |---|---|
-| *GL* 5700 without a cost center, **Save** | "This GL account requires a cost center on the line" (line 1). |
+| *GL* 5700 without a cost center, **Save** | "This GL account requires a cost center on the line" (line 1). The accounting row of line 1 stays open, *Department* marked in red; closed again, its ⚙ keeps the warning colour while the error is shown. |
 | *GL* 9999 | "Unknown or inactive GL account on a line". |
 | *Department* 200, *Sub-department* 210 | Saved. The *Sub-department* list only shows 210 and 220. |
 | Deactivate center 500 (*Active* unticked) and open the *Department* list on a line | 500 is not listed any more. Activate it again afterwards. |

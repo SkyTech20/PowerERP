@@ -351,7 +351,7 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 | Passo | Esperado |
 |---|---|
-| Linha da recepção: *Department* 999 | "Unknown or inactive cost center on a line". O campo só lista centros ativos; *Sub-department* só lista os do departamento escolhido. |
+| Linha da recepção: ⚙ no fim da linha (abre a linha de contabilidade embaixo dela), *Department* 999 | "Unknown or inactive cost center on a line". O campo só lista centros ativos; *Sub-department* só lista os do departamento escolhido. |
 | **Check** da 700001 | Sem problemas: lotes 700001-1 e 700001-2, validade hoje + 365 dias, 4,20 $/KG. |
 | **Post** das três | Entram no estoque. |
 | **Inventory > Stock on hand** | Cada lote na sua location: FRAISE-IQF 200 em R-A-01-1 e 200 em R-A-01-2, SUCRE 500, PECTINE 10, potes, tampas e etiquetas 1200, sachets 600. |
@@ -360,11 +360,11 @@ Uma linha, só nas matérias-primas: *Currency* CAD, *Lead time (days)* 5, *Pref
 
 ## 11. Fatura de fornecedor: conta e centro de custo
 
-**Accounts Payable > Invoices**, **New**, fornecedor SUCRES-LAUR, uma linha de despesa sem produto (ex.: "Réparation brûleur", 1 × 250,00):
+**Accounts Payable > Invoices**, **New**, fornecedor SUCRES-LAUR, uma linha de despesa sem produto (ex.: "Réparation brûleur", 1 × 250,00). Conta GL, departamento, subdepartamento e projeto não são colunas: o ⚙ no fim da linha abre a linha de contabilidade embaixo dela (uma linha com produto e sem conta GL mostra ⚠; esta linha não tem produto).
 
 | Passo | Esperado |
 |---|---|
-| *GL* 5700 sem centro de custo, **Save** | "This GL account requires a cost center on the line" (linha 1). |
+| *GL* 5700 sem centro de custo, **Save** | "This GL account requires a cost center on the line" (linha 1). A linha de contabilidade da linha 1 fica aberta, *Department* marcado em vermelho; fechada de novo, o ⚙ mantém a cor de alerta enquanto o erro aparece. |
 | *GL* 9999 | "Unknown or inactive GL account on a line". |
 | *Department* 200, *Sub-department* 210 | Gravado. A lista de *Sub-department* mostra só 210 e 220. |
 | Desativar o centro 500 (*Active* desmarcado) e abrir a lista *Department* numa linha | O 500 não aparece mais. Reative depois. |

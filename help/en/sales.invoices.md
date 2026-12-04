@@ -79,6 +79,8 @@ Cost of the stock that went out, at the cost of each lot. Posted invoices only.
 
 Prices, discounts, taxes and totals are recalculated as you type.
 
+The GL account, cost center (CC1, CC2) and project of a line are in a row under it, closed: the ⚙ at the end of the line opens it (⚠ when the line has a product and no GL account), **Show accounting** opens them all. A save refused because of one of them opens the row of that line.
+
 ### Product {#sales.invoices.lines.cProduct}
 
 A product that can be sold and is active. Choosing it fills in the description, the unit, the customer's price and discount.

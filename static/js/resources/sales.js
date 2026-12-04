@@ -194,19 +194,19 @@ export function prepareRecalc(m, field, line) {
   return m;
 }
 
-const invoiceTotals = {
-  onNew: true,
-  html: (m) => {
-    const taxes = (m.taxes || []).map((x) => `<tr><td>${esc(x.cTaxCode)} ${esc(x.dRate)} %${x.cTaxGroup !== m.cTaxGroup ? ` (${esc(x.cTaxGroup)})` : ""}</td><td class="num">${esc(money(x.dTax))}</td></tr>`).join("");
-    return `<div class="card"><div class="card-head"><h2>${esc(t("sales.inv.totals"))}</h2><span class="help muted">${esc(t("sales.inv.totals.help"))}</span></div>
-      <div class="card-body"><div class="totals"><table>
-        <tr><td>${esc(t("sales.inv.discountTotal"))}</td><td class="num">${esc(money(m.dDiscountTotal || 0))}</td></tr>
-        <tr><td>${esc(t("sales.inv.subTotal"))}</td><td class="num">${esc(money(m.dSubTotal || 0))}</td></tr>
-        ${taxes || `<tr><td>${esc(t("sales.inv.noTax"))}</td><td class="num">${esc(money(0))}</td></tr>`}
-        <tr class="grand"><td>${esc(t("sales.inv.total"))}</td><td class="num">${esc(money(m.dTotal || 0))}</td></tr>
-      </table></div>${glWarnings(m.lines, "cProduct").map((w) => `<p class="help warn">${esc(w)}</p>`).join("")}</div></div>`;
-  },
-};
+// The totals of the invoice, at the bottom of its lines card (lines.foot): the table on the right, its help and the
+// lines without a GL account beside it
+export function invoiceTotalsHtml(m) {
+  const taxes = (m.taxes || []).map((x) => `<tr><td>${esc(x.cTaxCode)} ${esc(x.dRate)} %${x.cTaxGroup !== m.cTaxGroup ? ` (${esc(x.cTaxGroup)})` : ""}</td><td class="num">${esc(money(x.dTax))}</td></tr>`).join("");
+  return `<div class="totals" data-sales-totals><div class="totals-side">${glWarnings(m.lines, "cProduct").map((w) => `<p class="help warn">${esc(w)}</p>`).join("")}
+      <p class="help tax-note">${esc(t("sales.inv.totals.help"))}</p></div>
+    <table aria-label="${esc(t("sales.inv.totals"))}">
+      <tr><td>${esc(t("sales.inv.discountTotal"))}</td><td class="num">${esc(money(m.dDiscountTotal || 0))}</td></tr>
+      <tr><td>${esc(t("sales.inv.subTotal"))}</td><td class="num">${esc(money(m.dSubTotal || 0))}</td></tr>
+      ${taxes || `<tr><td>${esc(t("sales.inv.noTax"))}</td><td class="num">${esc(money(0))}</td></tr>`}
+      <tr class="grand"><td>${esc(t("sales.inv.total"))}</td><td class="num">${esc(money(m.dTotal || 0))}</td></tr>
+    </table></div>`;
+}
 
 // The stock taken by each line: what a check would take (m._check), or what went out (a posted invoice)
 const invoiceStock = {
@@ -260,6 +260,8 @@ Object.assign(RES, {
     defaults: () => ({ cType: "invoice", cStatus: "draft", dDate: today(), lines: [], taxes: [] }),
     locked: (m) => m.cStatus === "posted",
     badge: (m, isNew) => (isNew ? "" : (isCredit(m) ? typeBadge(m.cType) + " " : "") + statusBadge(m.cStatus)),
+    // nothing is calculated without the customer (its prices, discounts, taxes): a line touched before says so
+    needsFirst: { f: "cCustomer", msg: "sales.inv.customerFirst" },
     recalc: (m, { path, field, line }) => (m.cCustomer ? api((path || "sales-invoices") + "/calc", { method: "POST", body: prepareRecalc(m, field, line) }) : Promise.resolve(null)),
     sections: [
       { t: "common.general", help: "sales.inv.help", fields: [
@@ -301,21 +303,23 @@ Object.assign(RES, {
       title: "common.lines", help: "sales.inv.lines.help",
       helpOf: (m) => (isCredit(m) ? "sales.cn.lines.help" : "sales.inv.lines.help"),
       cols: [
-        { f: "cProduct", l: "sales.f.cProduct", w: "w-lg", lookup: "sellable_products", recalc: true },
-        { f: "cDescription", l: "f.cDescription", w: "w-lg" },
-        { f: "dQty", l: "sales.check.qty", w: "w-sm", n: true, recalc: true },
-        { f: "cUOM", l: "sales.f.cUOM", w: "w-sm", lookup: "product_uoms", lookupParams: unitsOf, recalc: true },
+        // the code (short: "code — name" only while the list is open); the name is the Description next to it
+        { f: "cProduct", l: "sales.f.cProduct", w: "w-prod", lookup: "sellable_products", recalc: true, short: true },
+        { f: "cDescription", l: "f.cDescription", w: "w-desc" },
+        { f: "dQty", l: "sales.check.qty", w: "w-xs", n: true, recalc: true },
+        { f: "cUOM", l: "sales.f.cUOM", w: "w-code", lookup: "product_uoms", lookupParams: unitsOf, recalc: true, short: true },
         { f: "dPrice", l: "sales.f.dPrice", w: "w-sm", n: true, recalc: true },
         { f: "dDiscountPct", l: "sales.f.dLineDiscountPct", w: "w-xs", n: true, recalc: true },
         { f: "dNetPrice", l: "sales.check.net", w: "w-sm", n: true, ro: true },
         { f: "dAmount", l: "sales.inv.dAmount", w: "w-sm", n: true, ro: true },
-        { f: "cTaxGroup", l: "sales.inv.lineTax", w: "w-sm", ro: true },
+        { f: "cTaxGroup", l: "sales.inv.lineTax", w: "w-xs", ro: true },
         { f: "lReturn", l: "sales.cn.lReturn", w: "w-xs", type: "check", show: isCredit },
         ...ACCOUNT_COLS, // filled by the server from the product (cGLSales, cost center, project) when empty
       ],
       newLine: () => ({ cProduct: "", cDescription: "", dQty: "1", cUOM: "", dPrice: "", dDiscountPct: "", dNetPrice: "", dAmount: "", cTaxGroup: "" }),
+      product: "cProduct", // a line with a product and no GL account shows ⚠ (as the totals list it)
+      foot: invoiceTotalsHtml, // the totals right under the lines
     },
-    panel: invoiceTotals,
     panels: [invoiceStock],
   },
 });

@@ -46,6 +46,8 @@ The receptions of the supplier (and of the PO when one is picked) with something
 
 One line per item or charge billed. A line with no item, no description and no amount is dropped when saved. The amount of a line is the quantity × the unit cost.
 
+The GL account, cost center (CC1, CC2) and project of a line are in a row under it, closed: the ⚙ at the end of the line opens it (⚠ when the line has a product and no GL account), **Show accounting** opens them all. A save refused because of one of them opens the row of that line.
+
 ### Item {#ap.invoices.lines.cCodeProduit}
 
 Code of the product billed. Empty = `LINE`.

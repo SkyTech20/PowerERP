@@ -9,16 +9,18 @@ export const GL_TYPES = ["asset", "liability", "equity", "revenue", "expense"];
 const glDesc = (r) => (lang === "en" && r.cDescEN) || r.cDesc || "";
 const ccCode = (r) => `${r.cCC1}${r.cCC2 ? "-" + r.cCC2 : ""}`;
 const activeFilter = { f: "lActive", l: "opt.active", options: [["true", "common.yes"], ["false", "common.no"]] };
-// The cost center of a purchase line: the department, then one of its sub-departments
+// The cost center of a purchase line: the department, then one of its sub-departments (codes: the save errors of the
+// AccountingCheck that point at it, see form.js lineErrorAt)
 export const CC_COLS = [
-  { f: "cCC1", l: "f.lCC1", w: "w-sm", lookup: "cc1" },
-  { f: "cCC2", l: "f.lCC2", w: "w-sm", lookup: "cc2", lookupParams: (m, ln) => ({ cc1: ln.cCC1 || "-" }) },
+  { f: "cCC1", l: "f.lCC1", w: "w-sm", lookup: "cc1", sub: true, codes: ["unknown_cc", "no_department", "cc_required"] },
+  { f: "cCC2", l: "f.lCC2", w: "w-sm", lookup: "cc2", lookupParams: (m, ln) => ({ cc1: ln.cCC1 || "-" }), sub: true },
 ];
 // The accounting of a document line (docs/decisions/0026): GL account, cost center, project. The empty ones are
 // filled by the server from the line's product (on each recalculation and on Save); a value typed is kept.
-export const PROJECT_COL = { f: "cProject", l: "f.cProject", w: "w-sm", lookup: "projects" };
+// sub: not columns of the grid but the row under each line, opened by its ⚙ (a ⚠ when the GL account is empty).
+export const PROJECT_COL = { f: "cProject", l: "f.cProject", w: "w-sm", lookup: "projects", sub: true, codes: ["unknown_project"] };
 // The lines with a product and no GL account are listed under the totals (totals.noGL, form.js glWarnings).
-export const ACCOUNT_COLS = [{ f: "cGL", l: "f.cGL", w: "w-sm", lookup: "gl" }, ...CC_COLS, PROJECT_COL];
+export const ACCOUNT_COLS = [{ f: "cGL", l: "f.cGL", w: "w-sm", lookup: "gl", sub: true, flag: "common.noGLLine", codes: ["unknown_gl"] }, ...CC_COLS, PROJECT_COL];
 
 // Receptions: put into the stock (Check shows what goes in; Put in stock posts it, then the reception is locked)
 const recBadge = (posted) => `<span class="badge ${posted ? "yes" : ""}">${esc(t(posted ? "rec.badge.posted" : "rec.badge.pending"))}</span>`;
@@ -284,6 +286,7 @@ Object.assign(RES, {
       amountLabel: "f.dMontant", amount: (l) => num(l.dQuantite) * num(l.dCoutUnitaire),
       newLine: () => ({ dQuantite: "1" }),
       typed: ["cCodeProduit", "cDescription", "dCoutUnitaire", "iNoReception"], // a fill asks before replacing these lines
+      product: "cCodeProduit", // a line with a product and no GL account shows ⚠ (as the totals list it)
       recalcOnRemove: true,
     },
     // TPS / TVQ proposed by the server and editable (the supplier's paper invoice may differ): they follow the
@@ -328,6 +331,7 @@ Object.assign(RES, {
       ],
       amountLabel: "f.lineTotal", amount: (l) => num(l.dQuantity) * num(l.dUnitCost),
       newLine: (m) => ({ cUnique: String((m.lines || []).length + 1), dQuantity: "1" }),
+      product: "cProductcode", // a line with a product and no GL account shows ⚠ (as the totals list it)
       recalcOnRemove: true,
     },
     // The TPS / TVQ are the server's (decision 0023): asked again when the supplier, the date, a product, a quantity,
@@ -380,7 +384,7 @@ Object.assign(RES, {
     ],
     panels: [recStock],
     lines: {
-      help: "rec.lines.help", minWidth: 2000,
+      help: "rec.lines.help",
       cols: [
         { f: "CodeArticle", l: "f.CodeArticle", w: "w-md", recalc: true }, { f: "Description", l: "f.Description", w: "w-md" },
         { f: "QuantiteCommandee", l: "f.QuantiteCommandee", w: "w-sm", n: true }, { f: "QuantiteRecue", l: "f.QuantiteRecue", w: "w-sm", n: true, recalc: true },
@@ -392,6 +396,7 @@ Object.assign(RES, {
         ...ACCOUNT_COLS,
       ],
       amountLabel: "f.Montant", amount: (l) => num(l.QuantiteRecue) * num(l.PrixUnitaire),
+      product: "CodeArticle", // a line with a product and no GL account shows ⚠ (as the totals list it)
       recalcOnRemove: true,
     },
     // The TPS / TVQ are the server's (decision 0023), as on the PO
