@@ -841,6 +841,21 @@ button.link { background: none; border: 0; padding: 0; color: var(--link); font:
 tr.au-alert td { background: var(--danger-soft); }
 .au-path { font-size: 12px; max-width: 260px; }
 .au-small { font-size: 11px; margin-top: 2px; }
+/* Administration > API keys (docs/decisions/0034) */
+.ak-actions { white-space: nowrap; text-align: right; }
+.ak-actions .btn + .btn { margin-left: 6px; }
+.modal.ak-modal { width: min(560px, calc(100vw - 32px)); }
+.ak-modal .card-body { padding: 16px; }
+.ak-key { display: flex; gap: 8px; }
+.ak-key input { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; }
+.ak-warn { display: flex; gap: 8px; align-items: flex-start; }
+.ak-warn .ico { flex-shrink: 0; margin-top: 1px; }
+.ak-activity td.au-path { overflow-wrap: anywhere; }
+.ak-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+@media (max-width: 600px) {
+  table.grid.list-grid td.ak-actions { order: 5; text-align: left; padding-top: 8px; }
+  .ak-key { flex-direction: column; }
+}
 tr.au-detail pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 320px; overflow: auto; }
 td.nowrap { white-space: nowrap; }
 

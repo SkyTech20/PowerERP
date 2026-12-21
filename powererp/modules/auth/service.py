@@ -30,6 +30,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from powererp import database, settings
 from powererp.core.errors import AppError, NotFound
+from powererp.core.security import reserved_username
 from powererp.core.values import text
 from powererp.models import Role, RolePermission, User
 from powererp.models.core import ADMIN_ROLE, USER_ROLE
@@ -44,6 +45,17 @@ LOCKOUT_MINUTES = 15
 # ERP_LOGIN_IP_ATTEMPTS=0 turns it off.
 THROTTLE_ATTEMPTS = 20
 THROTTLE_MINUTES = 10
+# The password hash of a user created by an Agent Key: matches no password (werkzeug refuses it), so the user cannot
+# sign in until a human administrator sets a password on the screen (docs/decisions/0034). Any hash that starts with
+# it is no password (an anonymized user gets "!" + random, privacy).
+NO_PASSWORD = "!"
+
+
+def usable_hash(password_hash: str | None) -> bool:
+    """A password hash someone can sign in with: not empty, not NO_PASSWORD (or "!" + anything)."""
+    return bool(password_hash) and not str(password_hash).startswith(NO_PASSWORD)
+
+
 FAILURE_EVENTS = ("login_failed", "signature_failed", "password_failed")  # what the throttle counts
 ROOT = Path(__file__).resolve().parents[3]
 Row = dict[str, Any]
@@ -75,6 +87,7 @@ def as_row(u: User | None) -> Row | None:
         "lang": u.lang,
         "active": u.active,
         "password_hash": u.password_hash,
+        "has_password": usable_hash(u.password_hash),
         "created_at": _iso(u.created_at),
         "last_login": _iso(u.last_login),
         "failed_logins": u.failed_logins or 0,
@@ -99,6 +112,7 @@ def public(row: Row) -> Row:
         "failed_logins": row.get("failed_logins", 0),
         "locked_until": row.get("locked_until") if _locked(row.get("locked_until")) else None,
         "locked": _locked(row.get("locked_until")),
+        "hasPassword": bool(row.get("has_password", True)),
     }
 
 
@@ -180,12 +194,21 @@ class UserRepository:
 
     @staticmethod
     def count_admins(s: Session, exclude_id: int | None = None) -> int:
+        """The active administrators who can sign in: an administrator without a password (created by an Agent Key,
+        docs/decisions/0034) does not count, so the last one who can sign in is never removed for it."""
         return int(
             s.scalar(
                 select(func.count())
                 .select_from(User)
                 .join(Role, Role.code == User.role)
-                .where(Role.is_admin, Role.active, User.active.is_(True), User.id != (exclude_id or 0))
+                .where(
+                    Role.is_admin,
+                    Role.active,
+                    User.active.is_(True),
+                    User.id != (exclude_id or 0),
+                    User.password_hash != "",
+                    ~User.password_hash.startswith(NO_PASSWORD, autoescape=True),
+                )
             )
             or 0
         )
@@ -254,6 +277,11 @@ class UserService:
         }
         if not row["username"]:
             raise AuthError("required", "username")
+        # the names the ERP writes itself (system, api, agent, agent:<name>): never a user (docs/decisions/0034).
+        # A change keeps the stored name, so only a new name sent in the payload is checked there.
+        sent = str(row["username"]) if existing is None else text(p.get("username"))
+        if reserved_username(sent) and (existing is None or sent != existing["username"]):
+            raise AuthError("invalid_value", "username")
         if not row["name"]:
             raise AuthError("required", "name")
         if row["lang"] not in LANGS:
@@ -276,23 +304,34 @@ class UserService:
             raise AuthError("not_found", status=404)
         return row
 
-    def create(self, p: Row) -> Row:
+    @staticmethod
+    def _no_password_by_agent(p: Row, by_agent: bool) -> None:
+        """An Agent Key never sets a password (docs/decisions/0034): a leaked key must not leave a login behind that
+        survives its revocation. Any "password" field from a key: 403 agent_no_password."""
+        if by_agent and "password" in p:
+            raise AuthError("agent_no_password", "password", status=403)
+
+    def create(self, p: Row, by_agent: bool = False) -> Row:
+        """A new user. By an Agent Key: without a password (NO_PASSWORD) until a human administrator sets one."""
+        self._no_password_by_agent(p, by_agent)
         row = self.from_payload(p)
         password = p.get("password") or ""
-        if not password:
-            raise AuthError("required", "password")
-        check_password(password, username=row["username"])
+        if not by_agent:
+            if not password:
+                raise AuthError("required", "password")
+            check_password(password, username=row["username"])
         s = self._s()
         self._role(s, row)
         if self.repo.by_username(s, row["username"]) is not None:
             raise AuthError("duplicate", "username", 409)
-        u = User(**row, password_hash=generate_password_hash(password))
+        u = User(**row, password_hash=NO_PASSWORD if by_agent else generate_password_hash(password))
         s.add(u)
         s.flush()
         return public(self.get(u.id))
 
-    def update(self, user_id: int, p: Row) -> Row:
-        """Saves a user. A new password or a deactivation ends the user's sessions."""
+    def update(self, user_id: int, p: Row, by_agent: bool = False) -> Row:
+        """Saves a user. A new password or a deactivation ends the user's sessions. An Agent Key sends no password."""
+        self._no_password_by_agent(p, by_agent)
         existing = self.get(user_id)
         row = self.from_payload(p, existing)
         password = p.get("password") or ""
@@ -300,7 +339,8 @@ class UserService:
             check_password(password, username=existing["username"])
         s = self._s()
         self._role(s, row)
-        last_admin = existing["is_admin"] and existing["active"]
+        # the last administrator who can sign in stays one (an administrator without a password does not count)
+        last_admin = existing["is_admin"] and existing["active"] and existing["has_password"]
         stays_admin = self.repo.is_admin_role(s, row["role"]) and row["active"]
         if last_admin and not stays_admin and not self.repo.count_admins(s, user_id):
             raise AuthError("last_admin", "role", 409)
@@ -329,7 +369,12 @@ class UserService:
         if user_id == me_id:
             raise AuthError("self_delete", status=409)
         s = self._s()
-        if existing["is_admin"] and not self.repo.count_admins(s, user_id):
+        if (
+            existing["is_admin"]
+            and existing["active"]
+            and existing["has_password"]
+            and not self.repo.count_admins(s, user_id)
+        ):
             raise AuthError("last_admin", status=409)
         s.delete(s.get(User, user_id))
 
@@ -376,7 +421,11 @@ class AuthService:
                 check_password_hash(self._dummy_hash, password)
                 return ("unknown_user" if u is None else "inactive"), info
             info["username"] = u.username
-            good = check_password_hash(u.password_hash, password)
+            if usable_hash(u.password_hash):
+                good = check_password_hash(u.password_hash, password)
+            else:  # no password (NO_PASSWORD): the same work as a real check, and never a match
+                check_password_hash(self._dummy_hash, password)
+                good = False
             if u.locked_until and u.locked_until > now:
                 info["minutes"] = max(1, -(-int((u.locked_until - now).total_seconds()) // 60))
                 return ("locked" if good else "locked_bad"), info

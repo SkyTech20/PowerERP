@@ -14,7 +14,7 @@ Filtres : Rôle et Statut. **Nouveau** crée un utilisateur.
 
 ### Nom d'utilisateur {#admin.users.username}
 
-Le nom tapé pour se connecter. Obligatoire, et unique (les majuscules ne comptent pas : `Marie` et `marie` sont le même utilisateur). Il ne peut plus être changé ensuite.
+Le nom tapé pour se connecter. Obligatoire, et unique (les majuscules ne comptent pas : `Marie` et `marie` sont le même utilisateur). Il ne peut plus être changé ensuite. Les noms que l'ERP écrit lui-même sont refusés : `system`, `api`, `agent` et tout nom qui commence par `agent:` (les [clés d'API](#admin.agentKeys)).
 
 ### Nom complet {#admin.users.name}
 
@@ -36,13 +36,15 @@ English ou Français : la langue des écrans quand cet utilisateur se connecte. 
 
 ### Actif {#admin.users.active}
 
-Décoché : l'utilisateur ne peut plus se connecter. Le dernier administrateur actif ne peut pas être rendu inactif.
+Décoché : l'utilisateur ne peut plus se connecter. Le dernier administrateur actif capable de se connecter (avec un mot de passe) ne peut pas être rendu inactif.
 
 ## Mot de passe {#admin.users.passwordSection}
 
 ### Nouveau mot de passe {#admin.users.password}
 
 Au moins 10 caractères, ni le nom d'utilisateur ni un seul caractère répété. Obligatoire pour un nouvel utilisateur. En modification, laissez vide pour garder le mot de passe actuel. Chaque utilisateur peut aussi changer son propre mot de passe dans **Mon compte**.
+
+Un utilisateur créé par une [clé d'API](#admin.agentKeys) n'a **pas de mot de passe** (badge *Sans mot de passe* dans la liste, un avis dans le formulaire) : personne ne peut se connecter avec ce nom tant qu'un administrateur n'a pas défini un mot de passe ici. Une clé d'API ne peut jamais définir ni changer un mot de passe.
 
 ## Quand un changement compte {#admin.users.when}
 
@@ -54,4 +56,4 @@ Après 5 connexions refusées de suite, un compte est bloqué pendant 15 minutes
 
 ## Supprimer {#admin.users.delete}
 
-Supprime l'utilisateur. Vous ne pouvez pas supprimer votre propre utilisateur, ni le dernier administrateur. Pour quelqu'un qui part, décocher *Actif* suffit et garde l'utilisateur au dossier.
+Supprime l'utilisateur. Vous ne pouvez pas supprimer votre propre utilisateur, ni le dernier administrateur capable de se connecter (un administrateur sans mot de passe ne compte pas). Pour quelqu'un qui part, décocher *Actif* suffit et garde l'utilisateur au dossier.

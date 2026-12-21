@@ -342,3 +342,11 @@ def test_a_role_reads_the_lookups_of_its_screens_only(login, admin, client):
         assert client.get(f"/api/lookups/{kind}").status_code == 200, kind
     assert login(["sales.invoices:view"]).get("/api/lookups/customers").status_code == 200
     assert login(["ap.ppv:view"]).get("/api/lookups/suppliers").status_code == 200
+
+
+def test_the_customer_view_reads_the_pricing_and_the_sellable_products(login):
+    """The Price check panel of the customer form (PR A review, decision 0033)."""
+    c = login(["sales.customers:view"])
+    r = c.get("/api/pricing?customer=MAPLE-FOODS&product=CLAV-SF&qty=1")
+    assert r.status_code != 403, r.get_json()
+    assert c.get("/api/lookups/sellable_products").status_code == 200

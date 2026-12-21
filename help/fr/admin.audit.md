@@ -16,7 +16,7 @@ Le dernier jour montré (compris). Vide : jusqu'à maintenant.
 
 ## Utilisateur {#admin.audit.user}
 
-Les événements d'un utilisateur. *api* est un appel fait avec la clé d'API (SkyAI, scripts) ; *system* est l'ERP lui-même. Pour une connexion refusée, l'utilisateur est le nom tapé, même s'il n'existe pas.
+Les événements d'un utilisateur. *api* est un appel fait avec la clé d'API (SkyAI, scripts) ; *agent:&lt;nom&gt;* un appel fait avec cette [clé d'API](#admin.agentKeys) (une clé d'agent), et *agent* un appel refusé parce que sa clé était inconnue, révoquée ou expirée ; *system* est l'ERP lui-même. Pour une connexion refusée, l'utilisateur est le nom tapé, même s'il n'existe pas.
 
 ## Type {#admin.audit.kind}
 

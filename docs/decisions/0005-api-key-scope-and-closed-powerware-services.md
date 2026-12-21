@@ -1,6 +1,6 @@
 # 0005 - The API key opens the services, not the administration; PowerWARE services closed without a key; CSRF header
 
-- **Status:** Accepted
+- **Status:** Accepted. Superseded in part by 0034 (the "second, administrator API key" rejected below: the Agent Keys)
 - **Date:** 2026-11-29
 - **Decided by:** user (fix all review findings), orchestrator
 
@@ -32,7 +32,7 @@ roles, backups, demo data reset / clear); changes sent with the session cookie h
   suppliers, POs and invoices, and create POs (`apCreatePO.p`).
 - CSRF tokens in the session: needs a token endpoint and changes every screen; a custom header cannot be sent
   cross-site without a CORS preflight the ERP never allows, which is enough here.
-- A second, administrator API key: no need yet; scripts that administer log in.
+- A second, administrator API key: no need yet; scripts that administer log in. (Superseded by 0034: the Agent Keys.)
 
 ## Consequences
 - Deployments must set `ERP_API_KEY` and configure SkyAI (APIs > Authentication "API Key", header `X-API-Key`)

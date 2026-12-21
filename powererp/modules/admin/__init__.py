@@ -26,13 +26,18 @@ __all__ = ["BackupError", "BackupService", "register"]
 def _blueprint(backups: BackupService, c: Container) -> Blueprint:
     bp = Blueprint("backup", __name__)
 
-    @bp.route("/api/admin/backup", methods=["GET", "PUT"])
+    @bp.route("/api/admin/backup", methods=["GET"])
     def backup_settings():
-        if request.method == "PUT":
-            p = request.get_json(silent=True)
-            if not isinstance(p, dict):
-                raise AppError("invalid_body")
-            backups.save_settings(p)
+        return jsonify(backups.state())
+
+    # Its own endpoint: a logged-in administrator only (permissions.SESSION_ADMIN_ENDPOINTS, docs/decisions/0034), as
+    # the download, so an Agent Key cannot point the backups to a folder it reads.
+    @bp.route("/api/admin/backup", methods=["PUT"])
+    def backup_settings_save():
+        p = request.get_json(silent=True)
+        if not isinstance(p, dict):
+            raise AppError("invalid_body")
+        backups.save_settings(p)
         return jsonify(backups.state())
 
     @bp.route("/api/admin/backup/run", methods=["POST"])

@@ -16,7 +16,7 @@ The last day shown (included). Empty: up to now.
 
 ## User {#admin.audit.user}
 
-The events of one user. *api* is a call made with the API key (SkyAI, scripts); *system* is the ERP itself. For a failed sign-in, the user is the name that was typed, even when no such user exists.
+The events of one user. *api* is a call made with the API key (SkyAI, scripts); *agent:&lt;name&gt;* a call made with that [API key](#admin.agentKeys) (an Agent Key), and *agent* a call refused because its key was unknown, revoked or expired; *system* is the ERP itself. For a failed sign-in, the user is the name that was typed, even when no such user exists.
 
 ## Kind {#admin.audit.kind}
 

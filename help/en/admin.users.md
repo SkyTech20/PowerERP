@@ -14,7 +14,7 @@ Filters: Role and Status. **New** creates a user.
 
 ### Username {#admin.users.username}
 
-The name typed to sign in. Required, and unique (capital letters do not matter: `Marie` and `marie` are the same user). It cannot be changed later.
+The name typed to sign in. Required, and unique (capital letters do not matter: `Marie` and `marie` are the same user). It cannot be changed later. The names the ERP writes itself are refused: `system`, `api`, `agent` and any name starting with `agent:` (the [API keys](#admin.agentKeys)).
 
 ### Full name {#admin.users.name}
 
@@ -36,13 +36,15 @@ English or Français: the language of the screens when this user signs in. The u
 
 ### Active {#admin.users.active}
 
-Unchecked: the user can no longer sign in. The last active administrator cannot be made inactive.
+Unchecked: the user can no longer sign in. The last active administrator who can sign in (with a password) cannot be made inactive.
 
 ## Password {#admin.users.passwordSection}
 
 ### New password {#admin.users.password}
 
 At least 10 characters, not the user name nor one character repeated. Required for a new user. When changing a user, leave it empty to keep the current password. Each user can also change their own password in **My account**.
+
+A user created by an [API key](#admin.agentKeys) has **no password** (badge *No password* in the list, a notice on the form): nobody can sign in with that user name until an administrator sets a password here. An API key can never set or change a password.
 
 ## When a change counts {#admin.users.when}
 
@@ -54,4 +56,4 @@ After 5 failed sign-ins in a row, an account is locked for 15 minutes: the user 
 
 ## Delete {#admin.users.delete}
 
-Deletes the user. You cannot delete your own user, nor the last administrator. For someone who leaves, unchecking *Active* is enough and keeps the user on record.
+Deletes the user. You cannot delete your own user, nor the last administrator who can sign in (an administrator without a password does not count). For someone who leaves, unchecking *Active* is enough and keeps the user on record.

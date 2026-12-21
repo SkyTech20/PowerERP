@@ -889,3 +889,16 @@ test("a lookup of a line may show its code only while closed (short), the list k
   assert.equal(lookupOptions(rows, "UN", true), '<option value=""></option><option value="UN" selected data-full="UN — Unit">UN</option><option value="KG" >KG — Kilogram</option>');
   assert.equal(lookupOptions(rows, "ZZ", true), '<option value=""></option><option value="ZZ" selected>ZZ</option><option value="UN" >UN — Unit</option><option value="KG" >KG — Kilogram</option>');
 });
+
+test("API keys (decision 0034): what an agent sent is shown escaped, never as HTML", async () => {
+  const { activityRowHtml, keyRowHtml } = await import(pathToFileURL(join(STATIC, "js", "screens", "agentkeys.js")).href);
+  const bad = "<img src=x onerror=alert(1)>";
+  const row = activityRowHtml({ at: "2026-12-21T10:00:00Z", method: "GET", path: `/api/x/${bad}`, query: `q=${bad}`, status: 404, ip: bad, durationMs: 3, record: bad });
+  assert.doesNotMatch(row, /<img/);
+  assert.equal(row.split("&lt;img src=x onerror=alert(1)&gt;").length - 1, 4); // path, query, record, IP
+  const key = keyRowHtml({ id: 1, name: bad, prefix: bad, status: "active", createdBy: bad, createdAt: null, expiresOn: null, lastUsedAt: "2026-12-21T10:00:00Z", lastUsedIp: bad });
+  assert.doesNotMatch(key, /<img/);
+  for (const k of ["ak.copyFailed", "usr.noPasswordBadge", "usr.noPasswordNotice", "usr.passwordCol", "err.agent_no_password", "menu.admin.agentKeys"]) {
+    assert.ok(I18N.en[k] && I18N.fr[k], k);
+  }
+});

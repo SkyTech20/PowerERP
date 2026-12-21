@@ -4,6 +4,7 @@ import { renderSidebar } from "./menu.js";
 import { RES } from "./registry.js";
 import { canOn, currentPath, redirectOf, routeOf } from "./routes.js";
 import { accountView } from "./screens/account.js";
+import { agentKeyActivityView, agentKeysView } from "./screens/agentkeys.js";
 import { auditView } from "./screens/audit.js";
 import { backupView } from "./screens/backups.js";
 import { privacyView } from "./screens/privacy.js";
@@ -33,6 +34,11 @@ export function resolve(path) {
   if (parts.join("/") === "admin/backups") return isAdmin() ? backupView() : dashboardView();
   if (parts.join("/") === "admin/audit") return isAdmin() ? auditView() : dashboardView();
   if (parts.join("/") === "admin/privacy") return isAdmin() ? privacyView() : dashboardView();
+  if (parts[0] === "admin" && parts[1] === "agent-keys") {
+    if (!isAdmin()) return dashboardView();
+    if (parts.length === 2) return agentKeysView();
+    return parts.length === 3 ? agentKeyActivityView(parts[2]) : dashboardView();
+  }
   if (parts.join("/") === "admin/settings") return isAdmin() ? settingsView() : dashboardView();
   if (parts.join("/") === "inv/replenishment") return can("inv.replenishment") ? replenishmentView() : dashboardView();
   if (parts.slice(0, 2).join("/") === "prod/traceability") return can("prod.traceability") ? traceabilityView(parts[2], parts[3]) : dashboardView();
