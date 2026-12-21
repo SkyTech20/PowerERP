@@ -228,10 +228,7 @@ def create_blueprint(c: Container) -> Blueprint:
         date = header.get("dDateFacture", "") or today
         if not supplier or not number:
             return invoice_error_response(supplier, number, date, "Fournisseur et numéro de facture requis")
-        # Same error simulation as the SkyAI mock API
-        simulate = request.args.get("simulate_error", "").strip() in ("1", "true", "yes")
-        if simulate or "FAIL" in number.upper() or "ERROR" in number.upper():
-            return invoice_error_response(supplier, number, date, DUPLICATE)
+        # No test-only error simulation here (the SkyAI mock API has one): a real invoice "ERROR-123" is a real invoice.
         if invoices.exists(supplier, number):
             return invoice_error_response(supplier, number, date, DUPLICATE)
         # The contract answers 200 with a ttError, so the request's commit would keep a half-written invoice: the

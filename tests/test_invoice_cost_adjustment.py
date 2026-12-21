@@ -456,7 +456,7 @@ def test_skyai_keeps_its_invoice_when_the_adjustment_fails(app, client, monkeypa
     assert not any(
         i["cNoFacture"] == "ERP-STRICT" for i in client.get("/api/invoices?q=ERP-STRICT").get_json()["items"]
     )
-    r = _sky(client, "SKY-FAIL-SAFE".replace("FAIL", "K0"), [(code, "10", "10.50", REC)])
+    r = _sky(client, "SKY-K0-SAFE", [(code, "10", "10.50", REC)])
     assert r.status_code == 200 and b"ttError" not in r.get_data()
     inv = client.get(f"/api/invoices/{_invoice_id(client, 'SKY-K0-SAFE')}").get_json()
     assert inv["cStatut"] == "Posted" and inv["costAdjustments"] == []

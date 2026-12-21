@@ -171,7 +171,6 @@ def test_ap_invoice_errors(client):
     assert "XML invalide" in err("<dsInput>")
     assert "ttInputHD" in err("<dsInput></dsInput>")
     assert "requis" in err(_dsinput(supplier=""))
-    assert err(_dsinput(number="FAIL-1")) == "Facture existante"
     _post_invoice(client, "apInvoiceNoPO.p", _dsinput(number="DUP-1"))
     assert err(_dsinput(number="DUP-1")) == "Facture existante"
 
@@ -215,13 +214,14 @@ def test_ap_invoice_with_po_zero_is_an_invoice_without_po(client):
     assert len(inv) == 1 and not inv[0].get("cNoCommAch")
 
 
-def test_simulate_error_flag(client):
+@pytest.mark.parametrize("number, query", [("ERROR-123", ""), ("FAIL-7", ""), ("OK-SIM-1", "?simulate_error=1")])
+def test_no_error_simulation_on_real_invoices(client, number, query):
+    """The mock API's simulation (FAIL / ERROR numbers, ?simulate_error=1) is not in the ERP: those are real invoices."""
     root = _xml(
-        client.post(
-            f"{PW}/apInvoiceNoPO.p?simulate_error=1", data=_dsinput(number="OK-1"), content_type="application/xml"
-        )
+        client.post(f"{PW}/apInvoiceNoPO.p{query}", data=_dsinput(number=number), content_type="application/xml")
     )
-    assert _all(root, "ttError")
+    assert not _all(root, "ttError"), ET.tostring(root)
+    assert len(_sky_invoices(client, number)) == 1
 
 
 # ------------------------------------------------------------------ access (docs/decisions/0005)
