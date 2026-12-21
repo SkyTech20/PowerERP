@@ -135,7 +135,8 @@ def register(app: Flask, c: Container) -> AgentKeyService:
 
     keys = c.register("agent_keys", AgentKeyService(AgentKeyRepository(), audit, failures, failed, throttle))
     try:
-        keys.purge()  # the cheap schedule of the retention: at each start, and at each read of an activity
+        if not app.config.get("ROUTES_ONLY"):  # factory.routes_app: no database
+            keys.purge()  # the cheap schedule of the retention: at each start, and at each read of an activity
     except Exception:
         logger.exception("PowerERP: purge of the Agent Key activity failed")
     _activity_hooks(app, keys)

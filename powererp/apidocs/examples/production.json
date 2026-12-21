@@ -1,0 +1,2088 @@
+{
+ "GET /api/production-orders": {
+  "response": {
+   "items": [
+    {
+     "cClosedBy": "",
+     "cCompletedBy": "",
+     "cDescEN": "White sliced bread 675 g",
+     "cDescFR": "Pain blanc tranché 675 g",
+     "cLot": "",
+     "cNotes": "Commande urgente",
+     "cProduct": "PAIN-BL-675",
+     "cReleasedBy": "admin",
+     "cRevision": "A",
+     "cStatus": "released",
+     "cUOM": "UN",
+     "cUser": "admin",
+     "cWarehouse": "ENT-01",
+     "dActCost": "",
+     "dActMaterialCost": "",
+     "dActOperationCost": "",
+     "dActUnitCost": "",
+     "dCreated": "2026-12-21T17:13:43",
+     "dDue": "2026-12-21",
+     "dEstCost": "385.56",
+     "dEstMaterialCost": "111.70",
+     "dEstOperationCost": "273.86",
+     "dEstUnitCost": "1.2852",
+     "dQty": "300",
+     "dQtyDone": "0",
+     "dReleased": "2026-12-21T17:13:44",
+     "dReportedCost": "",
+     "dStart": "2026-12-21",
+     "dTotalMin": "329.2",
+     "dVariance": "",
+     "iMaterials": 4,
+     "iNo": 1,
+     "iOperations": 5
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 1
+  },
+  "status": 200
+ },
+ "GET /api/calendars/<code>/availability": {
+  "response": {
+   "cCalendar": "BAK-2X6",
+   "days": [
+    {
+     "cException": "",
+     "cExceptionEN": "",
+     "dDate": "2026-12-21",
+     "iMinutes": 900,
+     "iWeekday": 1,
+     "lClosed": false,
+     "shifts": [
+      {
+       "cEnd": "14:00",
+       "cShift": "MATIN",
+       "cStart": "06:00",
+       "iMinutes": 450
+      }
+     ]
+    }
+   ],
+   "iMinutes": 4050
+  },
+  "status": 200
+ },
+ "GET /api/work-centers/<code>/availability": {
+  "response": {
+   "cCalendar": "BAK-2X6",
+   "cWorkCenter": "BAK-EMB",
+   "days": [
+    {
+     "cException": "",
+     "cExceptionEN": "",
+     "dDate": "2026-12-21",
+     "iMinutes": 900,
+     "iWeekday": 1,
+     "lClosed": false,
+     "shifts": [
+      {
+       "cEnd": "14:00",
+       "cShift": "MATIN",
+       "cStart": "06:00",
+       "iMinutes": 450
+      }
+     ]
+    }
+   ],
+   "iCapacityMinutes": 3645,
+   "iMinutes": 4050
+  },
+  "status": 200
+ },
+ "GET /api/resources/<code>/availability": {
+  "response": {
+   "cCalendar": "MET-1X5",
+   "cResource": "CAB1",
+   "days": [
+    {
+     "cException": "",
+     "cExceptionEN": "",
+     "dDate": "2026-12-21",
+     "iCalendarMinutes": 480,
+     "iDowntimeMinutes": 0,
+     "iMinutes": 480,
+     "iWeekday": 1,
+     "lClosed": false,
+     "shifts": [
+      {
+       "cEnd": "15:30",
+       "cShift": "JOUR",
+       "cStart": "07:00",
+       "iMinutes": 480
+      }
+     ]
+    }
+   ],
+   "iCalendarMinutes": 1920,
+   "iCapacityMinutes": 1728,
+   "iDowntimeMinutes": 0,
+   "iMinutes": 1920
+  },
+  "status": 200
+ },
+ "GET /api/capabilities/<code>/resources": {
+  "response": [
+   {
+    "cCode": "CAB1",
+    "cDescEN": "Paint booth",
+    "cDescFR": "Cabine de peinture",
+    "cWorkCenter": "MET-PEINT"
+   }
+  ],
+  "status": 200
+ },
+ "GET /api/operations/<code>/time": {
+  "response": {
+   "cOperation": "BAK-CUISS",
+   "dLaborMin": 40.0,
+   "dQty": 200.0,
+   "dRunMin": 25.0,
+   "dSetupMin": 15.0,
+   "dTotalMin": 40.0
+  },
+  "status": 200
+ },
+ "GET /api/setup-matrices/<scope>/<code>/grid": {
+  "response": {
+   "cells": [
+    [
+     {
+      "cFromFamily": "*",
+      "cRule": "matrix",
+      "cScope": "resource",
+      "cScopeCode": "REB2",
+      "cToFamily": "*",
+      "dScrapQty": 0.0,
+      "dSetupCost": 90.0,
+      "dSetupMin": 45.0
+     }
+    ]
+   ],
+   "families": [
+    "FOOD-ALLERG"
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/products/<code>/recipe": {
+  "response": {
+   "cApprovedBy": "admin",
+   "cChangeReason": "Première version",
+   "cDescEN": "Welded steel frame, black paint",
+   "cDescFR": "Cadre soudé en acier, peint noir",
+   "cNotes": "La peinture doit refroidir 4 h avant le contrôle.",
+   "cProcessType": "discrete",
+   "cProduct": "CADRE-AC-01",
+   "cRevision": "A",
+   "cStatus": "approved",
+   "cSubmittedBy": "demo",
+   "cUOM": "UN",
+   "dApprovedAt": "2026-11-02T09:00:00",
+   "dBaseQty": "1",
+   "dEffectiveFrom": "2026-11-01",
+   "dEffectiveTo": "",
+   "dMaxBatch": "",
+   "dMinBatch": "",
+   "dYieldPct": "100",
+   "history": [
+    {
+     "cAction": "submit",
+     "cComment": "",
+     "cFrom": "draft",
+     "cTo": "in_review",
+     "cUser": "demo",
+     "dAt": "2026-11-01T15:00:00"
+    }
+   ],
+   "lDefault": true,
+   "lStrictIssue": false,
+   "materials": [
+    {
+     "cComponent": "ACIER-T150",
+     "cIssueMethod": "manual",
+     "cNotes": "",
+     "cUOM": "UN",
+     "cWarehouse": "",
+     "dQtyPer": "0.5",
+     "dScrapPct": "3",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lFixedQty": false
+    }
+   ],
+   "operations": [
+    {
+     "cCapability": "CNC",
+     "cDescEN": "Cutting and drilling the tubes",
+     "cDescFR": "Coupe et perçage des tubes",
+     "cInstructionEN": "Mount the fixture, load the program, measure the first part.",
+     "cInstructionFR": "Monter le montage, charger le programme, mesurer la première pièce.",
+     "cOperation": "MET-USIN",
+     "cPredecessors": "",
+     "cResource": "",
+     "cRunFormat": "min_per_unit",
+     "cSupplier": "",
+     "cWorkCenter": "",
+     "dMaxWaitMin": "",
+     "dMinWaitMin": "",
+     "dRunValue": "12",
+     "dSetupMin": "30",
+     "dSubcontractCost": "",
+     "dYieldPct": "100",
+     "iCrew": 1,
+     "iMoveMin": 0,
+     "iOpSeq": 10,
+     "iQueueMin": 0,
+     "iSubcontractDays": 0,
+     "lReportingPoint": true,
+     "lSubcontract": false
+    }
+   ],
+   "outputs": [],
+   "steps": []
+  },
+  "status": 200
+ },
+ "GET /api/recipes/<product>/<revision>/explode": {
+  "response": {
+   "cProduct": "CADRE-AC-01",
+   "cRevision": "A",
+   "cUOM": "UN",
+   "dMainShare": 1.0,
+   "dMaterialCost": 293.4,
+   "dOperationCost": 812.67,
+   "dQty": 10.0,
+   "dTotalCost": 1106.07,
+   "dTotalMin": 395.0,
+   "dUnitCost": 110.6067,
+   "iBatches": 1,
+   "materials": [
+    {
+     "cComponent": "ACIER-T150",
+     "cDescEN": "Square steel tube 1.5 in, 20 ft",
+     "cDescFR": "Tube acier carré 1,5 po, 20 pi",
+     "cStockUOM": "UN",
+     "cUOM": "UN",
+     "dCost": 247.2,
+     "dQty": 5.15,
+     "dStockQty": 5.15,
+     "dStockUnitCost": 48.0,
+     "dUnitCost": 48.0,
+     "iOpSeq": 10,
+     "iSeq": 10
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Cutting and drilling the tubes",
+     "cDescFR": "Coupe et perçage des tubes",
+     "cOperation": "MET-USIN",
+     "cWhere": "CNC (CNC1)",
+     "dCost": 437.5,
+     "dRunMin": 120.0,
+     "dSetupMin": 30.0,
+     "dWaitMin": 0.0,
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": [],
+   "warnings": []
+  },
+  "status": 200
+ },
+ "GET /api/recipes/<product>/compare": {
+  "response": {
+   "cFrom": "A",
+   "cProduct": "CADRE-AC-01",
+   "cTo": "A",
+   "header": [],
+   "materials": [],
+   "operations": [],
+   "outputs": [],
+   "steps": []
+  },
+  "status": 200
+ },
+ "GET /api/calendars/<path:key>": {
+  "response": {
+   "cCode": "BAK-2X6",
+   "cDescEN": "Bakery: 2 shifts, Monday to Saturday",
+   "cDescFR": "Boulangerie : 2 équipes, lundi au samedi",
+   "lActive": true,
+   "lines": [
+    {
+     "cEnd": "14:00",
+     "cShift": "MATIN",
+     "cStart": "06:00",
+     "iBreakMin": 30,
+     "iWeekday": 1
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/calendar-exceptions/<path:key>": {
+  "response": {
+   "cCalendar": "MET-1X5",
+   "cDescEN": "Overtime (Saturday morning)",
+   "cDescFR": "Heures supplémentaires (samedi matin)",
+   "cEnd": "12:00",
+   "cStart": "07:00",
+   "dDate": "2026-11-28",
+   "iBreakMin": 0,
+   "lClosed": false
+  },
+  "status": 200
+ },
+ "GET /api/capabilities/<path:key>": {
+  "response": {
+   "cCode": "BAKE",
+   "cDescEN": "Baking",
+   "cDescFR": "Cuisson",
+   "lActive": true
+  },
+  "status": 200
+ },
+ "GET /api/setup-families/<path:key>": {
+  "response": {
+   "cCode": "FOOD-ALLERG",
+   "cDescEN": "Contains allergens (cleaning before the next)",
+   "cDescFR": "Avec allergènes (nettoyage avant la suite)",
+   "lActive": true
+  },
+  "status": 200
+ },
+ "GET /api/downtime-reasons/<path:key>": {
+  "response": {
+   "cCode": "BREAK",
+   "cDescEN": "Break",
+   "cDescFR": "Pause",
+   "cGroup": "planned",
+   "lActive": true,
+   "lAffectsOEE": false
+  },
+  "status": 200
+ },
+ "GET /api/scrap-reasons/<path:key>": {
+  "response": {
+   "cCode": "CONTAM",
+   "cDescEN": "Contamination",
+   "cDescFR": "Contamination",
+   "cGroup": "material",
+   "lActive": true
+  },
+  "status": 200
+ },
+ "GET /api/work-centers/<path:key>": {
+  "response": {
+   "cCalendar": "BAK-2X6",
+   "cCode": "BAK-EMB",
+   "cCostCenter": "",
+   "cDescEN": "Packing",
+   "cDescFR": "Emballage",
+   "cInLocation": "",
+   "cNotes": "",
+   "cOutLocation": "EXP-01",
+   "cSupplier": "",
+   "cType": "line",
+   "cWarehouse": "ENT-01",
+   "dBurdenRateHr": "30",
+   "dEfficiencyPct": "100",
+   "dRunRateHr": "75",
+   "dSetupRateHr": "50",
+   "dUtilizationPct": "90",
+   "iMoveMin": 10,
+   "iQueueMin": 0,
+   "lActive": true,
+   "lFinite": true
+  },
+  "status": 200
+ },
+ "GET /api/resources/<path:key>": {
+  "response": {
+   "attributes": [
+    {
+     "cAttribute": "Longueur pièce",
+     "cUOM": "mm",
+     "cValue": "",
+     "dMax": "3000",
+     "dMin": ""
+    }
+   ],
+   "cCalendar": "",
+   "cCode": "CAB1",
+   "cDescEN": "Paint booth",
+   "cDescFR": "Cabine de peinture",
+   "cManufacturer": "",
+   "cModel": "",
+   "cNotes": "",
+   "cSerialNo": "",
+   "cWorkCenter": "MET-PEINT",
+   "capabilities": [
+    {
+     "cCapability": "PAINT",
+     "iPreference": 1
+    }
+   ],
+   "dSpeedFactor": "1",
+   "downtime": [],
+   "iParallel": 1,
+   "lActive": true,
+   "subresources": []
+  },
+  "status": 200
+ },
+ "GET /api/operations/<path:key>": {
+  "response": {
+   "cCapability": "BAKE",
+   "cCode": "BAK-CUISS",
+   "cDescEN": "Baking",
+   "cDescFR": "Cuisson",
+   "cInstructionEN": "Oven at 230 °C. Check the colour and the core temperature (≥ 92 °C).",
+   "cInstructionFR": "Four à 230 °C. Contrôler la couleur et la température à cœur (≥ 92 °C).",
+   "cRunFormat": "min_per_lot",
+   "cSupplier": "",
+   "cWorkCenter": "",
+   "dRunValue": "25",
+   "dSetupMin": "15",
+   "dSubcontractCost": "",
+   "iCrew": 1,
+   "iSubcontractDays": 0,
+   "lActive": true,
+   "lReportingPoint": true,
+   "lSubcontract": false
+  },
+  "status": 200
+ },
+ "GET /api/setup-matrices/<path:key>": {
+  "response": {
+   "cNotes": "Ancienne rebobineuse : réglage manuel des couteaux, plus long.",
+   "cScope": "resource",
+   "cScopeCode": "REB2",
+   "lActive": true,
+   "lines": [
+    {
+     "cFromFamily": "*",
+     "cToFamily": "*",
+     "dScrapQty": "0",
+     "dSetupCost": "90",
+     "dSetupMin": "45"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/product-mfg/<path:key>": {
+  "response": {
+   "attributes": [
+    {
+     "cAttribute": "Longueur",
+     "cUOM": "mm",
+     "cValue": "",
+     "dNumber": "1200"
+    }
+   ],
+   "cDescEN": "Welded steel frame, black paint",
+   "cDescFR": "Cadre soudé en acier, peint noir",
+   "cMakeBuy": "make",
+   "cNotes": "",
+   "cProduct": "CADRE-AC-01",
+   "cSetupFamily": "MET-STEEL",
+   "cStockUOM": "UN",
+   "cTraceLevel": "lot",
+   "dMfgLotMin": "10",
+   "dMfgLotMultiple": "",
+   "iMfgLeadDays": 7,
+   "lPhantom": false
+  },
+  "status": 200
+ },
+ "GET /api/recipes/<path:key>": {
+  "response": {
+   "cApprovedBy": "admin",
+   "cChangeReason": "Première version",
+   "cDescEN": "Welded steel frame, black paint",
+   "cDescFR": "Cadre soudé en acier, peint noir",
+   "cNotes": "La peinture doit refroidir 4 h avant le contrôle.",
+   "cProcessType": "discrete",
+   "cProduct": "CADRE-AC-01",
+   "cRevision": "A",
+   "cStatus": "approved",
+   "cSubmittedBy": "demo",
+   "cUOM": "UN",
+   "dApprovedAt": "2026-11-02T09:00:00",
+   "dBaseQty": "1",
+   "dEffectiveFrom": "2026-11-01",
+   "dEffectiveTo": "",
+   "dMaxBatch": "",
+   "dMinBatch": "",
+   "dYieldPct": "100",
+   "history": [
+    {
+     "cAction": "submit",
+     "cComment": "",
+     "cFrom": "draft",
+     "cTo": "in_review",
+     "cUser": "demo",
+     "dAt": "2026-11-01T15:00:00"
+    }
+   ],
+   "lDefault": true,
+   "lStrictIssue": false,
+   "materials": [
+    {
+     "cComponent": "ACIER-T150",
+     "cIssueMethod": "manual",
+     "cNotes": "",
+     "cUOM": "UN",
+     "cWarehouse": "",
+     "dQtyPer": "0.5",
+     "dScrapPct": "3",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lFixedQty": false
+    }
+   ],
+   "operations": [
+    {
+     "cCapability": "CNC",
+     "cDescEN": "Cutting and drilling the tubes",
+     "cDescFR": "Coupe et perçage des tubes",
+     "cInstructionEN": "Mount the fixture, load the program, measure the first part.",
+     "cInstructionFR": "Monter le montage, charger le programme, mesurer la première pièce.",
+     "cOperation": "MET-USIN",
+     "cPredecessors": "",
+     "cResource": "",
+     "cRunFormat": "min_per_unit",
+     "cSupplier": "",
+     "cWorkCenter": "",
+     "dMaxWaitMin": "",
+     "dMinWaitMin": "",
+     "dRunValue": "12",
+     "dSetupMin": "30",
+     "dSubcontractCost": "",
+     "dYieldPct": "100",
+     "iCrew": 1,
+     "iMoveMin": 0,
+     "iOpSeq": 10,
+     "iQueueMin": 0,
+     "iSubcontractDays": 0,
+     "lReportingPoint": true,
+     "lSubcontract": false
+    }
+   ],
+   "outputs": [],
+   "steps": []
+  },
+  "status": 200
+ },
+ "POST /api/production-orders/calc": {
+  "request": {
+   "cProduct": "PAIN-BL-675",
+   "dQty": "200"
+  },
+  "response": {
+   "cClosedBy": "",
+   "cCompletedBy": "",
+   "cDescEN": "White sliced bread 675 g",
+   "cDescFR": "Pain blanc tranché 675 g",
+   "cLot": "",
+   "cNotes": "",
+   "cProduct": "PAIN-BL-675",
+   "cReleasedBy": "",
+   "cRevision": "A",
+   "cStatus": "draft",
+   "cUOM": "UN",
+   "cUser": "",
+   "cWarehouse": "ENT-01",
+   "coproducts": [],
+   "dActCost": "0.00",
+   "dActMaterialCost": "0.00",
+   "dActOperationCost": "0.00",
+   "dActUnitCost": "",
+   "dClosed": "",
+   "dCompleted": "",
+   "dCreated": "",
+   "dDue": "",
+   "dEstCost": "232.29",
+   "dEstMaterialCost": "74.47",
+   "dEstOperationCost": "157.82",
+   "dEstUnitCost": "1.1615",
+   "dQty": "200",
+   "dQtyDone": "0",
+   "dReleased": "",
+   "dReportedCost": "",
+   "dStart": "2026-12-21",
+   "dTotalMin": "183.8",
+   "dVariance": "",
+   "history": [],
+   "iNo": 0,
+   "issues": [],
+   "lShort": true,
+   "materials": [
+    {
+     "cComponent": "FARINE-T55",
+     "cDescEN": "Wheat flour T55",
+     "cDescFR": "Farine de blé T55",
+     "cIssueMethod": "manual",
+     "cUOM": "KG",
+     "cWarehouse": "ENT-01",
+     "dAvailable": "0",
+     "dCost": "53.78",
+     "dQtyIssued": "0",
+     "dQtyRequired": "86.7347",
+     "dShort": "86.7347",
+     "dUnitCost": "0.62",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lStocked": true
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Weighing the ingredients",
+     "cDescFR": "Pesée des ingrédients",
+     "cOperation": "BAK-PESEE",
+     "cWhere": "BAK-EQUIPE",
+     "dCost": "8.00",
+     "dRunMin": "15",
+     "dSetupMin": "0",
+     "dWaitMin": "0",
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": []
+  },
+  "status": 200
+ },
+ "POST /api/production-orders": {
+  "request": {
+   "cProduct": "PAIN-BL-675",
+   "dQty": "400",
+   "dStart": "2026-12-21",
+   "dDue": "2026-12-21",
+   "cNotes": ""
+  },
+  "response": {
+   "cClosedBy": "",
+   "cCompletedBy": "",
+   "cDescEN": "White sliced bread 675 g",
+   "cDescFR": "Pain blanc tranché 675 g",
+   "cLot": "",
+   "cNotes": "",
+   "cProduct": "PAIN-BL-675",
+   "cReleasedBy": "",
+   "cRevision": "A",
+   "cStatus": "draft",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "coproducts": [],
+   "dActCost": "0.00",
+   "dActMaterialCost": "0.00",
+   "dActOperationCost": "0.00",
+   "dActUnitCost": "",
+   "dClosed": "",
+   "dCompleted": "",
+   "dCreated": "2026-12-21T17:13:43",
+   "dDue": "2026-12-21",
+   "dEstCost": "428.75",
+   "dEstMaterialCost": "148.94",
+   "dEstOperationCost": "279.81",
+   "dEstUnitCost": "1.0719",
+   "dQty": "400",
+   "dQtyDone": "0",
+   "dReleased": "",
+   "dReportedCost": "",
+   "dStart": "2026-12-21",
+   "dTotalMin": "332.61",
+   "dVariance": "",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cFrom": "",
+     "cTo": "draft",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:43"
+    }
+   ],
+   "iNo": 1,
+   "issues": [],
+   "lShort": true,
+   "materials": [
+    {
+     "cComponent": "FARINE-T55",
+     "cDescEN": "Wheat flour T55",
+     "cDescFR": "Farine de blé T55",
+     "cIssueMethod": "manual",
+     "cUOM": "KG",
+     "cWarehouse": "ENT-01",
+     "dAvailable": "0",
+     "dCost": "107.55",
+     "dQtyIssued": "0",
+     "dQtyRequired": "173.4694",
+     "dShort": "173.4694",
+     "dUnitCost": "0.62",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lStocked": true
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Weighing the ingredients",
+     "cDescFR": "Pesée des ingrédients",
+     "cOperation": "BAK-PESEE",
+     "cWhere": "BAK-EQUIPE",
+     "dCost": "16.00",
+     "dRunMin": "30",
+     "dSetupMin": "0",
+     "dWaitMin": "0",
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": []
+  },
+  "status": 201
+ },
+ "GET /api/production-orders/<int:no>": {
+  "response": {
+   "cClosedBy": "",
+   "cCompletedBy": "",
+   "cDescEN": "White sliced bread 675 g",
+   "cDescFR": "Pain blanc tranché 675 g",
+   "cLot": "",
+   "cNotes": "",
+   "cProduct": "PAIN-BL-675",
+   "cReleasedBy": "",
+   "cRevision": "A",
+   "cStatus": "draft",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "coproducts": [],
+   "dActCost": "0.00",
+   "dActMaterialCost": "0.00",
+   "dActOperationCost": "0.00",
+   "dActUnitCost": "",
+   "dCreated": "2026-12-21T17:13:43",
+   "dDue": "2026-12-21",
+   "dEstCost": "428.75",
+   "dEstMaterialCost": "148.94",
+   "dEstOperationCost": "279.81",
+   "dEstUnitCost": "1.0719",
+   "dQty": "400",
+   "dQtyDone": "0",
+   "dReportedCost": "",
+   "dStart": "2026-12-21",
+   "dTotalMin": "332.61",
+   "dVariance": "",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cFrom": "",
+     "cTo": "draft",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:43"
+    }
+   ],
+   "iNo": 1,
+   "issues": [],
+   "lShort": true,
+   "materials": [
+    {
+     "cComponent": "FARINE-T55",
+     "cDescEN": "Wheat flour T55",
+     "cDescFR": "Farine de blé T55",
+     "cIssueMethod": "manual",
+     "cUOM": "KG",
+     "cWarehouse": "ENT-01",
+     "dAvailable": "0",
+     "dCost": "107.55",
+     "dQtyIssued": "0",
+     "dQtyRequired": "173.4694",
+     "dShort": "173.4694",
+     "dUnitCost": "0.62",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lStocked": true
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Weighing the ingredients",
+     "cDescFR": "Pesée des ingrédients",
+     "cOperation": "BAK-PESEE",
+     "cWhere": "BAK-EQUIPE",
+     "dCost": "16.00",
+     "dRunMin": "30",
+     "dSetupMin": "0",
+     "dWaitMin": "0",
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": [],
+   "records": []
+  },
+  "status": 200
+ },
+ "POST /api/production-orders/<int:no>/calc": {
+  "request": {
+   "cProduct": "PAIN-BL-675",
+   "dQty": "300",
+   "dStart": "2026-12-21",
+   "dDue": "2026-12-21",
+   "cNotes": ""
+  },
+  "response": {
+   "cClosedBy": "",
+   "cCompletedBy": "",
+   "cDescEN": "White sliced bread 675 g",
+   "cDescFR": "Pain blanc tranché 675 g",
+   "cLot": "",
+   "cNotes": "",
+   "cProduct": "PAIN-BL-675",
+   "cReleasedBy": "",
+   "cRevision": "A",
+   "cStatus": "draft",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "coproducts": [],
+   "dActCost": "0.00",
+   "dActMaterialCost": "0.00",
+   "dActOperationCost": "0.00",
+   "dActUnitCost": "",
+   "dCreated": "2026-12-21T17:13:43",
+   "dDue": "2026-12-21",
+   "dEstCost": "385.56",
+   "dEstMaterialCost": "111.70",
+   "dEstOperationCost": "273.86",
+   "dEstUnitCost": "1.2852",
+   "dQty": "300",
+   "dQtyDone": "0",
+   "dReportedCost": "",
+   "dStart": "2026-12-21",
+   "dTotalMin": "329.2",
+   "dVariance": "",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cFrom": "",
+     "cTo": "draft",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:43"
+    }
+   ],
+   "iNo": 1,
+   "issues": [],
+   "lShort": true,
+   "materials": [
+    {
+     "cComponent": "FARINE-T55",
+     "cDescEN": "Wheat flour T55",
+     "cDescFR": "Farine de blé T55",
+     "cIssueMethod": "manual",
+     "cUOM": "KG",
+     "cWarehouse": "ENT-01",
+     "dAvailable": "0",
+     "dCost": "80.66",
+     "dQtyIssued": "0",
+     "dQtyRequired": "130.102",
+     "dShort": "130.102",
+     "dUnitCost": "0.62",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lStocked": true
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Weighing the ingredients",
+     "cDescFR": "Pesée des ingrédients",
+     "cOperation": "BAK-PESEE",
+     "cWhere": "BAK-EQUIPE",
+     "dCost": "16.00",
+     "dRunMin": "30",
+     "dSetupMin": "0",
+     "dWaitMin": "0",
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": [],
+   "records": []
+  },
+  "status": 200
+ },
+ "PUT /api/production-orders/<int:no>": {
+  "request": {
+   "dQty": "300",
+   "cNotes": "Commande urgente"
+  },
+  "response": {
+   "cClosedBy": "",
+   "cCompletedBy": "",
+   "cDescEN": "White sliced bread 675 g",
+   "cDescFR": "Pain blanc tranché 675 g",
+   "cLot": "",
+   "cNotes": "Commande urgente",
+   "cProduct": "PAIN-BL-675",
+   "cReleasedBy": "",
+   "cRevision": "A",
+   "cStatus": "draft",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "coproducts": [],
+   "dActCost": "0.00",
+   "dActMaterialCost": "0.00",
+   "dActOperationCost": "0.00",
+   "dActUnitCost": "",
+   "dCreated": "2026-12-21T17:13:43",
+   "dDue": "2026-12-21",
+   "dEstCost": "385.56",
+   "dEstMaterialCost": "111.70",
+   "dEstOperationCost": "273.86",
+   "dEstUnitCost": "1.2852",
+   "dQty": "300",
+   "dQtyDone": "0",
+   "dReportedCost": "",
+   "dStart": "2026-12-21",
+   "dTotalMin": "329.2",
+   "dVariance": "",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cFrom": "",
+     "cTo": "draft",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:43"
+    }
+   ],
+   "iNo": 1,
+   "issues": [],
+   "lShort": true,
+   "materials": [
+    {
+     "cComponent": "FARINE-T55",
+     "cDescEN": "Wheat flour T55",
+     "cDescFR": "Farine de blé T55",
+     "cIssueMethod": "manual",
+     "cUOM": "KG",
+     "cWarehouse": "ENT-01",
+     "dAvailable": "0",
+     "dCost": "80.66",
+     "dQtyIssued": "0",
+     "dQtyRequired": "130.102",
+     "dShort": "130.102",
+     "dUnitCost": "0.62",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lStocked": true
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Weighing the ingredients",
+     "cDescFR": "Pesée des ingrédients",
+     "cOperation": "BAK-PESEE",
+     "cWhere": "BAK-EQUIPE",
+     "dCost": "16.00",
+     "dRunMin": "30",
+     "dSetupMin": "0",
+     "dWaitMin": "0",
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": [],
+   "records": []
+  },
+  "status": 200
+ },
+ "POST /api/production-orders/<int:no>/<action>": {
+  "request": {
+   "cComment": "Matières disponibles"
+  },
+  "response": {
+   "cClosedBy": "",
+   "cCompletedBy": "",
+   "cDescEN": "White sliced bread 675 g",
+   "cDescFR": "Pain blanc tranché 675 g",
+   "cLot": "",
+   "cNotes": "Commande urgente",
+   "cProduct": "PAIN-BL-675",
+   "cReleasedBy": "admin",
+   "cRevision": "A",
+   "cStatus": "released",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "coproducts": [],
+   "dActCost": "0.00",
+   "dActMaterialCost": "0.00",
+   "dActOperationCost": "0.00",
+   "dActUnitCost": "",
+   "dCreated": "2026-12-21T17:13:43",
+   "dDue": "2026-12-21",
+   "dEstCost": "385.56",
+   "dEstMaterialCost": "111.70",
+   "dEstOperationCost": "273.86",
+   "dEstUnitCost": "1.2852",
+   "dQty": "300",
+   "dQtyDone": "0",
+   "dReleased": "2026-12-21T17:13:44",
+   "dReportedCost": "",
+   "dStart": "2026-12-21",
+   "dTotalMin": "329.2",
+   "dVariance": "",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cFrom": "",
+     "cTo": "draft",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:43"
+    }
+   ],
+   "iNo": 1,
+   "issues": [],
+   "lShort": true,
+   "materials": [
+    {
+     "cComponent": "FARINE-T55",
+     "cDescEN": "Wheat flour T55",
+     "cDescFR": "Farine de blé T55",
+     "cIssueMethod": "manual",
+     "cUOM": "KG",
+     "cWarehouse": "ENT-01",
+     "dAvailable": "0",
+     "dCost": "80.66",
+     "dQtyIssued": "0",
+     "dQtyRequired": "130.102",
+     "dShort": "130.102",
+     "dUnitCost": "0.62",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lStocked": true
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Weighing the ingredients",
+     "cDescFR": "Pesée des ingrédients",
+     "cOperation": "BAK-PESEE",
+     "cWhere": "BAK-EQUIPE",
+     "dCost": "16.00",
+     "dRunMin": "30",
+     "dSetupMin": "0",
+     "dWaitMin": "0",
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": [],
+   "records": [],
+   "reportLocation": {
+    "cLocation": "REC-01",
+    "cSource": "receiving",
+    "lRequired": false
+   },
+   "shopSteps": {
+    "blocking": [],
+    "iDeviations": 0,
+    "iRequired": 6,
+    "iRequiredDone": 0,
+    "steps": [
+     {
+      "cAttachmentUrl": "",
+      "cCondition": "",
+      "cDataType": "number",
+      "cFrequency": "once",
+      "cInstructionEN": "Tare the scale before each weighing.",
+      "cInstructionFR": "Tarer la balance avant chaque pesée.",
+      "cKind": "instruction",
+      "cOnFail": "block",
+      "cOptions": "",
+      "cParam": "",
+      "cRequiredRole": "",
+      "cState": "todo",
+      "cTitleEN": "Prepare the tubs and the scale",
+      "cTitleFR": "Préparer les bacs et la balance",
+      "cUOM": "",
+      "dDurationMin": "",
+      "dFrequencyValue": "",
+      "dMax": "",
+      "dMin": "",
+      "dTarget": "",
+      "iGood": 0,
+      "iMaterialSeq": 0,
+      "iNeeded": 1,
+      "iOpSeq": 10,
+      "iStep": 10,
+      "lBlocking": false,
+      "lCritical": false,
+      "lRequired": false,
+      "lSecondSignature": false,
+      "records": []
+     }
+    ]
+   }
+  },
+  "status": 200
+ },
+ "GET /api/production-orders/<int:no>/steps": {
+  "response": {
+   "blocking": [],
+   "iDeviations": 0,
+   "iRequired": 6,
+   "iRequiredDone": 0,
+   "steps": [
+    {
+     "cAttachmentUrl": "",
+     "cCondition": "",
+     "cDataType": "number",
+     "cFrequency": "once",
+     "cInstructionEN": "Tare the scale before each weighing.",
+     "cInstructionFR": "Tarer la balance avant chaque pesée.",
+     "cKind": "instruction",
+     "cOnFail": "block",
+     "cOptions": "",
+     "cParam": "",
+     "cRequiredRole": "",
+     "cState": "todo",
+     "cTitleEN": "Prepare the tubs and the scale",
+     "cTitleFR": "Préparer les bacs et la balance",
+     "cUOM": "",
+     "dDurationMin": "",
+     "dFrequencyValue": "",
+     "dMax": "",
+     "dMin": "",
+     "dTarget": "",
+     "iGood": 0,
+     "iMaterialSeq": 0,
+     "iNeeded": 1,
+     "iOpSeq": 10,
+     "iStep": 10,
+     "lBlocking": false,
+     "lCritical": false,
+     "lRequired": false,
+     "lSecondSignature": false,
+     "records": []
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/production-orders/<int:no>/issue/check": {
+  "request": {
+   "dDate": "2026-12-21"
+  },
+  "response": {
+   "allocations": [],
+   "ok": false,
+   "problems": [
+    {
+     "cComponent": "FARINE-T55",
+     "code": "insufficient_stock",
+     "detail": "130.102 > 0 KG",
+     "iSeq": 10
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/production-orders/<int:no>/issue": {
+  "request": {
+   "dDate": "2026-12-21"
+  },
+  "response": {
+   "cClosedBy": "",
+   "cCompletedBy": "",
+   "cDescEN": "White sliced bread 675 g",
+   "cDescFR": "Pain blanc tranché 675 g",
+   "cLot": "",
+   "cNotes": "",
+   "cProduct": "PAIN-BL-675",
+   "cReleasedBy": "admin",
+   "cRevision": "A",
+   "cStatus": "in_progress",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "coproducts": [],
+   "dActCost": "46.02",
+   "dActMaterialCost": "46.02",
+   "dActOperationCost": "0.00",
+   "dActUnitCost": "",
+   "dCreated": "2026-12-21T17:14:57",
+   "dDue": "2026-12-21",
+   "dEstCost": "189.10",
+   "dEstMaterialCost": "37.23",
+   "dEstOperationCost": "151.87",
+   "dEstUnitCost": "1.891",
+   "dQty": "100",
+   "dQtyDone": "0",
+   "dReleased": "2026-12-21T17:14:57",
+   "dReportedCost": "",
+   "dStart": "2026-12-21",
+   "dTotalMin": "180.4",
+   "dVariance": "",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cFrom": "",
+     "cTo": "draft",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:14:57"
+    }
+   ],
+   "iNo": 4,
+   "issues": [
+    {
+     "cComponent": "FARINE-T55",
+     "cKind": "issue",
+     "cLocation": "A-02-01-A",
+     "cLot": "F-2701",
+     "cSerial": "",
+     "cUOM": "KG",
+     "cUser": "admin",
+     "cWarehouse": "ENT-01",
+     "dDate": "2026-12-21",
+     "dExpiry": "2027-03-21",
+     "dQty": "43.3673",
+     "dValue": "39.03",
+     "iMovement": 33,
+     "iSeq": 10
+    }
+   ],
+   "lShort": false,
+   "materials": [
+    {
+     "cComponent": "FARINE-T55",
+     "cDescEN": "Wheat flour T55",
+     "cDescFR": "Farine de blé T55",
+     "cIssueMethod": "manual",
+     "cUOM": "KG",
+     "cWarehouse": "ENT-01",
+     "dAvailable": "156.6327",
+     "dCost": "26.89",
+     "dQtyIssued": "43.3673",
+     "dQtyRequired": "43.3673",
+     "dShort": "0",
+     "dUnitCost": "0.62",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lStocked": true
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Weighing the ingredients",
+     "cDescFR": "Pesée des ingrédients",
+     "cOperation": "BAK-PESEE",
+     "cWhere": "BAK-EQUIPE",
+     "dCost": "8.00",
+     "dRunMin": "15",
+     "dSetupMin": "0",
+     "dWaitMin": "0",
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": [],
+   "records": [
+    {
+     "cAction": "",
+     "cComment": "",
+     "cKind": "parameter",
+     "cLot": "",
+     "cParam": "EAU",
+     "cReason": "",
+     "cSecondUser": "",
+     "cTitleEN": "Add the water",
+     "cTitleFR": "Ajouter l'eau",
+     "cUOM": "L",
+     "cUser": "admin",
+     "cValue": "50",
+     "dAt": "2026-12-21T17:14:57",
+     "dMax": "52",
+     "dMin": "48",
+     "iOpSeq": 20,
+     "iSeq": 1,
+     "iStep": 20,
+     "lOk": true
+    }
+   ],
+   "reportLocation": {
+    "cLocation": "REC-01",
+    "cSource": "receiving",
+    "lRequired": false
+   },
+   "shopSteps": {
+    "blocking": [],
+    "iDeviations": 0,
+    "iRequired": 6,
+    "iRequiredDone": 1,
+    "steps": [
+     {
+      "cAttachmentUrl": "",
+      "cCondition": "",
+      "cDataType": "number",
+      "cFrequency": "once",
+      "cInstructionEN": "Tare the scale before each weighing.",
+      "cInstructionFR": "Tarer la balance avant chaque pesée.",
+      "cKind": "instruction",
+      "cOnFail": "block",
+      "cOptions": "",
+      "cParam": "",
+      "cRequiredRole": "",
+      "cState": "todo",
+      "cTitleEN": "Prepare the tubs and the scale",
+      "cTitleFR": "Préparer les bacs et la balance",
+      "cUOM": "",
+      "dDurationMin": "",
+      "dFrequencyValue": "",
+      "dMax": "",
+      "dMin": "",
+      "dTarget": "",
+      "iGood": 0,
+      "iMaterialSeq": 0,
+      "iNeeded": 1,
+      "iOpSeq": 10,
+      "iStep": 10,
+      "lBlocking": false,
+      "lCritical": false,
+      "lRequired": false,
+      "lSecondSignature": false,
+      "records": []
+     }
+    ]
+   }
+  },
+  "status": 200
+ },
+ "POST /api/production-orders/<int:no>/return": {
+  "request": {
+   "iSeq": 10,
+   "cLot": "F-2701",
+   "cLocation": "A-02-01-A",
+   "dQty": "0.5"
+  },
+  "response": {
+   "cClosedBy": "",
+   "cCompletedBy": "",
+   "cDescEN": "White sliced bread 675 g",
+   "cDescFR": "Pain blanc tranché 675 g",
+   "cLot": "",
+   "cNotes": "",
+   "cProduct": "PAIN-BL-675",
+   "cReleasedBy": "admin",
+   "cRevision": "A",
+   "cStatus": "in_progress",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "coproducts": [],
+   "dActCost": "45.57",
+   "dActMaterialCost": "45.57",
+   "dActOperationCost": "0.00",
+   "dActUnitCost": "",
+   "dCreated": "2026-12-21T17:14:57",
+   "dDue": "2026-12-21",
+   "dEstCost": "189.10",
+   "dEstMaterialCost": "37.23",
+   "dEstOperationCost": "151.87",
+   "dEstUnitCost": "1.891",
+   "dQty": "100",
+   "dQtyDone": "0",
+   "dReleased": "2026-12-21T17:14:57",
+   "dReportedCost": "",
+   "dStart": "2026-12-21",
+   "dTotalMin": "180.4",
+   "dVariance": "",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cFrom": "",
+     "cTo": "draft",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:14:57"
+    }
+   ],
+   "iNo": 4,
+   "issues": [
+    {
+     "cComponent": "FARINE-T55",
+     "cKind": "issue",
+     "cLocation": "A-02-01-A",
+     "cLot": "F-2701",
+     "cSerial": "",
+     "cUOM": "KG",
+     "cUser": "admin",
+     "cWarehouse": "ENT-01",
+     "dDate": "2026-12-21",
+     "dExpiry": "2027-03-21",
+     "dQty": "43.3673",
+     "dValue": "39.03",
+     "iMovement": 33,
+     "iSeq": 10
+    }
+   ],
+   "lShort": false,
+   "materials": [
+    {
+     "cComponent": "FARINE-T55",
+     "cDescEN": "Wheat flour T55",
+     "cDescFR": "Farine de blé T55",
+     "cIssueMethod": "manual",
+     "cUOM": "KG",
+     "cWarehouse": "ENT-01",
+     "dAvailable": "157.1327",
+     "dCost": "26.89",
+     "dQtyIssued": "42.8673",
+     "dQtyRequired": "43.3673",
+     "dShort": "0",
+     "dUnitCost": "0.62",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lStocked": true
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Weighing the ingredients",
+     "cDescFR": "Pesée des ingrédients",
+     "cOperation": "BAK-PESEE",
+     "cWhere": "BAK-EQUIPE",
+     "dCost": "8.00",
+     "dRunMin": "15",
+     "dSetupMin": "0",
+     "dWaitMin": "0",
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": [],
+   "records": [
+    {
+     "cAction": "",
+     "cComment": "",
+     "cKind": "parameter",
+     "cLot": "",
+     "cParam": "EAU",
+     "cReason": "",
+     "cSecondUser": "",
+     "cTitleEN": "Add the water",
+     "cTitleFR": "Ajouter l'eau",
+     "cUOM": "L",
+     "cUser": "admin",
+     "cValue": "50",
+     "dAt": "2026-12-21T17:14:57",
+     "dMax": "52",
+     "dMin": "48",
+     "iOpSeq": 20,
+     "iSeq": 1,
+     "iStep": 20,
+     "lOk": true
+    }
+   ],
+   "reportLocation": {
+    "cLocation": "REC-01",
+    "cSource": "receiving",
+    "lRequired": false
+   },
+   "shopSteps": {
+    "blocking": [],
+    "iDeviations": 0,
+    "iRequired": 6,
+    "iRequiredDone": 1,
+    "steps": [
+     {
+      "cAttachmentUrl": "",
+      "cCondition": "",
+      "cDataType": "number",
+      "cFrequency": "once",
+      "cInstructionEN": "Tare the scale before each weighing.",
+      "cInstructionFR": "Tarer la balance avant chaque pesée.",
+      "cKind": "instruction",
+      "cOnFail": "block",
+      "cOptions": "",
+      "cParam": "",
+      "cRequiredRole": "",
+      "cState": "todo",
+      "cTitleEN": "Prepare the tubs and the scale",
+      "cTitleFR": "Préparer les bacs et la balance",
+      "cUOM": "",
+      "dDurationMin": "",
+      "dFrequencyValue": "",
+      "dMax": "",
+      "dMin": "",
+      "dTarget": "",
+      "iGood": 0,
+      "iMaterialSeq": 0,
+      "iNeeded": 1,
+      "iOpSeq": 10,
+      "iStep": 10,
+      "lBlocking": false,
+      "lCritical": false,
+      "lRequired": false,
+      "lSecondSignature": false,
+      "records": []
+     }
+    ]
+   }
+  },
+  "status": 200
+ },
+ "POST /api/production-orders/<int:no>/report": {
+  "request": {
+   "dQty": "20",
+   "dDate": "2026-12-21"
+  },
+  "response": {
+   "cClosedBy": "",
+   "cCompletedBy": "",
+   "cDescEN": "White sliced bread 675 g",
+   "cDescFR": "Pain blanc tranché 675 g",
+   "cLot": "MO4",
+   "cNotes": "",
+   "cProduct": "PAIN-BL-675",
+   "cReleasedBy": "admin",
+   "cRevision": "A",
+   "cStatus": "in_progress",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "coproducts": [],
+   "dActCost": "76.96",
+   "dActMaterialCost": "46.59",
+   "dActOperationCost": "30.37",
+   "dActUnitCost": "3.8482",
+   "dCreated": "2026-12-21T17:14:57",
+   "dDue": "2026-12-21",
+   "dEstCost": "189.10",
+   "dEstMaterialCost": "37.23",
+   "dEstOperationCost": "151.87",
+   "dEstUnitCost": "1.891",
+   "dQty": "100",
+   "dQtyDone": "20",
+   "dReleased": "2026-12-21T17:14:57",
+   "dReportedCost": "39.69",
+   "dStart": "2026-12-21",
+   "dTotalMin": "180.4",
+   "dVariance": "39.14",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cFrom": "",
+     "cTo": "draft",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:14:57"
+    }
+   ],
+   "iNo": 4,
+   "issues": [
+    {
+     "cComponent": "FARINE-T55",
+     "cKind": "issue",
+     "cLocation": "A-02-01-A",
+     "cLot": "F-2701",
+     "cSerial": "",
+     "cUOM": "KG",
+     "cUser": "admin",
+     "cWarehouse": "ENT-01",
+     "dDate": "2026-12-21",
+     "dExpiry": "2027-03-21",
+     "dQty": "43.3673",
+     "dValue": "39.03",
+     "iMovement": 33,
+     "iSeq": 10
+    }
+   ],
+   "lShort": false,
+   "materials": [
+    {
+     "cComponent": "FARINE-T55",
+     "cDescEN": "Wheat flour T55",
+     "cDescFR": "Farine de blé T55",
+     "cIssueMethod": "manual",
+     "cUOM": "KG",
+     "cWarehouse": "ENT-01",
+     "dAvailable": "157.1327",
+     "dCost": "26.89",
+     "dQtyIssued": "42.8673",
+     "dQtyRequired": "43.3673",
+     "dShort": "0",
+     "dUnitCost": "0.62",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lStocked": true
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Weighing the ingredients",
+     "cDescFR": "Pesée des ingrédients",
+     "cOperation": "BAK-PESEE",
+     "cWhere": "BAK-EQUIPE",
+     "dCost": "8.00",
+     "dRunMin": "15",
+     "dSetupMin": "0",
+     "dWaitMin": "0",
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": [
+    {
+     "cKind": "main",
+     "cLocation": "REC-01",
+     "cLot": "MO4",
+     "cProduct": "PAIN-BL-675",
+     "cUOM": "UN",
+     "cUser": "admin",
+     "cWarehouse": "ENT-01",
+     "dDate": "2026-12-21",
+     "dExpiry": "2026-12-28",
+     "dQty": "20",
+     "dUnitCost": "1.9845",
+     "dValue": "39.69",
+     "iMovement": 38
+    }
+   ],
+   "records": [
+    {
+     "cAction": "",
+     "cComment": "",
+     "cKind": "parameter",
+     "cLot": "",
+     "cParam": "EAU",
+     "cReason": "",
+     "cSecondUser": "",
+     "cTitleEN": "Add the water",
+     "cTitleFR": "Ajouter l'eau",
+     "cUOM": "L",
+     "cUser": "admin",
+     "cValue": "50",
+     "dAt": "2026-12-21T17:14:57",
+     "dMax": "52",
+     "dMin": "48",
+     "iOpSeq": 20,
+     "iSeq": 1,
+     "iStep": 20,
+     "lOk": true
+    }
+   ],
+   "reportLocation": {
+    "cLocation": "REC-01",
+    "cSource": "receiving",
+    "lRequired": false
+   },
+   "shopSteps": {
+    "blocking": [],
+    "iDeviations": 0,
+    "iRequired": 6,
+    "iRequiredDone": 1,
+    "steps": [
+     {
+      "cAttachmentUrl": "",
+      "cCondition": "",
+      "cDataType": "number",
+      "cFrequency": "once",
+      "cInstructionEN": "Tare the scale before each weighing.",
+      "cInstructionFR": "Tarer la balance avant chaque pesée.",
+      "cKind": "instruction",
+      "cOnFail": "block",
+      "cOptions": "",
+      "cParam": "",
+      "cRequiredRole": "",
+      "cState": "todo",
+      "cTitleEN": "Prepare the tubs and the scale",
+      "cTitleFR": "Préparer les bacs et la balance",
+      "cUOM": "",
+      "dDurationMin": "",
+      "dFrequencyValue": "",
+      "dMax": "",
+      "dMin": "",
+      "dTarget": "",
+      "iGood": 0,
+      "iMaterialSeq": 0,
+      "iNeeded": 1,
+      "iOpSeq": 10,
+      "iStep": 10,
+      "lBlocking": false,
+      "lCritical": false,
+      "lRequired": false,
+      "lSecondSignature": false,
+      "records": []
+     }
+    ]
+   },
+   "warnings": []
+  },
+  "status": 200
+ },
+ "POST /api/production-orders/<int:no>/steps/record": {
+  "request": {
+   "iOpSeq": 20,
+   "iStep": 20,
+   "cValue": "50"
+  },
+  "response": {
+   "cClosedBy": "",
+   "cCompletedBy": "",
+   "cDescEN": "White sliced bread 675 g",
+   "cDescFR": "Pain blanc tranché 675 g",
+   "cLot": "",
+   "cNotes": "",
+   "cProduct": "PAIN-BL-675",
+   "cReleasedBy": "admin",
+   "cRevision": "A",
+   "cStatus": "released",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "coproducts": [],
+   "dActCost": "0.00",
+   "dActMaterialCost": "0.00",
+   "dActOperationCost": "0.00",
+   "dActUnitCost": "",
+   "dCreated": "2026-12-21T17:14:57",
+   "dDue": "2026-12-21",
+   "dEstCost": "189.10",
+   "dEstMaterialCost": "37.23",
+   "dEstOperationCost": "151.87",
+   "dEstUnitCost": "1.891",
+   "dQty": "100",
+   "dQtyDone": "0",
+   "dReleased": "2026-12-21T17:14:57",
+   "dReportedCost": "",
+   "dStart": "2026-12-21",
+   "dTotalMin": "180.4",
+   "dVariance": "",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cFrom": "",
+     "cTo": "draft",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:14:57"
+    }
+   ],
+   "iNo": 4,
+   "issues": [],
+   "lShort": false,
+   "materials": [
+    {
+     "cComponent": "FARINE-T55",
+     "cDescEN": "Wheat flour T55",
+     "cDescFR": "Farine de blé T55",
+     "cIssueMethod": "manual",
+     "cUOM": "KG",
+     "cWarehouse": "ENT-01",
+     "dAvailable": "200",
+     "dCost": "26.89",
+     "dQtyIssued": "0",
+     "dQtyRequired": "43.3673",
+     "dShort": "0",
+     "dUnitCost": "0.62",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lStocked": true
+    }
+   ],
+   "operations": [
+    {
+     "cDescEN": "Weighing the ingredients",
+     "cDescFR": "Pesée des ingrédients",
+     "cOperation": "BAK-PESEE",
+     "cWhere": "BAK-EQUIPE",
+     "dCost": "8.00",
+     "dRunMin": "15",
+     "dSetupMin": "0",
+     "dWaitMin": "0",
+     "iOpSeq": 10
+    }
+   ],
+   "outputs": [],
+   "records": [
+    {
+     "cAction": "",
+     "cComment": "",
+     "cKind": "parameter",
+     "cLot": "",
+     "cParam": "EAU",
+     "cReason": "",
+     "cSecondUser": "",
+     "cTitleEN": "Add the water",
+     "cTitleFR": "Ajouter l'eau",
+     "cUOM": "L",
+     "cUser": "admin",
+     "cValue": "50",
+     "dAt": "2026-12-21T17:14:57",
+     "dMax": "52",
+     "dMin": "48",
+     "iOpSeq": 20,
+     "iSeq": 1,
+     "iStep": 20,
+     "lOk": true
+    }
+   ],
+   "reportLocation": {
+    "cLocation": "REC-01",
+    "cSource": "receiving",
+    "lRequired": false
+   },
+   "shopSteps": {
+    "blocking": [],
+    "iDeviations": 0,
+    "iRequired": 6,
+    "iRequiredDone": 1,
+    "steps": [
+     {
+      "cAttachmentUrl": "",
+      "cCondition": "",
+      "cDataType": "number",
+      "cFrequency": "once",
+      "cInstructionEN": "Tare the scale before each weighing.",
+      "cInstructionFR": "Tarer la balance avant chaque pesée.",
+      "cKind": "instruction",
+      "cOnFail": "block",
+      "cOptions": "",
+      "cParam": "",
+      "cRequiredRole": "",
+      "cState": "todo",
+      "cTitleEN": "Prepare the tubs and the scale",
+      "cTitleFR": "Préparer les bacs et la balance",
+      "cUOM": "",
+      "dDurationMin": "",
+      "dFrequencyValue": "",
+      "dMax": "",
+      "dMin": "",
+      "dTarget": "",
+      "iGood": 0,
+      "iMaterialSeq": 0,
+      "iNeeded": 1,
+      "iOpSeq": 10,
+      "iStep": 10,
+      "lBlocking": false,
+      "lCritical": false,
+      "lRequired": false,
+      "lSecondSignature": false,
+      "records": []
+     }
+    ]
+   }
+  },
+  "status": 200
+ },
+ "DELETE /api/production-orders/<int:no>": {
+  "response": {
+   "ok": true
+  },
+  "status": 200
+ },
+ "POST /api/recipes/<product>/<revision>/<action>": {
+  "request": {
+   "cRevision": "B",
+   "cComment": "Nouvelle peinture"
+  },
+  "response": {
+   "cChangeReason": "Nouvelle peinture",
+   "cDescEN": "Welded steel frame, black paint",
+   "cDescFR": "Cadre soudé en acier, peint noir",
+   "cNotes": "La peinture doit refroidir 4 h avant le contrôle.",
+   "cProcessType": "discrete",
+   "cProduct": "CADRE-AC-01",
+   "cRevision": "B",
+   "cStatus": "draft",
+   "cUOM": "UN",
+   "dBaseQty": "1",
+   "dEffectiveFrom": "",
+   "dEffectiveTo": "",
+   "dMaxBatch": "",
+   "dMinBatch": "",
+   "dYieldPct": "100",
+   "history": [
+    {
+     "cAction": "copy",
+     "cComment": "Nouvelle peinture",
+     "cFrom": "A (approved)",
+     "cTo": "draft",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:44"
+    }
+   ],
+   "lStrictIssue": false,
+   "materials": [
+    {
+     "cComponent": "ACIER-T150",
+     "cIssueMethod": "manual",
+     "cNotes": "",
+     "cUOM": "UN",
+     "cWarehouse": "",
+     "dQtyPer": "0.5",
+     "dScrapPct": "3",
+     "iOpSeq": 10,
+     "iSeq": 10,
+     "lFixedQty": false
+    }
+   ],
+   "operations": [
+    {
+     "cCapability": "CNC",
+     "cDescEN": "Cutting and drilling the tubes",
+     "cDescFR": "Coupe et perçage des tubes",
+     "cInstructionEN": "Mount the fixture, load the program, measure the first part.",
+     "cInstructionFR": "Monter le montage, charger le programme, mesurer la première pièce.",
+     "cOperation": "MET-USIN",
+     "cPredecessors": "",
+     "cResource": "",
+     "cRunFormat": "min_per_unit",
+     "cSupplier": "",
+     "cWorkCenter": "",
+     "dMaxWaitMin": "",
+     "dMinWaitMin": "",
+     "dRunValue": "12",
+     "dSetupMin": "30",
+     "dSubcontractCost": "",
+     "dYieldPct": "100",
+     "iCrew": 1,
+     "iMoveMin": 0,
+     "iOpSeq": 10,
+     "iQueueMin": 0,
+     "iSubcontractDays": 0,
+     "lReportingPoint": true,
+     "lSubcontract": false
+    }
+   ],
+   "outputs": [],
+   "steps": []
+  },
+  "status": 201
+ },
+ "POST /api/recipes/<product>/<revision>/steps/check": {
+  "request": {
+   "iOpSeq": 20,
+   "iStep": 40,
+   "value": "27"
+  },
+  "response": {
+   "action": "warn",
+   "ok": false,
+   "reason": "above_max"
+  },
+  "status": 200
+ },
+ "GET /api/setup-changeover": {
+  "response": {
+   "cFromFamily": "*",
+   "cRule": "matrix",
+   "cScope": "resource",
+   "cScopeCode": "REB2",
+   "cToFamily": "*",
+   "dScrapQty": 0.0,
+   "dSetupCost": 90.0,
+   "dSetupMin": 45.0
+  },
+  "status": 200
+ },
+ "GET /api/traceability": {
+  "response": {
+   "cDescEN": "5 lb ABC fire extinguisher",
+   "cDescFR": "Extincteur ABC 5 lb",
+   "cLot": "L2026-09",
+   "cProduct": "EXT-5LB",
+   "cStatus": "released",
+   "cUOM": "UN",
+   "movements": [
+    {
+     "cDocNo": "",
+     "cDocType": "MAN",
+     "cLocation": "B-01-02-A",
+     "cReason": "Solde d'ouverture",
+     "cType": "IN",
+     "cUser": "system",
+     "cWarehouse": "ENT-01",
+     "dDate": "2026-10-01",
+     "dQty": "5",
+     "iNo": 13
+    }
+   ],
+   "origin": {
+    "cDescEN": "5 lb ABC fire extinguisher",
+    "cDescFR": "Extincteur ABC 5 lb",
+    "cLot": "L2026-09",
+    "cProduct": "EXT-5LB",
+    "cUOM": "UN",
+    "dExpiry": "2032-09-30",
+    "inputs": [],
+    "sources": [
+     {
+      "cDocNo": "",
+      "cDocType": "MAN",
+      "cKind": "other",
+      "dDate": "2026-10-01",
+      "dQty": "5"
+     }
+    ]
+   },
+   "recall": {
+    "customers": [],
+    "iCustomers": 0,
+    "lots": [
+     {
+      "cDescEN": "5 lb ABC fire extinguisher",
+      "cDescFR": "Extincteur ABC 5 lb",
+      "cLot": "L2026-09",
+      "cProduct": "EXT-5LB",
+      "cStatus": "released",
+      "cUOM": "UN",
+      "dExpiry": "2032-09-30"
+     }
+    ],
+    "orders": [],
+    "stock": [
+     {
+      "cDescEN": "5 lb ABC fire extinguisher",
+      "cDescFR": "Extincteur ABC 5 lb",
+      "cLocation": "B-01-02-A",
+      "cLot": "L2026-09",
+      "cProduct": "EXT-5LB",
+      "cSerial": "",
+      "cStatus": "released",
+      "cUOM": "UN",
+      "cWarehouse": "ENT-01",
+      "dExpiry": "2032-09-30",
+      "dQty": "5"
+     }
+    ]
+   },
+   "uses": {
+    "cDescEN": "5 lb ABC fire extinguisher",
+    "cDescFR": "Extincteur ABC 5 lb",
+    "cLot": "L2026-09",
+    "cProduct": "EXT-5LB",
+    "cUOM": "UN",
+    "dExpiry": "2032-09-30",
+    "orders": []
+   }
+  },
+  "status": 200
+ },
+ "GET /api/traceability/export": {
+  "status": 200
+ }
+}

@@ -368,9 +368,36 @@ data/                   # Seed data (JSON) for an empty database
 tests/                  # API tests (the contract) and tests/unit (services, without Flask nor database)
 ```
 
+## API documentation
+
+The full reference of the API is built from the routes themselves (`powererp/apidocs`, decision 0036): every
+operation with who may call it (session, Agent Key, `X-API-Key`), its parameters, request and response examples and
+errors, the error codes, paging and the limits of calls. The PowerWARE-compatible services used by SkyAI have their own
+section.
+
+- **In the app:** the page `/#/api-docs` (for example `http://localhost:5050/#/api-docs`), with a search, copy
+  buttons and a curl command per operation. It has **no menu entry**: type the address while signed in as an
+  administrator (signed out, the sign-in comes first, then the page; another user lands on the dashboard).
+- **OpenAPI 3.1:** `GET /api/admin/api-docs/openapi.json` (a signed-in administrator or an Agent Key), and the copy
+  in `docs/api/openapi.json`.
+- **Postman:** the collection is downloaded from the page (or written with `--postman-collection` below; it is not
+  committed: about 1 MB, generated), the environment is `docs/api/powererp.postman_environment.json` (set
+  `base_url`, then paste the `agent_key`, or the `api_key` for the PowerWARE folder).
+
+A new route must be documented in `powererp/apidocs/areas/` (examples in `powererp/apidocs/examples/`): the tests fail
+on a route without documentation, on documentation of a route that no longer exists, or on an error a module raises
+that its operations do not list with that status. Then refresh the copies. The export needs no database: it never
+connects, migrates nor seeds (`DATABASE_URL` is not read).
+
+```
+python -m powererp.apidocs export docs/api            # write openapi.json and the Postman environment
+python -m powererp.apidocs export docs/api --check    # tell whether they are up to date
+python -m powererp.apidocs export some/folder --postman-collection   # also write the Postman collection
+```
+
 ## API
 
-All endpoints return JSON. Lists accept `q` (search), `page`, `size`, `sort`, `dir` (`asc`/`desc`) and `f_<field>` filters.
+The short list below is a summary; the reference is the API documentation above. All endpoints return JSON. Lists accept `q` (search), `page`, `size`, `sort`, `dir` (`asc`/`desc`) and `f_<field>` filters.
 
 | Resource | Endpoints |
 |---|---|

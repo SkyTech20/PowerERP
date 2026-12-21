@@ -1,0 +1,757 @@
+{
+ "GET /api/sales-invoices": {
+  "response": {
+   "items": [
+    {
+     "cCustomer": "HOTEL-LAURIER",
+     "cCustomerName": "Hôtel Laurier Gatineau",
+     "cCustomerPO": "BC-4471",
+     "cInvoiceNo": "",
+     "cLang": "fr",
+     "cNotes": "",
+     "cOrigInvoice": "",
+     "cPostedBy": "",
+     "cShipTo": "HOTEL",
+     "cStatus": "draft",
+     "cTaxGroup": "QC",
+     "cTermCode": "n30",
+     "cTermDesc": "net 30 jours",
+     "cType": "invoice",
+     "cUser": "demo",
+     "cWarehouse": "ENT-01",
+     "dCost": "0.00",
+     "dCreated": "2026-11-18T09:00:00",
+     "dDate": "2026-11-18",
+     "dDiscountTotal": "28.21",
+     "dPosted": "",
+     "dSubTotal": "496.79",
+     "dTaxTotal": "74.39",
+     "dTotal": "571.18",
+     "iLines": 3,
+     "iNo": 1
+    },
+    {
+     "cCustomer": "MAPLE-FOODS",
+     "cCustomerName": "Maple Foods Distribution Ltd.",
+     "cCustomerPO": "MF-20931",
+     "cInvoiceNo": "",
+     "cLang": "en",
+     "cNotes": "",
+     "cOrigInvoice": "",
+     "cPostedBy": "",
+     "cShipTo": "DC-TORONTO",
+     "cStatus": "draft",
+     "cTaxGroup": "ON",
+     "cTermCode": "n45",
+     "cTermDesc": "net 45 days",
+     "cType": "invoice",
+     "cUser": "demo",
+     "cWarehouse": "ENT-01",
+     "dCost": "0.00",
+     "dCreated": "2026-11-19T09:00:00",
+     "dDate": "2026-11-19",
+     "dDiscountTotal": "35.48",
+     "dPosted": "",
+     "dSubTotal": "851.52",
+     "dTaxTotal": "110.70",
+     "dTotal": "962.22",
+     "iLines": 2,
+     "iNo": 2
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 3
+  },
+  "status": 200
+ },
+ "GET /api/sales-invoices/<int:no>": {
+  "response": {
+   "allocations": [],
+   "cCustomer": "HOTEL-LAURIER",
+   "cCustomerName": "Hôtel Laurier Gatineau",
+   "cCustomerPO": "BC-4471",
+   "cInvoiceNo": "",
+   "cLang": "fr",
+   "cNotes": "",
+   "cOrigInvoice": "",
+   "cPostedBy": "",
+   "cShipTo": "HOTEL",
+   "cStatus": "draft",
+   "cTaxGroup": "QC",
+   "cTermCode": "n30",
+   "cTermDesc": "net 30 jours",
+   "cType": "invoice",
+   "cUser": "demo",
+   "cWarehouse": "ENT-01",
+   "dCost": "0.00",
+   "dCreated": "2026-11-18T09:00:00",
+   "dDate": "2026-11-18",
+   "dDiscountTotal": "28.21",
+   "dPosted": "",
+   "dSubTotal": "496.79",
+   "dTaxTotal": "74.39",
+   "dTotal": "571.18",
+   "iNo": 1,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cDescription": "Tube DEL T8 4 pi, 18 W",
+     "cGL": "",
+     "cPriceSource": "price_list",
+     "cProduct": "TUBE-T8",
+     "cProject": "",
+     "cTaxGroup": "QC",
+     "cUOM": "UN",
+     "dAmount": "183.33",
+     "dDiscountPct": "3",
+     "dNetPrice": "15.2775",
+     "dPrice": "15.75",
+     "dQty": "12",
+     "iOrigLine": 0,
+     "lReturn": false
+    }
+   ],
+   "taxes": [
+    {
+     "cKind": "gst",
+     "cTaxCode": "TPS",
+     "cTaxGroup": "QC",
+     "dBase": "496.79",
+     "dRate": "5",
+     "dTax": "24.84"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/sales-invoices/<int:no>/print": {
+  "response": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Invoice 1 — Hôtel Laurier Gatineau</title>\n<style>\n  @page { size: letter; margin: 14mm 12mm; }\n  * { box-sizing: border-box; }\n  body { font: 12px/1.45 \"Helvetica Neue\", Arial, sans-serif; color: #1d2433; background: #eef0f4; margin: 0; }\n  .page { background: #fff; max-width: 820px; margin: 24px auto; padding: 36px 40px; box-shadow: 0 1px 4px rgba(0,0,0,.12); position: relative; }\n  .toolbar { max-width: 820px; margin: 16px auto 0; text-align: right; }\n  .toolbar button { font: inherit; padding: 7px 16px; border: 0; border-radius: 6px; background: #1f5fa8; color: #fff; cursor: pointer; }\n  header { display: flex; justify-content: space-between; gap: 2",
+  "status": 200
+ },
+ "GET /api/pricing": {
+  "response": {
+   "cCustomer": "HOTEL-LAURIER",
+   "cDiscountCategory": "",
+   "cDiscountSource": "customer",
+   "cPriceList": "HORECA",
+   "cPriceSource": "product",
+   "cProduct": "PAIN-BL-675",
+   "cUOM": "UN",
+   "dDate": "2026-12-21",
+   "dDiscountPct": "3",
+   "dListPrice": "3.49",
+   "dMinPrice": "",
+   "dMinQty": "",
+   "dNetPrice": "3.3853",
+   "dPrice": "3.49",
+   "dQty": "10",
+   "lBelowMinPrice": false,
+   "lNoPrice": false
+  },
+  "status": 200
+ },
+ "GET /api/customers/<path:key>": {
+  "response": {
+   "addresses": [
+    {
+     "cAddress1": "4321, rue Saint-Denis",
+     "cAddress2": "",
+     "cCity": "Montréal",
+     "cCode": "STORE-1",
+     "cContact": "Julie Tremblay",
+     "cCountry": "CA",
+     "cName": "Boulangerie Saint-Denis - Plateau",
+     "cPhone": "514 555-0142",
+     "cProvince": "QC",
+     "cTaxGroup": "",
+     "cZipCode": "H2J 2L1",
+     "lDefault": true
+    }
+   ],
+   "cAddress1": "4321, rue Saint-Denis",
+   "cAddress2": "",
+   "cCity": "Montréal",
+   "cCode": "BOUL-ST-DENIS",
+   "cCountry": "CA",
+   "cEmail": "compta@example.com",
+   "cLang": "fr",
+   "cLegalName": "Boulangerie Saint-Denis",
+   "cName": "Boulangerie Saint-Denis",
+   "cNotes": "",
+   "cPhone": "514 555-0142",
+   "cPriceList": "HORECA",
+   "cProvince": "QC",
+   "cTaxExemptNo": "",
+   "cTaxGroup": "QC",
+   "cTermCode": "n30",
+   "cTermDesc": "net 30 jours",
+   "cWarehouse": "ENT-01",
+   "cZipCode": "H2J 2L1",
+   "contacts": [
+    {
+     "cEmail": "julie@example.com",
+     "cName": "Julie Tremblay",
+     "cPhone": "514 555-0142",
+     "cTitle": "Propriétaire",
+     "lInvoices": false
+    }
+   ],
+   "dDiscountPct": "5",
+   "lActive": true
+  },
+  "status": 200
+ },
+ "GET /api/price-lists/<path:key>": {
+  "response": {
+   "cCode": "DIST",
+   "cDescEN": "Distributors",
+   "cDescFR": "Distributeurs",
+   "cNotes": "Prix 2026-2027 ; le toner est à prix net (sans escompte).",
+   "customers": [
+    "MAPLE-FOODS"
+   ],
+   "dEndDate": "2027-12-31",
+   "dStartDate": "2026-01-01",
+   "discounts": [
+    {
+     "cCategory": "INFO",
+     "dDiscountPct": "4"
+    }
+   ],
+   "lActive": true,
+   "lines": [
+    {
+     "cProduct": "LAP-14I7",
+     "cUOM": "UN",
+     "dDiscountPct": "",
+     "dMinQty": "0",
+     "dPrice": "1499.00"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/sales-invoices/calc": {
+  "request": {
+   "cCustomer": "HOTEL-LAURIER",
+   "dDate": "2026-12-21",
+   "cCustomerPO": "BC-5120",
+   "lines": [
+    {
+     "cProduct": "TUBE-T8",
+     "dQty": "10"
+    }
+   ]
+  },
+  "response": {
+   "allocations": [],
+   "cCustomer": "HOTEL-LAURIER",
+   "cCustomerName": "Hôtel Laurier Gatineau",
+   "cCustomerPO": "BC-5120",
+   "cInvoiceNo": "",
+   "cLang": "fr",
+   "cNotes": "",
+   "cOrigInvoice": "",
+   "cPostedBy": "",
+   "cShipTo": "HOTEL",
+   "cStatus": "draft",
+   "cTaxGroup": "QC",
+   "cTermCode": "n30",
+   "cTermDesc": "net 30 jours",
+   "cType": "invoice",
+   "cUser": "",
+   "cWarehouse": "ENT-01",
+   "dCost": "0.00",
+   "dCreated": "",
+   "dDate": "2026-12-21",
+   "dDiscountTotal": "4.72",
+   "dPosted": "",
+   "dSubTotal": "152.78",
+   "dTaxTotal": "22.88",
+   "dTotal": "175.66",
+   "iNo": 0,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cDescription": "Tube DEL T8 4 pi, 18 W",
+     "cGL": "",
+     "cPriceSource": "price_list",
+     "cProduct": "TUBE-T8",
+     "cProject": "",
+     "cTaxGroup": "QC",
+     "cUOM": "UN",
+     "dAmount": "152.78",
+     "dDiscountPct": "3",
+     "dNetPrice": "15.2775",
+     "dPrice": "15.75",
+     "dQty": "10",
+     "iOrigLine": 0,
+     "lReturn": false
+    }
+   ],
+   "taxes": [
+    {
+     "cKind": "gst",
+     "cTaxCode": "TPS",
+     "cTaxGroup": "QC",
+     "dBase": "152.78",
+     "dRate": "5",
+     "dTax": "7.64"
+    }
+   ],
+   "warnings": []
+  },
+  "status": 200
+ },
+ "POST /api/sales-invoices": {
+  "request": {
+   "cCustomer": "HOTEL-LAURIER",
+   "dDate": "2026-12-21",
+   "cCustomerPO": "BC-5120",
+   "lines": [
+    {
+     "cProduct": "TUBE-T8",
+     "dQty": "10"
+    }
+   ]
+  },
+  "response": {
+   "allocations": [],
+   "cCustomer": "HOTEL-LAURIER",
+   "cCustomerName": "Hôtel Laurier Gatineau",
+   "cCustomerPO": "BC-5120",
+   "cInvoiceNo": "",
+   "cLang": "fr",
+   "cNotes": "",
+   "cOrigInvoice": "",
+   "cPostedBy": "",
+   "cShipTo": "HOTEL",
+   "cStatus": "draft",
+   "cTaxGroup": "QC",
+   "cTermCode": "n30",
+   "cTermDesc": "net 30 jours",
+   "cType": "invoice",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "dCost": "0.00",
+   "dCreated": "2026-12-21T17:13:43",
+   "dDate": "2026-12-21",
+   "dDiscountTotal": "4.72",
+   "dPosted": "",
+   "dSubTotal": "152.78",
+   "dTaxTotal": "22.88",
+   "dTotal": "175.66",
+   "iNo": 4,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cDescription": "Tube DEL T8 4 pi, 18 W",
+     "cGL": "",
+     "cPriceSource": "price_list",
+     "cProduct": "TUBE-T8",
+     "cProject": "",
+     "cTaxGroup": "QC",
+     "cUOM": "UN",
+     "dAmount": "152.78",
+     "dDiscountPct": "3",
+     "dNetPrice": "15.2775",
+     "dPrice": "15.75",
+     "dQty": "10",
+     "iOrigLine": 0,
+     "lReturn": false
+    }
+   ],
+   "taxes": [
+    {
+     "cKind": "gst",
+     "cTaxCode": "TPS",
+     "cTaxGroup": "QC",
+     "dBase": "152.78",
+     "dRate": "5",
+     "dTax": "7.64"
+    }
+   ]
+  },
+  "status": 201
+ },
+ "POST /api/sales-invoices/<int:no>/calc": {
+  "request": {
+   "cCustomer": "HOTEL-LAURIER",
+   "dDate": "2026-12-21",
+   "cCustomerPO": "BC-5120",
+   "lines": [
+    {
+     "cProduct": "TUBE-T8",
+     "dQty": "12"
+    }
+   ]
+  },
+  "response": {
+   "allocations": [],
+   "cCustomer": "HOTEL-LAURIER",
+   "cCustomerName": "Hôtel Laurier Gatineau",
+   "cCustomerPO": "BC-5120",
+   "cInvoiceNo": "",
+   "cLang": "fr",
+   "cNotes": "",
+   "cOrigInvoice": "",
+   "cPostedBy": "",
+   "cShipTo": "HOTEL",
+   "cStatus": "draft",
+   "cTaxGroup": "QC",
+   "cTermCode": "n30",
+   "cTermDesc": "net 30 jours",
+   "cType": "invoice",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "dCost": "0.00",
+   "dCreated": "2026-12-21T17:13:43",
+   "dDate": "2026-12-21",
+   "dDiscountTotal": "5.67",
+   "dPosted": "",
+   "dSubTotal": "183.33",
+   "dTaxTotal": "27.46",
+   "dTotal": "210.79",
+   "iNo": 4,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cDescription": "Tube DEL T8 4 pi, 18 W",
+     "cGL": "",
+     "cPriceSource": "price_list",
+     "cProduct": "TUBE-T8",
+     "cProject": "",
+     "cTaxGroup": "QC",
+     "cUOM": "UN",
+     "dAmount": "183.33",
+     "dDiscountPct": "3",
+     "dNetPrice": "15.2775",
+     "dPrice": "15.75",
+     "dQty": "12",
+     "iOrigLine": 0,
+     "lReturn": false
+    }
+   ],
+   "taxes": [
+    {
+     "cKind": "gst",
+     "cTaxCode": "TPS",
+     "cTaxGroup": "QC",
+     "dBase": "183.33",
+     "dRate": "5",
+     "dTax": "9.17"
+    }
+   ],
+   "warnings": []
+  },
+  "status": 200
+ },
+ "PUT /api/sales-invoices/<int:no>": {
+  "request": {
+   "cCustomer": "HOTEL-LAURIER",
+   "dDate": "2026-12-21",
+   "cCustomerPO": "BC-5120",
+   "lines": [
+    {
+     "cProduct": "TUBE-T8",
+     "dQty": "12"
+    }
+   ]
+  },
+  "response": {
+   "allocations": [],
+   "cCustomer": "HOTEL-LAURIER",
+   "cCustomerName": "Hôtel Laurier Gatineau",
+   "cCustomerPO": "BC-5120",
+   "cInvoiceNo": "",
+   "cLang": "fr",
+   "cNotes": "",
+   "cOrigInvoice": "",
+   "cPostedBy": "",
+   "cShipTo": "HOTEL",
+   "cStatus": "draft",
+   "cTaxGroup": "QC",
+   "cTermCode": "n30",
+   "cTermDesc": "net 30 jours",
+   "cType": "invoice",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "dCost": "0.00",
+   "dCreated": "2026-12-21T17:13:43",
+   "dDate": "2026-12-21",
+   "dDiscountTotal": "5.67",
+   "dPosted": "",
+   "dSubTotal": "183.33",
+   "dTaxTotal": "27.46",
+   "dTotal": "210.79",
+   "iNo": 4,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cDescription": "Tube DEL T8 4 pi, 18 W",
+     "cGL": "",
+     "cPriceSource": "price_list",
+     "cProduct": "TUBE-T8",
+     "cProject": "",
+     "cTaxGroup": "QC",
+     "cUOM": "UN",
+     "dAmount": "183.33",
+     "dDiscountPct": "3",
+     "dNetPrice": "15.2775",
+     "dPrice": "15.75",
+     "dQty": "12",
+     "iOrigLine": 0,
+     "lReturn": false
+    }
+   ],
+   "taxes": [
+    {
+     "cKind": "gst",
+     "cTaxCode": "TPS",
+     "cTaxGroup": "QC",
+     "dBase": "183.33",
+     "dRate": "5",
+     "dTax": "9.17"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/sales-invoices/<int:no>/check": {
+  "request": {},
+  "response": {
+   "allocations": [
+    {
+     "cLocation": "B-01-02-A",
+     "cLot": "",
+     "cProduct": "TUBE-T8",
+     "cSerial": "",
+     "cUOM": "UN",
+     "cWarehouse": "ENT-01",
+     "dExpiry": "",
+     "dQty": "12",
+     "dValue": "",
+     "iLine": 1,
+     "iMovement": 0
+    }
+   ],
+   "ok": true,
+   "problems": []
+  },
+  "status": 200
+ },
+ "POST /api/sales-invoices/<int:no>/post": {
+  "request": {},
+  "response": {
+   "allocations": [
+    {
+     "cLocation": "B-01-02-A",
+     "cLot": "",
+     "cProduct": "TUBE-T8",
+     "cSerial": "",
+     "cUOM": "UN",
+     "cWarehouse": "ENT-01",
+     "dExpiry": "",
+     "dQty": "12",
+     "dValue": "152.88",
+     "iLine": 1,
+     "iMovement": 24
+    }
+   ],
+   "cCustomer": "HOTEL-LAURIER",
+   "cCustomerName": "Hôtel Laurier Gatineau",
+   "cCustomerPO": "BC-5120",
+   "cInvoiceNo": "1",
+   "cLang": "fr",
+   "cNotes": "",
+   "cOrigInvoice": "",
+   "cPostedBy": "admin",
+   "cShipTo": "HOTEL",
+   "cStatus": "posted",
+   "cTaxGroup": "QC",
+   "cTermCode": "n30",
+   "cTermDesc": "net 30 jours",
+   "cType": "invoice",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "dCost": "152.88",
+   "dCreated": "2026-12-21T17:13:43",
+   "dDate": "2026-12-21",
+   "dDiscountTotal": "5.67",
+   "dPosted": "2026-12-21T17:13:43",
+   "dSubTotal": "183.33",
+   "dTaxTotal": "27.46",
+   "dTotal": "210.79",
+   "iNo": 4,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cDescription": "Tube DEL T8 4 pi, 18 W",
+     "cGL": "",
+     "cPriceSource": "price_list",
+     "cProduct": "TUBE-T8",
+     "cProject": "",
+     "cTaxGroup": "QC",
+     "cUOM": "UN",
+     "dAmount": "183.33",
+     "dDiscountPct": "3",
+     "dNetPrice": "15.2775",
+     "dPrice": "15.75",
+     "dQty": "12",
+     "iOrigLine": 0,
+     "lReturn": false
+    }
+   ],
+   "snapshot": {
+    "company": {
+     "cAddress1": "1250, rue Notre-Dame Ouest",
+     "cAddress2": "",
+     "cCity": "Montréal",
+     "cCode": "MAIN",
+     "cCountry": "CA",
+     "cCurrency": "CAD",
+     "cEmail": "facturation@example.com",
+     "cInvoiceNoteEN": "Thank you for your business. Payment according to the terms shown.",
+     "cInvoiceNoteFR": "Merci de votre confiance. Paiement selon les conditions indiquées.",
+     "cLegalName": "Industries Démo PowerERP inc.",
+     "cNEQ": "1170000001",
+     "cName": "Industries Démo PowerERP",
+     "cPhone": "514 555-0100",
+     "cProvince": "QC",
+     "cWebsite": "www.example.com",
+     "cZipCode": "H3C 1K3",
+     "dMatchTolerancePct": "2",
+     "iInvoiceStart": 0,
+     "lHasLogo": false,
+     "taxNumbers": [
+      {
+       "cKind": "gst",
+       "cRegistrationNo": "123456789 RT0001",
+       "cTaxCode": "TPS"
+      }
+     ]
+    },
+    "customer": {
+     "cAddress1": "120, rue Laurier",
+     "cAddress2": "",
+     "cCity": "Gatineau",
+     "cCountry": "CA",
+     "cLegalName": "Hôtel Laurier Gatineau",
+     "cName": "Hôtel Laurier Gatineau",
+     "cProvince": "QC",
+     "cTaxExemptNo": "",
+     "cZipCode": "J8X 3W3"
+    },
+    "shipTo": {
+     "cAddress1": "120, rue Laurier",
+     "cAddress2": "Quai de livraison",
+     "cCity": "Gatineau",
+     "cCountry": "CA",
+     "cName": "Hôtel Laurier - Cuisine",
+     "cProvince": "QC",
+     "cZipCode": "J8X 3W3"
+    },
+    "taxCodes": {
+     "TPS": {
+      "cCode": "TPS",
+      "cDescEN": "Goods and Services Tax (GST)",
+      "cDescFR": "Taxe sur les produits et services",
+      "cRegistrationNo": "123456789 RT0001"
+     },
+     "TVQ": {
+      "cCode": "TVQ",
+      "cDescEN": "Quebec Sales Tax (QST)",
+      "cDescFR": "Taxe de vente du Québec",
+      "cRegistrationNo": "1234567890 TQ0001"
+     }
+    }
+   },
+   "taxes": [
+    {
+     "cKind": "gst",
+     "cTaxCode": "TPS",
+     "cTaxGroup": "QC",
+     "dBase": "183.33",
+     "dRate": "5",
+     "dTax": "9.17"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/sales-invoices/<int:no>/credit": {
+  "request": {},
+  "response": {
+   "allocations": [],
+   "cCustomer": "HOTEL-LAURIER",
+   "cCustomerName": "Hôtel Laurier Gatineau",
+   "cCustomerPO": "BC-5120",
+   "cInvoiceNo": "",
+   "cLang": "fr",
+   "cNotes": "",
+   "cOrigInvoice": "1",
+   "cPostedBy": "",
+   "cShipTo": "HOTEL",
+   "cStatus": "draft",
+   "cTaxGroup": "QC",
+   "cTermCode": "",
+   "cTermDesc": "",
+   "cType": "credit",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "dCost": "0.00",
+   "dCreated": "2026-12-21T17:13:43",
+   "dDate": "2026-12-21",
+   "dDiscountTotal": "5.67",
+   "dPosted": "",
+   "dSubTotal": "183.33",
+   "dTaxTotal": "27.46",
+   "dTotal": "210.79",
+   "iNo": 5,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cDescription": "Tube DEL T8 4 pi, 18 W",
+     "cGL": "",
+     "cPriceSource": "invoice",
+     "cProduct": "TUBE-T8",
+     "cProject": "",
+     "cTaxGroup": "QC",
+     "cUOM": "UN",
+     "dAmount": "183.33",
+     "dDiscountPct": "3",
+     "dNetPrice": "15.2775",
+     "dPrice": "15.75",
+     "dQty": "12",
+     "iOrigLine": 1,
+     "lReturn": true
+    }
+   ],
+   "taxes": [
+    {
+     "cKind": "gst",
+     "cTaxCode": "TPS",
+     "cTaxGroup": "QC",
+     "dBase": "183.33",
+     "dRate": "5",
+     "dTax": "9.17"
+    }
+   ]
+  },
+  "status": 201
+ },
+ "DELETE /api/sales-invoices/<int:no>": {
+  "response": {
+   "ok": true
+  },
+  "status": 200
+ }
+}

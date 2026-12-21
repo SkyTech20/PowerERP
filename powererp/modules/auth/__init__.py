@@ -68,8 +68,7 @@ __all__ = [
 ]
 
 PW_PREFIX = "/cgi-bin/"
-# /favicon.ico: browsers ask for it at the root, also on the login screen (the brand icon, no data)
-OPEN_PATHS = {"/", "/favicon.ico", "/api/health", "/api/auth/login", "/api/auth/logout", "/api/auth/me"}
+OPEN_PATHS = permissions.OPEN_PATHS  # answered before any authentication (powererp/core/permissions.py)
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 CSRF_HEADER = "X-Requested-With"
 CSRF_VALUE = "PowerERP"
@@ -159,6 +158,8 @@ def _agent_guard(token: str):
         if decision.retry_after:
             response.headers["Retry-After"] = str(decision.retry_after)
         return response
+    if request.endpoint in permissions.PERSON_ENDPOINTS:
+        return jsonify({"error": "unauthorized"}), 401  # a person's own account: a key has no person
     if request.endpoint in permissions.SESSION_ADMIN_ENDPOINTS:
         return jsonify({"error": "forbidden"}), 403  # a logged-in administrator only (keys, backup folder and files)
     return None
@@ -194,6 +195,8 @@ def guard():
             return _agent_guard(token)
         return jsonify({"error": "unauthorized"}), 401
     if api_key_ok():
+        if request.endpoint in permissions.PERSON_ENDPOINTS:
+            return jsonify({"error": "unauthorized"}), 401  # a person's own account: the API key has no person
         if request.endpoint in permissions.ADMIN_ENDPOINTS:
             return jsonify({"error": "forbidden"}), 403  # users, roles, backups, demo data: a logged-in admin
         return None
@@ -376,8 +379,9 @@ def register(app: Flask, c: Container) -> None:
     auth = c.register("auth", AuthService(repo, security, failures, client_ip))
     users = c.register("users", UserService(repo))
     roles = c.register("roles", RoleService(current_username))
+    routes_only = app.config.get("ROUTES_ONLY")  # factory.routes_app: the routes only, no database
     app.config.update(
-        SECRET_KEY=auth.secret_key(),
+        SECRET_KEY="routes-only" if routes_only else auth.secret_key(),
         # Own cookie name: SkyAI is served from the same host.
         SESSION_COOKIE_NAME="powererp_session",
         SESSION_COOKIE_HTTPONLY=True,
@@ -385,7 +389,8 @@ def register(app: Flask, c: Container) -> None:
         SESSION_COOKIE_SECURE=os.environ.get("ERP_COOKIE_SECURE") == "1",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     )
-    auth.ensure_admin()
+    if not routes_only:
+        auth.ensure_admin()
     if powerware_open():
         logger.warning("PowerERP: ERP_POWERWARE_OPEN=1, no ERP_API_KEY: /cgi-bin/ is open to anyone")
     app.before_request(guard)

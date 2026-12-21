@@ -38,10 +38,15 @@ export function fieldCode(base, el) {
 // (the contents say which screens have a page: no request for the others)
 const pages = {};
 const cached = (key, load) => { if (!(key in pages)) pages[key] = load().catch(() => null); return pages[key]; };
+// Pages kept out of the Help contents (HIDDEN_SCREENS of powererp/modules/manual/content.py): the API documentation,
+// a screen with no menu entry (docs/decisions/0036). Its "?" still opens its page.
+export const UNLISTED = new Set(["apiDocs"]);
+const pageOfCode = (code) => (UNLISTED.has(code.split(".")[0]) ? code.split(".")[0] : code.split(".").slice(0, 2).join("."));
+
 export async function helpPage(screen) {
   const who = `${user ? user.username : ""}:${lang}`;
   const toc = await cached(who, () => api(`help/toc?lang=${lang}`, { noAuthRedirect: true }));
-  if (!toc || !toc.screens.some((s) => s.screen === screen)) return null;
+  if (!toc || !(UNLISTED.has(screen) || toc.screens.some((s) => s.screen === screen))) return null;
   return cached(`${who}:${screen}`, () => api(`help/page/${enc(screen)}?lang=${lang}`, { noAuthRedirect: true }));
 }
 
@@ -90,7 +95,7 @@ export function closeHelpPanel() {
 }
 
 export async function openHelpPanel(code) {
-  const screen = code.split(".").slice(0, 2).join(".");
+  const screen = pageOfCode(code);
   const page = await helpPage(screen);
   if (!page) return;
   closeHelpPanel();

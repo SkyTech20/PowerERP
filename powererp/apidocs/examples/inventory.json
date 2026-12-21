@@ -1,0 +1,757 @@
+{
+ "GET /api/inventory/stock": {
+  "response": {
+   "items": [
+    {
+     "cCategory": "ALU",
+     "cDescEN": "6061-T6 aluminium sheet 1/8 in x 4 x 8 ft",
+     "cDescFR": "Feuille aluminium 6061-T6 1/8 po x 4 x 8 pi",
+     "cLocation": "",
+     "cLocationType": "",
+     "cLot": "",
+     "cProduct": "AL6061-F125-48",
+     "cSerial": "",
+     "cUOM": "UN",
+     "cWarehouse": "ENT-02",
+     "cZone": "",
+     "dExpiry": "",
+     "dQtyAvailable": "4",
+     "dQtyOnHand": "4",
+     "dQtyReserved": "0",
+     "dValue": "729.88"
+    },
+    {
+     "cCategory": "ALU",
+     "cDescEN": "6061 aluminium square tube 2 x 2 x 1/8 in, 20 ft",
+     "cDescFR": "Tube carré aluminium 6061 2 x 2 x 1/8 po, 20 pi",
+     "cLocation": "",
+     "cLocationType": "",
+     "cLot": "",
+     "cProduct": "AL6061-T200-20",
+     "cSerial": "",
+     "cUOM": "UN",
+     "cWarehouse": "ENT-02",
+     "cZone": "",
+     "dExpiry": "",
+     "dQtyAvailable": "30",
+     "dQtyOnHand": "30",
+     "dQtyReserved": "0",
+     "dValue": "2926.50"
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 18
+  },
+  "status": 200
+ },
+ "GET /api/inventory/valuation": {
+  "response": {
+   "items": [
+    {
+     "cCategory": "ALU",
+     "cCostMethod": "avg",
+     "cDescEN": "6061-T6 aluminium sheet 1/8 in x 4 x 8 ft",
+     "cDescFR": "Feuille aluminium 6061-T6 1/8 po x 4 x 8 pi",
+     "cGLInventory": "",
+     "cProduct": "AL6061-F125-48",
+     "cUOM": "UN",
+     "cWarehouse": "ENT-02",
+     "dQtyOnHand": "4",
+     "dUnitCost": "182.47",
+     "dValue": "729.88"
+    },
+    {
+     "cCategory": "ALU",
+     "cCostMethod": "avg",
+     "cDescEN": "6061 aluminium square tube 2 x 2 x 1/8 in, 20 ft",
+     "cDescFR": "Tube carré aluminium 6061 2 x 2 x 1/8 po, 20 pi",
+     "cGLInventory": "",
+     "cProduct": "AL6061-T200-20",
+     "cUOM": "UN",
+     "cWarehouse": "ENT-02",
+     "dQtyOnHand": "30",
+     "dUnitCost": "97.55",
+     "dValue": "2926.50"
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 15,
+   "totalValue": "15881.53"
+  },
+  "status": 200
+ },
+ "GET /api/inventory/replenishment": {
+  "response": {
+   "items": [
+    {
+     "cDescEN": "6061-T6 aluminium sheet 1/8 in x 4 x 8 ft",
+     "cDescFR": "Feuille aluminium 6061-T6 1/8 po x 4 x 8 pi",
+     "cProduct": "AL6061-F125-48",
+     "cPurchaseUOM": "UN",
+     "cStockUOM": "UN",
+     "cSupplierCode": "ALUQC",
+     "cSupplierItem": "AQ-F125-48",
+     "cSupplierName": "Aluminium Québec inc.",
+     "cWarehouse": "ENT-02",
+     "dMaxQty": "30",
+     "dMinQty": "5",
+     "dPurchaseFactor": "1",
+     "dPurchaseQty": "26",
+     "dQtyAvailable": "4",
+     "dQtyOnOrder": "0",
+     "dReorderPoint": "10",
+     "dSuggestedQty": "26",
+     "dUnitCost": "182.47",
+     "iLeadTimeDays": 4
+    },
+    {
+     "cDescEN": "27\" QHD monitor",
+     "cDescFR": "Moniteur 27 po QHD",
+     "cProduct": "MON-27Q",
+     "cPurchaseUOM": "UN",
+     "cStockUOM": "UN",
+     "cSupplierCode": "TECBUR",
+     "cSupplierItem": "TB-MON27Q",
+     "cSupplierName": "Techno Bureau Plus inc.",
+     "cWarehouse": "ENT-01",
+     "dMaxQty": "10",
+     "dMinQty": "2",
+     "dPurchaseFactor": "1",
+     "dPurchaseQty": "8",
+     "dQtyAvailable": "2",
+     "dQtyOnOrder": "0",
+     "dReorderPoint": "4",
+     "dSuggestedQty": "8",
+     "dUnitCost": "329.00",
+     "iLeadTimeDays": 7
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 3
+  },
+  "status": 200
+ },
+ "GET /api/stock-movements": {
+  "response": {
+   "items": [
+    {
+     "cComment": "",
+     "cDescEN": "14\" laptop Core i7, 16 GB / 512 GB SSD",
+     "cDescFR": "Portable 14 po Core i7, 16 Go / 512 Go SSD",
+     "cDocNo": "",
+     "cDocType": "MAN",
+     "cLocTo": "",
+     "cLocation": "A-01-01-A",
+     "cLot": "",
+     "cProduct": "LAP-14I7",
+     "cReason": "Solde d'ouverture",
+     "cSerial": "PF4K2A01",
+     "cType": "IN",
+     "cUOM": "UN",
+     "cUser": "system",
+     "cWarehouse": "ENT-01",
+     "cWhTo": "",
+     "dAvgCostAfter": "1250.00",
+     "dCreated": "2026-12-21T17:01:17",
+     "dDate": "2026-10-01",
+     "dExpiry": "",
+     "dQty": "1",
+     "dUnitCost": "1250.00",
+     "dValue": "1250.00",
+     "iNo": 1
+    },
+    {
+     "cComment": "",
+     "cDescEN": "14\" laptop Core i7, 16 GB / 512 GB SSD",
+     "cDescFR": "Portable 14 po Core i7, 16 Go / 512 Go SSD",
+     "cDocNo": "",
+     "cDocType": "MAN",
+     "cLocTo": "",
+     "cLocation": "A-01-01-A",
+     "cLot": "",
+     "cProduct": "LAP-14I7",
+     "cReason": "Solde d'ouverture",
+     "cSerial": "PF4K2A02",
+     "cType": "IN",
+     "cUOM": "UN",
+     "cUser": "system",
+     "cWarehouse": "ENT-01",
+     "cWhTo": "",
+     "dAvgCostAfter": "1250.00",
+     "dCreated": "2026-12-21T17:01:17",
+     "dDate": "2026-10-01",
+     "dExpiry": "",
+     "dQty": "1",
+     "dUnitCost": "1250.00",
+     "dValue": "1250.00",
+     "iNo": 2
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 21
+  },
+  "status": 200
+ },
+ "GET /api/stock-movements/<int:no>": {
+  "response": {
+   "cComment": "",
+   "cDescEN": "14\" laptop Core i7, 16 GB / 512 GB SSD",
+   "cDescFR": "Portable 14 po Core i7, 16 Go / 512 Go SSD",
+   "cDocNo": "",
+   "cDocType": "MAN",
+   "cLocTo": "",
+   "cLocation": "A-01-01-A",
+   "cLot": "",
+   "cProduct": "LAP-14I7",
+   "cReason": "Solde d'ouverture",
+   "cSerial": "PF4K2A01",
+   "cType": "IN",
+   "cUOM": "UN",
+   "cUser": "system",
+   "cWarehouse": "ENT-01",
+   "cWhTo": "",
+   "dAvgCostAfter": "1250.00",
+   "dCreated": "2026-12-21T17:01:17",
+   "dDate": "2026-10-01",
+   "dExpiry": "",
+   "dQty": "1",
+   "dUnitCost": "1250.00",
+   "dValue": "1250.00",
+   "iNo": 1
+  },
+  "status": 200
+ },
+ "GET /api/stock-movements/check-destination": {
+  "response": {
+   "ok": true
+  },
+  "status": 200
+ },
+ "GET /api/inventory/stock/card": {
+  "response": {
+   "cDescEN": "14\" laptop Core i7, 16 GB / 512 GB SSD",
+   "cDescFR": "Portable 14 po Core i7, 16 Go / 512 Go SSD",
+   "cLocation": "",
+   "cLot": "",
+   "cProduct": "LAP-14I7",
+   "cSerial": "",
+   "cTypes": [],
+   "cUOM": "UN",
+   "cWarehouse": "ENT-01",
+   "cWarehouseName": "Entrepôt principal - Montréal",
+   "dClosing": "0",
+   "dExpiry": "",
+   "dFrom": "",
+   "dOpening": "0",
+   "dOpeningReserved": "0",
+   "dQtyAvailable": "0",
+   "dQtyOnHand": "0",
+   "dQtyReserved": "0",
+   "dTo": "",
+   "items": [],
+   "lLotControl": false
+  },
+  "status": 200
+ },
+ "GET /api/uom-conversions/factor": {
+  "response": {
+   "dFactor": 1000.0
+  },
+  "status": 200
+ },
+ "GET /api/uom/<path:key>": {
+  "response": {
+   "cCode": "BTE",
+   "cDescEN": "Box",
+   "cDescFR": "Boîte",
+   "cType": "count",
+   "lActive": true
+  },
+  "status": 200
+ },
+ "GET /api/uom-conversions/<path:key>": {
+  "response": {
+   "cFromUOM": "KG",
+   "cNotes": "",
+   "cToUOM": "G",
+   "dFactor": "1000",
+   "lActive": true
+  },
+  "status": 200
+ },
+ "GET /api/categories/<path:key>": {
+  "response": {
+   "cCode": "ALU",
+   "cDescEN": "Aluminium",
+   "cDescFR": "Aluminium",
+   "cParent": "",
+   "lActive": true
+  },
+  "status": 200
+ },
+ "GET /api/products/<path:key>": {
+  "response": {
+   "cABCClass": "",
+   "cBrand": "",
+   "cCategory": "MAT-PROD",
+   "cClass": "raw",
+   "cCode": "ACIER-T150",
+   "cCostCenter": "",
+   "cCostMethod": "avg",
+   "cCountryOrigin": "CA",
+   "cCurrency": "CAD",
+   "cDefaultWarehouse": "ENT-01",
+   "cDescEN": "Square steel tube 1.5 in, 20 ft",
+   "cDescFR": "Tube acier carré 1,5 po, 20 pi",
+   "cDimUOM": "cm",
+   "cEcoFeeCode": "",
+   "cFreightClass": "",
+   "cGLCOGS": "",
+   "cGLInventory": "",
+   "cGLPurchase": "",
+   "cGLSales": "",
+   "cHSCode": "",
+   "cImageUrl": "",
+   "cLongDescEN": "",
+   "cLongDescFR": "",
+   "cManufacturer": "",
+   "cMfrPartNo": "",
+   "cModel": "",
+   "cNature": "product",
+   "cNotes": "",
+   "cPickPolicy": "",
+   "cProject": "",
+   "cPurchaseTaxGroup": "QC",
+   "cPurchaseUOM": "UN",
+   "cSalesTaxGroup": "QC",
+   "cSalesUOM": "UN",
+   "cSdsUrl": "",
+   "cSpecUrl": "",
+   "cStatus": "active",
+   "cStockType": "physical",
+   "cStockUOM": "UN",
+   "cUPC": "",
+   "cWeightUOM": "kg",
+   "conversions": [],
+   "dAvgCost": "",
+   "dEcoFee": "",
+   "dHeight": "",
+   "dLastCost": "",
+   "dLength": "",
+   "dMarginPct": "",
+   "dMinPrice": "",
+   "dPrice1": "",
+   "dPrice2": "",
+   "dPrice3": "",
+   "dPrice4": "",
+   "dPrice5": "",
+   "dQtyAvailable": "0",
+   "dQtyOnHand": "0",
+   "dQtyOnOrder": "0",
+   "dQtyReserved": "0",
+   "dStdCost": "48.00",
+   "dStockValue": "0.00",
+   "dVolume": "",
+   "dWeight": "",
+   "dWidth": "",
+   "iShelfLifeDays": 0,
+   "iWarrantyMonths": 0,
+   "lExpiryControl": false,
+   "lHazardous": false,
+   "lLotControl": false,
+   "lPORequired": true,
+   "lPurchasable": true,
+   "lSellable": false,
+   "lSerialControl": false,
+   "lStocked": true,
+   "lines": [],
+   "stock": []
+  },
+  "status": 200
+ },
+ "GET /api/warehouses/<path:key>": {
+  "response": {
+   "cAddress1": "1200, rue Notre-Dame Ouest",
+   "cCity": "Montréal",
+   "cCode": "ENT-01",
+   "cCountry": "CA",
+   "cEmail": "",
+   "cManager": "ACHETEUR1",
+   "cNameEN": "Main warehouse - Montreal",
+   "cNameFR": "Entrepôt principal - Montréal",
+   "cPhone": "514 555-0101",
+   "cProvince": "QC",
+   "cReceivingLoc": "REC-01",
+   "cShippingLoc": "EXP-01",
+   "cType": "main",
+   "cZipCode": "H3C 1K3",
+   "lActive": true,
+   "lAllowNegative": false,
+   "lUseLocations": true
+  },
+  "status": 200
+ },
+ "GET /api/locations/<path:key>": {
+  "response": {
+   "cAisle": "",
+   "cBin": "",
+   "cCode": "REC-01",
+   "cDescription": "Quai de réception",
+   "cLevel": "",
+   "cRack": "",
+   "cType": "receiving",
+   "cWarehouse": "ENT-01",
+   "cZone": "REC",
+   "dMaxVolume": "",
+   "dMaxWeight": "2000",
+   "dQtyOnHand": "0",
+   "iMaxPallets": 0,
+   "iPickSeq": 1,
+   "lActive": true,
+   "lBlocked": false,
+   "lMixProducts": true
+  },
+  "status": 200
+ },
+ "GET /api/stock-params/<path:key>": {
+  "response": {
+   "cDefaultLocation": "A-01-01-A",
+   "cDescEN": "14\" laptop Core i7, 16 GB / 512 GB SSD",
+   "cDescFR": "Portable 14 po Core i7, 16 Go / 512 Go SSD",
+   "cProduct": "LAP-14I7",
+   "cWarehouse": "ENT-01",
+   "dMaxQty": "6",
+   "dMinQty": "1",
+   "dOrderQty": "",
+   "dQtyAvailable": "3",
+   "dReorderPoint": "2",
+   "iLeadTimeDays": 0,
+   "lActive": true
+  },
+  "status": 200
+ },
+ "POST /api/warehouses/<code>/generate-locations": {
+  "request": {
+   "cZone": "R",
+   "cAisleFrom": "A",
+   "cAisleTo": "B",
+   "cRackFrom": "01",
+   "cRackTo": "02",
+   "cLevelFrom": "1",
+   "cLevelTo": "2",
+   "cType": "reserve"
+  },
+  "response": {
+   "codes": [
+    "R-A-01-1"
+   ],
+   "iCreated": 0,
+   "iSkipped": 0,
+   "iToCreate": 8,
+   "skipped": []
+  },
+  "status": 200
+ },
+ "POST /api/uom-conversions/standard": {
+  "request": {},
+  "response": {
+   "iConversions": 7,
+   "iUnits": 6
+  },
+  "status": 200
+ },
+ "POST /api/products/unit-check": {
+  "request": {
+   "cStockUOM": "UN",
+   "cPurchaseUOM": "BTE",
+   "cSalesUOM": "UN",
+   "conversions": []
+  },
+  "response": {
+   "missing": [
+    "cPurchaseUOM"
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/inventory/replenishment/po": {
+  "request": {
+   "lines": [
+    {
+     "cProduct": "AL6061-F125-48",
+     "dPurchaseQty": "26"
+    }
+   ]
+  },
+  "response": {
+   "purchaseOrders": [
+    {
+     "cPO": "500501",
+     "cSupplierCode": "ALUQC",
+     "cSupplierName": "Aluminium Québec inc.",
+     "dTotalAmount": "5454.67",
+     "lineCount": 1
+    }
+   ]
+  },
+  "status": 201
+ },
+ "POST /api/stock-movements": {
+  "request": {
+   "cType": "IN",
+   "cProduct": "CLAV-SF",
+   "dQty": "2",
+   "cWarehouse": "ENT-01",
+   "cLocation": "A-01-02-A",
+   "dUnitCost": "45.00",
+   "cReason": "Ajustement"
+  },
+  "response": {
+   "cComment": "",
+   "cDescEN": "Wireless keyboard and mouse set",
+   "cDescFR": "Ensemble clavier et souris sans fil",
+   "cDocNo": "",
+   "cDocType": "MAN",
+   "cLocTo": "",
+   "cLocation": "A-01-02-A",
+   "cLot": "",
+   "cProduct": "CLAV-SF",
+   "cReason": "Ajustement",
+   "cSerial": "",
+   "cType": "IN",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "cWhTo": "",
+   "dAvgCostAfter": "57.00",
+   "dCreated": "2026-12-21T17:13:42",
+   "dDate": "2026-12-21",
+   "dExpiry": "",
+   "dQty": "2",
+   "dUnitCost": "45.00",
+   "dValue": "90.00",
+   "iNo": 22
+  },
+  "status": 201
+ },
+ "PUT /api/stock-movements/<int:no>": {
+  "request": {
+   "dQty": "3"
+  },
+  "response": {
+   "error": "posted"
+  },
+  "status": 409
+ },
+ "DELETE /api/stock-movements/<int:no>": {
+  "response": {
+   "error": "posted"
+  },
+  "status": 409
+ },
+ "POST /api/stock-counts": {
+  "request": {
+   "cWarehouse": "ENT-01",
+   "cLocationPrefix": "A-01",
+   "cDescription": "Comptage allée A-01"
+  },
+  "response": {
+   "cDescription": "Comptage allée A-01",
+   "cLocationPrefix": "A-01",
+   "cProductPrefix": "",
+   "cStatus": "Draft",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "countedLines": 0,
+   "dDate": "2026-12-21",
+   "iNo": 1,
+   "lineCount": 6,
+   "lines": [
+    {
+     "cDescFR": "Ensemble clavier et souris sans fil",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProduct": "CLAV-SF",
+     "cSerial": "",
+     "dDiff": "",
+     "dQtyCounted": "",
+     "dQtyExpected": "14"
+    }
+   ]
+  },
+  "status": 201
+ },
+ "GET /api/stock-counts": {
+  "response": {
+   "items": [
+    {
+     "cDescription": "Comptage allée A-01",
+     "cLocationPrefix": "A-01",
+     "cProductPrefix": "",
+     "cStatus": "Draft",
+     "cUser": "admin",
+     "cWarehouse": "ENT-01",
+     "countedLines": 0,
+     "dDate": "2026-12-21",
+     "iNo": 1,
+     "lineCount": 6
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 1
+  },
+  "status": 200
+ },
+ "GET /api/stock-counts/<int:no>": {
+  "response": {
+   "cDescription": "Comptage allée A-01",
+   "cLocationPrefix": "A-01",
+   "cProductPrefix": "",
+   "cStatus": "Draft",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "countedLines": 0,
+   "dDate": "2026-12-21",
+   "iNo": 1,
+   "lineCount": 6,
+   "lines": [
+    {
+     "cDescFR": "Ensemble clavier et souris sans fil",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProduct": "CLAV-SF",
+     "cSerial": "",
+     "dDiff": "",
+     "dQtyCounted": "",
+     "dQtyExpected": "14"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/stock-counts/<int:no>/generate": {
+  "request": {},
+  "response": {
+   "cDescription": "Comptage allée A-01",
+   "cLocationPrefix": "A-01",
+   "cProductPrefix": "",
+   "cStatus": "Draft",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "countedLines": 0,
+   "dDate": "2026-12-21",
+   "iNo": 1,
+   "lineCount": 6,
+   "lines": [
+    {
+     "cDescFR": "Ensemble clavier et souris sans fil",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProduct": "CLAV-SF",
+     "cSerial": "",
+     "dDiff": "",
+     "dQtyCounted": "",
+     "dQtyExpected": "14"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "PUT /api/stock-counts/<int:no>": {
+  "request": {
+   "cDescription": "Comptage allée A-01",
+   "lines": [
+    {
+     "cDescFR": "Ensemble clavier et souris sans fil",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProduct": "CLAV-SF",
+     "cSerial": "",
+     "dDiff": "",
+     "dQtyCounted": "8",
+     "dQtyExpected": "9"
+    },
+    {
+     "cDescFR": "Station d'accueil USB-C",
+     "cLocation": "A-01-01-B",
+     "cLot": "",
+     "cProduct": "DOCK-USBC",
+     "cSerial": "",
+     "dDiff": "",
+     "dQtyCounted": "5",
+     "dQtyExpected": "5"
+    }
+   ]
+  },
+  "response": {
+   "cDescription": "Comptage allée A-01",
+   "cLocationPrefix": "A-01",
+   "cProductPrefix": "",
+   "cStatus": "Draft",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "countedLines": 6,
+   "dDate": "2026-12-21",
+   "iNo": 4,
+   "lineCount": 6,
+   "lines": [
+    {
+     "cDescFR": "Ensemble clavier et souris sans fil",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProduct": "CLAV-SF",
+     "cSerial": "",
+     "dDiff": "-1",
+     "dQtyCounted": "8",
+     "dQtyExpected": "9"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/stock-counts/<int:no>/post": {
+  "request": {},
+  "response": {
+   "cDescription": "Comptage allée A-01",
+   "cLocationPrefix": "A-01",
+   "cProductPrefix": "",
+   "cStatus": "Posted",
+   "cUser": "admin",
+   "cWarehouse": "ENT-01",
+   "countedLines": 6,
+   "dDate": "2026-12-21",
+   "dPosted": "2026-12-21T17:14:57",
+   "dValueDiff": "-59.00",
+   "iNo": 4,
+   "lineCount": 6,
+   "lines": [
+    {
+     "cDescFR": "Ensemble clavier et souris sans fil",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProduct": "CLAV-SF",
+     "cSerial": "",
+     "dDiff": "-1",
+     "dQtyCounted": "8",
+     "dQtyExpected": "9"
+    }
+   ],
+   "movements": [
+    28
+   ],
+   "warnings": []
+  },
+  "status": 200
+ },
+ "DELETE /api/stock-counts/<int:no>": {
+  "response": {
+   "ok": true
+  },
+  "status": 200
+ }
+}

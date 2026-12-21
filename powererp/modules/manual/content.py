@@ -43,8 +43,11 @@ ADMIN_SCREENS = (
     "admin.backups",
     "admin.settings",
 )
+# Administrator-only screens with no menu entry, opened by typing their address (the API documentation, #/api-docs,
+# decision 0036): their page opens from the screen's "?" but is neither in the table of contents nor in the search
+HIDDEN_SCREENS = ("apiDocs",)
 # The order of the table of contents: the general pages, then the menu order
-ORDER = [s.key for s in SCREENS] + list(ADMIN_SCREENS)
+ORDER = [s.key for s in SCREENS] + list(ADMIN_SCREENS) + list(HIDDEN_SCREENS)
 
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*(?:\{#([^}\s]*)\})?\s*$")
 CODE = re.compile(r"^_?[a-z][a-zA-Z0-9]*(\.[a-zA-Z][a-zA-Z0-9_-]*)*$")
@@ -105,8 +108,9 @@ class HelpIndex:
         return (en, lang != DEFAULT_LANG) if en is not None else None
 
     def screens(self) -> list[str]:
-        """Every documented screen, general pages first, then in menu order."""
-        found = {i.screen for by_code in self.items.values() for i in by_code.values()}
+        """Every documented screen of the table of contents, general pages first, then in menu order (not the
+        HIDDEN_SCREENS)."""
+        found = {i.screen for by_code in self.items.values() for i in by_code.values()} - set(HIDDEN_SCREENS)
         rank = {k: n for n, k in enumerate(ORDER)}
         return sorted(found, key=lambda s: (not s.startswith("_"), rank.get(s, len(rank)), s))
 
@@ -127,7 +131,7 @@ class HelpIndex:
         hits = []
         for code in codes:
             found = self.item(code, lang)
-            if found is None:
+            if found is None or found[0].screen in HIDDEN_SCREENS:
                 continue
             it, fallback = found
             title, ident, body = fold(it.title), fold(it.code), fold(it.text)

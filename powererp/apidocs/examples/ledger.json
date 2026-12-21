@@ -1,0 +1,32 @@
+{
+ "GET /api/gl-accounts/<code>": {
+  "response": {
+   "cCode": "1100",
+   "cDesc": "Banque - compte d'exploitation",
+   "cDescEN": "",
+   "cType": "asset",
+   "lActive": true,
+   "lRequiresCC": false
+  },
+  "status": 200
+ },
+ "GET /api/cost-centers/<cc1>/<cc2>": {
+  "response": {
+   "cCC1": "100",
+   "cCC2": "210",
+   "cDesc": "Technologies de l'information",
+   "cDescEN": "",
+   "lActive": true
+  },
+  "status": 200
+ },
+ "GET /api/projects/<code>": {
+  "response": {
+   "cCode": "PRJ-2027",
+   "cDesc": "Agrandissement de l'usine",
+   "cDescEN": "Plant extension",
+   "lActive": true
+  },
+  "status": 200
+ }
+}

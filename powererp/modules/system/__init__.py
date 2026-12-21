@@ -216,7 +216,7 @@ def _blueprint(lifecycle: DataLifecycle, dashboard: DashboardRegistry, lookups: 
 
     @bp.route("/favicon.ico")
     def favicon():
-        # browsers ask for it at the root whatever the page links (open: powererp.modules.auth.OPEN_PATHS)
+        # browsers ask for it at the root whatever the page links (open: powererp.core.permissions.OPEN_PATHS)
         return send_from_directory(STATIC_DIR / "brand", "favicon.ico", mimetype="image/x-icon")
 
     @bp.route("/assets/<path:filename>")

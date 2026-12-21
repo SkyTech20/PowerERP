@@ -1,0 +1,61 @@
+{
+ "GET /api/tax-groups/<code>/calc": {
+  "response": {
+   "cTaxGroup": "QC",
+   "cTreatment": "taxable",
+   "dAmount": "100.00",
+   "dDate": "2026-12-21",
+   "dTotal": "114.98",
+   "dTotalTax": "14.98",
+   "taxes": [
+    {
+     "cGLCollected": "",
+     "cGLRecoverable": "2310",
+     "cKind": "gst",
+     "cTaxCode": "TPS",
+     "dBase": "100.00",
+     "dRate": "5",
+     "dRecoverable": "5.00",
+     "dTax": "5.00"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/tax-codes/<path:key>": {
+  "response": {
+   "cCode": "TPS",
+   "cDescEN": "Goods and Services Tax (GST)",
+   "cDescFR": "Taxe sur les produits et services",
+   "cGLCollected": "",
+   "cGLRecoverable": "2310",
+   "cJurisdiction": "CA",
+   "cKind": "gst",
+   "cRegistrationNo": "123456789 RT0001",
+   "dCurrentRate": "5",
+   "dRecoverablePct": "100",
+   "lActive": true,
+   "lines": [
+    {
+     "dEndDate": "",
+     "dRate": "5",
+     "dStartDate": "2008-01-01"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/tax-groups/<path:key>": {
+  "response": {
+   "cCode": "EXO",
+   "cDescEN": "Exempt",
+   "cDescFR": "Exonéré",
+   "cProvince": "",
+   "cTaxList": "",
+   "cTreatment": "exempt",
+   "lActive": true,
+   "lines": []
+  },
+  "status": 200
+ }
+}

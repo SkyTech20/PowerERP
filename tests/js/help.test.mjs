@@ -132,6 +132,7 @@ test("the inputs of the hand-written screens and panels are documented (data-hel
     ...helpF("screens/audit.js").map((f) => `admin.audit.${f}`),
     ...helpF("screens/privacy.js").map((f) => `admin.privacy.${f}`),
     ...helpF("screens/agentkeys.js").map((f) => `admin.agentKeys.${f}`),
+    ...helpF("screens/apidocs.js").map((f) => `apiDocs.${f}`),
     ...helpF("screens/lots.js").map((f) => `qa.lots.${f}`),
     ...helpF("screens/stockcard.js").map((f) => `inv.stock.${f}`),
     ...helpF("screens/scor.js").map((f) => `rep.scor.${f}`),
@@ -144,7 +145,8 @@ test("the inputs of the hand-written screens and panels are documented (data-hel
     ...helpF("resources/production.js").flatMap((f) => PROD_PANELS[f.split(".")[0]].map((s) => `${s}.${f}`)),
   ];
   assert.ok(codes.length > 20);
-  const missing = codes.filter((c) => !documented[c.split(".").slice(0, 2).join(".")]?.has(c));
+  const pageOf = (c) => (documented[c.split(".")[0]] ? c.split(".")[0] : c.split(".").slice(0, 2).join(".")); // apiDocs: one part
+  const missing = codes.filter((c) => !documented[pageOf(c)]?.has(c));
   assert.deepEqual(missing, []);
 });
 
