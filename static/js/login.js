@@ -1,6 +1,6 @@
 /* PowerERP: Login screen, language, entering the app. */
 import { $, I18N, api, lang, setLangValue, setUnauthorizedHandler, t } from "./core.js";
-import { applyStaticI18n, renderSidebar } from "./menu.js";
+import { applyStaticI18n, closeNav, renderSidebar } from "./menu.js";
 import { closeHelpPanel } from "./helpui.js";
 import { route } from "./router.js";
 import { clearLookups, nextNav, setUser, setView, user, view } from "./state.js";
@@ -33,6 +33,7 @@ export function showLogin() {
   setView(null);
   $("#view").innerHTML = "";
   closeHelpPanel();
+  closeNav(); // the phone drawer of the previous session
   clearListState();
   clearLookups();
   document.body.classList.add("logged-out");

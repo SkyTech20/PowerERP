@@ -2,53 +2,114 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <script>
+    /* The theme and the collapsed sidebar before the page paints (no flash); static/js/theme.js keeps them up to date */
+    (function () {
+      var root = document.documentElement, theme = null, nav = null;
+      try { theme = localStorage.getItem("powererp.theme"); nav = localStorage.getItem("powererp.nav"); } catch (e) { /* none */ }
+      if (theme !== "light" && theme !== "dark") {
+        theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      root.setAttribute("data-theme", theme);
+      if (nav === "collapsed") root.classList.add("nav-collapsed");
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PowerERP Demo</title>
+  <meta name="theme-color" content="#090B0E">
+  <title>Power ERP</title>
+  <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/brand/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="assets/brand/apple-touch-icon.png">
+  <link rel="manifest" href="assets/brand/manifest.webmanifest">
+  <link rel="preload" href="assets/brand/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="assets/styles.css">
 </head>
 <body class="logged-out">
-  <header class="topbar">
-    <button class="icon-btn menu-toggle" id="menuToggle" aria-label="Menu">☰</button>
-    <a class="brand" href="#/">
-      <span class="brand-logo">P</span>
-      <span class="brand-text"><strong data-i18n="app.name"></strong><small data-i18n="app.tagline"></small></span>
-    </a>
-    <div class="topbar-spacer"></div>
-    <label class="company">
-      <span data-i18n="app.company"></span>
-      <select id="companySelect" disabled><option>MA2</option></select>
-    </label>
-    <div class="lang-switch" role="group" aria-label="Language">
-      <button type="button" data-lang="en">EN</button>
-      <button type="button" data-lang="fr">FR</button>
-    </div>
-    <div class="user">
-      <a class="user-link" href="#/account" id="userLink"><span class="avatar" id="userAvatar"></span><span class="user-name" id="userName"></span></a>
-      <button type="button" class="btn small logout-btn" id="logoutBtn" data-i18n="auth.logout"></button>
-    </div>
-  </header>
-
   <div class="layout">
-    <nav class="sidebar" id="sidebar"></nav>
-    <main class="content">
-      <div class="demo-banner" data-i18n="app.demoBanner"></div>
-      <div id="view"></div>
-    </main>
+    <aside class="sidebar" id="sideNav">
+      <div class="nav-head">
+        <a class="nav-brand" href="#/">
+          <img class="logo-full" src="assets/brand/logo-on-dark.svg" alt="Power ERP" width="119" height="30">
+          <img class="logo-mark" src="assets/brand/icon.svg" alt="Power ERP" width="36" height="36">
+        </a>
+        <button type="button" class="nav-tool nav-collapse" id="navCollapse" data-i18n-aria="app.navCollapse" aria-controls="sideNav">
+          <span class="when-open" data-icon="panel-left-close"></span><span class="when-closed" data-icon="panel-left-open"></span>
+        </button>
+        <button type="button" class="nav-tool nav-close" id="navClose" data-i18n-aria="app.navClose"><span data-icon="x" data-size="20"></span></button>
+      </div>
+      <nav class="nav" id="sidebar" data-i18n-aria="app.mainMenu"></nav>
+      <div class="nav-phone-tools">
+        <div class="lang-switch" role="group" data-i18n-aria="app.language">
+          <button type="button" data-lang="en">EN</button>
+          <button type="button" data-lang="fr">FR</button>
+        </div>
+        <button type="button" class="theme-btn nav-theme">
+          <span class="when-light" data-icon="moon"></span><span class="when-dark" data-icon="sun"></span>
+          <span class="when-light" data-i18n="app.themeDark"></span><span class="when-dark" data-i18n="app.themeLight"></span>
+        </button>
+      </div>
+    </aside>
+    <div class="nav-backdrop" id="navBackdrop"></div>
+
+    <div class="main" id="mainCol">
+      <header class="topbar">
+        <button type="button" class="tool-btn menu-toggle" id="menuToggle" data-i18n-aria="app.navOpen" aria-expanded="false" aria-controls="sideNav"><span data-icon="menu" data-size="22"></span></button>
+        <a class="topbar-brand" href="#/"><img src="assets/brand/icon.svg" alt="Power ERP" width="30" height="30"></a>
+        <div class="topbar-spacer"></div>
+        <label class="company">
+          <span class="company-label" data-i18n="app.company"></span>
+          <select id="companySelect" disabled><option>MA2</option></select>
+        </label>
+        <div class="lang-switch top-lang" role="group" data-i18n-aria="app.language">
+          <button type="button" data-lang="en">EN</button>
+          <button type="button" data-lang="fr">FR</button>
+        </div>
+        <button type="button" class="tool-btn theme-btn" data-i18n-aria="app.theme">
+          <span class="when-light" data-icon="moon"></span><span class="when-dark" data-icon="sun"></span>
+        </button>
+        <div class="user">
+          <a class="user-link" href="#/account" id="userLink"><span class="avatar" id="userAvatar"></span><span class="user-name" id="userName"></span></a>
+          <button type="button" class="tool-btn logout-btn" id="logoutBtn" data-i18n-aria="auth.logout"><span data-icon="logout"></span><span class="logout-text" data-i18n="auth.logout"></span></button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div class="demo-banner"><span class="accent-dot" aria-hidden="true"></span><span data-i18n="app.demoBanner"></span></div>
+        <div id="view"></div>
+      </main>
+    </div>
   </div>
 
   <div class="login-screen" id="login" hidden>
-    <form class="login-card card" id="loginForm" novalidate>
-      <div class="login-brand"><span class="brand-logo">P</span><span><strong data-i18n="app.name"></strong><small data-i18n="app.tagline"></small></span></div>
-      <h1 data-i18n="auth.title"></h1>
-      <div class="field"><label for="loginUser" data-i18n="auth.username"></label><input type="text" id="loginUser" autocomplete="username" autofocus></div>
-      <div class="field"><label for="loginPass" data-i18n="auth.password"></label><input type="password" id="loginPass" autocomplete="current-password"></div>
-      <div class="login-error" id="loginError" hidden></div>
-      <button type="submit" class="btn primary login-submit" data-i18n="auth.signIn"></button>
-      <div class="lang-switch login-lang" role="group" aria-label="Language">
-        <button type="button" data-lang="en">EN</button>
-        <button type="button" data-lang="fr">FR</button>
+    <section class="login-aside">
+      <img class="login-logo" src="assets/brand/logo-on-dark.svg" alt="Power ERP" width="174" height="44">
+      <img class="login-watermark" src="assets/brand/icon.svg" alt="" aria-hidden="true">
+      <div class="login-pitch">
+        <h2 data-i18n="auth.headline"></h2>
+        <p data-i18n="auth.pitch"></p>
       </div>
-    </form>
+      <div class="login-powered"><span class="accent-dot" aria-hidden="true"></span><span data-i18n="auth.poweredBy"></span></div>
+    </section>
+    <section class="login-main">
+      <div class="login-top">
+        <img class="login-mark" src="assets/brand/icon.svg" alt="Power ERP" width="36" height="36">
+        <div class="lang-switch login-lang" role="group" data-i18n-aria="app.language">
+          <button type="button" data-lang="en">EN</button>
+          <button type="button" data-lang="fr">FR</button>
+        </div>
+      </div>
+      <form class="login-card" id="loginForm" novalidate>
+        <div class="login-title">
+          <h1 data-i18n="auth.title"></h1>
+          <p data-i18n="auth.welcome"></p>
+        </div>
+        <div class="field"><label for="loginUser" data-i18n="auth.username"></label><input type="text" id="loginUser" autocomplete="username" autofocus></div>
+        <div class="field"><label for="loginPass" data-i18n="auth.password"></label><input type="password" id="loginPass" autocomplete="current-password"></div>
+        <div class="login-error" id="loginError" hidden></div>
+        <button type="submit" class="btn primary login-submit" data-i18n="auth.signIn"></button>
+      </form>
+      <p class="login-foot"><span data-i18n="app.tagline"></span> · © 2026 SkyTNT</p>
+    </section>
   </div>
 
   <div class="toast-host" id="toasts"></div>

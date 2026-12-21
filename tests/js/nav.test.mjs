@@ -19,7 +19,7 @@ const els = new Map();
 function fakeEl(sel) {
   return {
     sel, innerHTML: "", value: "", hidden: false, disabled: false, isConnected: true, dataset: {}, style: {},
-    classList: { add() {}, remove() {}, toggle() {} }, firstElementChild: null, on: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, firstElementChild: null, on: {},
     addEventListener(type, fn) { this.on[type] = fn; }, // the last handler of each event (a test can call it)
     setAttribute(k, v) { this.attrs = { ...(this.attrs || {}), [k]: String(v) }; },
     focus() {}, setSelectionRange() {}, insertAdjacentHTML() {}, scrollIntoView() {}, appendChild() {},
@@ -29,7 +29,7 @@ function fakeEl(sel) {
 function el(sel) { if (!els.has(sel)) els.set(sel, fakeEl(sel)); return els.get(sel); }
 globalThis.document = {
   querySelector: el, querySelectorAll: () => [], getElementById: (id) => el("#" + id), addEventListener() {},
-  body: fakeEl("body"), documentElement: {}, activeElement: null, createElement: () => ({ remove() {} }),
+  body: fakeEl("body"), documentElement: { classList: { contains: () => false } }, activeElement: null, createElement: () => ({ remove() {} }),
 };
 globalThis.location = { hash: "#/", href: "http://x/#/" };
 globalThis.history = { replaceState() {} };

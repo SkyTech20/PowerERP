@@ -44,7 +44,7 @@ api (Flask routes)  ->  service (business rules)  ->  repository (database)  -> 
 - Type hints on public functions and methods.
 - No real client data in the repository or in an image: fictitious data only in `data/demo`, `data/maple` and the
   shared `data/*.json` that are tracked (docs/decisions/0015).
-- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs` (the CI runs the same).
+- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs` (the CI runs the same).
 - Tests: the API tests in `tests/` are the contract (screens, SkyAI); add unit tests in `tests/unit/` for every service.
 
 ## Adding a module
@@ -84,6 +84,9 @@ Plain ES modules loaded by the browser (`<script type="module" src="assets/js/ma
   `router.js` or `menu.js` (`tests/js/imports.test.mjs` fails on any import cycle).
 - Numbers typed by the user are read with `num()` / `decimalText()` and rounded with `roundText()` / `round2()`: the same
   rules as the server (decision 0004). A day is `localDate()`, never `toISOString().slice(0, 10)` (the UTC day).
+- **Look** (decision 0032): `styles.css` rules use the color variables only (light in `:root`, dark in
+  `html[data-theme="dark"]`), never a color of their own; icons come from `icons.js` (`icon("cart")`), not emojis.
+  `icons.js` and `theme.js` (theme, collapsed sidebar) import nothing. Check a new screen in both themes and at 390 px.
 - **resources/*.js**: a new screen of an existing kind is a list / form definition added to `RES`
   (`Object.assign(RES, {...})`), not new rendering code.
 - **screens/*.js**: one file per screen that is not a generic list or form.

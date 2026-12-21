@@ -18,6 +18,34 @@ def test_modules_are_served_as_javascript(client):
         assert res.mimetype == "text/javascript", path  # browsers refuse modules sent as text/plain
 
 
+def test_brand_files_are_served_with_their_type(client):
+    # the browser ignores a manifest or a font sent with the wrong type; the page links them all
+    html = client.get("/").get_data(as_text=True)
+    expected = {
+        "brand/favicon.svg": "image/svg+xml",
+        "brand/logo-on-dark.svg": "image/svg+xml",
+        "brand/icon.svg": "image/svg+xml",
+        "brand/manifest.webmanifest": "application/manifest+json",
+        "brand/fonts/InterVariable.woff2": "font/woff2",
+        "brand/apple-touch-icon.png": "image/png",
+    }
+    for path, mimetype in expected.items():
+        res = client.get("/assets/" + path)
+        assert res.status_code == 200, path
+        assert res.mimetype == mimetype, path
+    for path in ("brand/favicon.svg", "brand/favicon.ico", "brand/manifest.webmanifest", "brand/apple-touch-icon.png"):
+        assert f'"assets/{path}"' in html, path
+
+
+def test_favicon_at_the_root_is_served_before_login(anon):
+    # browsers ask for /favicon.ico on their own, also on the login screen: no 401 in the console
+    res = anon.get("/favicon.ico")
+    assert res.status_code == 200
+    assert res.mimetype == "image/x-icon"
+    assert res.data == (STATIC / "brand" / "favicon.ico").read_bytes()
+    assert anon.get("/api/summary").status_code == 401  # only the icon is open, not the data
+
+
 def test_every_import_points_to_an_existing_export():
     files = {p: p.read_text(encoding="utf-8") for p in (STATIC / "js").rglob("*.js")}
     exports = {
