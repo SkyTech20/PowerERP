@@ -61,7 +61,7 @@ Implementation details fixed with PR 1:
   `<span data-icon="name">` placeholders in `index.html` are filled by `paintIcons()`.
 - Translated `aria-label`/`title` on icon-only buttons use `data-i18n-aria="key"`.
 - Help sits in the sidebar footer (`foot: true` on its `MENU` entry).
-- On a phone, EN/FR and the theme switch are in the drawer; the top bar keeps company, theme, avatar and sign out.
+- On a phone, EN/FR and the theme switch are in the drawer; the top bar keeps company, theme, avatar and sign out. (2026-12-21: the company box was removed from the top bar at the user's request; it was a fixed placeholder, the ERP has one company, whose name is in the company profile of System settings.)
 - The font is the full Inter variable file (about 350 KB, cached); subsetting it to latin is a later optimisation.
 - Features shown in the mockup but not built (global search, notifications, "keep me signed in") stay out until
   they exist.

@@ -3,7 +3,6 @@ window.ERP_I18N = {
   en: {
     "app.name": "Power ERP",
     "app.tagline": "Demo environment",
-    "app.company": "Company",
     "app.user": "Demo user",
     "app.demoBanner": "Demo ERP. Changes are saved in the database; Administration > System settings restores the demo data.",
     "app.unavailable": "This module is not available in the demo.",
@@ -483,7 +482,6 @@ window.ERP_I18N = {
   fr: {
     "app.name": "Power ERP",
     "app.tagline": "Environnement de démonstration",
-    "app.company": "Compagnie",
     "app.user": "Utilisateur démo",
     "app.demoBanner": "ERP de démonstration. Les modifications sont enregistrées dans la base de données; Administration > Paramètres système restaure les données de démonstration.",
     "app.unavailable": "Ce module n'est pas disponible dans la démo.",
