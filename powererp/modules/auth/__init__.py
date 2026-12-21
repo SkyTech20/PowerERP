@@ -9,7 +9,14 @@ Who needs what (docs/decisions/0005):
                                route the "<screen>:<action>" it needs); or the API key, for every route except
                                the administrator ones (ADMIN_ENDPOINTS: 403)
   PowerERP web services        the X-API-Key header with ERP_API_KEY; without ERP_API_KEY they answer 401,
-  (/cgi-bin/..., used by SkyAI) unless ERP_POWERWARE_OPEN=1 (local development only: open to anyone)
+  (/cgi-bin/..., used by SkyAI) unless ERP_POWERWARE_OPEN=1 (local development only: open to anyone); or an Agent Key
+
+Agent Keys (docs/decisions/0034): "Authorization: Bearer perp_ak_..." (a key created in Administration > API keys)
+makes the request act as the administrator "agent:<name>" (current_is_admin() and current_can() are True): every
+route a logged-in administrator may call, and /cgi-bin/, except the routes that manage the keys, save the backup
+settings or download a backup file (SESSION_ADMIN_ENDPOINTS: 403). An unknown, revoked or expired key: 401 invalid_key; too many failures from one
+address: 429 too_many_attempts; over ERP_AGENT_RATE_LIMIT a minute: 429 rate_limited with Retry-After. No CSRF check
+(no cookie). A valid X-API-Key is checked first and keeps its own rules.
 
 CSRF: a POST / PUT / PATCH / DELETE authenticated by the session cookie needs the header
 X-Requested-With: PowerERP (static/js/core.js api() sends it), or an Origin / Referer of this host; else 403 "csrf".
@@ -31,10 +38,12 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+import time
 from datetime import timedelta
 from urllib.parse import urlsplit
 
-from flask import Blueprint, Flask, current_app, g, jsonify, request, session
+from flask import Blueprint, Flask, current_app, g, has_request_context, jsonify, request, session
+from flask.globals import request_ctx
 
 from powererp.container import Container, container_of
 from powererp.core import permissions
@@ -52,6 +61,7 @@ __all__ = [
     "RoleService",
     "UserRepository",
     "UserService",
+    "current_agent",
     "current_user",
     "register",
     "role_lookup",
@@ -90,6 +100,12 @@ def _start_session(uid: int, version: int) -> None:
     g.pop("_erp_user", None)
 
 
+def _current_user_id() -> int | None:
+    """The id of the logged-in user of this request (None without one, e.g. an Agent Key)."""
+    user = current_user()
+    return int(user["id"]) if user else None
+
+
 def _keep_session_after_commit(uid: int, version: int) -> None:
     """This session goes on with a new session number (own password changed), once the change is saved:
     _apply_new_session runs after the commit of the request. If the commit fails the cookie keeps the old number,
@@ -108,6 +124,44 @@ def api_key_ok() -> bool:
     key = os.environ.get("ERP_API_KEY", "")
     sent = request.headers.get("X-API-Key", "")
     return bool(key) and hmac.compare_digest(sent.encode(), key.encode())
+
+
+def bearer_token() -> str | None:
+    """The token of "Authorization: Bearer <token>", else None."""
+    value = request.headers.get("Authorization", "")
+    if value[:7].lower() != "bearer ":
+        return None
+    return value[7:].strip()
+
+
+def current_agent() -> dict | None:
+    """The Agent Key of this request ({"id", "name", "prefix"}) once the guard admitted it, else None."""
+    if not has_request_context():
+        return None
+    return g.get("_erp_agent")
+
+
+def _agent_guard(token: str):
+    """A request with an Agent Key: 401 / 429 when refused; else it acts as the administrator "agent:<name>"."""
+    from powererp.modules.audit import client_ip
+
+    g._erp_agent_t0 = time.perf_counter()
+    # the key is the caller, never a session cookie sent along: the request gets a null session (read as empty, never
+    # saved; a write raises), so no route can read the cookie's user id or change the cookie
+    request_ctx.session = current_app.session_interface.make_null_session(current_app)
+    g._erp_user = None
+    decision = container_of(current_app).get("agent_keys").admit(token, client_ip())
+    if decision.agent is not None:
+        g._erp_agent = decision.agent
+    if decision.error:
+        response = jsonify({"error": decision.error})
+        response.status_code = decision.status
+        if decision.retry_after:
+            response.headers["Retry-After"] = str(decision.retry_after)
+        return response
+    if request.endpoint in permissions.SESSION_ADMIN_ENDPOINTS:
+        return jsonify({"error": "forbidden"}), 403  # a logged-in administrator only (keys, backup folder and files)
+    return None
 
 
 def powerware_open() -> bool:
@@ -135,11 +189,17 @@ def guard():
         # SkyAI calls these without a session, with the API key; closed when no key is set (unless opted out)
         if api_key_ok() or powerware_open():
             return None
+        token = bearer_token()
+        if token is not None:
+            return _agent_guard(token)
         return jsonify({"error": "unauthorized"}), 401
     if api_key_ok():
         if request.endpoint in permissions.ADMIN_ENDPOINTS:
             return jsonify({"error": "forbidden"}), 403  # users, roles, backups, demo data: a logged-in admin
         return None
+    token = bearer_token()
+    if token is not None:
+        return _agent_guard(token)
     user = current_user()
     if user is None:
         return jsonify({"error": "unauthorized"}), 401
@@ -235,7 +295,7 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
     def users_collection():
         if request.method == "GET":
             return jsonify(_paged_users(users.list()))
-        return jsonify(users.create(json_payload())), 201
+        return jsonify(users.create(json_payload(), by_agent=current_agent() is not None)), 201
 
     @bp.route("/api/users/<int:user_id>", methods=["GET", "PUT", "DELETE"])
     def users_item(user_id):
@@ -243,10 +303,10 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
         if request.method == "GET":
             return jsonify(public(existing))
         if request.method == "DELETE":
-            users.delete(user_id, session.get("uid"))
+            users.delete(user_id, _current_user_id())
             return jsonify({"ok": True})
-        row = users.update(user_id, json_payload())
-        if user_id == session.get("uid"):  # own password changed here: this session goes on
+        row = users.update(user_id, json_payload(), by_agent=current_agent() is not None)
+        if user_id == _current_user_id():  # own password changed here: this session goes on
             _keep_session_after_commit(user_id, int(users.get(user_id)["session_version"]))
         return jsonify(row)
 

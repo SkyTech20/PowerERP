@@ -32,7 +32,7 @@ export const MENU = [
   { k: "proj", icon: "folder", items: ["proj.projects", "proj.jobcost"] },
   { k: "crm", icon: "contacts", items: ["crm.contacts", "crm.opportunities"] },
   { k: "rep", icon: "chart", items: [{ k: "rep.scor", route: "/rep/scor" }, "rep.designer", "rep.bi"] },
-  { k: "admin", icon: "sliders", items: ["admin.companies", { k: "admin.users", route: "/admin/users", admin: true }, { k: "admin.roles", route: "/admin/roles", admin: true }, { k: "admin.audit", route: "/admin/audit", admin: true }, { k: "admin.privacy", route: "/admin/privacy", admin: true }, { k: "admin.taxes", route: "/admin/taxes" }, "admin.currencies", { k: "admin.backups", route: "/admin/backups", admin: true }, { k: "admin.settings", route: "/admin/settings", admin: true }] },
+  { k: "admin", icon: "sliders", items: ["admin.companies", { k: "admin.users", route: "/admin/users", admin: true }, { k: "admin.roles", route: "/admin/roles", admin: true }, { k: "admin.audit", route: "/admin/audit", admin: true }, { k: "admin.privacy", route: "/admin/privacy", admin: true }, { k: "admin.agentKeys", route: "/admin/agent-keys", admin: true }, { k: "admin.taxes", route: "/admin/taxes" }, "admin.currencies", { k: "admin.backups", route: "/admin/backups", admin: true }, { k: "admin.settings", route: "/admin/settings", admin: true }] },
 ];
 // Menu items flagged admin: true are links for administrators only; the others need the view of their screen
 // (the menu key is the screen of the permissions).

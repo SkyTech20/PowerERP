@@ -8,6 +8,8 @@ from . import (
     stock,  # noqa: F401  (stock balances)
 )
 from .core import (  # noqa: F401
+    AgentKey,
+    AgentKeyActivity,
     AuditEvent,
     Company,
     DocSequence,

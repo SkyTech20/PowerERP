@@ -7,7 +7,8 @@ have "create", "edit" and "delete"; some have their own actions (post, print, cr
 Each API route (Flask endpoint) is classified here:
   OPEN_ENDPOINTS   any logged-in user (own account, dashboard, company header)
   ADMIN_ENDPOINTS  the administrator role only (users, roles, backups, system settings, demo data, audit log,
-                 personal data)
+                 personal data, Agent Keys); SESSION_ADMIN_ENDPOINTS (the Agent Keys, the backup folder and
+                 files) also refuse the Agent Keys
   a screen route   the permission of that screen; CRUD routes take the action from the HTTP method
                    (GET view, POST create, PUT edit, DELETE delete)
   a screen "read"  a GET another screen needs (the PO form reads the supplier): allowed with the view of
@@ -309,6 +310,7 @@ ADMIN_ENDPOINTS = frozenset(
         "auth.roles_item",
         "auth.role_history",
         "backup.backup_settings",
+        "backup.backup_settings_save",
         "backup.backup_file",
         "backup.backup_run",
         "sales.company_save",
@@ -316,6 +318,23 @@ ADMIN_ENDPOINTS = frozenset(
         "system.demo",
         "system.reset",
         "system.clear",
+        "agent_keys.agent_keys_collection",
+        "agent_keys.agent_key_revoke",
+        "agent_keys.agent_key_activity",
+    }
+)
+
+# A logged-in administrator only (docs/decisions/0034). Also in ADMIN_ENDPOINTS (the API key gets 403); an Agent Key,
+# which acts as an administrator everywhere else, gets 403 here too: the management of the keys, and the backup
+# folder and files (a dump holds the password hashes of the users: one cracked offline would be a login that
+# outlives the revoked key). A key may still read the backup settings and run a backup.
+SESSION_ADMIN_ENDPOINTS = frozenset(
+    {
+        "agent_keys.agent_keys_collection",
+        "agent_keys.agent_key_revoke",
+        "agent_keys.agent_key_activity",
+        "backup.backup_settings_save",
+        "backup.backup_file",
     }
 )
 

@@ -51,6 +51,9 @@ SECURITY_EVENTS = (
     "audit_exported",
     "privacy_viewed",
     "privacy_exported",
+    "agent_key_created",
+    "agent_key_revoked",
+    "agent_key_failed",
 )
 SECRET_KEYS = ("password", "passwd", "pwd", "current", "secret", "token", "apikey", "api_key")
 SECRET_WORDS = {"pin"}  # a whole word of the key only ("cPin", "pin_code"; not "shipping")
@@ -65,6 +68,7 @@ ADMIN_SCREENS = {
     "auth.roles_collection": "admin.roles",
     "auth.roles_item": "admin.roles",
     "backup.backup_settings": "admin.backups",
+    "backup.backup_settings_save": "admin.backups",
     "backup.backup_run": "admin.backups",
     "sales.company_save": "admin.settings",
     "privacy.privacy_policy": "admin.privacy",
@@ -81,6 +85,8 @@ NOT_CHANGES = {
     "auth.change_password",
     "auth.user_unlock",
     "privacy.privacy_action",
+    "agent_keys.agent_keys_collection",  # created / revoked: their own security events (agent_key_created...)
+    "agent_keys.agent_key_revoke",
 }
 
 

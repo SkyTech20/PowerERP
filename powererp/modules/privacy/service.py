@@ -36,6 +36,7 @@ from sqlalchemy import text as sql
 
 from powererp import database
 from powererp.core.errors import AppError, NotFound
+from powererp.core.security import RESERVED_USERNAMES, reserved_username
 from powererp.core.spreadsheet import row as sheet_row
 from powererp.core.values import text
 
@@ -48,12 +49,14 @@ POLICY_FIELDS = ("cOfficerName", "cOfficerTitle", "cOfficerEmail", "cHosting", "
 DEFAULT_RETENTION = 24  # months
 MAX_EVENTS = 50000  # audit events in an export
 # the user names the ERP writes itself (start-up, API key calls): not persons, never a former user
-RESERVED = ("system", "api")
+RESERVED = RESERVED_USERNAMES  # plus every "agent:<name>": reserved_username()
 
 # Every column where the ERP writes the user name of who did something (tests/test_privacy.py checks that a new
 # table with such a column is added here).
 USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("audit_log", "username"),
+    ("agent_keys", "created_by"),
+    ("agent_keys", "revoked_by"),
     ("role_history", "username"),
     ("lot_status", "user"),
     ("lot_status_history", "user"),
@@ -82,6 +85,7 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
 )
 # The record each document table shows in the person's file (its number / code)
 DOC_KEYS = {
+    "agent_keys": "name",
     "lot_status": "product || ' / ' || lot",
     "nonconformances": "no::text",
     "production_orders": "no::text",
@@ -208,7 +212,7 @@ class PrivacyService:
                 for v in s.execute(
                     sql(f"SELECT DISTINCT {_q(col)} FROM {table} WHERE lower({_q(col)}) LIKE :q"), like
                 ).scalars()
-                if v and v.lower() not in known and v.lower() not in RESERVED and not v.startswith(ANON_PREFIX)
+                if v and v.lower() not in known and not reserved_username(v) and not v.startswith(ANON_PREFIX)
             )
         out += [self._person("former", name, name, where=name, active=False) for name in sorted(former, key=str.lower)]
         for r in s.execute(
@@ -331,7 +335,7 @@ class PrivacyService:
             return profile, u["username"]
         if kind == "former":
             name = text(ref)
-            if not name or name.lower() in RESERVED or self._user_exists(name):
+            if not name or reserved_username(name) or self._user_exists(name):
                 raise NotFound()  # the ERP's own names, or a user that exists (user:<id>), are not former users
             if not any(self._count(t, c, name) for t, c in USER_COLUMNS):
                 raise NotFound()

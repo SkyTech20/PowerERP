@@ -123,6 +123,51 @@ class AuditEvent(Base):
     details: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
+class AgentKey(Base):
+    """An Agent Key (docs/decisions/0034): a named API key that acts as an administrator, sent as
+    "Authorization: Bearer perp_ak_...". Only the SHA-256 of the key is kept; prefix (the first 8 characters after
+    "perp_ak_") is what the screens show. rate_window / rate_count: the fixed one-minute window of its rate limit."""
+
+    __tablename__ = "agent_keys"
+    __table_args__ = (
+        Index("uq_agent_keys_name_lower", text("lower(name)"), unique=True),
+        Index("ix_agent_keys_prefix", "prefix"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(60))
+    prefix: Mapped[str] = mapped_column(String(8))
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by: Mapped[str | None] = mapped_column(String(80))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_ip: Mapped[str | None] = mapped_column(String(64))
+    rate_window: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rate_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class AgentKeyActivity(Base):
+    """Every request made with an Agent Key, reads included (never a body; secret-looking query values redacted).
+    Kept ERP_AGENT_LOG_DAYS days (default 365), then purged (it holds IP addresses: Quebec Law 25)."""
+
+    __tablename__ = "agent_key_activity"
+    __table_args__ = (Index("ix_agent_key_activity_key_at", "key_id", "at"), Index("ix_agent_key_activity_at", "at"))
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    key_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("agent_keys.id", ondelete="CASCADE"))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    method: Mapped[str] = mapped_column(String(10), default="", server_default="")
+    path: Mapped[str] = mapped_column(Text, default="", server_default="")
+    query: Mapped[str] = mapped_column(Text, default="", server_default="")
+    status: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    ip: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    record: Mapped[str] = mapped_column(Text, default="", server_default="")
+
+
 class Setting(Base):
     __tablename__ = "settings"
 

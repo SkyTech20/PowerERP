@@ -22,6 +22,7 @@ from .core.errors import register_error_handlers
 from .integrations import powerware
 from .modules import (
     admin,
+    agent_keys,
     audit,
     auth,
     catalog,
@@ -94,6 +95,7 @@ def _build(app: Flask, c: Container, dataset: str | None) -> None:
     c.get("lifecycle").after_load(c.get("roles").load_demo)  # the example roles of the demo
     admin.register(app, c)  # Administration > Backups (BackupService "backups")
     privacy.register(app, c)  # Administration > Personal data (Quebec Law 25)
+    agent_keys.register(app, c)  # Administration > API keys (Agent Keys; its activity hook runs after the commit)
     manual.register(app, c)  # the help: manual of the screens (help/)
     database.init_app(app)  # one transaction per request
     c.get("lifecycle").scenarios(
