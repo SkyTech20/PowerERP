@@ -5,33 +5,34 @@ import { can, isAdmin } from "./state.js";
 import { TABSETS, listRoute } from "./views.js";
 
 // ------------------------------------------------------------------ Menu entries
-// Items given as plain strings are visible but disabled.
+// Items given as plain strings are visible but disabled. icon: a name from icons.js (menu.js draws it); foot: drawn
+// at the bottom of the sidebar.
 export const MENU = [
-  { k: "dashboard", icon: "🏠", route: "/" },
-  { k: "help", icon: "❓", route: "/help" },
+  { k: "dashboard", icon: "home", route: "/" },
+  { k: "help", icon: "help", route: "/help", foot: true },
   { sep: true },
-  { k: "gl", icon: "📒", items: [{ k: "gl.accounts", route: "/gl" }, { k: "gl.projects", route: "/gl/projects" }, "gl.journal", "gl.periods", "gl.statements", "gl.budgets", "gl.bankrec"] },
-  { k: "ap", icon: "💳", items: [{ k: "ap.suppliers", route: "/suppliers" }, { k: "ap.invoices", route: "/invoices" }, { k: "ap.ppv", route: "/ap/price-variances" }, "ap.payments", "ap.chequeRun", "ap.recurring", "ap.aging"] },
-  { k: "pur", icon: "🛒", items: [{ k: "pur.po", route: "/po" }, { k: "pur.receptions", route: "/receptions" }, "pur.requisitions", "pur.returns", "pur.pricelists"] },
-  { k: "ar", icon: "💰", items: ["ar.invoices", "ar.receipts", "ar.credits", "ar.collections"] },
-  { k: "sales", icon: "📈", items: [{ k: "sales.customers", route: "/sales/customers" }, { k: "sales.priceLists", route: "/sales/price-lists" }, { k: "sales.invoices", route: "/sales/invoices" }, "sales.quotes", "sales.orders", "sales.shipping", "sales.commissions"] },
-  { k: "inv", icon: "📦", items: [
+  { k: "gl", icon: "book", items: [{ k: "gl.accounts", route: "/gl" }, { k: "gl.projects", route: "/gl/projects" }, "gl.journal", "gl.periods", "gl.statements", "gl.budgets", "gl.bankrec"] },
+  { k: "ap", icon: "card", items: [{ k: "ap.suppliers", route: "/suppliers" }, { k: "ap.invoices", route: "/invoices" }, { k: "ap.ppv", route: "/ap/price-variances" }, "ap.payments", "ap.chequeRun", "ap.recurring", "ap.aging"] },
+  { k: "pur", icon: "cart", items: [{ k: "pur.po", route: "/po" }, { k: "pur.receptions", route: "/receptions" }, "pur.requisitions", "pur.returns", "pur.pricelists"] },
+  { k: "ar", icon: "wallet", items: ["ar.invoices", "ar.receipts", "ar.credits", "ar.collections"] },
+  { k: "sales", icon: "trend", items: [{ k: "sales.customers", route: "/sales/customers" }, { k: "sales.priceLists", route: "/sales/price-lists" }, { k: "sales.invoices", route: "/sales/invoices" }, "sales.quotes", "sales.orders", "sales.shipping", "sales.commissions"] },
+  { k: "inv", icon: "box", items: [
     { k: "inv.items", route: "/inv/items" }, { k: "inv.stock", route: "/inv/stock" }, { k: "inv.movements", route: "/inv/movements" },
     { k: "inv.replenishment", route: "/inv/replenishment" }, { k: "inv.count", route: "/inv/counts" }, { k: "inv.valuation", route: "/inv/valuation" },
     { k: "inv.warehouses", route: "/inv/warehouses" }, { k: "inv.params", route: "/inv/params" }, { k: "inv.setup", route: "/inv/categories" },
   ] },
-  { k: "prod", icon: "🏭", items: [
+  { k: "prod", icon: "factory", items: [
     { k: "prod.recipes", route: "/prod/recipes" }, { k: "prod.orders", route: "/prod/orders" }, "prod.shopfloor", { k: "prod.traceability", route: "/prod/traceability" }, "prod.schedule", "prod.mrp",
     { k: "prod.items", route: "/prod/items" }, { k: "prod.operations", route: "/prod/operations" }, { k: "prod.resources", route: "/prod/resources" },
     { k: "prod.workcenters", route: "/prod/work-centers" }, { k: "prod.setupmatrix", route: "/prod/setup-matrix" }, { k: "prod.calendars", route: "/prod/calendars" }, { k: "prod.setup", route: "/prod/capabilities" },
   ] },
-  { k: "qa", icon: "✅", items: [{ k: "qa.lots", route: "/qa/lots" }, { k: "qa.nc", route: "/qa/nonconformances" }] },
-  { k: "hr", icon: "👥", items: ["hr.employees", "hr.timesheets", "hr.payroll", "hr.benefits"] },
-  { k: "fa", icon: "🏢", items: ["fa.assets", "fa.depreciation"] },
-  { k: "proj", icon: "📁", items: ["proj.projects", "proj.jobcost"] },
-  { k: "crm", icon: "🤝", items: ["crm.contacts", "crm.opportunities"] },
-  { k: "rep", icon: "📊", items: [{ k: "rep.scor", route: "/rep/scor" }, "rep.designer", "rep.bi"] },
-  { k: "admin", icon: "⚙️", items: ["admin.companies", { k: "admin.users", route: "/admin/users", admin: true }, { k: "admin.roles", route: "/admin/roles", admin: true }, { k: "admin.audit", route: "/admin/audit", admin: true }, { k: "admin.privacy", route: "/admin/privacy", admin: true }, { k: "admin.taxes", route: "/admin/taxes" }, "admin.currencies", { k: "admin.backups", route: "/admin/backups", admin: true }, { k: "admin.settings", route: "/admin/settings", admin: true }] },
+  { k: "qa", icon: "shield", items: [{ k: "qa.lots", route: "/qa/lots" }, { k: "qa.nc", route: "/qa/nonconformances" }] },
+  { k: "hr", icon: "users", items: ["hr.employees", "hr.timesheets", "hr.payroll", "hr.benefits"] },
+  { k: "fa", icon: "building", items: ["fa.assets", "fa.depreciation"] },
+  { k: "proj", icon: "folder", items: ["proj.projects", "proj.jobcost"] },
+  { k: "crm", icon: "contacts", items: ["crm.contacts", "crm.opportunities"] },
+  { k: "rep", icon: "chart", items: [{ k: "rep.scor", route: "/rep/scor" }, "rep.designer", "rep.bi"] },
+  { k: "admin", icon: "sliders", items: ["admin.companies", { k: "admin.users", route: "/admin/users", admin: true }, { k: "admin.roles", route: "/admin/roles", admin: true }, { k: "admin.audit", route: "/admin/audit", admin: true }, { k: "admin.privacy", route: "/admin/privacy", admin: true }, { k: "admin.taxes", route: "/admin/taxes" }, "admin.currencies", { k: "admin.backups", route: "/admin/backups", admin: true }, { k: "admin.settings", route: "/admin/settings", admin: true }] },
 ];
 // Menu items flagged admin: true are links for administrators only; the others need the view of their screen
 // (the menu key is the screen of the permissions).

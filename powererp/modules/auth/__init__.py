@@ -57,7 +57,8 @@ __all__ = [
 ]
 
 PW_PREFIX = "/cgi-bin/"
-OPEN_PATHS = {"/", "/api/health", "/api/auth/login", "/api/auth/logout", "/api/auth/me"}
+# /favicon.ico: browsers ask for it at the root, also on the login screen (the brand icon, no data)
+OPEN_PATHS = {"/", "/favicon.ico", "/api/health", "/api/auth/login", "/api/auth/logout", "/api/auth/me"}
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 CSRF_HEADER = "X-Requested-With"
 CSRF_VALUE = "PowerERP"

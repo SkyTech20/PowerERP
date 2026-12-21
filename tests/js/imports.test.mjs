@@ -62,10 +62,12 @@ test("static/js has no import cycle", () => {
   assert.deepEqual(cycles.map((c) => c.join(" -> ")), []);
 });
 
-test("core.js, state.js, registry.js and routes.js stay leaves", () => {
+test("core.js, state.js, registry.js, icons.js, theme.js and routes.js stay leaves", () => {
   assert.deepEqual(GRAPH["core.js"], []);
   assert.deepEqual(GRAPH["state.js"], []);
   assert.deepEqual(GRAPH["registry.js"], []);
+  assert.deepEqual(GRAPH["icons.js"], []); // drawn by menu.js and main.js, imports nothing (decision 0032)
+  assert.deepEqual(GRAPH["theme.js"], []);
   assert.deepEqual([...GRAPH["routes.js"]].sort(), ["registry.js", "state.js", "views.js"]);
   assert.deepEqual([...GRAPH["views.js"]].sort(), ["core.js", "registry.js"]);
 });

@@ -19,6 +19,15 @@ from powererp.core.errors import AppError, NotFound
 from powererp.modules.common.registry import LookupRegistry
 
 STATIC_DIR = Path(__file__).resolve().parent.parent.parent.parent / "static"
+# The MIME types the assets route sets itself (a Windows registry can map them wrongly); the others come from
+# Python's mimetypes (png, ico...)
+ASSET_TYPES = {
+    ".js": "text/javascript",
+    ".css": "text/css",
+    ".svg": "image/svg+xml",
+    ".webmanifest": "application/manifest+json",
+    ".woff2": "font/woff2",
+}
 
 Loader = Callable[[dict], None]
 
@@ -205,10 +214,16 @@ def _blueprint(lifecycle: DataLifecycle, dashboard: DashboardRegistry, lookups: 
     def index():
         return send_from_directory(STATIC_DIR, "index.html")
 
+    @bp.route("/favicon.ico")
+    def favicon():
+        # browsers ask for it at the root whatever the page links (open: powererp.modules.auth.OPEN_PATHS)
+        return send_from_directory(STATIC_DIR / "brand", "favicon.ico", mimetype="image/x-icon")
+
     @bp.route("/assets/<path:filename>")
     def assets(filename):
-        # ES modules need a JavaScript MIME type (some Windows set-ups map .js to text/plain)
-        mimetype = "text/javascript" if filename.endswith(".js") else None
+        # ES modules need a JavaScript MIME type (some Windows set-ups map .js to text/plain); the web manifest and
+        # the font have no type in the mimetypes of Python 3.12 (the Docker image) or on some Windows set-ups
+        mimetype = next((t for ext, t in ASSET_TYPES.items() if filename.endswith(ext)), None)
         return send_from_directory(STATIC_DIR, filename, mimetype=mimetype)
 
     @bp.route("/api/summary")
