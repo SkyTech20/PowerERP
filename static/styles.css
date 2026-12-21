@@ -46,6 +46,7 @@
   --nav-active-bg: rgba(29, 160, 206, .16);
   --nav-active-text: #FFFFFF;
   --nav-active-icon: #1DA0CE;
+  --shadow-nav: 0 10px 30px rgba(14, 20, 26, .14); /* the floating sidebar card */
   /* status: soft background, text, line; strong = a filled mark with white text */
   --success-soft: #E5F6EC;
   --success: #176B3A;
@@ -81,6 +82,8 @@
   --radius-card: 14px;
   --topbar-h: 64px;
   --nav-w: 248px;
+  --nav-gap: 12px; /* the floating sidebar: its distance from the window's edges */
+  --radius-nav: 16px;
   /* the side and bottom padding of the page (.content): the sticky form bar spans them with negative margins */
   --page-x: 28px;
   --page-bottom: 40px;
@@ -137,6 +140,7 @@ html[data-theme="dark"] {
   --shadow: none;
   --shadow-seg: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow-lg: 0 20px 50px rgba(0, 0, 0, .55);
+  --shadow-nav: 0 0 0 1px rgba(255, 255, 255, .06); /* on a dark page a line, not a shadow, sets the card apart */
 }
 
 * { box-sizing: border-box; }
@@ -190,7 +194,7 @@ body.logged-out .layout { display: none; }
 .nav-foot:empty { display: none; }
 .nav-label { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--nav-muted); padding: 14px 12px 6px; }
 .nav-link.top, .nav-group > summary {
-  display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px 12px; border-radius: 10px; line-height: 1.25;
+  display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px 12px; border-radius: 999px; line-height: 1.25;
   color: var(--nav-text); font-weight: 500; cursor: pointer; list-style: none; user-select: none;
 }
 .nav-group > summary::-webkit-details-marker { display: none; }
@@ -208,7 +212,7 @@ body.logged-out .layout { display: none; }
 .nav-group[open] > summary .chev { transform: rotate(90deg); }
 .nav-group.dimmed > summary, .nav-group.dimmed > summary .nav-icon { color: var(--nav-faint); }
 .nav-sub { display: flex; flex-direction: column; gap: 1px; padding: 2px 0 6px; }
-.nav-sub .nav-link { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 12px 6px 42px; border-radius: 8px; font-size: 13px; line-height: 1.25; color: var(--nav-text); }
+.nav-sub .nav-link { display: flex; align-items: center; gap: 8px; min-height: 34px; margin-left: 30px; padding: 6px 12px; border-radius: 999px; font-size: 13px; line-height: 1.25; color: var(--nav-text); }
 .nav-link.disabled { color: var(--nav-faint); cursor: not-allowed; }
 .nav-link.disabled:hover { background: transparent; color: var(--nav-faint); }
 .nav-link .lock { display: grid; margin-left: auto; opacity: .8; }
@@ -217,6 +221,11 @@ body.logged-out .layout { display: none; }
 
 /* collapsed to icons (desktop and tablet only; a phone has the drawer) */
 @media (min-width: 761px) {
+  /* a floating card on the page background, away from the window's edges; its menu scrolls inside it */
+  .sidebar {
+    top: var(--nav-gap); height: calc(100vh - 2 * var(--nav-gap)); margin: var(--nav-gap) 0 var(--nav-gap) var(--nav-gap);
+    border-radius: var(--radius-nav); box-shadow: var(--shadow-nav);
+  }
   html.nav-collapsed { --nav-w: 72px; }
   html.nav-collapsed .sidebar { padding: 16px 14px 12px; }
   html.nav-collapsed .nav-head { flex-direction: column; padding: 0; gap: 10px; margin-bottom: 10px; }
@@ -365,11 +374,25 @@ table.grid th .arrow { display: inline-flex; vertical-align: -2px; margin-left: 
 table.grid th[aria-sort] { color: var(--text); }
 table.grid tbody tr.clickable { cursor: pointer; }
 table.grid tbody tr.clickable:hover { background: var(--primary-soft); }
+/* a row reached with Tab (Enter opens it) */
+table.grid tbody tr.clickable:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; background: var(--primary-soft); }
 table.grid td.num, table.grid th.num { text-align: right; font-variant-numeric: tabular-nums; }
 table.grid td.wrap { white-space: normal; min-width: 220px; }
 .empty { padding: 32px; text-align: center; color: var(--muted); }
-.pager { display: flex; align-items: center; gap: 10px; justify-content: flex-end; padding: 10px 16px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border-soft); }
-.pager .btn.small { gap: 4px; }
+/* the numbered pager (pager.js): "Page x of y" on the left, ‹ 1 2 3 … 32 › on the right, the current page in --primary */
+.pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; justify-content: space-between; padding: 10px 16px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border-soft); }
+.pages { display: flex; align-items: center; gap: 4px; }
+.pg {
+  display: inline-grid; place-items: center; min-width: 34px; height: 34px; padding: 0 8px; border-radius: var(--radius);
+  border: 1px solid transparent; background: transparent; color: var(--text-2); font-size: 13px; font-weight: 600;
+  font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.pg:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border); }
+.pg[aria-current="page"], .pg[aria-current="page"]:hover { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.pg:disabled { opacity: .4; cursor: default; }
+.pg-gap { min-width: 18px; text-align: center; color: var(--muted); }
+/* the sort of the list as cards (phone only, the headers are hidden there) */
+.toolbar .list-sort { display: none; width: auto; }
 
 /* a pill with a leading dot in its own color; a badge that starts with an icon (a check, a star) has no dot */
 .badge {
@@ -951,3 +974,87 @@ tr.pv-open td { background: var(--primary-soft); }
 .badge.gl-revenue { background: var(--success-soft); color: var(--success); }
 .badge.gl-expense { background: var(--neutral-soft); color: var(--neutral); }
 .cc-sub { padding-left: 18px; color: var(--muted); }
+
+/* ---------- Phone and tablet (redesign PR 3, docs/decisions/0032) ---------- */
+/* a tab bar wider than the window scrolls by itself, never the page; its base line is drawn inside it (an inset
+   shadow), so the scroll box does not clip it and the active tab's line covers it */
+.tabs { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; border-bottom: 0; box-shadow: inset 0 -1px 0 var(--border); }
+.tabs a { white-space: nowrap; margin-bottom: 0; }
+@media (max-width: 600px) {
+  .page-head { gap: 10px; }
+  .page-head > div:first-child { min-width: 0; }
+  .page-head h1 { font-size: 20px; overflow-wrap: anywhere; }
+  .page-head .actions { margin-left: 0; width: 100%; }
+  .toolbar { padding: 12px; }
+  .card-head { flex-wrap: wrap; } /* the title, its help and the buttons of a card (Add line...) */
+  .toolbar select { max-width: 100%; }
+  .toolbar .list-sort { display: block; flex: 1 1 160px; }
+
+  /* the generic lists as cards: the first column is the title, the others "label: value"; an empty value is left out */
+  .table-wrap:has(> table.list-grid) { overflow: visible; }
+  table.list-grid, table.list-grid tbody, table.list-grid td { display: block; }
+  table.list-grid thead { display: none; }
+  table.list-grid tbody { padding: 2px 12px 12px; }
+  /* a column: the title cell (R.cardTitle, else the first column) moves first */
+  table.list-grid tbody tr {
+    display: flex; flex-direction: column; margin-top: 10px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface);
+  }
+  table.grid.list-grid td { padding: 3px 0; border: 0; white-space: normal; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+  table.grid.list-grid td::before {
+    content: attr(data-label); float: left; max-width: 48%; margin-right: 12px; text-align: left;
+    color: var(--muted); font-size: 12px; font-weight: 500; overflow-wrap: break-word;
+  }
+  table.grid.list-grid td::after { content: ""; display: table; clear: both; }
+  table.list-grid tbody tr.clickable:focus-visible { outline-offset: 2px; }
+  table.grid.list-grid td.card-title { order: -1; text-align: left; font-size: 15px; font-weight: 600; padding: 0 0 6px; margin-bottom: 4px; border-bottom: 1px solid var(--border-soft); }
+  table.grid.list-grid td.card-title::before { display: none; }
+  table.grid.list-grid td.blank:not(.card-title), table.grid.list-grid td.card-hide { display: none; }
+  /* the 4 fields in the order of R.cardFields */
+  table.grid.list-grid td[data-card="1"] { order: 1; }
+  table.grid.list-grid td[data-card="2"] { order: 2; }
+  table.grid.list-grid td[data-card="3"] { order: 3; }
+  table.grid.list-grid td[data-card="4"] { order: 4; }
+
+  .pager { justify-content: center; padding: 10px 8px; }
+  .pager-info { width: 100%; text-align: center; }
+  .pg { min-width: 32px; height: 36px; padding: 0 6px; }
+
+  /* the sticky bar of a form: its buttons share the width */
+  .form-bar .btn { flex: 1 1 0; justify-content: center; min-height: 42px; }
+  .form-bar-gap { display: none; }
+
+  /* document lines (0031) as cards: the label above each input, the delete button in the corner, the accounting row
+     of the line under its card; the desktop grid is unchanged */
+  table.grid.lines { min-width: 0 !important; } /* the inline min-width of a wide grid */
+  .table-wrap:has(> table.grid.lines) { overflow: visible; }
+  table.grid.lines, table.grid.lines tbody { display: block; }
+  table.grid.lines thead { display: none; }
+  table.grid.lines tbody { padding: 2px 12px 12px; }
+  table.grid.lines tr[data-line] {
+    position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px;
+    margin-top: 10px; padding: 12px 48px 12px 12px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface);
+  }
+  table.grid.lines tr[data-line]:has(+ tr.sub-row:not([hidden])) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  table.grid.lines tr.invalid[data-line] { border-color: var(--danger); }
+  table.grid.lines tr.invalid > td:first-child { box-shadow: none; }
+  table.grid.lines tr.diff[data-line] { background: var(--warning-soft); }
+  table.grid.lines tr[data-line] > td { display: block; width: auto; min-width: 0; padding: 0; border: 0; white-space: normal; background: transparent; }
+  table.grid.lines tr[data-line] > td::before { content: attr(data-label); display: block; margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--text-2); text-align: left; }
+  table.grid.lines tr[data-line] > td.w-prod, table.grid.lines tr[data-line] > td.w-desc, table.grid.lines tr[data-line] > td.w-lg { grid-column: 1 / -1; }
+  table.grid.lines tr[data-line] > td[data-amount] { padding: 0; }
+  table.grid.lines tr[data-line] > td.num { text-align: left; }
+  .lines td > input:not([type=checkbox]), .lines td > select { width: 100%; min-width: 0 !important; }
+  .lines select[data-lookup]:not([data-short]) { min-width: 0; }
+  table.grid.lines tr[data-line] > td.del-col { position: absolute; top: 8px; right: 8px; }
+  table.grid.lines tr[data-line] > td.del-col::before { display: none; }
+  table.grid.lines td.del-col .link-btn { width: 32px; height: 32px; margin: 0; }
+  table.grid.lines tr[data-line] > td.sub-col { text-align: left; }
+  table.grid.lines tr.sub-row:not([hidden]) { display: block; margin: 0; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 var(--radius-card) var(--radius-card); overflow: hidden; }
+  table.grid.lines tr.sub-row > td { display: block; padding: 10px 12px 12px; border: 0; }
+  .sub-fields { grid-template-columns: 1fr; }
+
+  .totals { padding: 12px; }
+  .totals > table { width: 100%; }
+  .totals table td:last-child { min-width: 0; }
+  .totals input { width: 110px; }
+}

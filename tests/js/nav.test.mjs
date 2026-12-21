@@ -56,7 +56,7 @@ const S = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
 const { route } = await import(pathToFileURL(join(STATIC, "js", "router.js")).href);
 const { bindLookup } = await import(pathToFileURL(join(STATIC, "js", "lookups.js")).href);
 const { afterSave, focusKey, focusSelector, formView, initialTab, mergeEdits } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
-const { redirectOf } = await import(pathToFileURL(join(STATIC, "js", "routes.js")).href);
+const { MENU, activeMenuEntry, redirectOf } = await import(pathToFileURL(join(STATIC, "js", "routes.js")).href);
 const { listRoute } = await import(pathToFileURL(join(STATIC, "js", "views.js")).href);
 const { RES } = await import(pathToFileURL(join(STATIC, "js", "registry.js")).href);
 const { listView } = await import(pathToFileURL(join(STATIC, "js", "screens", "list.js")).href);
@@ -189,6 +189,14 @@ test("listRoute: a hideTab resource goes back to the first screen of its tab set
   assert.equal(listRoute(RES.warehouses), "/inv/warehouses");
   assert.equal(listRoute(RES.taxgroups), RES.taxgroups.route); // a tab of its own: its own list
   assert.equal(listRoute(RES.categories), RES.categories.route);
+});
+
+test("activeMenuEntry: one menu entry is marked; /gl/projects is Projects, not also GL Accounts (/gl)", () => {
+  const routes = MENU.flatMap((m) => (m.route ? [m.route] : (m.items || []).filter((i) => typeof i === "object").map((i) => i.route)));
+  assert.equal(activeMenuEntry("/gl/projects", routes), "/gl/projects");
+  assert.equal(activeMenuEntry("/gl", routes), "/gl");
+  assert.equal(activeMenuEntry("/", routes), "/");
+  for (const r of routes) assert.equal(activeMenuEntry(r, routes), r, r); // every entry marks itself
 });
 
 test("redirectOf: the bare /inv/locations (the old list) goes to the warehouses; its forms stay", () => {
@@ -513,12 +521,14 @@ test("lines: the accounting is not a column; each line has its row under it, clo
       assert.match(html, new RegExp(`<span class="cell-ro" data-ro="${f}">`), f);
       assert.doesNotMatch(html, new RegExp(`data-lf="${f}"`), f);
     }
-    assert.match(html, /<td class="w-sm num "><span class="cell-ro" data-ro="dAmount">10.00<\/span>/);
+    // a phone shows each line as a card: every cell carries its column title (data-label)
+    assert.match(html, /<td class="sub-col" data-label="Accounting">/);
+    assert.match(html, /<td class="w-sm num " data-label="Amount"><span class="cell-ro" data-ro="dAmount">10.00<\/span>/);
     assert.match(html, /<span class="cell-ro" data-ro="cTaxGroup">ZERO<\/span>/);
     // the product and the unit: their code in the select (short); no name under the product (Description has it)
-    assert.match(html, /<td class="w-prod  "><select data-lf="cProduct" data-lookup="sellable_products" data-short="1" aria-label="Product"><option value=""><\/option><option value="CONF-FRAISE-250" selected>CONF-FRAISE-250<\/option><\/select><\/td>/);
+    assert.match(html, /<td class="w-prod  " data-label="Product"><select data-lf="cProduct" data-lookup="sellable_products" data-short="1" aria-label="Product"><option value=""><\/option><option value="CONF-FRAISE-250" selected>CONF-FRAISE-250<\/option><\/select><\/td>/);
     assert.doesNotMatch(html, /cell-name|data-name|aria-describedby/);
-    assert.match(html, /<td class="w-code  "><select data-lf="cUOM" data-lookup="product_uoms" data-short="1"/);
+    assert.match(html, /<td class="w-code  " data-label="Unit"><select data-lf="cUOM" data-lookup="product_uoms" data-short="1"/);
     // the header has the cells' width classes
     assert.match(html, /<th class="w-prod " data-col="cProduct">/);
     assert.match(html, /<th class="w-code " data-col="cUOM">/);
@@ -803,4 +813,49 @@ test("lines: a line added or a product picked without the customer says to pick 
     document.querySelector = realQuery;
     calls = [];
   }
+});
+
+test("list cards: every cardFields / cardTitle names a column of its list, the title is never a field", async () => {
+  const { cardLayout } = await import(pathToFileURL(join(STATIC, "js", "cards.js")).href);
+  const withCards = Object.keys(RES).filter((k) => RES[k].cardFields || RES[k].cardTitle);
+  assert.ok(withCards.length >= 15, withCards.join(" "));
+  for (const k of withCards) {
+    const cols = RES[k].columns.map((c) => c.f);
+    for (const f of [...(RES[k].cardFields || []), RES[k].cardTitle, RES[k].cardTitleOr].filter(Boolean)) assert.ok(cols.includes(f), `${k}: ${f} is no column`);
+    const { title, fields } = cardLayout(RES[k]);
+    assert.ok(!fields.includes(title), k);
+    assert.ok(fields.length <= 4, k);
+    if (RES[k].cardFields) assert.deepEqual(fields, RES[k].cardFields, k);
+  }
+});
+
+test("list: an export that ends after the user left and came back gives the list's new button its state again", async () => {
+  calls = [];
+  S.nextNav();
+  const v = listView("categories");
+  const loaded = v.load();
+  await settle();
+  take("categories?").ok({ items: [{ cCode: "A", cDescFR: "A" }], total: 1, page: 1, size: 25 });
+  await loaded;
+  v.render();
+  const btn = el("#exportCsv");
+  btn.dataset.list = "categories";
+  btn.disabled = false;
+  const running = btn.on.click({ currentTarget: btn });
+  await settle();
+  const exp = take("size=500");
+  S.nextNav(); // the user leaves, then comes back to the list while the export runs
+  const v2 = listView("categories");
+  const again = v2.load();
+  await settle();
+  take("categories?").ok({ items: [{ cCode: "A", cDescFR: "A" }], total: 1, page: 1, size: 25 });
+  await again;
+  v2.render();
+  assert.match(el("#view").innerHTML, /id="exportCsv" data-list="categories" disabled>/, "drawn disabled while the export runs");
+  btn.disabled = true;
+  exp.ok({ items: [{ cCode: "A" }], total: 1, page: 1, size: 500 });
+  await running;
+  assert.equal(btn.disabled, false, "enabled again once the export is over");
+  v2.render();
+  assert.match(el("#view").innerHTML, /id="exportCsv" data-list="categories" >/, "and drawn enabled");
 });

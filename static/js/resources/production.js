@@ -357,7 +357,7 @@ const isWc = (m) => m.cScope !== "resource";
 Object.assign(RES, {
   setupmatrices: {
     api: "setup-matrices", route: "/prod/setup-matrix", title: "mfg.sm.title", sub: "mfg.sm.subtitle",
-    one: "mfg.sm.one", newTitle: "mfg.sm.new", id: (r) => `${r.cScope}/${r.cScopeCode}`, label: (r) => `${t("mfg.o.scope." + r.cScope)} ${r.cScopeCode}`, sort: "cScopeCode",
+    one: "mfg.sm.one", newTitle: "mfg.sm.new", id: (r) => `${r.cScope}/${r.cScopeCode}`, label: (r) => `${t("mfg.o.scope." + r.cScope)} ${r.cScopeCode}`, sort: "cScopeCode", cardTitle: "cScopeCode",
     columns: [
       { f: "cScope", l: "mfg.f.cScope", fmt: optBadge("mfg.o.scope.") }, { f: "cScopeCode", l: "f.cCode" },
       { f: "cNotes", l: "mfg.f.cNotes", wrap: true }, { f: "iPairs", l: "mfg.sm.pairs", n: true }, { f: "lActive", l: "opt.active", fmt: yesNo },
@@ -669,6 +669,8 @@ Object.assign(RES, {
   recipes: {
     stayAfterCreate: true, // after Create its form opens: submit / approve exist only once the recipe is saved (an edit goes back to the list)
     api: "recipes", route: "/prod/recipes", title: "mfg.rc.title", sub: "mfg.rc.subtitle",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cRevision", "cDescFR", "cProcessType", "cStatus"],
     one: "mfg.rc.one", newTitle: "mfg.rc.new", id: (r) => `${r.cProduct}/${r.cRevision}`, label: (r) => `${r.cProduct} ${t("mfg.f.cRevision")} ${r.cRevision} — ${dl(r, "cDesc")}`, sort: "cProduct",
     columns: [
       { f: "cProduct", l: "mfg.f.cProduct" }, { f: "cRevision", l: "mfg.f.cRevision" }, descCol("cDesc"),
@@ -1438,6 +1440,8 @@ Object.assign(RES, {
   prodorders: {
     stayAfterCreate: true, // after Create its form opens: release exists only once the order is saved (an edit goes back to the list)
     api: "production-orders", route: "/prod/orders", title: "prod.ord.title", sub: "prod.ord.subtitle",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cStatus", "cProduct", "dQty", "dDue"],
     one: "prod.ord.one", newTitle: "prod.ord.new", id: (r) => r.iNo, label: (r) => `${r.iNo} — ${r.cProduct} ${dl(r, "cDesc")}`, sort: "iNo", dir: "desc",
     columns: [
       { f: "iNo", l: "prod.ord.f.iNo", n: true }, { f: "cStatus", l: "mfg.f.cStatus", fmt: orderBadge }, { f: "cProduct", l: "mfg.f.cProduct" }, descCol("cDesc"),

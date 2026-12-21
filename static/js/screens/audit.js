@@ -1,6 +1,8 @@
 /* PowerERP: Administration > Audit log. Who did what and when: logins, lockouts, refusals, and every change. */
 import { $, $$, api, enc, esc, fmtInt, lang, localDaysAgo, onDateFilter, reloadKeepingFocus, t } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { icon } from "../icons.js";
+import { bindPager, pagerHtml } from "../pager.js";
 import { debouncer, navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
@@ -51,7 +53,7 @@ export function auditView() {
           ${open === e.id ? `<tr class="au-detail"><td colspan="7"><pre>${esc(JSON.stringify(e.details, null, 2))}</pre></td></tr>` : ""}`;
       }).join("");
       const exportUrl = "api/audit/export?" + query({ page: "", size: "", lang });
-      $("#view").innerHTML = pageHead(t("au.title"), t("au.subtitle"), helpButtonOf(SCREEN) + `<a class="btn" href="${exportUrl}" download>${esc(t("au.export"))}</a>`) + `
+      $("#view").innerHTML = pageHead(t("au.title"), t("au.subtitle"), helpButtonOf(SCREEN) + `<a class="btn" href="${exportUrl}" download>${icon("download", 16)} ${esc(t("au.export"))}</a>`) + `
         <div class="card"><div class="toolbar au-filters">
           <label>${esc(t("au.from"))} <input type="date" id="auFrom" data-help-f="from" value="${esc(st.from)}"></label>
           <label>${esc(t("au.to"))} <input type="date" id="auTo" data-help-f="to" value="${esc(st.to)}"></label>
@@ -63,9 +65,7 @@ export function auditView() {
           <div class="table-wrap">${data.items.length ? `<table class="grid"><thead><tr><th>${esc(t("au.when"))}</th><th>${esc(t("au.user"))}</th><th>${esc(t("au.event"))}</th>
             <th>${esc(t("au.screen"))}</th><th>${esc(t("au.record"))}</th><th>${esc(t("au.path"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
             : `<div class="empty">${esc(t("au.none"))}</div>`}</div>
-          <div class="pager"><span>${esc(t("common.page", { p: data.page, n: pages }))}</span>
-            <button class="btn small" id="auPrev" ${data.page <= 1 ? "disabled" : ""}>‹ ${esc(t("common.prev"))}</button>
-            <button class="btn small" id="auNext" ${data.page >= pages ? "disabled" : ""}>${esc(t("common.next"))} ›</button></div></div>
+          ${pagerHtml(data.page, pages)}</div>
         <p class="help">${esc(t("au.note"))}</p>`;
       decorateScreen(SCREEN);
       // focus: the id of a date input to focus again after the render (the filter fired while the user was in it)
@@ -85,8 +85,7 @@ export function auditView() {
           const q = $("#auQ"); q.focus(); q.setSelectionRange(q.value.length, q.value.length);
         }, 350);
       });
-      $("#auPrev").addEventListener("click", async () => { st.page -= 1; await reload(true); });
-      $("#auNext").addEventListener("click", async () => { st.page += 1; await reload(true); });
+      bindPager($("#view"), data.page, async (p) => { st.page = p; await reload(true); });
       $$("[data-more]").forEach((b) => b.addEventListener("click", () => { const id = Number(b.dataset.more); open = open === id ? null : id; this.render(); }));
     },
   };

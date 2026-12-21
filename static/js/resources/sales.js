@@ -70,6 +70,8 @@ const priceCheck = {
 Object.assign(RES, {
   customers: {
     api: "customers", route: "/sales/customers", title: "sales.cust.title", sub: "sales.cust.subtitle",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cName", "cCity", "cPriceList", "lActive"],
     one: "sales.cust.one", newTitle: "sales.cust.new", id: (r) => r.cCode, label: (r) => `${r.cCode} — ${r.cName}`, sort: "cName",
     columns: [
       { f: "cCode", l: "f.cCode" }, { f: "cName", l: "f.cName", wrap: true }, { f: "cCity", l: "f.cCity" },
@@ -242,6 +244,9 @@ Object.assign(RES, {
   salesinvoices: {
     stayAfterCreate: true, // after Create its form opens: print exists only once the invoice is saved (an edit goes back to the list)
     api: "sales-invoices", route: "/sales/invoices", title: "sales.inv.title", sub: "sales.inv.subtitle",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardTitle: "cInvoiceNo", cardTitleOr: "iNo", // the invoice number; a draft has none yet: its draft number
+    cardFields: ["cCustomerName", "dDate", "dTotal", "cStatus"],
     one: "sales.inv.one", newTitle: "sales.inv.new", id: (r) => r.iNo,
     label: (r) => `${r.cInvoiceNo || "#" + r.iNo} — ${r.cCustomerName || r.cCustomer}`, sort: "iNo", dir: "desc",
     oneOf: (m) => (isCredit(m) ? "sales.cn.one" : "sales.inv.one"),

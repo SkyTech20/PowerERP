@@ -153,12 +153,13 @@ export async function api(path, opts) {
   return data;
 }
 
-export function toast(msg, kind) {
+// ms: how long it stays (a longer message, e.g. an export that was cut, stays longer)
+export function toast(msg, kind, ms = 3200) {
   const el = document.createElement("div");
   el.className = "toast " + (kind || "");
   el.textContent = msg;
   $("#toasts").appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.remove(), ms);
 }
 
 // "No" is neutral (badge off), not an error: .badge.no stays the red of a shortage or a refusal
