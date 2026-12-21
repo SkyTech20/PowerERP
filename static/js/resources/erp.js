@@ -211,6 +211,8 @@ Object.assign(RES, {
   },
   suppliers: {
     api: "suppliers", route: "/suppliers", title: "sup.title", sub: "sup.subtitle", one: "sup.one", newTitle: "sup.new",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cName", "cCity", "cTermCode", "iStatutAch"],
     id: (r) => r.cCode, label: (r) => `${r.cCode} — ${r.cName}`, sort: "cName",
     filters: [{ f: "iStatutAch", l: "f.iStatutAch", options: [["1", "opt.active"], ["0", "opt.inactive"]] }],
     columns: [
@@ -242,6 +244,8 @@ Object.assign(RES, {
   },
   invoices: {
     api: "invoices", route: "/invoices", title: "inv.title", sub: "inv.subtitle", one: "inv.one", newTitle: "inv.new",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cNomFourn", "dDateFacture", "dTotalFacture", "cStatut"],
     id: (r) => r.id, label: (r) => `${r.cNoFacture} — ${r.cNomFourn || r.cNoFourn}`, sort: "id", dir: "desc",
     filters: [
       { f: "cStatut", l: "f.cStatut", options: ["Draft", "Approved", "Posted", "Paid"].map((s) => [s, "status." + s]) },
@@ -302,6 +306,8 @@ Object.assign(RES, {
   },
   po: {
     api: "purchase-orders", route: "/po", title: "po.title", sub: "po.subtitle", one: "po.one", newTitle: "po.new",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cSupplierName", "dCreationDate", "dTotalAmount", "lUnbilled"],
     id: (r) => r.cPO, label: (r) => `${r.cPO} — ${r.cSupplierName}`, sort: "dCreationDate", dir: "desc",
     filters: [{ f: "lUnbilled", l: "f.lUnbilled", options: [["true", "common.yes"], ["false", "common.no"]] }],
     columns: [
@@ -346,6 +352,8 @@ Object.assign(RES, {
   receptions: {
     stayAfterCreate: true, // after Create its form opens: check / post exist only once the reception is saved (an edit goes back to the list)
     api: "receptions", route: "/receptions", title: "rec.title", sub: "rec.subtitle", one: "rec.one", newTitle: "rec.new",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["Fournisseur", "DateReception", "MontantTotal", "Statut"],
     id: (r) => r.NoReception, label: (r) => `${r.NoReception} — ${r.Fournisseur}`, sort: "DateReception", dir: "desc",
     filters: [
       { f: "lUnbilled", l: "f.lUnbilled", options: [["true", "common.yes"], ["false", "common.no"]] },
@@ -411,6 +419,8 @@ Object.assign(RES, {
 
 RES.users = {
   api: "users", route: "/admin/users", admin: true, title: "usr.title", sub: "usr.subtitle", one: "usr.one", newTitle: "usr.new",
+  // the card of a phone: its title, then these fields (docs/decisions/0032)
+  cardFields: ["name", "role", "active", "last_login"],
   id: (r) => r.id, label: (r) => `${r.username} — ${r.name}`, sort: "username",
   filters: [
     { f: "role", l: "f.role", lookup: "roles" },

@@ -5,6 +5,7 @@ import { lotBadge } from "../resources/quality.js";
 import { canOpen } from "../routes.js";
 import { can, navGuard } from "../state.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { icon } from "../icons.js";
 import { pageHead } from "../views.js";
 
 const SCREEN = "prod.traceability";
@@ -77,7 +78,7 @@ export function traceabilityView(product0, lot0) {
     render() {
       if (!live()) return;
       const exportUrl = data ? `api/traceability/export?product=${enc(product)}&lot=${enc(lot)}&lang=${enc(lang)}` : "";
-      const actions = helpButtonOf(SCREEN) + (data ? `<a class="btn" id="trExport" href="${exportUrl}" download>${esc(t("prod.tr.export"))}</a>` : "");
+      const actions = helpButtonOf(SCREEN) + (data ? `<a class="btn" id="trExport" href="${exportUrl}" download>${icon("download", 16)} ${esc(t("prod.tr.export"))}</a>` : "");
       $("#view").innerHTML = pageHead(t("prod.tr.title"), t("prod.tr.subtitle"), actions) + `
         <div class="card"><div class="toolbar">
           <label class="tr-pick">${esc(t("prod.tr.product"))} <select id="trProduct" data-help-f="product" style="width:auto;max-width:100%"><option value="">${esc(t("prod.tr.pick"))}</option>

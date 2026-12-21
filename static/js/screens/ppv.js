@@ -4,6 +4,7 @@
    the period is the invoice date. */
 import { $, api, enc, esc, lang, localDate, localDaysAgo, money, onDateFilter, reloadKeepingFocus, t } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { icon } from "../icons.js";
 import { lookupOptions, lookupRows } from "../lookups.js";
 import { canOpen } from "../routes.js";
 import { navGuard } from "../state.js";
@@ -50,7 +51,7 @@ export function ppvView() {
       if (!live()) return;
       const th = (l, numeric) => `<th${numeric ? ' class="num"' : ""}>${esc(t(l))}</th>`;
       const exportUrl = "api/invoices/price-variances/export?" + ppvQuery(st, { lang });
-      $("#view").innerHTML = pageHead(t("ppv.title"), t("ppv.subtitle"), helpButtonOf(SCREEN) + `<a class="btn" href="${exportUrl}" download>${esc(t("ppv.export"))}</a>`) + `
+      $("#view").innerHTML = pageHead(t("ppv.title"), t("ppv.subtitle"), helpButtonOf(SCREEN) + `<a class="btn" href="${exportUrl}" download>${icon("download", 16)} ${esc(t("ppv.export"))}</a>`) + `
         <div class="card"><div class="toolbar">
           <label>${esc(t("ppv.from"))} <input type="date" id="ppvFrom" data-help-f="from" value="${esc(st.from)}"></label>
           <label>${esc(t("ppv.to"))} <input type="date" id="ppvTo" data-help-f="to" value="${esc(st.to)}"></label>

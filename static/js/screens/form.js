@@ -432,14 +432,15 @@ export function formView(key, id) {
     const body = rows.map((ln, i) => {
       const isOpen = open.has(i);
       const tg = subToggle(subs, ln, L.product, subBad(i));
-      const toggle = subs.length ? `<td class="sub-col"><button type="button" class="sub-btn${tg.warn ? " warn" : ""}" data-sub-toggle="${i}" aria-expanded="${isOpen}" aria-controls="sub-${key}-${i}"
+      // data-label: the column's title, shown above the input when a phone shows each line as a card
+      const toggle = subs.length ? `<td class="sub-col" data-label="${esc(t("common.accounting"))}"><button type="button" class="sub-btn${tg.warn ? " warn" : ""}" data-sub-toggle="${i}" aria-expanded="${isOpen}" aria-controls="sub-${key}-${i}"
         title="${esc(tg.title)}" aria-label="${esc(tg.label)}">${icon(tg.icon, 16)}</button></td>` : "";
       const subRow = subs.length ? `<tr class="sub-row" data-sub="${i}" id="sub-${key}-${i}" ${isOpen ? "" : "hidden"}><td colspan="${span}"><div class="sub-fields">${subs.map((c) => {
         const id = `sl-${key}-${i}-${c.f}`;
         return `<div class="field ${bad(i, c.f) ? "invalid" : ""}"><label for="${id}">${label(c)}</label>${lineCell(c, ln, id)}${bad(i, c.f) ? errText() : ""}</div>`;
       }).join("")}</div></td></tr>` : "";
-      return `<tr data-line="${i}" class="${L.rowClass ? L.rowClass(ln) : ""} ${bad(i) ? "invalid" : ""}">${cols.map((c) => `<td class="${c.w || ""} ${c.n ? "num" : ""} ${bad(i, c.f) ? "invalid" : ""}">${lineCell(c, ln)}</td>`).join("")}
-      ${amount ? `<td class="num" data-amount>${esc(money(L.amount(ln), cur()))}</td>` : ""}${toggle}
+      return `<tr data-line="${i}" class="${L.rowClass ? L.rowClass(ln) : ""} ${bad(i) ? "invalid" : ""}">${cols.map((c) => `<td class="${c.w || ""} ${c.n ? "num" : ""} ${bad(i, c.f) ? "invalid" : ""}" data-label="${label(c)}">${lineCell(c, ln)}</td>`).join("")}
+      ${amount ? `<td class="num" data-amount data-label="${esc(t(L.amountLabel))}">${esc(money(L.amount(ln), cur()))}</td>` : ""}${toggle}
       ${locked ? "" : `<td class="del-col"><button type="button" class="link-btn" data-remove="${i}" title="${esc(t("common.removeLine"))}" aria-label="${esc(t("common.removeLine"))}">${icon("x", 15)}</button></td>`}</tr>${subRow}`;
     }).join("");
     const allOpen = rows.length > 0 && rows.every((_, i) => open.has(i));

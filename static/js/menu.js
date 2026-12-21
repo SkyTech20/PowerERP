@@ -1,7 +1,7 @@
 /* PowerERP: The sidebar menu, the shell around it (collapse, phone drawer) and the static texts of the page. */
 import { $, $$, esc, lang, t, toast } from "./core.js";
 import { icon } from "./icons.js";
-import { MENU, activeMenuRoute, currentPath, usable } from "./routes.js";
+import { MENU, activeMenuEntry, currentPath, usable } from "./routes.js";
 import { isAdmin } from "./state.js";
 import { isNavCollapsed, setNavCollapsed } from "./theme.js";
 
@@ -24,8 +24,9 @@ function topLink(m, active) {
 
 export function renderSidebar() {
   const path = currentPath();
-  const menuRoute = activeMenuRoute(path);
-  const isActive = (route) => (route === "/" ? path === "/" : route === menuRoute || path === route || path.startsWith(route + "/"));
+  const routes = MENU.flatMap((m) => (m.route ? [m.route] : (m.items || []).filter((i) => typeof i === "object").map((i) => i.route)));
+  const activeRoute = activeMenuEntry(path, routes);
+  const isActive = (route) => route === activeRoute;
   const entry = (m) => {
     if (m.sep) return `<div class="nav-label">${esc(t("app.modules"))}</div>`;
     if (m.route) return topLink(m, isActive(m.route));

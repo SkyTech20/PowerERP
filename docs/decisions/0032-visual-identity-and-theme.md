@@ -75,6 +75,51 @@ Implementation details fixed with PR 2 (components):
   `--page-bottom` and `--form-bar-h`; toasts sit above the bar on a form.
 - Dashboard KPIs: 3 per row by default, 6 from 1700 px, 2 at 1100 px and below, 1 under 360 px.
 
+Implementation details fixed with PR 3 (layout, lists, phone):
+- Floating sidebar from 761 px: a card `--radius-nav` (16 px) at `--nav-gap` (12 px) from the window's edges, with
+  `--shadow-nav` (a shadow in light, a faint line in dark), still `--nav-bg` in both themes; the menu scrolls inside
+  it. The active entry is a pill (`border-radius: 999px`, `--nav-active-bg`); sub-entries are indented by a margin,
+  so the pill starts under the text, not at the sidebar's edge. Collapsed (72 px) is unchanged; the phone drawer
+  (760 px and below) stays edge to edge.
+- One menu entry is marked, never two: `activeMenuEntry(path, routes)` in `routes.js` (the entry of the screen,
+  else the longest entry the path is under; `/gl/projects` marks Projects, not also `/gl`).
+- Pager: `static/js/pager.js` (`pagerHtml(page, pages)`, `bindPager(root, page, go)`): "Page x of y" on the left,
+  ‹ 1 2 3 … 32 › on the right, at most 7 items (first and last always, "…" for a gap), the current page in
+  `--primary` with `aria-current="page"`, prev/next as chevron icons with translated `aria-label`s. Every screen with
+  a pager uses it (the generic lists and the audit log); the records count stays in the toolbar.
+- List actions: `R.listActions[].icon` puts an icon before the text. Export buttons show the `download` icon.
+- Export CSV on every generic list (`R.noExport` to leave it out), for whoever can open the list. There is no
+  generic server export, so the browser builds it (`static/js/csv.js`): it reads the search, filters and sort taken
+  when the button is clicked (a snapshot), 500 records a time (the server's largest page), up to 20,000 (beyond: the
+  first 20,000 and a longer toast giving the number written); one export per list at a time (its button stays disabled, also after a
+  re-render); nothing is downloaded once the user has left the screen. The columns are the list's, headers
+  translated, each value as the list shows it with the HTML removed; UTF-8 with BOM, comma, CRLF, RFC 4180 quoting.
+  `=` `+` `-` `@` tab: prefixed with `'` unless the whole value is a number (`PLAIN_NUMBER`: the money and number
+  formats of both languages, e.g. `-$1,234.50`, `-1 234,50 $`, `+5 %`), so no formula runs in a spreadsheet.
+  File name `<resource key>-<yyyy-mm-dd>.csv`. Screens with their own server
+  export (audit, PPV, traceability, privacy) keep it.
+- Phone (600 px and below), generic lists: each row is a card, the first column as its title and the others as
+  "label: value" lines (`data-label` = the translated header; an empty value is left out), clickable like the row;
+  `R.cardTitle` (a column's field) names the title when the first column is a badge (the setup matrix). The headers
+  are hidden, so a "Sort by" select (column and direction; "Sort by" itself while the list is sorted on no column)
+  sits in the toolbar.
+- A phone card shows its title and at most 4 fields (`static/js/cards.js`, `cardLayout(R)`): `R.cardFields` (column
+  fields, in that order) names the ones that identify and matter, else the first 4 columns after the title; the title
+  is never repeated, the other columns are hidden on the card only (the desktop table and the CSV keep them all).
+  `R.cardTitleOr` titles a row whose title is empty: sales invoices are titled by the invoice number
+  (`cardTitle: "cInvoiceNo"`), a draft, which has none yet, by its draft number (`cardTitleOr: "iNo"`).
+- Lists by keyboard: a row that opens a record has `tabindex="0"`, Enter opens it, a `--primary` focus ring. After a
+  pager click the focus is on the current page's button; after the phone sort, on the select. A page past the last
+  one shows the last page. `toast(msg, kind, ms)` takes how long it stays. Tablet (601-1024 px):
+  the table stays and scrolls inside `.table-wrap`, never the page.
+- Phone, forms: one column (two from 761 to 1100 px), the page-head actions wrap under the title, the `.form-bar`
+  buttons share the width, a `.card-head` wraps.
+- Phone, document lines (0031, every `table.grid.lines`): each line is a card, the label above each input
+  (`data-label` on each cell), the delete button in its top-right corner, the accounting row attached under its card,
+  totals below. The desktop grid is unchanged.
+- A tab bar wider than the window scrolls by itself (`overflow-x: auto`); its base line is an inset shadow, so the
+  scroll box does not clip the active tab's line. No screen scrolls the page sideways at 390 or 820 px.
+
 ## Rejected alternatives
 - Light sidebar: the brand board shows the logo on ink; a dark sidebar keeps the identity in both themes.
 - Brand blue `#1DA0CE` for buttons in the light theme: fails contrast with white text.

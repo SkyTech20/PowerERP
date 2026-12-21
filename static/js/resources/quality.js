@@ -25,6 +25,8 @@ Object.assign(RES, {
   qanc: {
     stayAfterCreate: true, // after Create its form opens: close exists only once the non-conformance is saved (an edit goes back to the list)
     api: "nonconformances", route: "/qa/nonconformances", title: "qa.nc.title", sub: "qa.nc.subtitle",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cStatus", "dDate", "cProduct", "cSeverity"],
     one: "qa.nc.one", newTitle: "qa.nc.new", id: (r) => r.iNo, label: (r) => `${r.iNo}${r.cProduct ? " — " + r.cProduct : ""}${r.cLot ? " · " + r.cLot : ""}`, sort: "iNo", dir: "desc",
     columns: [
       { f: "iNo", l: "qa.nc.f.iNo", n: true }, { f: "cStatus", l: "qa.nc.f.cStatus", fmt: ncBadge }, { f: "dDate", l: "qa.nc.f.dDate" },

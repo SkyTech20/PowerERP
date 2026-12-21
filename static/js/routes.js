@@ -86,6 +86,14 @@ export function canOpen(path) {
   const hit = routeOf(parts.join("/"));
   return !hit || canOn(RES[hit.key]);
 }
+// The one menu entry to mark for a path: the entry of its screen, else the longest entry the path sits under. Never
+// two: /gl/projects marks Projects, not also "GL Accounts" (/gl), whose route is a prefix of it.
+export function activeMenuEntry(path, routes) {
+  const menuRoute = activeMenuRoute(path);
+  if (routes.includes(menuRoute)) return menuRoute;
+  if (path === "/") return routes.includes("/") ? "/" : null;
+  return routes.filter((r) => r !== "/" && (path === r || path.startsWith(r + "/"))).sort((a, b) => b.length - a.length)[0] || null;
+}
 export function activeMenuRoute(path) {
   if (path.startsWith("/prod/traceability")) return "/prod/traceability";
   if (path === "/qa/lots") return "/qa/lots";
@@ -94,5 +102,6 @@ export function activeMenuRoute(path) {
   const hit = routeOf(path);
   if (!hit) return path;
   const R = RES[hit.key];
+  if (!R) return path; // an alias whose resources are not registered (a test without the resource files)
   return R.menu || (R.tabset ? RES[TABSETS[R.tabset][0][0]].menu || RES[TABSETS[R.tabset][0][0]].route : R.route);
 }

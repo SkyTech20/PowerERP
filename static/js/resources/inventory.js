@@ -76,6 +76,8 @@ export function movementWarnings(m) {
 Object.assign(RES, {
   taxcodes: {
     api: "tax-codes", route: "/admin/taxes/codes", menu: "/admin/taxes", tabset: "tax", title: "tax.title", sub: "tax.subtitle",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cDescFR", "cKind", "dCurrentRate", "lActive"],
     one: "tax.code.one", newTitle: "tax.code.new", id: (r) => r.cCode, label: (r) => `${r.cCode} — ${dl(r, "cDesc")}`, sort: "cCode",
     columns: [
       { f: "cCode", l: "f.cCode" }, descCol("cDesc"), { f: "cKind", l: "f.tax.cKind", fmt: optBadge("o.kind.") },
@@ -183,7 +185,7 @@ Object.assign(RES, {
       { f: "cFromUOM", l: "f.conv.cFromUOM", fmt: (v) => esc("1 " + v) }, { f: "dFactor", l: "f.conv.dFactor", num: true, fmt: (v) => esc(qtyFmt(v)) },
       { f: "cToUOM", l: "f.conv.cToUOM" }, { f: "cNotes", l: "f.conv.cNotes", wrap: true }, { f: "lActive", l: "opt.active", fmt: yesNo },
     ],
-    listActions: [{ id: "standard", l: "conv.standard", perm: "create", run: async () => {
+    listActions: [{ id: "standard", l: "conv.standard", icon: "ruler", perm: "create", run: async () => {
       const r = await api("uom-conversions/standard", { method: "POST" });
       return t("conv.standard.done", { u: r.iUnits, c: r.iConversions });
     } }],
@@ -198,6 +200,8 @@ Object.assign(RES, {
   },
   products: {
     api: "products", route: "/inv/items", title: "prod.title", sub: "prod.subtitle", one: "prod.one", newTitle: "prod.new",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cDescFR", "dQtyOnHand", "dPrice1", "cStatus"],
     id: (r) => r.cCode, label: (r) => `${r.cCode} — ${dl(r, "cDesc")}`, sort: "cCode",
     formTabs: [["gen", "prod.tab.general"], ["units", "prod.units"], ["prices", "prod.costs"], ["tax", "prod.tab.taxes"],
       ["inv", "prod.inventory"], ["log", "prod.tab.logistics"], ["sup", "prod.suppliers"], ["stock", "prod.stock"]],
@@ -389,6 +393,8 @@ Object.assign(RES, {
   },
   params: {
     api: "stock-params", route: "/inv/params", title: "par.title", sub: "par.subtitle", one: "par.one", newTitle: "par.new",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cDescFR", "cWarehouse", "dReorderPoint", "dQtyAvailable"],
     id: (r) => r.cProduct + "/" + r.cWarehouse, label: (r) => `${r.cProduct} / ${r.cWarehouse}`, sort: "cProduct",
     filters: [whFilter],
     columns: [
@@ -415,6 +421,8 @@ Object.assign(RES, {
   },
   movements: {
     api: "stock-movements", route: "/inv/movements", title: "mv.title", sub: "mv.subtitle", one: "mv.one", newTitle: "mv.new",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["dDate", "cType", "cProduct", "dQty"],
     id: (r) => r.iNo, label: (r) => `#${r.iNo} — ${r.cProduct}`, sort: "iNo", dir: "desc", noDelete: true,
     locked: (m, isNew) => !isNew,
     badge: (m, isNew) => (isNew ? "" : `<span class="badge mv-${esc(m.cType)}">${esc(t("o.mv." + m.cType))}</span>`),
@@ -465,6 +473,8 @@ Object.assign(RES, {
   counts: {
     stayAfterCreate: true, // after Create its form opens: generate the sheet / post exist only once the count is saved (an edit goes back to the list)
     api: "stock-counts", route: "/inv/counts", title: "cnt.title", sub: "cnt.subtitle", one: "cnt.one", newTitle: "cnt.new",
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["dDate", "cWarehouse", "lineCount", "cStatus"],
     id: (r) => r.iNo, label: (r) => `#${r.iNo} — ${r.cWarehouse}`, sort: "iNo", dir: "desc",
     locked: (m) => m.cStatus === "Posted",
     badge: (m, isNew) => (isNew ? "" : statusBadge(m.cStatus)),
@@ -510,6 +520,8 @@ Object.assign(RES, {
   },
   stock: {
     api: "inventory/stock", route: "/inv/stock", title: "stk.title", sub: "stk.subtitle", noNew: true, rowHref: stockCardLink,
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cDescFR", "cWarehouse", "cLot", "dQtyAvailable"],
     id: (r) => r.cProduct, sort: "cProduct", filters: [whFilter],
     columns: [
       // a click on the line opens its stock card; the code opens the product
@@ -523,6 +535,8 @@ Object.assign(RES, {
   },
   valuation: {
     api: "inventory/valuation", route: "/inv/valuation", title: "val.title", sub: "val.subtitle", noNew: true, rowHref: productLink,
+    // the card of a phone: its title, then these fields (docs/decisions/0032)
+    cardFields: ["cDescFR", "cWarehouse", "dQtyOnHand", "dValue"],
     id: (r) => r.cProduct, sort: "cProduct", filters: [whFilter],
     columns: [
       { f: "cProduct", l: "f.prod.cCode" }, descCol("cDesc"), { f: "cCategory", l: "f.prod.cCategory" }, { f: "cWarehouse", l: "f.inv.cWarehouse" },
