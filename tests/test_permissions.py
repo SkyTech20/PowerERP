@@ -3,48 +3,11 @@
 import re
 from pathlib import Path
 
-import pytest
+from conftest import role as _role  # the login fixture (a user of a role with given permissions) is in conftest.py
 
 from powererp.core import permissions as P
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def _role(code, perms, active=True, is_admin=False):
-    """A role straight in the database (the Roles screen and its API come in A2)."""
-    from powererp import database
-    from powererp.models import Role, RolePermission
-
-    with database.session_scope() as s:
-        s.add(Role(code=code, desc_fr=code, desc_en=code, active=active, is_admin=is_admin))
-        s.flush()
-        s.add_all(RolePermission(role_code=code, permission=p) for p in perms)
-
-
-@pytest.fixture
-def login(app, admin):
-    """login(perms) -> a client logged in as a new user whose role has exactly these permissions."""
-    count = {"n": 0}
-
-    def make(perms, active=True):
-        count["n"] += 1
-        code = f"R{count['n']}"
-        _role(code, perms)
-        name = f"u{count['n']}"
-        r = admin.post("/api/users", json={"username": name, "name": name, "role": code, "password": "Secret-123"})
-        assert r.status_code == 201, r.get_json()
-        if not active:  # a role switched off after its users were given it
-            from powererp import database
-            from powererp.models import Role
-
-            with database.session_scope() as s:
-                s.get(Role, code).active = False
-        c = app.test_client()
-        r = c.post("/api/auth/login", json={"username": name, "password": "Secret-123"})
-        assert r.status_code == 200 and r.get_json()["permissions"] == P.clean(perms) or not active
-        return c
-
-    return make
 
 
 # ------------------------------------------------------------------ catalog
@@ -57,7 +20,7 @@ def test_every_api_route_has_an_access_rule(app):
 
 def test_rules_name_existing_routes(app):
     endpoints = {r.endpoint for r in app.url_map.iter_rules()}
-    named = set(P._RULES) | set(P._READS) | P.ADMIN_ENDPOINTS | (P.OPEN_ENDPOINTS - {"static"})
+    named = set(P._RULES) | set(P._READS) | P.ADMIN_ENDPOINTS | P.OPEN_ENDPOINTS
     assert sorted(named - endpoints) == []
 
 
@@ -118,8 +81,9 @@ def test_role_sees_only_its_screens(login):
     assert c.post("/api/customers", json={"cCode": "X"}).status_code == 403  # view + edit, no create
     assert c.delete("/api/customers/HOTEL-LAURIER").status_code == 403
     assert c.post("/api/sales-invoices/1/post").status_code == 403  # no post
-    # for everyone: own account, lookups, dashboard, company header
-    assert c.get("/api/lookups/products").status_code == 200
+    # the lookups of its screens only (LOOKUP_SCREENS); for everyone: own account, dashboard, company header
+    assert c.get("/api/lookups/customers").status_code == 200
+    assert c.get("/api/lookups/products").status_code == 403  # the sales invoices read sellable_products
     assert c.get("/api/summary").status_code == 200
     assert c.get("/api/company").status_code == 200
     # administrator only
@@ -304,11 +268,77 @@ def test_the_destination_check_of_a_movement_needs_the_view_of_the_movements(log
 def test_the_lookups_that_show_the_stock_need_a_view_of_the_stock(login):
     lots = "/api/lookups/stock_lots?all=1&product=EXT-5LB&warehouse=ENT-01"
     locs = "/api/lookups/locations?all=1&wh=ENT-01&product=EXT-5LB&lot=NEW"
-    other = login(["sales.customers:view"])
-    assert other.get(lots).get_json() == []
+    other = login(["inv.warehouses:view"])  # a screen that lists the locations, not the stock
+    assert other.get(lots).status_code == 403  # stock_lots: the screens of the stock only (LOOKUP_SCREENS)
     rows = other.get(locs).get_json()
     assert rows and all("refusal" not in r for r in rows)  # the list itself stays (other screens use it)
+    assert login(["sales.customers:view"]).get(locs).status_code == 403  # no screen of it reads the locations
     for perms in (["inv.movements:view"], ["inv.stock:view"]):
         c = login(perms)
         assert [r["code"] for r in c.get(lots).get_json()] == ["L2026-09"], perms
         assert any(r.get("refusal") == "location_mixed_lots" for r in c.get(locs).get_json()), perms
+
+
+# ------------------------------------------------------------------ the lookups (S2 of the API audit)
+# The lookups the screens of static/js/screens read themselves (the resources, their fields and the code of their
+# panels, are checked by tests/js/forms.test.mjs): file -> the screen (menu key) it is.
+SCREEN_FILES = {
+    "lots.js": "qa.lots",
+    "ppv.js": "ap.ppv",
+    "replenishment.js": "inv.replenishment",
+    "traceability.js": "prod.traceability",
+}
+LOOKUP_CALL = re.compile(r"""(?:lookups/|lookupRows\(")([a-z_0-9]+)""")
+
+
+def test_every_registered_lookup_has_its_screens(app):
+    from powererp.container import container_of
+
+    kinds = set(container_of(app).get("lookups"))
+    assert sorted(kinds - set(P.LOOKUP_SCREENS)) == ["roles"]  # the Role field of the users: administrators only
+    assert sorted(set(P.LOOKUP_SCREENS) - kinds) == []
+    screens = {s.key for s in P.SCREENS}
+    assert sorted({s for ss in P.LOOKUP_SCREENS.values() for s in ss} - screens) == []
+
+
+def test_the_lookups_read_by_the_screens_are_listed_for_them():
+    found = set()
+    for path in sorted((ROOT / "static/js/screens").glob("*.js")):
+        for kind in LOOKUP_CALL.findall(path.read_text(encoding="utf-8")):
+            assert path.name in SCREEN_FILES, f"{path.name} reads lookups/{kind}: add it to SCREEN_FILES"
+            found.add((kind, SCREEN_FILES[path.name]))
+    assert ("suppliers", "ap.ppv") in found and ("trace_lots", "prod.traceability") in found
+    for kind, screen in sorted(found):
+        assert P.allowed(P.LOOKUP_ENDPOINT, "GET", {"kind": kind}, [f"{screen}:view"], False), (kind, screen)
+
+
+def test_each_lookup_is_open_to_the_view_of_its_screens_only():
+    for kind, screens in P.LOOKUP_SCREENS.items():
+        assert screens, kind
+        for screen in screens:
+            assert P.allowed(P.LOOKUP_ENDPOINT, "GET", {"kind": kind}, [f"{screen}:view"], False), (kind, screen)
+            assert not P.allowed(P.LOOKUP_ENDPOINT, "GET", {"kind": kind}, [f"{screen}:edit"], False), (kind, screen)
+        others = [f"{s.key}:view" for s in P.SCREENS if s.key not in screens]
+        assert not P.allowed(P.LOOKUP_ENDPOINT, "GET", {"kind": kind}, others, False), kind
+        assert P.allowed(P.LOOKUP_ENDPOINT, "GET", {"kind": kind}, [], True), kind  # the administrator role
+    assert not P.allowed(P.LOOKUP_ENDPOINT, "GET", {"kind": "roles"}, P.all_permissions(), False)
+    assert P.allowed(P.LOOKUP_ENDPOINT, "GET", {"kind": "roles"}, [], True)
+
+
+def test_a_role_reads_the_lookups_of_its_screens_only(login, admin, client):
+    items = login(["inv.items:view"])  # the limited role of the API audit
+    # what the Items form needs: its select fields (units, categories, warehouses, taxes, accounts, suppliers)
+    for kind in ("products", "uom", "categories", "warehouses", "taxgroups", "gl", "cc", "projects", "suppliers"):
+        r = items.get(f"/api/lookups/{kind}?all=1")
+        assert r.status_code == 200 and isinstance(r.get_json(), list), kind
+    # the lists of other screens: customers, user names (buyers), roles, POs, departments, terms, receptions...
+    for kind in ("customers", "buyers", "roles", "po", "cc1", "terms", "billable_receptions", "lot_products"):
+        r = items.get(f"/api/lookups/{kind}")
+        assert (r.status_code, r.get_json()) == (403, {"error": "forbidden"}), kind
+    assert items.get("/api/lookups/nope").status_code == 403  # an unknown kind: no screen lists it
+    assert admin.get("/api/lookups/nope").status_code == 404
+    for kind in ("customers", "roles", "buyers"):  # the administrator and the API key read every list
+        assert admin.get(f"/api/lookups/{kind}").status_code == 200, kind
+        assert client.get(f"/api/lookups/{kind}").status_code == 200, kind
+    assert login(["sales.invoices:view"]).get("/api/lookups/customers").status_code == 200
+    assert login(["ap.ppv:view"]).get("/api/lookups/suppliers").status_code == 200

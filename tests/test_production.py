@@ -461,7 +461,8 @@ def test_demo_versions_and_current_recipe(client):
 
 def test_approval_flow(client, admin):
     url = "/api/recipes/PAIN-BL-675"
-    assert client.put(f"{url}/B", json={"cNotes": "x"}).status_code == 400  # in review: frozen
+    frozen = client.put(f"{url}/B", json={"cNotes": "x"})  # in review: frozen (409, as a delete of it)
+    assert (frozen.status_code, frozen.get_json()) == (409, {"error": "recipe_locked", "field": "cStatus"})
     r = client.post(f"{url}/B/reject", json={})
     assert r.status_code == 400 and r.get_json()["field"] == "cComment"  # say what to fix
     r = client.post(f"{url}/B/reject", json={"cComment": "Trop peu de sel pour la levée"}).get_json()
@@ -508,3 +509,93 @@ def test_new_version_and_compare(client):
     assert {"cField": "dTarget", "cFrom": "50", "cTo": "51"} in water["fields"]
     assert diff["operations"] == [] and diff["outputs"] == []
     assert client.get("/api/recipes/PAIN-BL-675/compare?a=A&b=Z").status_code == 404
+
+
+# ------------------------------------------------------------------ API audit: item routes, statuses
+def test_calendar_item_get_and_put(client, login):
+    cal = client.get("/api/calendars/MET-1X5").get_json()
+    assert cal["cCode"] == "MET-1X5" and cal["lines"]
+    r = client.put("/api/calendars/met-1x5", json={**cal, "cDescEN": "Metal, one shift"})
+    assert r.status_code == 200 and r.get_json()["cDescEN"] == "Metal, one shift"
+    assert client.get("/api/calendars/NOPE").status_code == 404
+    viewer = login(["prod.calendars:view"])
+    assert viewer.get("/api/calendars/MET-1X5").status_code == 200
+    assert viewer.put("/api/calendars/MET-1X5", json=cal).status_code == 403
+    assert login(["prod.orders:view"]).get("/api/calendars/MET-1X5").status_code == 403
+
+
+def test_calendar_exception_put_delete_and_unknown_key(client, login):
+    body = {"cCalendar": "MET-1X5", "dDate": "2026-12-30", "cDescFR": "Inventaire", "lClosed": True}
+    assert client.post("/api/calendar-exceptions", json=body).status_code == 201
+    r = client.put("/api/calendar-exceptions/MET-1X5/2026-12-30", json={**body, "cDescFR": "Inventaire annuel"})
+    assert r.status_code == 200 and r.get_json()["cDescFR"] == "Inventaire annuel"
+    # a key that is no date is an unknown exception (404), not a bad value (S5 of the API audit)
+    for url in ("/api/calendar-exceptions/nope/nope", "/api/calendar-exceptions/MET-1X5/2026-13-40"):
+        r = client.get(url)
+        assert (r.status_code, r.get_json()) == (404, {"error": "not_found"}), url
+    assert client.put("/api/calendar-exceptions/nope/nope", json=body).status_code == 404
+    bad = client.post("/api/calendar-exceptions", json={**body, "dDate": "nope"})  # a new one: still 400
+    assert (bad.status_code, bad.get_json()) == (400, {"error": "invalid_date", "field": "dDate"})
+    viewer = login(["prod.calendars:view"])
+    assert viewer.delete("/api/calendar-exceptions/MET-1X5/2026-12-30").status_code == 403
+    assert client.delete("/api/calendar-exceptions/MET-1X5/2026-12-30").status_code == 200
+    assert client.get("/api/calendar-exceptions/MET-1X5/2026-12-30").status_code == 404
+
+
+def test_work_center_put(client, login):
+    wc = client.get("/api/work-centers/MET-CNC").get_json()
+    r = client.put("/api/work-centers/MET-CNC", json={**wc, "dUtilizationPct": "80"})
+    assert r.status_code == 200 and r.get_json()["dUtilizationPct"] == "80"
+    assert client.put("/api/work-centers/NOPE", json=wc).status_code == 404
+    assert login(["prod.workcenters:view"]).put("/api/work-centers/MET-CNC", json=wc).status_code == 403
+
+
+def test_setup_matrix_item_get_and_put(client, login):
+    item = client.get("/api/setup-matrices?size=1").get_json()["items"][0]
+    url = f"/api/setup-matrices/{item['cScope']}/{item['cScopeCode']}"
+    sm = client.get(url).get_json()
+    assert (sm["cScope"], sm["cScopeCode"]) == (item["cScope"], item["cScopeCode"]) and sm["lines"]
+    lines = [{**sm["lines"][0], "dSetupMin": "99"}] + sm["lines"][1:]
+    r = client.put(url, json={**sm, "lines": lines})
+    assert r.status_code == 200 and r.get_json()["lines"][0]["dSetupMin"] in (99, "99")
+    assert client.get("/api/setup-matrices/resource/NOPE").status_code == 404
+    viewer = login(["prod.setupmatrix:view"])
+    assert viewer.get(url).status_code == 200
+    assert viewer.put(url, json=sm).status_code == 403
+
+
+def test_product_mfg_put_and_delete(client, login):
+    assert client.post("/api/product-mfg", json={"cProduct": "LAP-14I7", "cTraceLevel": "none"}).status_code == 201
+    r = client.put("/api/product-mfg/LAP-14I7", json={"cMakeBuy": "buy", "cTraceLevel": "none", "iMfgLeadDays": 3})
+    assert r.status_code == 200 and r.get_json()["iMfgLeadDays"] == 3
+    viewer = login(["prod.items:view"])
+    assert viewer.put("/api/product-mfg/LAP-14I7", json={"iMfgLeadDays": 4}).status_code == 403
+    assert viewer.delete("/api/product-mfg/LAP-14I7").status_code == 403
+    assert client.delete("/api/product-mfg/LAP-14I7").status_code == 200
+    assert client.get("/api/product-mfg/LAP-14I7").status_code == 404
+
+
+def test_step_check_needs_the_view_of_the_recipes(login):
+    url = "/api/recipes/PAIN-BL-675/A/steps/check"
+    ok = login(["prod.recipes:view"]).post(url, json={"iOpSeq": 20, "iStep": 40, "value": "25"})
+    assert ok.status_code == 200 and ok.get_json()["ok"] is True
+    unknown = login(["prod.recipes:view"]).post(url, json={"iOpSeq": 20, "iStep": 99, "value": "1"})
+    assert (unknown.status_code, unknown.get_json()) == (400, {"error": "unknown_ref", "field": "iStep"})
+    assert login(["prod.orders:view"]).post(url, json={"iOpSeq": 20, "iStep": 40, "value": "25"}).status_code == 403
+
+
+def test_calc_of_a_saved_production_order(client, login):
+    r = client.post(
+        "/api/production-orders",
+        json={"cProduct": "PAIN-BL-675", "dQty": "100", "dStart": "2026-12-01", "dDue": "2026-12-02"},
+    )
+    assert r.status_code == 201, r.get_json()
+    order = r.get_json()
+    calc = client.post(f"/api/production-orders/{order['iNo']}/calc", json={**order, "dQty": "200"})
+    assert calc.status_code == 200 and calc.get_json()["materials"]
+    assert client.get(f"/api/production-orders/{order['iNo']}").get_json()["dQty"] == order["dQty"]  # nothing saved
+    viewer = login(["prod.orders:view"])
+    assert viewer.post(f"/api/production-orders/{order['iNo']}/calc", json=order).status_code == 200  # a preview
+    assert (
+        login(["prod.recipes:view"]).post(f"/api/production-orders/{order['iNo']}/calc", json=order).status_code == 403
+    )

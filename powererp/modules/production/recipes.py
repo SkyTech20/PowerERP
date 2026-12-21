@@ -160,7 +160,7 @@ class RecipeService(CrudService):
         row["cRevision"] = row["cRevision"].strip().upper()
         if row.get("cStatus", "draft") != "draft" and not is_new:
             # only a draft is edited: in review, approved and obsolete versions are frozen (new version: P10)
-            raise AppError("recipe_locked", "cStatus")
+            raise AppError("recipe_locked", "cStatus", status=409)  # as a delete (below): a status conflict
         if text(row["dEffectiveFrom"]) and text(row["dEffectiveTo"]) and row["dEffectiveTo"] < row["dEffectiveFrom"]:
             raise AppError("end_before_start", "dEffectiveTo")
         row["cDescFR"] = row["cDescFR"] or prod.get("cDescFR", "")

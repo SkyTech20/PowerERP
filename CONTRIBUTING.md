@@ -59,7 +59,9 @@ Example: a `production` area (the next one). Copy the shape of a small module su
    - `repository.py` when a plain `store("table")` is not enough (documents with lines, reports).
    - `__init__.py`: `register(app, container, seed)` builds the services, adds the routes
      (`register_crud_routes` for master files) and plugs into the registries: `references` (what blocks a delete),
-     `lookups` (select fields), `dashboard`, `lifecycle` (demo data reset).
+     `lookups` (select fields), `dashboard`, `lifecycle` (demo data reset). A new lookup kind is also added to
+     `LOOKUP_SCREENS` in `powererp/core/permissions.py` (the screens whose view may read it): without it only the
+     administrators get it (tests/test_permissions.py and tests/js/forms.test.mjs check every use of a screen).
 3. **Wire it** in `powererp/factory.py` (the list of modules registered in order).
 4. **Other modules** are reached through `container.get("stock")`, `container.get("suppliers")`..., never by
    importing their repository. To know whether a record is used, register a checker in `references`.

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
 from typing import Any, Protocol
@@ -93,6 +94,38 @@ def rec_line_kept(ln: Any) -> bool:
     return isinstance(ln, dict) and bool(text(ln.get("CodeArticle")) or text(ln.get("Description")))
 
 
+# A PO number typed on a screen or sent to /api/purchase-orders: letters, digits, "-", "_" and "." (not first), up to
+# 30 characters; a "/" or a ".." would make /api/purchase-orders/<cPO> unreachable (the numbers given by the ERP and
+# the demo data are digits)
+PO_NUMBER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,29}")
+
+
+def _po_line_values(ln: Row) -> tuple[str, Decimal, Decimal]:
+    return (
+        text(ln.get("cProductcode")).upper(),
+        to_decimal(ln.get("dQuantity"), "lines"),
+        to_decimal(ln.get("dUnitCost"), "lines"),
+    )
+
+
+def check_po_values(p: Row, cpo: str | None = None, saved: Iterable[Row] = ()) -> None:
+    """The values of a PO payload of the API (create / update): its number (when given) is a PO_NUMBER (400
+    invalid_value/cPO) and the lines a save keeps have no negative quantity or unit cost (400 negative/lines,
+    detail "line <n>: <field>", n counted on the lines sent). `saved`: the lines of the PO before an update; a line
+    sent unchanged (same product, quantity and unit cost) is not checked, so a PO saved before the rule (e.g. by
+    apCreatePO.p) still saves. The web services (apCreatePO.p) and the replenishment call save() and are not
+    checked here."""
+    if cpo is not None and (not PO_NUMBER.fullmatch(cpo) or ".." in cpo):
+        raise AppError("invalid_value", "cPO")
+    before = {_po_line_values(ln) for ln in saved}
+    for i, ln in enumerate(p.get("lines") or [], start=1):
+        if not po_line_kept(ln) or _po_line_values(ln) in before:
+            continue
+        for field in ("dQuantity", "dUnitCost"):
+            if to_decimal(ln.get(field), "lines") < 0:
+                raise AppError("negative", "lines", detail=f"line {i}: {field}")
+
+
 def _same(a: Any, b: Any) -> bool:
     return text(a).upper() == text(b).upper()
 
@@ -144,6 +177,13 @@ class PurchaseOrderService:
         # and the check of the accounts of the lines typed on the screen (AccountingCheck); None in the unit tests
         self.fill_accounts: FillAccounts | None = None
         self.check_lines: Callable[[list[Row]], None] | None = None
+        # set by the module: the supplier of a code (None when unknown); None in the unit tests: not checked
+        self.find_supplier: Callable[[str], Row | None] | None = None
+
+    def _check_supplier(self, code: Any) -> None:
+        """The supplier of a PO saved through the API exists (400 unknown_ref/cSupplierCode)."""
+        if self.find_supplier is not None and self.find_supplier(text(code)) is None:
+            raise AppError("unknown_ref", "cSupplierCode")
 
     def with_accounts(self, p: Row) -> Row:
         """The payload with the empty GL account, cost center and project of its lines filled from their product
@@ -233,8 +273,10 @@ class PurchaseOrderService:
         (with_taxes); False (the PowerERP web services, SkyAI): the ones given are kept."""
         require(payload, "cPO", "cSupplierCode")
         cpo = text(payload["cPO"])
+        check_po_values(payload, cpo)
         if self.exists(cpo):
             raise AppError("duplicate", "cPO", 409)
+        self._check_supplier(payload["cSupplierCode"])
         payload = {**self._checked(payload), "lUnbilled": True}  # it waits for its invoice (only billing changes it)
         return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload, filled=True)
 
@@ -295,6 +337,9 @@ class PurchaseOrderService:
             raise NotFound()
         current = self.get(cpo)
         require(payload, "cSupplierCode")
+        check_po_values(payload, saved=current["lines"])
+        if not _same(payload.get("cSupplierCode"), current["cSupplierCode"]):
+            self._check_supplier(payload["cSupplierCode"])  # a PO kept with its supplier of before is not refused
         if self._referenced(cpo):
             if self._quantities(payload.get("lines") or []) != self._quantities(current["lines"]):
                 raise AppError("po_in_use", "lines", 409)

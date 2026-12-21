@@ -386,3 +386,58 @@ def test_unit_conversions(client, admin):
     assert en["M"] == "Metre"  # the English label only, not "Metre · Mètre"
     # nothing is missing: "Standard conversions" adds nothing
     assert client.post("/api/uom-conversions/standard").get_json() == {"iUnits": 0, "iConversions": 0}
+
+
+# ------------------------------------------------------------------ API audit: lists and item routes
+def test_warehouse_and_stock_param_lists_and_items(client, login):
+    whs = client.get("/api/warehouses?size=50").get_json()
+    assert whs["total"] >= 2 and "ENT-01" in {w["cCode"] for w in whs["items"]}
+    params = client.get("/api/stock-params?size=500").get_json()
+    assert any((p["cProduct"], p["cWarehouse"]) == ("CLAV-SF", "ENT-01") for p in params["items"])
+    one = client.get("/api/stock-params/clav-sf/ent-01")
+    assert one.status_code == 200 and (one.get_json()["cProduct"], one.get_json()["cWarehouse"]) == (
+        "CLAV-SF",
+        "ENT-01",
+    )
+    assert client.get("/api/stock-params/NOPE/ENT-01").status_code == 404
+    viewer = login(["inv.params:view"])
+    assert viewer.get("/api/stock-params").status_code == 200
+    assert viewer.delete("/api/stock-params/CLAV-SF/ENT-01").status_code == 403
+    assert login(["inv.items:view"]).get("/api/warehouses").status_code == 403
+    assert login(["inv.warehouses:view"]).get("/api/warehouses").status_code == 200
+    assert client.delete("/api/stock-params/CLAV-SF/ENT-01").status_code == 200
+    assert client.get("/api/stock-params/CLAV-SF/ENT-01").status_code == 404
+
+
+def test_stock_count_list_item_generate_and_delete(client, login):
+    c = client.post("/api/stock-counts", json={"cWarehouse": "ENT-01", "cLocationPrefix": "A-02"}).get_json()
+    no = c["iNo"]
+    listed = client.get("/api/stock-counts").get_json()
+    assert no in {r["iNo"] for r in listed["items"]} and "lines" not in listed["items"][0]
+    one = client.get(f"/api/stock-counts/{no}").get_json()
+    assert {ln["cProduct"] for ln in one["lines"]} == {ln["cProduct"] for ln in c["lines"]}
+    again = client.post(f"/api/stock-counts/{no}/generate")
+    assert again.status_code == 200 and {ln["cProduct"] for ln in again.get_json()["lines"]} == {
+        ln["cProduct"] for ln in c["lines"]
+    }
+    viewer = login(["inv.count:view"])
+    assert viewer.get(f"/api/stock-counts/{no}").status_code == 200
+    assert viewer.post(f"/api/stock-counts/{no}/generate").status_code == 403  # generating is an edit
+    assert viewer.delete(f"/api/stock-counts/{no}").status_code == 403
+    assert client.delete(f"/api/stock-counts/{no}").status_code == 200
+    assert client.get(f"/api/stock-counts/{no}").status_code == 404
+
+
+def test_stock_card_needs_its_line_and_real_dates(client):
+    # S5 of the API audit: no parameter was a 404, a bad date was ignored
+    url = "/api/inventory/stock/card"
+    r = client.get(url)
+    assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "product"})
+    r = client.get(url + "?product=CLAV-SF")
+    assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "warehouse"})
+    for param in ("from", "to"):
+        for bad in ("bad", "2026-13-01", "2026-11-01x"):
+            r = client.get(f"{url}?product=CLAV-SF&warehouse=ENT-01&{param}={bad}")
+            assert (r.status_code, r.get_json()) == (400, {"error": "invalid_date", "field": param}), bad
+    assert client.get(url + "?product=NOPE&warehouse=ENT-01").status_code == 404
+    assert client.get(url + "?product=CLAV-SF&warehouse=ENT-01&from=2026-01-01&to=2026-12-31").status_code == 200

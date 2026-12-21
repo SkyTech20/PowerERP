@@ -13,7 +13,7 @@ from typing import Any
 from powererp import schemas as S
 from powererp.core.errors import AppError
 from powererp.core.security import current_username
-from powererp.core.values import amount, now, number, quantity, text, to_decimal, today, unit_cost
+from powererp.core.values import amount, filter_day, now, number, quantity, text, to_decimal, today, unit_cost
 from powererp.modules.common.forms import RecordForm, Row
 
 from .costing import costing_of
@@ -535,11 +535,18 @@ class StockService:
         before `date_from` make the opening balance; reservations change the reserved quantity, not the balance.
         `types` (movement codes) only hides rows: the balances always count every movement (decision 0001).
         The figures (on hand, reserved, available, expiry) are those at the end of the period: every movement up
-        to `date_to` (all of them without `date_to`), decision 0009."""
+        to `date_to` (all of them without `date_to`), decision 0009. The product and the warehouse are required
+        (400 required/product, /warehouse); the dates are YYYY-MM-DD (400 invalid_date/from, /to); an unknown product is
+        404 not_found."""
+        if not text(product):
+            raise AppError("required", "product")
+        if not text(warehouse):
+            raise AppError("required", "warehouse")
+        date_from, date_to = filter_day(date_from, "from"), filter_day(date_to, "to")
         wanted = list(dict.fromkeys(c for c in (text(t).upper() for t in types) if c))
         if any(c not in S.MOVE_TYPES for c in wanted):
             raise AppError("invalid_choice", "type")
-        prod = self.products_repo.get(product) if text(product) else None
+        prod = self.products_repo.get(product)
         if prod is None:
             raise AppError("not_found", status=404)
         key = (prod["cCode"].upper(), text(warehouse).upper(), text(location).upper())

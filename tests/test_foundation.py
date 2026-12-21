@@ -546,3 +546,68 @@ def test_a_cleared_database_is_seeded_again_although_it_has_the_standard_units(c
     _seed_or_migrate(c, demo)
     assert _sql("SELECT count(*) FROM suppliers")[0][0] > 0
     assert db.get_setting("dataset") == demo.name
+
+
+# ------------------------------------------------------------------ B2 of the API audit: no HTML error page under /api
+def test_an_http_error_under_the_api_is_json(admin, client):
+    from conftest import PW
+
+    r = admin.delete("/api/health")
+    assert (r.status_code, r.mimetype, r.get_json()) == (405, "application/json", {"error": "method_not_allowed"})
+    assert "GET" in r.headers["Allow"]
+    r = client.patch("/api/products/CLAV-SF", json={})
+    assert (r.status_code, r.get_json()) == (405, {"error": "method_not_allowed"})
+    r = client.delete(PW + "/getStats.p")  # the PowerWARE services answer their XML ttError
+    assert (r.status_code, r.mimetype) == (405, "application/xml")
+    assert b"<ttError><cErreur>method_not_allowed</cErreur></ttError>" in r.get_data()
+    r = admin.post("/")  # the page keeps Werkzeug's answer
+    assert r.status_code == 405 and r.mimetype == "text/html"
+
+
+def test_an_unexpected_error_is_logged_and_answered_500_json(caplog):
+    mini = Flask("mini-bug")
+    mini.config["PROPAGATE_EXCEPTIONS"] = False  # as in production (the tests propagate by default)
+    register_error_handlers(mini)
+
+    @mini.route("/api/bug")
+    @mini.route("/cgi-bin/bug.p")
+    def bug():
+        raise AttributeError("'str' object has no attribute 'get'")
+
+    @mini.route("/api/bad", methods=["POST"])
+    def bad():
+        return {"got": request.get_json()}  # not silent: a malformed body is Werkzeug's 400
+
+    c = mini.test_client()
+    with caplog.at_level(logging.ERROR, logger="powererp.core.errors"):
+        r = c.get("/api/bug")
+    assert (r.status_code, r.mimetype, r.get_json()) == (500, "application/json", {"error": "server_error"})
+    assert "GET /api/bug: unexpected error" in caplog.text and "AttributeError" in caplog.text  # with the traceback
+    r = c.get("/cgi-bin/bug.p")
+    assert r.status_code == 500 and b"<cErreur>server_error</cErreur>" in r.get_data()
+    r = c.post("/api/bad", data="{nope", content_type="application/json")
+    assert (r.status_code, r.get_json()) == (400, {"error": "bad_request"})
+
+
+def test_an_unexpected_error_still_reaches_the_tests_and_the_debugger():
+    mini = Flask("mini-propagate")
+    mini.config["TESTING"] = True  # PROPAGATE_EXCEPTIONS left unset: Flask propagates under TESTING or debug
+    register_error_handlers(mini)
+
+    @mini.route("/api/bug")
+    def bug():
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        mini.test_client().get("/api/bug")
+
+
+def test_http_error_code_names():
+    from werkzeug.exceptions import BadRequest, InternalServerError, MethodNotAllowed, UnsupportedMediaType
+
+    from powererp.core.errors import http_error_code
+
+    assert http_error_code(MethodNotAllowed()) == "method_not_allowed"
+    assert http_error_code(BadRequest()) == "bad_request"
+    assert http_error_code(UnsupportedMediaType()) == "unsupported_media_type"
+    assert http_error_code(InternalServerError()) == "server_error"  # as the other server errors

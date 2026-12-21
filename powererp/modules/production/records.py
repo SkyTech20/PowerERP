@@ -165,7 +165,7 @@ class StepRecordService:
         key = (int(number(payload.get("iOpSeq"))), int(number(payload.get("iStep"))))
         step = next((s for s in self.recipe_steps(order) if _key(s) == key), None)
         if step is None:
-            raise AppError("unknown_ref", "iStep", 404)
+            raise AppError("unknown_ref", "iStep")  # a step the body names: 400, as the recipe's steps/check
         records = order.setdefault("records", [])
         if not condition_met(step.get("cCondition", ""), self._values(records)):
             raise AppError("step_not_applicable", "iStep", detail=step["cCondition"])

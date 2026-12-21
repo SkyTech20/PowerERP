@@ -48,7 +48,12 @@ def test_the_board_lists_the_recipe_steps_and_a_draft_has_none(client, order):
 
 
 def test_a_value_within_its_limits_is_kept_with_who_and_the_limits(client, order):
-    assert _record(client, order, (99, 10), "1").status_code == 404
+    unknown = _record(client, order, (99, 10), "1")  # 400 unknown_ref, as POST /recipes/<p>/<r>/steps/check
+    assert (unknown.status_code, unknown.get_json()["error"], unknown.get_json()["field"]) == (
+        400,
+        "unknown_ref",
+        "iStep",
+    )
     assert _record(client, order, WATER).get_json()["error"] == "required"
     assert _record(client, order, WATER, "abc").get_json()["error"] == "numeric"
     o = _record(client, order, WATER, "50,5").get_json()

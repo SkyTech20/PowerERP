@@ -107,6 +107,45 @@ def admin(app):
     return c
 
 
+def role(code, perms, active=True, is_admin=False):
+    """A role straight in the database (the Roles screen and its API come in A2)."""
+    from powererp import database
+    from powererp.models import Role, RolePermission
+
+    with database.session_scope() as s:
+        s.add(Role(code=code, desc_fr=code, desc_en=code, active=active, is_admin=is_admin))
+        s.flush()
+        s.add_all(RolePermission(role_code=code, permission=p) for p in perms)
+
+
+@pytest.fixture
+def login(app, admin):
+    """login(perms) -> a client logged in as a new user whose role has exactly these permissions."""
+    from powererp.core import permissions as P
+
+    count = {"n": 0}
+
+    def make(perms, active=True):
+        count["n"] += 1
+        code = f"R{count['n']}"
+        role(code, perms)
+        name = f"u{count['n']}"
+        r = admin.post("/api/users", json={"username": name, "name": name, "role": code, "password": "Secret-123"})
+        assert r.status_code == 201, r.get_json()
+        if not active:  # a role switched off after its users were given it
+            from powererp import database
+            from powererp.models import Role
+
+            with database.session_scope() as s:
+                s.get(Role, code).active = False
+        c = app.test_client()
+        r = c.post("/api/auth/login", json={"username": name, "password": "Secret-123"})
+        assert r.status_code == 200 and r.get_json()["permissions"] == P.clean(perms) or not active
+        return c
+
+    return make
+
+
 SNAPSHOT = "test_snapshot"
 
 

@@ -116,6 +116,11 @@ def test_unknown_lot_and_lots_lookup():
         s.trace("A", "")
         raise AssertionError("no error")
     except AppError as e:
+        assert (e.code, e.field, e.status) == ("required", "cLot", 400)  # no lot: required, not an unknown lot
+    try:
+        s.trace("A", "NOPE")
+        raise AssertionError("no error")
+    except AppError as e:
         assert (e.code, e.status) == ("unknown_lot", 404)
     assert s.lots("b") == [{"code": "B1", "label": "2"}]
     assert [p["code"] for p in s.products()] == ["A", "B", "C"]

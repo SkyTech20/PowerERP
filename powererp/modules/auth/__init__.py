@@ -39,6 +39,7 @@ from flask import Blueprint, Flask, current_app, g, jsonify, request, session
 from powererp.container import Container, container_of
 from powererp.core import permissions
 from powererp.core.http import json_payload
+from powererp.core.pagination import page_when_asked
 from powererp.core.security import current_username
 from powererp.core.values import text
 
@@ -263,8 +264,8 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
     @bp.route("/api/roles", methods=["GET", "POST"])
     def roles_collection():
         if request.method == "GET":
-            rows = roles.rows()
-            return jsonify({"total": len(rows), "page": 1, "size": len(rows), "items": rows})
+            # every role unless page / size are asked (the Roles screen shows them all)
+            return jsonify(page_when_asked(roles.rows(), request.args))
         return jsonify(roles.create(json_payload())), 201
 
     @bp.route("/api/roles/<code>", methods=["GET", "PUT", "DELETE"])
