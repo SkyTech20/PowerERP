@@ -102,7 +102,12 @@ def test_lookups_and_unknown_lot(client, made):
     assert [(r["code"], r["label"]) for r in lots] == [("MO1", f"{day(7)} · 155")]
     r = client.get("/api/traceability?product=PAIN-BL-675&lot=NOPE")
     assert r.status_code == 404 and r.get_json()["error"] == "unknown_lot"
-    assert client.get("/api/traceability?product=PAIN-BL-675").status_code == 404
+    # the product and the lot are required: 400 required (an unknown lot stays 404 unknown_lot, above)
+    for url in ("/api/traceability", "/api/traceability/export"):
+        r = client.get(url + "?product=PAIN-BL-675")
+        assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "cLot"})
+        r = client.get(url + "?lot=MO1")
+        assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "cProduct"})
 
 
 def test_export_is_a_spreadsheet(client, made):

@@ -57,7 +57,7 @@ def register(app: Flask, c: Container) -> None:
     @bp.route("/api/lot-status/hold", methods=["POST"])
     def lot_status_hold():
         body = json_payload()
-        return jsonify(lots.hold_many(body.get("lots") or [], text(body.get("cReason"))))
+        return jsonify(lots.hold_many(body.get("lots"), text(body.get("cReason"))))
 
     @bp.route("/api/nonconformances", methods=["GET", "POST"])
     def nonconformances():

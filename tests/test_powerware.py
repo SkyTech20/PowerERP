@@ -242,3 +242,49 @@ def test_powerware_open_opens_them_without_a_key_only(anon, client, monkeypatch)
     assert client.get(url).status_code == 200
     monkeypatch.delenv("ERP_API_KEY")
     _xml(anon.get(url))
+
+
+def test_get_stats_keeps_its_shape(client, anon, admin):
+    # getStats.p had no test (API audit): its fields and today's fixed values are pinned as SkyAI reads them
+    root = _xml(client.get(f"{PW}/getStats.p?COMPANY=MA2"))
+    assert _local(root) == "response"
+    fields = {_local(e): (e.text or "") for e in root}
+    assert list(fields) == [
+        "COMPANY",
+        "DateGenerationStats",
+        "TotalBonesCommandeNonFactures",
+        "TotalReceptionsNonFacturees",
+        "MontantTotalEnAttente",
+        "TotalFournisseurs",
+        "Devise",
+        "StatusSysteme",
+        "DerniereMAJ",
+    ]
+    unbilled = _all(_xml(client.get(f"{PW}/getUnbilledPO.p?COMPANY=MA2")), "ttPO")
+    assert fields["COMPANY"] == "MA2" and int(fields["TotalBonesCommandeNonFactures"]) == len(unbilled)
+    assert int(fields["TotalReceptionsNonFacturees"]) >= 0 and int(fields["TotalFournisseurs"]) > 0
+    assert (fields["MontantTotalEnAttente"], fields["Devise"], fields["StatusSysteme"]) == (
+        "0.00",
+        "CAD",
+        "Opérationnel",
+    )
+    assert fields["DerniereMAJ"] == "2025-09-19 10:30:00"  # fixed today (S4 of the API audit: not changed here)
+    assert len(fields["DateGenerationStats"]) == 19
+    default = {_local(e): e.text for e in _xml(client.get(f"{PW}/getStats.p"))}
+    assert default["COMPANY"] == "MA2"  # without COMPANY: MA2
+    assert anon.get(f"{PW}/getStats.p?COMPANY=MA2").status_code == 401
+    assert admin.get(f"{PW}/getStats.p?COMPANY=MA2").status_code == 401  # a session does not open the services
+
+
+def test_an_unexpected_error_of_a_service_is_logged_with_the_same_answer(app, client, monkeypatch, caplog):
+    from powererp.container import container_of
+
+    def boom(*_a, **_k):
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(container_of(app).get("purchase_orders"), "unbilled", boom)
+    r = client.get(f"{PW}/getUnbilledPO.p?COMPANY=MA2")
+    assert r.status_code == 500 and r.get_json() == {
+        "error": "Erreur lors de la récupération des bons de commande non facturés"
+    }  # the answer SkyAI already gets
+    assert "getUnbilledPO.p failed" in caplog.text and "database gone" in caplog.text  # and now the cause is kept

@@ -391,6 +391,6 @@ All endpoints return JSON. Lists accept `q` (search), `page`, `size`, `sort`, `d
 | Price lists / pricing | `GET/POST /api/price-lists`, `GET/PUT/DELETE /api/price-lists/<code>`; `GET /api/pricing?customer=&product=&qty=&uom=&date=` |
 | Sales invoices | `GET/POST /api/sales-invoices`, `GET/PUT/DELETE /api/sales-invoices/<no>`; `POST /api/sales-invoices/calc` and `/<no>/calc` (calculated, not saved); `POST /api/sales-invoices/<no>/check`, `/<no>/post`; `GET /api/sales-invoices/<no>/print?lang=` (HTML); `POST /api/sales-invoices/<no>/credit` (a credit note of it) |
 | Company profile | `GET /api/company`, `PUT /api/admin/company` (administrators) |
-| Other | `GET /api/health`, `GET /api/summary`, `GET /api/lookups/<suppliers\|gl\|cc\|po\|terms\|buyers\|taxcodes\|taxgroups\|uom\|categories\|products\|stockproducts\|warehouses\|locations\|customers\|customer_terms\|price_lists\|sellable_products>?q=`, `POST /api/reset`, `POST /api/clear` |
+| Other | `GET /api/health`, `GET /api/summary`, `GET /api/lookups/<kind>` (the view of a screen that uses that list, `LOOKUP_SCREENS` in `powererp/core/permissions.py`; administrators and the API key: every list) `<suppliers\|gl\|cc\|po\|terms\|buyers\|taxcodes\|taxgroups\|uom\|categories\|products\|stockproducts\|warehouses\|locations\|customers\|customer_terms\|price_lists\|sellable_products>?q=`, `POST /api/reset`, `POST /api/clear` |
 
 Errors come back as `{"error": "required" | "duplicate" | "numeric" | "not_found", "field": "..."}`.

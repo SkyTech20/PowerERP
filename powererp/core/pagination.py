@@ -48,6 +48,21 @@ def paginate(rows: Iterable[Mapping[str, Any]], search_fields: Iterable[str], ar
     return {"total": len(rows), "page": page, "size": size, "items": rows[start : start + size]}
 
 
+def page_when_asked(rows: Iterable[Mapping[str, Any]], args: Mapping[str, str]) -> dict:
+    """{"total", "page", "size", "items"} of rows already filtered and sorted: the page and size of the query string
+    when one of them is given (as paginate()), else every row on page 1 (the screens that show the whole list)."""
+    rows = list(rows)
+    if "page" not in args and "size" not in args:
+        return {"total": len(rows), "page": 1, "size": max(1, len(rows)), "items": rows}
+    try:
+        size = max(1, min(int(args.get("size", 25)), 500))
+        page = max(1, int(args.get("page", 1)))
+    except ValueError:
+        size, page = 25, 1
+    start = (page - 1) * size
+    return {"total": len(rows), "page": page, "size": size, "items": rows[start : start + size]}
+
+
 def paginate_request(rows: Iterable[Mapping[str, Any]], search_fields: Iterable[str]) -> dict:
     """paginate() with the query string of the current request."""
     from flask import request

@@ -99,3 +99,59 @@ def test_existing_demo_po_is_unchanged(client):
     assert po["cSupplierCode"] == "TECBUR"
     assert po["dTotalAmount"] == "6714.54"
     assert [l["dUnitCost"] for l in po["lines"]] == ["1250.00", "210.00"]
+
+
+def test_po_refuses_an_unknown_supplier_and_negative_lines(client):
+    # S1 of the API audit: these were saved (201 / 200)
+    r = new_po(client, cSupplierCode="NOPE")
+    assert (r.status_code, r.get_json()) == (400, {"error": "unknown_ref", "field": "cSupplierCode"})
+    line = {"cUnique": "1", "cProductcode": "ITEM-1", "dQuantity": "2", "dUnitCost": "10"}
+    for field, value in (("dQuantity", "-5"), ("dUnitCost", "-10")):
+        r = new_po(client, lines=[{"cProductDesc": ""}, {**line, field: value}])  # an empty line is not counted
+        assert (r.status_code, r.get_json()) == (
+            400,
+            {"error": "negative", "field": "lines", "detail": f"line 2: {field}"},
+        ), field
+    assert client.get("/api/purchase-orders/990001").status_code == 404  # nothing saved
+    assert new_po(client, lines=[{**line, "dQuantity": "0", "dUnitCost": "0"}]).status_code == 201  # zero: allowed
+
+    po = client.get("/api/purchase-orders/990001").get_json()
+    r = client.put("/api/purchase-orders/990001", json={**po, "cSupplierCode": "NOPE2"})
+    assert (r.status_code, r.get_json()) == (400, {"error": "unknown_ref", "field": "cSupplierCode"})
+    r = client.put("/api/purchase-orders/990001", json={**po, "lines": [{**line, "dQuantity": "-1"}]})
+    assert r.get_json() == {"error": "negative", "field": "lines", "detail": "line 1: dQuantity"}
+    r = client.put("/api/purchase-orders/990001", json={**po, "cSupplierCode": "papcen"})  # another supplier, any case
+    assert r.status_code == 200 and r.get_json()["cSupplierCode"].upper() == "PAPCEN"
+
+
+def test_po_number_must_stay_reachable(client):
+    # a "/" or a ".." made a PO that GET / DELETE /api/purchase-orders/<cPO> could no longer reach
+    for cpo in ("../x", "A/B", "..", ".5", "PO 1", "x" * 31, "PO..1"):
+        r = new_po(client, cpo=cpo)
+        assert (r.status_code, r.get_json()) == (400, {"error": "invalid_value", "field": "cPO"}), cpo
+    for cpo in ("990010", "PO-2026_01", "A.1"):
+        assert new_po(client, cpo=cpo).status_code == 201, cpo
+        assert client.get(f"/api/purchase-orders/{cpo}").status_code == 200, cpo
+        assert client.delete(f"/api/purchase-orders/{cpo}").status_code == 200, cpo
+
+
+def test_po_rules_need_the_po_rights(login):
+    viewer = login(["pur.po:view"])
+    assert viewer.get("/api/purchase-orders").status_code == 200
+    assert new_po(viewer).status_code == 403
+    assert viewer.put("/api/purchase-orders/500101", json={"cSupplierCode": "NOPE"}).status_code == 403
+
+
+def test_an_old_po_with_a_negative_line_still_saves_while_that_line_is_untouched(app, client):
+    from powererp import database
+    from powererp.container import container_of
+
+    line = {"cUnique": "1", "cProductcode": "ITEM-1", "dQuantity": "-2", "dUnitCost": "10"}
+    with database.unit_of_work():  # saved by a path the rule does not check (save(): apCreatePO.p, replenishment)
+        container_of(app).get("purchase_orders").save("990050", {"cSupplierCode": "TECBUR", "lines": [line]})
+    po = client.get("/api/purchase-orders/990050").get_json()
+    r = client.put("/api/purchase-orders/990050", json={**po, "cReference": "kept"})
+    assert r.status_code == 200, r.get_json()
+    changed = [{**po["lines"][0], "dQuantity": "-3"}]
+    r = client.put("/api/purchase-orders/990050", json={**po, "lines": changed})
+    assert r.get_json() == {"error": "negative", "field": "lines", "detail": "line 1: dQuantity"}

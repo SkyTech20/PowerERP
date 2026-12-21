@@ -67,7 +67,8 @@ def trusted_proxies() -> int:
 
 
 def create_app(database_url: str | None = None, dataset: str | None = None) -> Flask:
-    app = Flask("powererp", root_path=str(ROOT))
+    # static_folder=None: no Flask /static/<path> route; the screens' files are served by /assets/ only (system)
+    app = Flask("powererp", root_path=str(ROOT), static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = max_content_length()  # larger bodies: 413
     if trusted_proxies():
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxies())  # type: ignore[method-assign]
@@ -133,7 +134,7 @@ def _register_modules(app: Flask, c: Container, demo: DemoData) -> None:
 def demo_snapshot(dataset: str | None, scenario: str) -> dict:
     """The seed of every table for another scenario: the modules are registered on a scratch app, which prepares
     the demo data the same way as at start-up (nothing is written to the database)."""
-    scratch, c = Flask("powererp-seed", root_path=str(ROOT)), Container()
+    scratch, c = Flask("powererp-seed", root_path=str(ROOT), static_folder=None), Container()
     _register_modules(scratch, c, DemoData.load(dataset, scenario))
     return c.get("lifecycle").snapshot()
 

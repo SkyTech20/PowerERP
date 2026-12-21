@@ -199,3 +199,28 @@ def test_change_own_password(admin, app):
 
 def test_admin_password_from_env_works(anon):
     assert anon.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}).status_code == 200
+
+
+def test_language_of_the_user(admin, anon, client):
+    assert admin.post("/api/auth/lang", json={"lang": "fr"}).get_json() == {"ok": True}
+    assert admin.get("/api/auth/me").get_json()["lang"] == "fr"
+    # an unknown language was answered 200 and dropped (S5 of the API audit)
+    for lang in ("de", "", None):
+        r = admin.post("/api/auth/lang", json={"lang": lang})
+        assert (r.status_code, r.get_json()) == (400, {"error": "invalid_choice", "field": "lang"}), lang
+    assert admin.get("/api/auth/me").get_json()["lang"] == "fr"
+    assert admin.post("/api/auth/lang", json={"lang": "en"}).status_code == 200
+    assert anon.post("/api/auth/lang", json={"lang": "fr"}).status_code == 401
+    assert client.post("/api/auth/lang", json={"lang": "fr"}).status_code == 401  # the API key is no user
+
+
+def test_role_list_pages_when_asked_and_lists_every_role_otherwise(admin):
+    every = admin.get("/api/roles").get_json()  # the Roles screen shows every role
+    assert every["total"] >= 2 and (every["page"], every["size"], len(every["items"])) == (
+        1,
+        every["total"],
+        every["total"],
+    )
+    page = admin.get("/api/roles?size=1&page=2").get_json()
+    assert (page["total"], page["page"], page["size"]) == (every["total"], 2, 1)
+    assert page["items"] == every["items"][1:2]

@@ -84,3 +84,12 @@ def test_every_server_error_has_a_message_in_both_languages():
     for lang in ("en", "fr"):
         missing = sorted(c for c in codes if "err." + c not in keys[lang])
         assert not missing, (lang, missing)
+
+
+def test_the_files_are_served_by_assets_only(anon, admin):
+    # Flask's own /static/<path> served the same files behind the login (S5 of the API audit): removed
+    res = anon.get("/assets/js/main.js")
+    assert res.status_code == 200 and res.mimetype == "text/javascript"  # open: the login screen needs it
+    assert anon.get("/assets/js/nope.js").status_code == 404
+    assert admin.get("/static/js/main.js").status_code == 404
+    assert "static" not in {r.endpoint for r in admin.application.url_map.iter_rules()}

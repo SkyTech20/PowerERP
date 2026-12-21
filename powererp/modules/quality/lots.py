@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import copy
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 
 from powererp import schemas as S
 from powererp.core.errors import AppError
+from powererp.core.pagination import page_when_asked
 from powererp.core.values import now as business_now
 from powererp.core.values import quantity, text
 
@@ -133,7 +134,8 @@ class LotStatusService:
         # what needs a decision first, then by product and lot
         order = {s: i for i, s in enumerate(("on_hold", "quarantine", "rejected", RELEASED))}
         rows.sort(key=lambda r: (order[r["cStatus"]], r["cProduct"].upper(), r["cLot"].upper()))
-        return {"items": rows, "counts": counts, "total": len(rows)}
+        # every lot unless page / size are asked (the screen shows them all); counts: before the filters
+        return {**page_when_asked(rows, f), "counts": counts}
 
     def get(self, product: str, lot: str) -> Row:
         """One lot: its status, its stock and the history of its status."""
@@ -182,8 +184,13 @@ class LotStatusService:
             self.repo.update(row, [current["cProduct"], current["cLot"]])
         return self.get(row["cProduct"], row["cLot"])
 
-    def hold_many(self, lots: Iterable[Row], reason: str, status: str = "on_hold") -> Row:
-        """Put several lots on hold at once (the lots a recall reaches): the released ones change, the others stay."""
+    def hold_many(self, lots: Any, reason: str, status: str = "on_hold") -> Row:
+        """Put several lots on hold at once (the lots a recall reaches): the released ones change, the others stay.
+        `lots` is a list of {cProduct, cLot} (None: none); anything else is 400 invalid_body/lots."""
+        if lots is None:
+            lots = []
+        if not isinstance(lots, list) or not all(isinstance(ln, dict) for ln in lots):
+            raise AppError("invalid_body", "lots")
         if not text(reason):
             raise AppError("required", "cReason")
         if status not in S.LOT_STATUSES or status == RELEASED:

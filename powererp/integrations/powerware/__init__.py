@@ -87,6 +87,7 @@ def create_blueprint(c: Container) -> Blueprint:
                 return jsonify({"error": f"Réception {no_reception} non trouvée pour la compagnie {company}"}), 404
             return create_receiving_details_xml_response(reception)
         except Exception:
+            logger.exception("%s %s failed", request.method, request.path)  # same answer to SkyAI, cause in the log
             return jsonify({"error": "Erreur lors de la récupération des détails de réception"}), 500
 
     @bp.route(PW_PREFIX + "/getUnbilledPO.p", methods=["GET"])
@@ -102,6 +103,7 @@ def create_blueprint(c: Container) -> Blueprint:
                 rows = [po for po in rows if (po.get("cSupplierCode") or "").strip().upper() == supplier]
             return Response(build_dspo_xml(rows), mimetype=XML)
         except Exception:
+            logger.exception("%s %s failed", request.method, request.path)  # same answer to SkyAI, cause in the log
             return jsonify({"error": "Erreur lors de la récupération des bons de commande non facturés"}), 500
 
     @bp.route(PW_PREFIX + "/getUnbilledReceiving.p", methods=["GET"])
@@ -116,6 +118,7 @@ def create_blueprint(c: Container) -> Blueprint:
                 return jsonify({"error": f"Aucune réception non facturée trouvée pour la compagnie {company}"}), 404
             return create_dsreceiving_xml_response(rows)
         except Exception:
+            logger.exception("%s %s failed", request.method, request.path)  # same answer to SkyAI, cause in the log
             return jsonify({"error": "Erreur lors de la récupération des réceptions non facturées"}), 500
 
     @bp.route(PW_PREFIX + "/getGLaccounts.p", methods=["GET"])
@@ -137,6 +140,7 @@ def create_blueprint(c: Container) -> Blueprint:
                 return jsonify({"gl_accounts": gl, "cost_centers": cc})
             return create_gl_xml_response(gl, cc)
         except Exception:
+            logger.exception("%s %s failed", request.method, request.path)  # same answer to SkyAI, cause in the log
             return jsonify({"error": "Erreur lors de la récupération des comptes GL"}), 500
 
     @bp.route(PW_PREFIX + "/getPODetails.p", methods=["GET"])
@@ -156,6 +160,7 @@ def create_blueprint(c: Container) -> Blueprint:
                 return jsonify({"error": f"Bon de commande {po_number} non trouvé pour la compagnie {company}"}), 404
             return Response(build_dspodetail_xml(po.get("ttPOheader", {}), po.get("ttPOdetail", [])), mimetype=XML)
         except Exception:
+            logger.exception("%s %s failed", request.method, request.path)  # same answer to SkyAI, cause in the log
             return jsonify({"error": "Erreur lors de la récupération des détails du bon de commande"}), 500
 
     @bp.route(PW_PREFIX + "/getSupplierTerm.p", methods=["GET"])
@@ -181,6 +186,7 @@ def create_blueprint(c: Container) -> Blueprint:
                 return jsonify({"error": error_msg}), 404
             return create_supplier_xml_response(rows)
         except Exception:
+            logger.exception("%s %s failed", request.method, request.path)  # same answer to SkyAI, cause in the log
             return jsonify({"error": "Erreur lors de la récupération des termes fournisseurs"}), 500
 
     @bp.route(PW_PREFIX + "/getStats.p", methods=["GET"])
@@ -201,6 +207,7 @@ def create_blueprint(c: Container) -> Blueprint:
             }
             return create_xml_response(stats)
         except Exception:
+            logger.exception("%s %s failed", request.method, request.path)  # same answer to SkyAI, cause in the log
             return jsonify({"error": "Erreur lors du calcul des statistiques"}), 500
 
     def create_invoice():

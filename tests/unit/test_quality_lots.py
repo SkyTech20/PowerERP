@@ -101,3 +101,22 @@ def test_changes_are_checked(svc):
     assert e.value.code == "same_status"
     assert [c["label"] for c in svc.lot_choices("p1")] == ["On hold · 2027-01-01 · 5", "0"]
     assert svc.lot_choices("P1", "fr")[0]["label"] == "En attente · 2027-01-01 · 5"
+
+
+@pytest.mark.parametrize("lots", ["abc", [1, 2], [{"cProduct": "P1", "cLot": "L1"}, "L2"], {"cProduct": "P1"}])
+def test_hold_many_needs_a_list_of_lots(svc, lots):
+    with pytest.raises(AppError) as e:
+        svc.hold_many(lots, "recall")
+    assert (e.value.code, e.value.field, e.value.status) == ("invalid_body", "lots", 400)
+
+
+def test_hold_many_of_no_lots_changes_nothing(svc):
+    assert svc.hold_many(None, "recall") == {"changed": [], "kept": []}
+
+
+def test_the_lot_list_pages_only_when_asked(svc):
+    every = svc.lots({})
+    assert (every["page"], every["size"], len(every["items"])) == (1, every["total"], every["total"])
+    one = svc.lots({"size": "1", "page": "1"})
+    assert (one["total"], one["size"], one["items"]) == (every["total"], 1, every["items"][:1])
+    assert one["counts"] == every["counts"]

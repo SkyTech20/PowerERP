@@ -481,10 +481,12 @@ class AuthService:
         return version
 
     def set_lang(self, user: Row, lang: str) -> None:
-        if lang in LANGS:
-            u = database.current().get(User, user["id"])
-            if u is not None:
-                u.lang = lang
+        """Keep the language the user picked: en or fr (anything else: 400 invalid_choice/lang)."""
+        if lang not in LANGS:
+            raise AuthError("invalid_choice", "lang")
+        u = database.current().get(User, user["id"])
+        if u is not None:
+            u.lang = lang
 
     @staticmethod
     def secret_key() -> str:

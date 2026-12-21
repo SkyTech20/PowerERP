@@ -234,3 +234,26 @@ def test_the_quality_routes_follow_the_role(client, admin, bread):
     assert _status(other, "B1", "on_hold").status_code == 403
     assert other.post("/api/lot-status/hold", json={"lots": [], "cReason": "x"}).status_code == 403
     assert _nc(other).status_code == 403
+
+
+def test_hold_refuses_lots_that_are_not_a_list_of_lots(client, bread, login):
+    # B1 of the API audit: a string or a list of numbers was a 500 HTML page
+    for lots in ("abc", [1, 2], [{"cProduct": BREAD, "cLot": "B1"}, "B2"], {"cProduct": BREAD}):
+        r = client.post("/api/lot-status/hold", json={"lots": lots, "cReason": "recall"})
+        assert (r.status_code, r.get_json()) == (400, {"error": "invalid_body", "field": "lots"}), lots
+    assert _lot(client, "B1")["cStatus"] == "released"  # nothing changed
+    r = client.post("/api/lot-status/hold", json={"cReason": "recall"})  # no lots: nothing to hold
+    assert (r.status_code, r.get_json()) == (200, {"changed": [], "kept": []})
+    viewer = login(["qa.lots:view"])  # changing a status is the "change" right
+    assert viewer.post("/api/lot-status/hold", json={"lots": [], "cReason": "x"}).status_code == 403
+
+
+def test_the_lot_list_pages_when_asked_and_lists_every_lot_otherwise(client, bread):
+    every = client.get(f"/api/lot-status?product={BREAD}").get_json()
+    assert every["total"] >= 2 and len(every["items"]) == every["total"]  # the screen shows every lot
+    assert (every["page"], every["size"]) == (1, every["total"])
+    first = client.get(f"/api/lot-status?product={BREAD}&size=1").get_json()
+    second = client.get(f"/api/lot-status?product={BREAD}&size=1&page=2").get_json()
+    assert (first["total"], first["page"], first["size"], len(first["items"])) == (every["total"], 1, 1, 1)
+    assert first["items"][0] == every["items"][0] and second["items"][0] == every["items"][1]
+    assert first["counts"] == every["counts"]  # the counts of the status tabs do not follow the page

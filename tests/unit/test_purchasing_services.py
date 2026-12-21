@@ -1,6 +1,10 @@
 """Unit tests of the purchasing rules that need no database: invoice totals, PO and reception views."""
 
+import pytest
+
+from powererp.core.errors import AppError
 from powererp.modules.purchasing import InvoiceService, PurchaseOrderService, ReceptionService, compute_invoice
+from powererp.modules.purchasing.services import check_po_values
 
 NAMES = {"LUMPRO": "Lumen Pro"}
 
@@ -64,3 +68,40 @@ def test_reception_view_currency_falls_back_to_the_lines():
     }
     view = ReceptionService.view("7", (det, None))
     assert view["Devise"] == "USD" and view["lines"][0]["Montant"] == "8.00"
+
+
+def test_po_values_of_the_api():
+    def error(p, cpo=None):
+        with pytest.raises(AppError) as e:
+            check_po_values(p, cpo)
+        return e.value.code, e.value.field, e.value.detail
+
+    ok = {"lines": [{"cProductcode": "A", "dQuantity": "2", "dUnitCost": "0"}, {"cProductcode": ""}]}
+    check_po_values(ok, "500101")
+    check_po_values(ok, "PO-2026_01.A")
+    for cpo in ("../x", "a/b", "..", ".x", "PO..1", "a b", "", "x" * 31):
+        assert error(ok, cpo) == ("invalid_value", "cPO", None), cpo
+    bad = {"lines": [{"cProductDesc": ""}, {"cProductcode": "A", "dQuantity": "-1"}]}  # the empty line is dropped
+    assert error(bad) == ("negative", "lines", "line 2: dQuantity")
+    bad = {"lines": [{"cProductDesc": "freight", "dQuantity": "1", "dUnitCost": "-$5"}]}
+    assert error(bad) == ("negative", "lines", "line 1: dUnitCost")
+
+
+def test_po_supplier_of_the_api_must_exist():
+    pos = PurchaseOrderService(name_of, None)
+    pos._check_supplier("NOPE")  # no supplier lookup (unit tests, older callers): not checked
+    pos.find_supplier = lambda code: {"cCode": "LUMPRO"} if code.upper() == "LUMPRO" else None
+    pos._check_supplier("lumpro")
+    with pytest.raises(AppError) as e:
+        pos._check_supplier("NOPE")
+    assert (e.value.code, e.value.field) == ("unknown_ref", "cSupplierCode")
+
+
+def test_po_update_checks_only_the_lines_sent_new_or_changed():
+    old = [{"cProductcode": "A", "dQuantity": "-2", "dUnitCost": "5"}]  # saved before the rule (apCreatePO.p)
+    check_po_values({"lines": [{"cProductcode": "a", "dQuantity": "-2.0", "dUnitCost": "5.00"}]}, saved=old)
+    with pytest.raises(AppError) as e:  # the same line with another quantity: checked
+        check_po_values({"lines": [{"cProductcode": "A", "dQuantity": "-3", "dUnitCost": "5"}]}, saved=old)
+    assert (e.value.code, e.value.detail) == ("negative", "line 1: dQuantity")
+    with pytest.raises(AppError):  # a new line
+        check_po_values({"lines": [*old, {"cProductcode": "B", "dQuantity": "1", "dUnitCost": "-1"}]}, saved=old)

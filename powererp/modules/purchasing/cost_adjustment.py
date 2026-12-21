@@ -41,10 +41,10 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from powererp.core.errors import AppError
 from powererp.core.values import (
     amount,
     decimal_text,
+    filter_day,
     quantity,
     round_half_up,
     text,
@@ -291,16 +291,9 @@ def _day(value: Any) -> date | None:
 
 
 def _filter_day(value: Any, field: str) -> date | None:
-    """A date filter of the report: exactly YYYY-MM-DD (anything else, trailing text included: 400 invalid_date)."""
-    raw = text(value)
-    if not raw:
-        return None
-    try:
-        if len(raw) != 10:
-            raise ValueError(raw)
-        return date.fromisoformat(raw)
-    except ValueError:
-        raise AppError("invalid_date", field) from None
+    """A date filter of the report: values.filter_day (exactly YYYY-MM-DD, else 400 invalid_date) as a date."""
+    day = filter_day(value, field)
+    return date.fromisoformat(day) if day else None
 
 
 # ---------------------------------------------------------------------- service

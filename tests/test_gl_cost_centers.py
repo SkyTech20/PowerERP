@@ -108,3 +108,20 @@ def test_purchase_lines_check_account_and_cost_center(client):
         json={"NoBonCommande": "500301", "DateReception": "2026-10-02", "lines": [{**rec, "cCC1": "ZZ"}]},
     )
     assert r.get_json()["error"] == "unknown_cc"
+
+
+def test_cost_center_list_and_put(client, login):
+    assert client.post("/api/cost-centers", json={"cCC1": "700", "cDesc": "Production"}).status_code == 201
+    assert client.post("/api/cost-centers", json={"cCC1": "700", "cCC2": "710", "cDesc": "Ligne"}).status_code == 201
+    rows = client.get("/api/cost-centers?size=500").get_json()["items"]
+    assert {(r["cCC1"], r.get("cCC2") or "") for r in rows} >= {("700", ""), ("700", "710")}
+    r = client.put("/api/cost-centers/700", json={"cDesc": "Production générale"})
+    assert r.status_code == 200 and r.get_json()["cDesc"] == "Production générale"
+    r = client.put("/api/cost-centers/700/710", json={"cDesc": "Ligne sirop"})
+    assert r.status_code == 200 and r.get_json()["cDesc"] == "Ligne sirop"
+    assert client.put("/api/cost-centers/799", json={"cDesc": "x"}).status_code == 404
+    viewer = login(["gl.accounts:view"])
+    assert viewer.get("/api/cost-centers").status_code == 200
+    assert viewer.put("/api/cost-centers/700", json={"cDesc": "x"}).status_code == 403
+    assert viewer.put("/api/cost-centers/700/710", json={"cDesc": "x"}).status_code == 403
+    assert login(["inv.items:view"]).get("/api/cost-centers").status_code == 403

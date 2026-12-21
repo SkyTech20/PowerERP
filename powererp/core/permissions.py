@@ -5,13 +5,14 @@ A permission is "<screen>:<action>", e.g. "sales.invoices:post". The screens are
 have "create", "edit" and "delete"; some have their own actions (post, print, credit, approve, create_po).
 
 Each API route (Flask endpoint) is classified here:
-  OPEN_ENDPOINTS   any logged-in user (own account, lookups, dashboard, company header)
+  OPEN_ENDPOINTS   any logged-in user (own account, dashboard, company header)
   ADMIN_ENDPOINTS  the administrator role only (users, roles, backups, system settings, demo data, audit log,
                  personal data)
   a screen route   the permission of that screen; CRUD routes take the action from the HTTP method
                    (GET view, POST create, PUT edit, DELETE delete)
   a screen "read"  a GET another screen needs (the PO form reads the supplier): allowed with the view of
                    either screen
+  the lookups      GET /api/lookups/<kind> (LOOKUP_SCREENS): the view of a screen that owns or shows that list
 A route that is in none of these is refused (tests/test_permissions.py fails when one is added unclassified).
 """
 
@@ -95,7 +96,8 @@ SCREENS: tuple[Screen, ...] = (
         reads=("suppliers.supplier_item", "purchasing.po_item"),
     ),
     # Sales
-    Screen("sales.customers", "sales", crud=("sales.customers",)),
+    # the Price check panel of the customer form asks GET /api/pricing (sales.price_of)
+    Screen("sales.customers", "sales", crud=("sales.customers",), reads=("sales.price_of",)),
     Screen("sales.priceLists", "sales", crud=("sales.price_lists",), routes={"sales.price_of": "view"}),
     Screen(
         "sales.invoices",
@@ -276,7 +278,6 @@ OPEN_ENDPOINTS = frozenset(
         "auth.set_lang",
         "system.index",
         "system.assets",
-        "system.lookup",  # code + description lists of the form fields
         "system.summary",  # dashboard
         "sales.company_profile",  # header of the documents
         "sales.company_logo",  # printed on them
@@ -284,7 +285,6 @@ OPEN_ENDPOINTS = frozenset(
         "help.help_page",
         "help.help_item",
         "help.help_search",
-        "static",
     }
 )
 
@@ -318,6 +318,112 @@ ADMIN_ENDPOINTS = frozenset(
         "system.clear",
     }
 )
+
+
+# The code + description lists of the form fields (GET /api/lookups/<kind>, endpoint LOOKUP_ENDPOINT): the screens
+# whose view opens each one. First the screen that owns the data, then every screen whose form, grid, filter or
+# own page reads the list (static/js: `lookup: "<kind>"` of the resources, lookupRows / api("lookups/...") of the
+# screens; tests/js/forms.test.mjs and tests/test_permissions.py check that each use is listed). The administrator
+# role reads every list, the API key too (guard); a kind not listed here: the administrator role only.
+LOOKUP_ENDPOINT = "system.lookup"
+LOOKUP_SCREENS: Mapping[str, tuple[str, ...]] = {
+    # General ledger
+    "gl": (
+        "gl.accounts",
+        "admin.taxes",
+        "ap.invoices",
+        "inv.items",
+        "pur.po",
+        "pur.receptions",
+        "sales.invoices",
+    ),
+    "cc": ("gl.accounts", "inv.items", "prod.workcenters"),
+    "cc1": ("gl.accounts", "ap.invoices", "pur.po", "pur.receptions", "sales.invoices"),
+    "cc2": ("gl.accounts", "ap.invoices", "pur.po", "pur.receptions", "sales.invoices"),
+    "projects": ("gl.projects", "ap.invoices", "inv.items", "pur.po", "pur.receptions", "sales.invoices"),
+    # Accounts payable, purchasing
+    "suppliers": (
+        "ap.suppliers",
+        "ap.invoices",
+        "ap.ppv",
+        "inv.items",
+        "prod.operations",
+        "prod.workcenters",
+        "pur.po",
+        "pur.receptions",
+    ),
+    "terms": ("ap.suppliers",),
+    "buyers": ("ap.suppliers", "pur.po"),
+    "po": ("pur.po", "ap.invoices", "pur.receptions"),
+    "billable_receptions": ("pur.receptions", "ap.invoices"),
+    # Sales
+    "customers": ("sales.customers", "sales.invoices"),
+    "customer_terms": ("sales.customers", "sales.invoices"),
+    "customer_addresses": ("sales.customers", "sales.invoices"),
+    "price_lists": ("sales.priceLists", "sales.customers"),
+    "sellable_products": ("inv.items", "sales.customers", "sales.invoices", "sales.priceLists"),
+    "product_uoms": ("inv.items", "sales.invoices", "sales.priceLists"),
+    # Inventory
+    "products": ("inv.items", "prod.items", "prod.recipes", "qa.nc"),
+    "stockproducts": ("inv.items", "inv.count", "inv.movements", "inv.params"),
+    "stock_lots": ("inv.stock", "inv.movements"),
+    "uom": ("inv.setup", "inv.items", "prod.recipes"),
+    "categories": ("inv.setup", "inv.items", "sales.priceLists"),
+    "warehouses": (
+        "inv.warehouses",
+        "inv.count",
+        "inv.items",
+        "inv.movements",
+        "inv.params",
+        "inv.replenishment",
+        "inv.stock",
+        "inv.valuation",
+        "prod.orders",
+        "prod.recipes",
+        "prod.workcenters",
+        "pur.receptions",
+        "sales.customers",
+        "sales.invoices",
+    ),
+    "locations": (
+        "inv.warehouses",
+        "inv.count",
+        "inv.movements",
+        "inv.params",
+        "inv.stock",  # the stock by location, and the refusal of a location for a lot, as stock_lots
+        "prod.orders",
+        "prod.workcenters",
+        "pur.receptions",
+    ),
+    # Taxes
+    "taxcodes": ("admin.taxes",),
+    "taxgroups": ("admin.taxes", "inv.items", "sales.customers"),
+    # Production
+    "calendars": ("prod.calendars", "prod.resources", "prod.workcenters"),
+    "work_centers": ("prod.workcenters", "prod.operations", "prod.recipes", "prod.resources", "prod.setupmatrix"),
+    "resources": ("prod.resources", "prod.recipes", "prod.setupmatrix"),
+    "operations": ("prod.operations", "prod.recipes"),
+    "capabilities": ("prod.setup", "prod.operations", "prod.recipes", "prod.resources"),
+    "setup_families": ("prod.setup", "prod.items", "prod.setupmatrix"),
+    "downtime_reasons": ("prod.setup", "prod.resources"),
+    "scrap_reasons": ("prod.setup",),
+    "made_products": ("prod.recipes", "prod.orders"),
+    "approved_revisions": ("prod.recipes", "prod.orders"),
+    "traced_products": ("prod.traceability",),
+    "trace_lots": ("prod.traceability",),
+    # Quality
+    "lot_products": ("qa.lots",),
+    "lot_choices": ("qa.lots", "qa.nc"),
+    # "roles" (the Role field of the users): not listed, the administrator role only
+}
+
+
+def lookup_allowed(kind: str, perms: Iterable[str], admin: bool) -> bool:
+    """May a user with these permissions read the lookup `kind`? (the view of one of its LOOKUP_SCREENS)"""
+    if admin:
+        return True
+    have = set(perms)
+    return any(f"{screen}:view" in have for screen in LOOKUP_SCREENS.get(kind, ()))
 
 
 # The figures of the dashboard (/api/summary): the screen whose view shows each one.
@@ -370,7 +476,9 @@ _RULES, _READS = _index()
 
 def classified(endpoint: str) -> bool:
     """True when the endpoint has an access rule (used by the coverage test)."""
-    return endpoint in OPEN_ENDPOINTS or endpoint in ADMIN_ENDPOINTS or endpoint in _RULES
+    return (
+        endpoint in OPEN_ENDPOINTS or endpoint in ADMIN_ENDPOINTS or endpoint in _RULES or endpoint == LOOKUP_ENDPOINT
+    )
 
 
 def required(endpoint: str, method: str, args: Mapping[str, str]) -> list[str] | None:
@@ -392,6 +500,8 @@ def allowed(endpoint: str | None, method: str, args: Mapping[str, str], perms: I
     """May a user with these permissions (or the administrator role) call this endpoint?"""
     if endpoint is None or endpoint in OPEN_ENDPOINTS:
         return True  # no route (404) or open to every logged-in user
+    if endpoint == LOOKUP_ENDPOINT:
+        return lookup_allowed(args.get("kind", ""), perms, admin)
     if admin:
         return True
     if endpoint in ADMIN_ENDPOINTS:

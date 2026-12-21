@@ -184,6 +184,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         ),
     )
     pos.taxes = recs.taxes = taxes
+    pos.find_supplier = c.get("suppliers").find  # the POs of the API name an existing supplier
     billing = c.register("billing", BillingService(company_currency))
     invs = c.register("invoices", InvoiceService(supplier_name, billing, numbering, recs, company_currency))
     recs.refresh_billing = billing.refresh  # a reception edited is billed again from its new quantities

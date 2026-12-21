@@ -154,6 +154,20 @@ def now_local() -> datetime:
     return _clock().astimezone(business_tz()).replace(tzinfo=None, microsecond=0)
 
 
+def filter_day(value: Any, field: str) -> str:
+    """A date filter of a report or a card (?from=, ?to=): "" when empty, else exactly YYYY-MM-DD (anything else,
+    trailing text included: 400 invalid_date on `field`)."""
+    raw = text(value)
+    if not raw:
+        return ""
+    try:
+        if len(raw) != 10:
+            raise ValueError(raw)
+        return date.fromisoformat(raw).isoformat()
+    except ValueError:
+        raise AppError("invalid_date", field) from None
+
+
 def today_date() -> date:
     """Today in the business time zone (the date a user sees on the screen, decision 0016's localDate)."""
     return now_local().date()

@@ -206,6 +206,9 @@ window.ERP_I18N = {
     "err.invalid_value": "This value is not valid.",
     "err.server_error": "The server could not save the change. Please try again.",
     "err.too_large": "The data sent is too large.",
+    "err.method_not_allowed": "This action is not available here.",
+    "err.bad_request": "The request could not be read. Reload the page and try again.",
+    "err.unsupported_media_type": "This type of data is not accepted.",
     "err.csrf": "The request was refused (security check). Reload the page and try again.",
     "err.form": "Please correct the highlighted fields.",
 
@@ -676,6 +679,9 @@ window.ERP_I18N = {
     "err.invalid_value": "Cette valeur n'est pas valide.",
     "err.server_error": "Le serveur n'a pas pu enregistrer la modification. Veuillez réessayer.",
     "err.too_large": "Les données envoyées sont trop volumineuses.",
+    "err.method_not_allowed": "Cette action n'est pas disponible ici.",
+    "err.bad_request": "La requête n'a pas pu être lue. Rechargez la page et réessayez.",
+    "err.unsupported_media_type": "Ce type de données n'est pas accepté.",
     "err.csrf": "La requête a été refusée (contrôle de sécurité). Rechargez la page et réessayez.",
     "err.form": "Veuillez corriger les champs en surbrillance.",
 

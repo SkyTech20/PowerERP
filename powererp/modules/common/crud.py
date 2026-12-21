@@ -60,7 +60,14 @@ class CrudService:
         return self.repo.all()
 
     def find(self, *key_values: str) -> Row | None:
-        return self.repo.get(*key_values)
+        """The record of this key, or None; a key no record can have (a date key that is not a date) is None too,
+        so GET / PUT / DELETE of the routes answer 404 for it, not 400 invalid_value."""
+        try:
+            return self.repo.get(*key_values)
+        except AppError as err:
+            if err.code != "invalid_value":
+                raise
+            return None
 
     def get(self, *key_values: str) -> Row:
         row = self.find(*key_values)

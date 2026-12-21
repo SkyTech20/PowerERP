@@ -3,14 +3,19 @@
 Body: {"error": code, "field": field (optional), "detail": detail (optional)} with the HTTP status of the error.
 A database error raised by a statement is 409 {"error": "conflict"} when another transaction caused it (see
 is_conflict), else 500 {"error": "server_error"}; the request's session is then rolled back (status >= 400).
+Any other HTTP error under /api is {"error": <its name in snake case>} ("method_not_allowed" for 405), and an
+unexpected exception is logged and answered 500 {"error": "server_error"}: never Flask's HTML page. The PowerWARE
+services (/cgi-bin/) answer these errors with their XML ttError (error_response).
 """
 
 from __future__ import annotations
 
 import logging
+import re
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, current_app, jsonify, request
 from sqlalchemy.exc import DBAPIError
+from werkzeug.exceptions import HTTPException
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +77,20 @@ def error_response(code: str, status: int) -> Response:
     return response
 
 
+def http_error_code(err: HTTPException) -> str:
+    """The code of a Werkzeug HTTP error: its name in snake case ("Method Not Allowed" -> "method_not_allowed");
+    a 500 is "server_error", as the other server errors."""
+    if err.code == 500:
+        return "server_error"
+    name = (err.name or "error").lower()
+    return re.sub(r"[^a-z0-9]+", "_", name).strip("_") or "error"
+
+
+def _api_path() -> bool:
+    """The paths that always answer an error body of the API: /api (JSON) and /cgi-bin/ (XML ttError)."""
+    return request.path.startswith(("/api/", "/cgi-bin/")) or request.path == "/api"
+
+
 def register_error_handlers(app: Flask) -> None:
     @app.errorhandler(AppError)
     def _app_error(err: AppError):
@@ -84,6 +103,30 @@ def register_error_handlers(app: Flask) -> None:
     @app.errorhandler(413)
     def _too_large(_err):
         return error_response("too_large", 413)  # body over MAX_CONTENT_LENGTH (ERP_MAX_CONTENT_LENGTH)
+
+    @app.errorhandler(HTTPException)
+    def _http_error(err: HTTPException):
+        """Any other HTTP error (405 method_not_allowed, 400 bad_request...): {"error": code} under /api, the XML
+        ttError under /cgi-bin/; the other paths (the page, its files) keep Werkzeug's answer."""
+        if not _api_path() or err.code is None:
+            return err
+        response = error_response(http_error_code(err), err.code)
+        allowed = getattr(err, "valid_methods", None)  # 405: the methods the route takes
+        if allowed:
+            response.headers["Allow"] = ", ".join(allowed)
+        return response
+
+    @app.errorhandler(Exception)
+    def _unexpected(err: Exception):
+        """An error no rule expected (a bug): logged with its traceback, answered 500 server_error (JSON, or the
+        XML ttError under /cgi-bin/), never Flask's HTML page; the request's session is rolled back (status >= 400).
+        When Flask propagates exceptions (PROPAGATE_EXCEPTIONS, by default under TESTING or debug) it is raised
+        again, as without this handler: the tests and the debugger see it."""
+        propagate = current_app.config.get("PROPAGATE_EXCEPTIONS")
+        if propagate or (propagate is None and (current_app.testing or current_app.debug)):
+            raise err
+        logger.exception("%s %s: unexpected error", request.method, request.path)
+        return error_response("server_error", 500)
 
     @app.errorhandler(DBAPIError)
     def _database_error(err: DBAPIError):

@@ -149,6 +149,59 @@ test("every screen opens from a menu entry (its permissions are the entry's)", a
   assert.equal(menuItemOf(RES.users).admin, true);
 });
 
+test("every lookup of a screen is open to the view of that screen (LOOKUP_SCREENS of permissions.py)", async () => {
+  // the server answers /api/lookups/<kind> only to the screens listed for that kind: a lookup a form reads but its
+  // screen is not listed for would leave the select empty (lookupRows drops the 403)
+  const { menuItemOf } = await import(pathToFileURL(join(STATIC, "js", "menu.js")).href);
+  const py = readFileSync(join(STATIC, "..", "powererp", "core", "permissions.py"), "utf-8");
+  const block = py.slice(py.indexOf("LOOKUP_SCREENS:"), py.indexOf("\n}\n", py.indexOf("LOOKUP_SCREENS:"))).replace(/#.*$/gm, "");
+  const allowed = {};
+  for (const [, kind, list] of block.matchAll(/"([a-z_0-9]+)":\s*\(([^)]*)\)/g)) allowed[kind] = [...list.matchAll(/"([\w.]+)"/g)].map((m) => m[1]);
+  assert.ok(Object.keys(allowed).length > 30, "LOOKUP_SCREENS not found in permissions.py");
+  const kindsOf = (o, found, depth = 0) => {
+    if (!o || typeof o !== "object" || depth > 8) return found;
+    if (Array.isArray(o)) { o.forEach((x) => kindsOf(x, found, depth + 1)); return found; }
+    for (const [k, v] of Object.entries(o)) {
+      if (k === "lookup" && typeof v === "string") found.add(v);
+      else if (typeof v === "object") kindsOf(v, found, depth + 1);
+    }
+    return found;
+  };
+  // the hand-written parts of a resource (panel, panels, bind, html...): the lookups their code reads
+  const CALL = /(?:lookups\/|lookupRows\(")([a-z_0-9]+)/g;
+  const calledBy = (o, found, seen, depth = 0) => {
+    if (o == null || depth > 8 || seen.has(o)) return found;
+    if (typeof o === "function") {
+      seen.add(o);
+      for (const m of o.toString().matchAll(CALL)) found.add(m[1]);
+      return found;
+    }
+    if (typeof o !== "object") return found;
+    seen.add(o);
+    for (const v of Object.values(o)) calledBy(v, found, seen, depth + 1);
+    return found;
+  };
+  const missing = [];
+  const reached = new Set();
+  for (const [key, R] of Object.entries(RES)) {
+    const item = menuItemOf(R);
+    const called = calledBy(R, new Set(), new Set());
+    called.forEach((k) => reached.add(k));
+    if (!item || item.admin) continue; // an administrator reads every lookup
+    for (const kind of new Set([...kindsOf(R, new Set()), ...called])) {
+      if (!(allowed[kind] || []).includes(item.k)) missing.push(`${kind}: ${item.k} (${key})`);
+    }
+  }
+  assert.deepEqual(missing.sort(), []);
+  // a call written in resources/*.js that no resource reaches (a helper outside it) could not be checked above
+  for (const f of readdirSync(join(STATIC, "js", "resources"))) {
+    for (const m of readFileSync(join(STATIC, "js", "resources", f), "utf-8").matchAll(CALL)) {
+      assert.ok(reached.has(m[1]), `${f}: lookups/${m[1]} is read outside the functions of a resource`);
+    }
+  }
+  assert.ok(reached.has("sellable_products") && reached.has("locations"), "the panels' lookups were not found");
+});
+
 test("a production order: another product takes its own recipe and warehouse; every status has its texts", async () => {
   const P = await import(pathToFileURL(join(STATIC, "js", "resources", "production.js")).href);
   const m = { cProduct: "B", cRevision: "A", cWarehouse: "W1", dQty: "5" };
