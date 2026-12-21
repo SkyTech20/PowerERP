@@ -56,7 +56,8 @@ def test_every_import_points_to_an_existing_export():
         for names, target in re.findall(r'^import \{ ([^}]+) \} from "([^"]+)";', text, re.M):
             module = (path.parent / target).resolve()
             assert module in exports, (path.name, target)
-            missing = {n.strip() for n in names.split(",")} - exports[module]
+            # "icon as svg": the name exported is the one before "as"
+            missing = {n.split(" as ")[0].strip() for n in names.split(",")} - exports[module]
             assert not missing, (path.name, target, missing)
 
 

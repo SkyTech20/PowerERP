@@ -1,5 +1,6 @@
 /* PowerERP: Products, taxes and inventory: list / form definitions. */
 import { $, CURRENCIES, api, enc, esc, fmtDateTime, lang, localDate, money, num, numOnly, onDateFilter, statusBadge, t, toast, yesNo } from "../core.js";
+import { icon } from "../icons.js";
 import { RES } from "../registry.js";
 import { canOpen } from "../routes.js";
 import { setPrefill } from "../state.js";
@@ -312,7 +313,7 @@ Object.assign(RES, {
         const rows = (m.stock || []).map((s) => `<tr><td>${esc(s.cWarehouse)}</td><td>${esc(s.cWarehouseName)}</td><td class="num">${esc(qtyFmt(s.dQtyOnHand))}</td><td class="num">${esc(qtyFmt(s.dQtyReserved))}</td><td class="num">${esc(qtyFmt(s.dQtyAvailable))}</td><td class="num">${esc(qtyFmt(s.dReorderPoint))}</td><td class="num">${esc(money(s.dValue))}</td></tr>`).join("");
         return `<div class="card"><div class="card-head"><h2>${esc(t("prod.stock"))}</h2>
             <span class="muted">${esc(t("prod.stockSummary", { oh: qtyFmt(m.dQtyOnHand), av: qtyFmt(m.dQtyAvailable), oo: qtyFmt(m.dQtyOnOrder), u: m.cStockUOM }))}</span>
-            <span style="margin-left:auto;display:flex;gap:8px"><button class="btn small" id="prodMove">＋ ${esc(t("inv.newMovement"))}</button><a class="btn small" href="#/inv/stock">${esc(t("menu.inv.stock"))} →</a></span></div>
+            <span style="margin-left:auto;display:flex;gap:8px"><button class="btn small" id="prodMove">${icon("plus", 14)} ${esc(t("inv.newMovement"))}</button><a class="btn small" href="#/inv/stock">${esc(t("menu.inv.stock"))} ${icon("arrow-right", 14)}</a></span></div>
           ${rows ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("f.inv.cWarehouse"))}</th><th></th><th class="num">${esc(t("f.inv.dQtyOnHand"))}</th><th class="num">${esc(t("f.inv.dQtyReserved"))}</th><th class="num">${esc(t("f.inv.dQtyAvailable"))}</th><th class="num">${esc(t("f.par.dReorderPoint"))}</th><th class="num">${esc(t("f.inv.dValue"))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
             : `<div class="empty">${esc(t("prod.noStock"))}</div>`}</div>`;
       },

@@ -2,6 +2,7 @@
    Generate locations (every aisle x rack x level x bin of the ranges typed, coded zone-aisle-rack-level-bin). */
 import { $, $$, api, enc, esc, t, toast } from "../core.js";
 import { canOn } from "../routes.js";
+import { icon } from "../icons.js";
 import { RES } from "../registry.js";
 import { setPrefill } from "../state.js";
 
@@ -58,7 +59,7 @@ function generatorHtml() {
         ${ranges}
       </div>
       <div class="gen-result" id="genResult" aria-live="polite"></div>
-      <div class="gen-actions"><button type="button" class="btn" id="genPreview">👁 ${esc(t("wh.gen.preview"))}</button>
+      <div class="gen-actions"><button type="button" class="btn" id="genPreview">${icon("eye", 16)} ${esc(t("wh.gen.preview"))}</button>
         <button type="button" class="btn primary" id="genRun" disabled>${esc(t("wh.gen.run"))}</button>
         <button type="button" class="btn" id="genClose">${esc(t("common.cancel"))}</button></div>
     </div></div>`;
@@ -71,8 +72,8 @@ export const warehouseLocationsPanel = {
   html: () => `<div class="card" id="whLoc"><div class="card-head"><h2>${esc(t("wh.tab.locations"))}</h2>
       <span class="help muted" id="whLocCount"></span>
       <div class="loc-actions" id="whLocActions" hidden>
-        <button type="button" class="btn small" id="whLocNew">＋ ${esc(t("loc.new"))}</button>
-        <button type="button" class="btn small" id="whLocGen">⚙ ${esc(t("wh.gen.title"))}</button></div></div>
+        <button type="button" class="btn small" id="whLocNew">${icon("plus", 14)} ${esc(t("loc.new"))}</button>
+        <button type="button" class="btn small" id="whLocGen">${icon("settings", 14)} ${esc(t("wh.gen.title"))}</button></div></div>
     <div class="toolbar" id="whLocTools" hidden><input type="search" id="whLocFind" data-help-f="locFind" aria-label="${esc(t("wh.loc.find"))}" placeholder="${esc(t("wh.loc.find"))}"></div>
     <div id="whLocBody"><div class="empty">${esc(t("common.loading"))}</div></div></div>${generatorHtml()}`,
   async bind(model, ctx) {

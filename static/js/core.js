@@ -161,7 +161,8 @@ export function toast(msg, kind) {
   setTimeout(() => el.remove(), 3200);
 }
 
-export const yesNo = (v) => `<span class="badge ${v ? "yes" : "no"}">${esc(t(v ? "common.yes" : "common.no"))}</span>`;
+// "No" is neutral (badge off), not an error: .badge.no stays the red of a shortage or a refusal
+export const yesNo = (v) => `<span class="badge ${v ? "yes" : "off"}">${esc(t(v ? "common.yes" : "common.no"))}</span>`;
 export const statusBadge = (v) => `<span class="badge ${esc(v)}">${esc(t("status." + v))}</span>`;
 export const sourceBadge = (v) => `<span class="badge ${esc(v)}">${esc(t("source." + v))}</span>`;
 export const enc = encodeURIComponent;

@@ -107,6 +107,7 @@ test("esc and the badges escape what they show", () => {
   assert.ok(!b.includes("<script>") && b.includes("&quot;&gt;&lt;script&gt;"), b);
   assert.ok(!C.sourceBadge("<x>").includes("<x>"));
   assert.equal(C.yesNo(true), '<span class="badge yes">Yes</span>');
+  assert.equal(C.yesNo(false), '<span class="badge off">No</span>'); // neutral, not the red of .badge.no
   assert.equal(C.statusBadge("<b>"), '<span class="badge &lt;b&gt;">&lt;i&gt;bold&lt;/i&gt;</span>'); // the text too
 });
 

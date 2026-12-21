@@ -3,6 +3,7 @@
    #/help/<code>      the page of the item's screen, scrolled to the item (sales.invoices.post)
    The server sends only the screens and items the user's role may see. */
 import { $, $$, api, enc, esc, lang, t } from "../core.js";
+import { icon } from "../icons.js";
 import { MENU } from "../routes.js";
 import { debouncer, navGuard, onLeave } from "../state.js";
 
@@ -36,7 +37,7 @@ export function tocHtml(toc, current) {
 
 const badge = (it) => (it.untranslated ? ` <span class="badge">${esc(t("help.untranslated"))}</span>` : "");
 // A small button that copies the link of an item (its code is in the tip: support and the AI quote it)
-const linkButton = (code) => `<button type="button" class="help-link" data-copy-help="${esc(code)}" title="${esc(t("help.copyLink"))} · ${esc(code)}" aria-label="${esc(t("help.copyLink"))}">🔗</button>`;
+const linkButton = (code) => `<button type="button" class="help-link" data-copy-help="${esc(code)}" title="${esc(t("help.copyLink"))} · ${esc(code)}" aria-label="${esc(t("help.copyLink"))}">${icon("link", 14)}</button>`;
 
 // The items of a page: a section (level 2) is a heading and its text; the fields under it (level 3 and more)
 // are a list of definitions, name on the left and text on the right.
@@ -105,7 +106,7 @@ export function helpView(code) {
     const home = page.screen === INTRO;
     const crumbs = home ? "" : `<div class="crumbs"><a href="#/help">${esc(t("help.title"))}</a> › ${esc(moduleName(moduleOf(page.screen)))}</div>`;
     const route = home ? "" : screenRoute(page.screen);
-    const open = route ? `<a class="btn" href="#${route}">${esc(t("help.openScreen"))} →</a>` : "";
+    const open = route ? `<a class="btn" href="#${route}">${esc(t("help.openScreen"))} ${icon("arrow-right", 16)}</a>` : "";
     return `<div class="help-head">${crumbs}<div class="help-head-row"><h1>${esc(home ? t("help.title") : top ? top.title : "")}${top ? badge(top) : ""}</h1>${open}</div>
       ${home ? `<p class="help-lead">${esc(t("help.subtitle"))}</p>` : top && top.html ? `<div class="help-body help-lead">${top.html}</div>` : ""}</div>`;
   }
@@ -131,7 +132,7 @@ export function helpView(code) {
     $("#view").innerHTML = `<div class="help-layout">
         <nav class="help-toc" aria-label="${esc(t("help.contents"))}">${tocHtml(toc, page.screen)}</nav>
         <div class="help-main">
-          <div class="help-search"><span class="help-search-icon" aria-hidden="true">⌕</span>
+          <div class="help-search"><span class="help-search-icon" aria-hidden="true">${icon("search", 18)}</span>
             <input type="search" id="helpSearch" placeholder="${esc(t("help.search.ph"))}" value="${esc(query)}" aria-label="${esc(t("help.search.ph"))}">
             <kbd title="${esc(t("help.search.key"))}">/</kbd></div>
           ${results ? "" : head()}

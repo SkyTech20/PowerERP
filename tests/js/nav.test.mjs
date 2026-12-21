@@ -12,6 +12,9 @@ const STATIC = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "static
 globalThis.window = { addEventListener() {}, scrollTo() {} };
 const files = readdirSync(STATIC).filter((f) => /^i18n.*\.js$/.test(f)).sort((a, b) => (a === "i18n.js" ? -1 : b === "i18n.js" ? 1 : a.localeCompare(b)));
 for (const f of files) vm.runInThisContext(readFileSync(join(STATIC, f), "utf-8"), { filename: f });
+const { icon } = await import(pathToFileURL(join(STATIC, "js", "icons.js")).href);
+const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"); // an icon's svg inside a RegExp
+const GEAR = reEsc(icon("settings", 16)), WARN = reEsc(icon("alert", 16)); // the ⚙ / ⚠ of a line
 globalThis.localStorage = { getItem: () => "en", setItem() {} };
 
 // ---- a stand-in for the page: one element per selector, all of them "on the page"
@@ -498,10 +501,10 @@ test("lines: the accounting is not a column; each line has its row under it, clo
     assert.match(html, /<label for="sl-lines-0-cGL">GL<\/label><select data-lf="cGL" data-lookup="gl"\s+id="sl-lines-0-cGL"/);
     assert.match(html, /<label for="sl-lines-1-cProject">/);
     // line 1 has its GL: ⚙ "Accounting"; line 2 has none: ⚠ "No GL account"
-    assert.match(html, /class="sub-btn" data-sub-toggle="0" aria-expanded="false" aria-controls="sub-lines-0"\s+title="Accounting" aria-label="Accounting">⚙</);
-    assert.match(html, /class="sub-btn warn" data-sub-toggle="1" aria-expanded="false" aria-controls="sub-lines-1"\s+title="No GL account" aria-label="Accounting — No GL account">⚠</);
+    assert.match(html, new RegExp(String.raw`class="sub-btn" data-sub-toggle="0" aria-expanded="false" aria-controls="sub-lines-0"\s+title="Accounting" aria-label="Accounting">` + GEAR + "<"));
+    assert.match(html, new RegExp(String.raw`class="sub-btn warn" data-sub-toggle="1" aria-expanded="false" aria-controls="sub-lines-1"\s+title="No GL account" aria-label="Accounting — No GL account">` + WARN + "<"));
     // a new empty line (no product yet) has no ⚠: only the lines the totals list
-    assert.match(html, /class="sub-btn" data-sub-toggle="2"[^>]*>⚙</);
+    assert.match(html, new RegExp(`class="sub-btn" data-sub-toggle="2"[^>]*>${GEAR}<`));
     assert.match(html, /data-sub-all aria-pressed="false" style="margin-left:auto">Show accounting</);
     // the titles over the ⚙ and ✕ columns
     assert.match(html, /<th class="sub-col btn-col">Accounting<\/th><th class="del-col btn-col">Delete<\/th><\/tr><\/thead>/);
@@ -579,7 +582,7 @@ test("lines: a save refused on a field of the accounting opens that line's row o
     clickOn('[data-grid="lines"]', "data-sub-toggle", { subToggle: "0" });
     v.render();
     assert.match(subRow(0), /hidden/);
-    assert.match(view(), /class="sub-btn warn" data-sub-toggle="0"[^>]*>⚙</);
+    assert.match(view(), new RegExp(`class="sub-btn warn" data-sub-toggle="0"[^>]*>${GEAR}<`));
     // an error no column claims (a tax group of a line): the toast only, no line marked, nothing opened
     el("#saveBtn").disabled = false;
     el("#saveBtn").on.click();
@@ -611,18 +614,46 @@ test("lines: a GL picked in the row turns ⚠ into ⚙ in place", async () => {
     const btn = el('[data-sub-toggle="1"]');
     gl.value = "4000";
     gl.on.change(); // bindLookup: the GL picked
-    assert.equal(btn.textContent, "⚙");
+    assert.equal(btn.innerHTML, icon("settings", 16));
     assert.equal(btn.className, "sub-btn");
     assert.equal(btn.title, "Accounting");
     assert.equal(btn.attrs["aria-label"], "Accounting");
     gl.value = "";
     gl.on.change(); // cleared: ⚠ again
-    assert.deepEqual([btn.textContent, btn.className, btn.title, btn.attrs["aria-label"]], ["⚠", "sub-btn warn", "No GL account", "Accounting — No GL account"]);
+    assert.deepEqual([btn.innerHTML, btn.className, btn.title, btn.attrs["aria-label"]], [icon("alert", 16), "sub-btn warn", "No GL account", "Accounting — No GL account"]);
     desc.value = "Fluorescent tube T8";
     desc.on.input(); // a Description typed: nothing drawn under the product
     assert.ok(!els.has('[data-name="cProduct"]'));
   } finally {
     [card.querySelectorAll, subTr.querySelectorAll] = was;
+    document.querySelector = realQuery;
+    calls = [];
+  }
+});
+
+test("form: Delete, Cancel and Save are in the bar under the form, not in the page head; a locked record has no bar", async () => {
+  const query = document.querySelector;
+  document.querySelector = (sel) => (sel === "#totals" ? null : el(sel));
+  try {
+    await openForm("categories", "CAT1", { cCode: "CAT1", cDescFR: "Vis" });
+    const html = el("#view").innerHTML;
+    const head = html.slice(0, html.indexOf('<form id="form"'));
+    const bar = html.slice(html.indexOf('<div class="form-bar">'));
+    assert.ok(html.includes('<div class="form-bar">'), "the bar is drawn");
+    for (const id of ['id="deleteBtn"', 'id="saveBtn"', "data-home>Cancel</a>"]) {
+      assert.ok(bar.includes(id), id + " in the bar");
+      assert.ok(!head.includes(id), id + " not in the page head");
+    }
+  } finally {
+    document.querySelector = query;
+    calls = [];
+  }
+  totalsOf("salesinvoices");
+  try {
+    await openForm("salesinvoices", "5", salesInvoice({ cStatus: "posted" }));
+    assert.doesNotMatch(view(), /class="form-bar"/);
+    assert.doesNotMatch(view(), /id="saveBtn"/);
+  } finally {
     document.querySelector = realQuery;
     calls = [];
   }
@@ -659,7 +690,7 @@ test("lines: the PO, the reception and the supplier invoice have the same row; t
       for (const f of ["cGL", "cCC1", "cCC2", "cProject"]) assert.doesNotMatch(html, new RegExp(`<th[^>]*data-col="${f}"`), `${key} ${f}`);
       assert.match(subRow(0), /hidden/, key);
       assert.match(html, /<label for="sl-lines-0-cCC2">/, key);
-      assert.match(html, new RegExp(`data-sub-toggle="0"[^>]*>${rec.lines[0].cGL ? "⚙" : "⚠"}<`), key);
+      assert.match(html, new RegExp(`data-sub-toggle="0"[^>]*>${rec.lines[0].cGL ? GEAR : WARN}<`), key);
       assert.match(html, /<div class="totals" id="totals">/, key);
       // the totals: the warnings and the note on the left of the table
       const totals = el("#totals").innerHTML;

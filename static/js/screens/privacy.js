@@ -2,6 +2,7 @@
    anonymize it; the person in charge, where the data is hosted and the retention rule. */
 import { $, $$, api, enc, esc, fmtDateTime, fmtInt, lang, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { icon } from "../icons.js";
 import { debouncer, navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
@@ -80,8 +81,8 @@ export function privacyView() {
       const refusal = f.refusal ? `<div class="alert warn">${esc(t("pv.refusal." + f.refusal))}</div>` : "";
       return `<div class="card" id="pvFile"><div class="card-head"><h2>${esc(t("pv.fileOf", { n: p.name || f.ref }))}</h2>${kindBadge(f.kind)}</div><div class="card-body">
         <div class="pv-actions">
-          <a class="btn primary" href="${exp("xlsx")}" download data-help-f="export">⬇ ${esc(t("pv.exportXlsx"))}</a>
-          <a class="btn" href="${exp("json")}" download data-help-f="exportJson">⬇ ${esc(t("pv.exportJson"))}</a>
+          <a class="btn primary" href="${exp("xlsx")}" download data-help-f="export">${icon("download", 16)} ${esc(t("pv.exportXlsx"))}</a>
+          <a class="btn" href="${exp("json")}" download data-help-f="exportJson">${icon("download", 16)} ${esc(t("pv.exportJson"))}</a>
           <button type="button" class="btn danger" id="pvAnon" data-help-f="anonymize" ${f.canAnonymize && !busy ? "" : "disabled"}>${esc(t("pv.anonymize"))}</button>
         </div>${refusal}
         <div class="pv-grid">

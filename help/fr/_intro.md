@@ -6,9 +6,9 @@ Cette aide explique chaque écran de PowerERP, champ par champ. Elle ne montre q
 
 - **Sommaire :** à gauche, les écrans regroupés par module, dans l'ordre du menu.
 - **Recherche :** tapez quelques mots dans la boîte de recherche (les accents et les majuscules ne comptent pas). La recherche trouve aussi un élément par son code, par exemple `sales.invoices.post`.
-- **Lien vers un élément :** passez la souris sur un élément et cliquez sur 🔗 pour copier son lien. Le lien ouvre l'aide directement à cet élément, pour l'envoyer à un collègue ou au soutien. Chaque élément a aussi un code fixe (dans l'infobulle de 🔗), le même en français et en anglais.
-- **Depuis un écran :** le bouton **?** en haut d'un écran ouvre son aide sur le côté, et le ⓘ à côté d'un champ ouvre l'aide de ce champ, sans quitter ce que vous saisissez.
-- **F1 :** dans un champ, appuyez sur **F1** pour ouvrir l'aide de ce champ (comme son ⓘ) ; dans un champ sans aide, F1 ouvre l'aide de l'écran. La touche **Tab** passe d'un champ à l'autre sans s'arrêter sur le ⓘ.
+- **Lien vers un élément :** passez la souris sur un élément et cliquez sur l'icône de lien pour copier son lien. Le lien ouvre l'aide directement à cet élément, pour l'envoyer à un collègue ou au soutien. Chaque élément a aussi un code fixe (dans l'infobulle de l'icône de lien), le même en français et en anglais.
+- **Depuis un écran :** le bouton **?** en haut d'un écran ouvre son aide sur le côté, et la petite icône (i) à côté d'un champ ouvre l'aide de ce champ, sans quitter ce que vous saisissez.
+- **F1 :** dans un champ, appuyez sur **F1** pour ouvrir l'aide de ce champ (comme son icône (i)) ; dans un champ sans aide, F1 ouvre l'aide de l'écran. La touche **Tab** passe d'un champ à l'autre sans s'arrêter sur les icônes (i).
 
 ## Enregistrer un formulaire {#_intro.save}
 

@@ -1,5 +1,6 @@
 /* PowerERP: Dashboard. */
 import { $, $$, api, esc, fmtInt, money, sourceBadge, statusBadge, t } from "../core.js";
+import { icon } from "../icons.js";
 import { canOpen } from "../routes.js";
 import { pageHead } from "../views.js";
 
@@ -9,7 +10,9 @@ export function dashboardView() {
   return {
     async load() { data = await api("summary"); },
     render() {
-      const kpi = (route, label, value, meta) => `<a class="card kpi" href="#${route}"><div class="label">${esc(label)}</div><div class="value">${value}</div><div class="meta">${esc(meta)}</div></a>`;
+      // ic: an icon of icons.js, in the tile beside the label (the menu's icon of the area where it can)
+      const kpi = (route, ic, label, value, meta) => `<a class="card kpi" href="#${route}"><div class="kpi-head"><span class="kpi-icon">${icon(ic, 20)}</span><div class="label">${esc(label)}</div></div>
+        <div class="value">${value}</div><div class="meta">${esc(meta)}</div></a>`;
       // the server sends only the figures of the screens the role may view
       const has = (k) => data[k] != null;
       const recent = !has("recentInvoices") ? "" : data.recentInvoices.length
@@ -18,16 +21,16 @@ export function dashboardView() {
           </tbody></table></div>`
         : `<div class="empty">${esc(t("common.empty"))}</div>`;
       $("#view").innerHTML = pageHead(t("dash.title"), t("dash.subtitle")) + `
-        <div class="kpis">
-          ${has("suppliers") ? kpi("/suppliers", t("dash.suppliers"), fmtInt(data.suppliers), t("dash.activeSuppliers", { n: fmtInt(data.activeSuppliers) })) : ""}
-          ${has("glAccounts") ? kpi("/gl/accounts", t("dash.gl"), fmtInt(data.glAccounts), t("dash.cc", { n: fmtInt(data.costCenters) })) : ""}
-          ${has("purchaseOrders") ? kpi("/po", t("dash.po"), fmtInt(data.purchaseOrders), t("dash.unbilledPo", { n: data.unbilledPOs })) : ""}
-          ${has("receptions") ? kpi("/receptions", t("dash.receptions"), fmtInt(data.receptions), t("dash.unbilledRec", { n: data.unbilledReceptions })) : ""}
-          ${has("openInvoices") ? kpi("/invoices", t("dash.invoices"), fmtInt(data.openInvoices), money(data.openInvoicesAmount) + " · " + t("dash.invoicesTotal", { n: data.invoices })) : ""}
-          ${has("products") ? kpi(data.reorderItems && canOpen("/inv/replenishment") ? "/inv/replenishment" : "/inv/valuation", t("dash.inventory"), money(data.stockValue), t("dash.inventoryMeta", { n: fmtInt(data.products), r: data.reorderItems })) : ""}
+        <div class="kpis dash-kpis">
+          ${has("suppliers") ? kpi("/suppliers", "building", t("dash.suppliers"), fmtInt(data.suppliers), t("dash.activeSuppliers", { n: fmtInt(data.activeSuppliers) })) : ""}
+          ${has("glAccounts") ? kpi("/gl/accounts", "book", t("dash.gl"), fmtInt(data.glAccounts), t("dash.cc", { n: fmtInt(data.costCenters) })) : ""}
+          ${has("purchaseOrders") ? kpi("/po", "cart", t("dash.po"), fmtInt(data.purchaseOrders), t("dash.unbilledPo", { n: data.unbilledPOs })) : ""}
+          ${has("receptions") ? kpi("/receptions", "box", t("dash.receptions"), fmtInt(data.receptions), t("dash.unbilledRec", { n: data.unbilledReceptions })) : ""}
+          ${has("openInvoices") ? kpi("/invoices", "card", t("dash.invoices"), fmtInt(data.openInvoices), money(data.openInvoicesAmount) + " · " + t("dash.invoicesTotal", { n: data.invoices })) : ""}
+          ${has("products") ? kpi(data.reorderItems && canOpen("/inv/replenishment") ? "/inv/replenishment" : "/inv/valuation", "chart", t("dash.inventory"), money(data.stockValue), t("dash.inventoryMeta", { n: fmtInt(data.products), r: data.reorderItems })) : ""}
         </div>
         ${!Object.keys(data).length ? `<div class="card"><div class="empty">${esc(t("dash.none"))}</div></div>` : ""}
-        ${recent ? `<div class="card"><div class="card-head"><h2>${esc(t("dash.recent"))}</h2><a class="btn small" style="margin-left:auto" href="#/invoices">${esc(t("menu.ap.invoices"))} →</a></div>${recent}</div>` : ""}`;
+        ${recent ? `<div class="card"><div class="card-head"><h2>${esc(t("dash.recent"))}</h2><a class="btn small" style="margin-left:auto" href="#/invoices">${esc(t("menu.ap.invoices"))} ${icon("arrow-right", 14)}</a></div>${recent}</div>` : ""}`;
       $$("tr[data-href]").forEach((tr) => tr.addEventListener("click", () => { location.hash = tr.dataset.href; }));
     },
   };

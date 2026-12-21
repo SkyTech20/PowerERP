@@ -1,6 +1,7 @@
 /* PowerERP: Administration > System settings (administrators only): the company profile (with its logo) and the demo data. */
 import { $, $$, api, esc, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { icon } from "../icons.js";
 import { navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
@@ -41,8 +42,8 @@ function logoBlock(company) {
     <div class="logo-row"><div class="logo-box">${preview}</div>
       <div class="logo-actions">
         <input type="file" id="logoFile" data-help-f="cLogo" accept="${LOGO_TYPES.join(",")}" hidden>
-        <button type="button" class="btn" id="logoPick">🖼 ${esc(t(company.lHasLogo ? "sys.company.logoChange" : "sys.company.logoPick"))}</button>
-        ${company.lHasLogo ? `<button type="button" class="btn" id="logoRemove">✕ ${esc(t("sys.company.logoRemove"))}</button>` : ""}
+        <button type="button" class="btn" id="logoPick">${icon("image", 16)} ${esc(t(company.lHasLogo ? "sys.company.logoChange" : "sys.company.logoPick"))}</button>
+        ${company.lHasLogo ? `<button type="button" class="btn" id="logoRemove">${icon("x", 16)} ${esc(t("sys.company.logoRemove"))}</button>` : ""}
       </div></div>
     <p class="help">${esc(t("sys.company.logo.help"))}</p></div>`;
 }
@@ -77,10 +78,10 @@ export function settingsView() {
           <div class="card-body"><div class="form-grid">
             <div class="field span-2"><label for="demoScenario">${esc(t("sys.scenario"))}</label>
               <select id="demoScenario" data-help-f="scenario">${options}</select><p class="help">${esc(t("sys.scenario.help"))}</p></div>
-          </div><button type="button" class="btn primary" id="resetBtn" ${busy ? "disabled" : ""}>↺ ${esc(t("dash.reset"))}</button></div></div>
+          </div><button type="button" class="btn primary" id="resetBtn" ${busy ? "disabled" : ""}>${icon("rotate", 16)} ${esc(t("dash.reset"))}</button></div></div>
         <div class="card"><div class="card-head"><h2>${esc(t("dash.clear"))}</h2></div>
           <div class="card-body"><p class="help">${esc(t("sys.clear.help"))}</p>
-          <button type="button" class="btn danger" id="clearBtn" ${busy ? "disabled" : ""}>🗑 ${esc(t("dash.clear"))}</button></div></div>`;
+          <button type="button" class="btn danger" id="clearBtn" ${busy ? "disabled" : ""}>${icon("trash", 16)} ${esc(t("dash.clear"))}</button></div></div>`;
       const run = async (path, body, done) => {
         if (busy) return;
         busy = true; this.render();
