@@ -10,7 +10,31 @@ import { isNavCollapsed, setNavCollapsed } from "./theme.js";
 export { MENU, canOn, menuItemOf, usable } from "./routes.js";
 
 // ------------------------------------------------------------------ Menu
-export const openGroups = new Set(["gl", "ap", "pur", "sales", "inv"]);
+// The open groups of the sidebar. Nothing is kept between page loads: a page opens with only the group of the screen
+// shown. Moving to a screen of another group opens that group and closes the one opened for the previous screen,
+// unless the user opened it; a group the user opens or closes stays so until the next page load (or sign-out).
+export const openGroups = new Set();
+const userOpened = new Set(); // the groups the user opened (by a click), not just the group of the screen shown
+let lastActiveGroup = null; // the group of the screen shown at the last drawing
+// The group of a menu route (null: a top entry or no entry)
+export const groupOf = (route) =>
+  (MENU.find((m) => m.items && m.items.some((i) => typeof i === "object" && i.route === route)) || {}).k || null;
+// Arriving on a screen of the group `active` (after `prev`): open it; close `prev` unless the user opened it.
+export function arriveOnGroup(open, user, prev, active) {
+  if (!active || active === prev) return;
+  if (prev && !user.has(prev)) open.delete(prev);
+  open.add(active);
+}
+// The user opened or closed a group
+export function userToggledGroup(open, user, group, isOpen) {
+  if (isOpen) { open.add(group); user.add(group); } else { open.delete(group); user.delete(group); }
+}
+// Sign-out: the next user starts with every group closed
+export function resetNavGroups() {
+  openGroups.clear();
+  userOpened.clear();
+  lastActiveGroup = null;
+}
 
 // The tooltip of a top entry: only when the sidebar is collapsed (icons only); expanded, its name is on screen
 const tip = (label) => (isNavCollapsed() ? ` title="${label}"` : "");
@@ -27,6 +51,9 @@ export function renderSidebar() {
   const routes = MENU.flatMap((m) => (m.route ? [m.route] : (m.items || []).filter((i) => typeof i === "object").map((i) => i.route)));
   const activeRoute = activeMenuEntry(path, routes);
   const isActive = (route) => route === activeRoute;
+  const activeGroup = groupOf(activeRoute);
+  arriveOnGroup(openGroups, userOpened, lastActiveGroup, activeGroup);
+  if (activeGroup) lastActiveGroup = activeGroup;
   const entry = (m) => {
     if (m.sep) return `<div class="nav-label">${esc(t("app.modules"))}</div>`;
     if (m.route) return topLink(m, isActive(m.route));
@@ -54,13 +81,15 @@ export function renderSidebar() {
   nav.innerHTML = `<div class="nav-items">${top}</div><div class="nav-foot">${foot}</div>`;
   $$("details.nav-group", nav).forEach((d) => {
     d.addEventListener("toggle", () => {
-      if (d.open) openGroups.add(d.dataset.group); else openGroups.delete(d.dataset.group);
+      // a <details open> drawn by innerHTML also fires "toggle": only a change from the drawn state is the user's
+      if (!d.isConnected || d.open === openGroups.has(d.dataset.group)) return; // (or one of a sidebar drawn over since)
+      userToggledGroup(openGroups, userOpened, d.dataset.group, d.open);
     });
     // collapsed (icons only): a group's icon opens the sidebar on that group
     d.querySelector("summary").addEventListener("click", (e) => {
       if (!isNavCollapsed() || isPhone()) return;
       e.preventDefault();
-      openGroups.add(d.dataset.group);
+      userToggledGroup(openGroups, userOpened, d.dataset.group, true);
       setCollapsed(false);
     });
   });

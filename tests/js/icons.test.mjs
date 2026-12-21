@@ -15,7 +15,7 @@ for (const f of files) vm.runInThisContext(readFileSync(join(STATIC, f), "utf-8"
 globalThis.localStorage = { getItem: () => "en", setItem() {} };
 const { ICONS, icon } = await import(pathToFileURL(join(STATIC, "js", "icons.js")).href);
 const { MENU } = await import(pathToFileURL(join(STATIC, "js", "routes.js")).href);
-const { preferredTheme } = await import(pathToFileURL(join(STATIC, "js", "theme.js")).href);
+const { preferredTheme, applyTheme, THEME_COLOR } = await import(pathToFileURL(join(STATIC, "js", "theme.js")).href);
 
 test("every menu entry names an icon of icons.js", () => {
   const entries = MENU.filter((m) => !m.sep);
@@ -55,6 +55,30 @@ test("theme: the user's choice wins; none (or anything else stored) follows the 
   assert.equal(preferredTheme(null, false), "light");
   assert.equal(preferredTheme("purple", true), "dark");
   assert.equal(preferredTheme("", false), "light");
+});
+
+test("theme: the browser bar color follows the theme, the same in theme.js, index.html's head script and --surface", () => {
+  const meta = { content: "", setAttribute(k, v) { this[k] = v; } };
+  const root = { dataset: {} };
+  const saved = globalThis.document;
+  globalThis.document = { documentElement: root, querySelectorAll: () => [], querySelector: (s) => (s === 'meta[name="theme-color"]' ? meta : null) };
+  try {
+    applyTheme("dark");
+    assert.equal(root.dataset.theme, "dark");
+    assert.equal(meta.content, THEME_COLOR.dark);
+    applyTheme("light");
+    assert.equal(meta.content, THEME_COLOR.light);
+  } finally {
+    globalThis.document = saved;
+  }
+  const html = readFileSync(join(STATIC, "index.html"), "utf-8");
+  const head = html.slice(0, html.indexOf("</head>"));
+  assert.ok(head.indexOf('name="theme-color"') < head.indexOf("<script>"), "the meta comes before the script that sets it");
+  assert.ok(head.includes(`theme === "dark" ? "${THEME_COLOR.dark}" : "${THEME_COLOR.light}"`));
+  const css = readFileSync(join(STATIC, "styles.css"), "utf-8");
+  const surface = (block) => css.slice(css.indexOf(block)).match(/--surface:\s*(#[0-9A-Fa-f]{6})/)[1].toUpperCase();
+  assert.equal(surface(":root {"), THEME_COLOR.light);
+  assert.equal(surface('html[data-theme="dark"] {'), THEME_COLOR.dark);
 });
 
 // The screens draw their buttons, warnings and marks with icon() too (PR 2 of the redesign). Kept on purpose: the
