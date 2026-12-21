@@ -1,0 +1,112 @@
+{
+ "GET /api/admin/agent-keys": {
+  "response": {
+   "items": [
+    {
+     "createdAt": "2026-12-21T22:13:41+00:00",
+     "createdBy": "admin",
+     "expiresAt": "2028-01-01T05:00:00+00:00",
+     "expiresOn": "2027-12-31",
+     "id": 1,
+     "lastUsedAt": "2026-12-21T22:13:41+00:00",
+     "lastUsedIp": "127.0.0.1",
+     "name": "skyai-agent",
+     "prefix": "EXAMPLEk",
+     "revokedAt": null,
+     "revokedBy": null,
+     "status": "active"
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 1
+  },
+  "status": 200
+ },
+ "POST /api/admin/agent-keys": {
+  "request": {
+   "name": "skyai-agent",
+   "expiresAt": "2027-12-31"
+  },
+  "response": {
+   "createdAt": "2026-12-21T22:13:41+00:00",
+   "createdBy": "admin",
+   "expiresAt": "2028-01-01T05:00:00+00:00",
+   "expiresOn": "2027-12-31",
+   "id": 1,
+   "key": "perp_ak_EXAMPLEkeyEXAMPLEkeyEXAMPLEkeyEXAMPLEkeyEXA",
+   "lastUsedAt": null,
+   "lastUsedIp": null,
+   "name": "skyai-agent",
+   "prefix": "EXAMPLEk",
+   "revokedAt": null,
+   "revokedBy": null,
+   "status": "active"
+  },
+  "status": 201
+ },
+ "GET /api/admin/agent-keys/<int:key_id>/activity": {
+  "response": {
+   "items": [
+    {
+     "at": "2026-12-21T22:13:41+00:00",
+     "durationMs": 8,
+     "id": 2,
+     "ip": "127.0.0.1",
+     "method": "GET",
+     "path": "/api/gl-accounts",
+     "query": "q=banque",
+     "record": "",
+     "status": 200
+    },
+    {
+     "at": "2026-12-21T22:13:41+00:00",
+     "durationMs": 11,
+     "id": 1,
+     "ip": "127.0.0.1",
+     "method": "GET",
+     "path": "/api/suppliers",
+     "query": "size=1",
+     "record": "",
+     "status": 200
+    }
+   ],
+   "key": {
+    "createdAt": "2026-12-21T22:13:41+00:00",
+    "createdBy": "admin",
+    "expiresAt": "2028-01-01T05:00:00+00:00",
+    "expiresOn": "2027-12-31",
+    "id": 1,
+    "lastUsedAt": "2026-12-21T22:13:41+00:00",
+    "lastUsedIp": "127.0.0.1",
+    "name": "skyai-agent",
+    "prefix": "EXAMPLEk",
+    "revokedAt": null,
+    "revokedBy": null,
+    "status": "active"
+   },
+   "page": 1,
+   "size": 2,
+   "total": 2
+  },
+  "status": 200
+ },
+ "POST /api/admin/agent-keys/<int:key_id>/revoke": {
+  "request": {},
+  "response": {
+   "createdAt": "2026-12-21T22:13:41+00:00",
+   "createdBy": "admin",
+   "expiresAt": "2028-01-01T05:00:00+00:00",
+   "expiresOn": "2027-12-31",
+   "id": 1,
+   "lastUsedAt": "2026-12-21T22:13:41+00:00",
+   "lastUsedIp": "127.0.0.1",
+   "name": "skyai-agent",
+   "prefix": "EXAMPLEk",
+   "revokedAt": "2026-12-21T22:13:41+00:00",
+   "revokedBy": "admin",
+   "status": "revoked"
+  },
+  "status": 200
+ }
+}

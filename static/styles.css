@@ -835,6 +835,77 @@ button.link { background: none; border: 0; padding: 0; color: var(--link); font:
 tr.au-alert td { background: var(--danger-soft); }
 .au-path { font-size: 12px; max-width: 260px; }
 .au-small { font-size: 11px; margin-top: 2px; }
+/* Administration > API documentation (docs/decisions/0036): the index on the left, the operation on the right */
+.ad-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+.ad-nav { position: sticky; top: calc(var(--topbar-h) + 12px); max-height: calc(100vh - var(--topbar-h) - 24px); overflow: auto;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); padding: 10px; }
+.ad-nav .search-box { display: flex; width: 100%; margin-bottom: 8px; }
+.ad-nav .search-box input { width: 100%; padding-left: 34px; }
+.ad-nav-toggle { display: none; width: 100%; justify-content: flex-start; }
+.ad-intro { display: flex; align-items: center; gap: 8px; padding: 6px 8px; margin-bottom: 6px; border-radius: var(--radius); color: var(--text); font-weight: 600; }
+.ad-group-name { padding: 10px 8px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.ad-tag { margin-bottom: 4px; }
+.ad-tag-name { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: var(--radius); color: var(--text); font-weight: 600; font-size: 13px; }
+.ad-n { color: var(--muted); font-weight: 500; font-size: 12px; }
+.ad-op { display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 14px; border-radius: var(--radius); color: var(--text-2); font-size: 13px; line-height: 1.35; }
+.ad-op span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ad-nav a:hover { background: var(--surface-2); text-decoration: none; }
+.ad-nav a.active { background: var(--nav-active-bg); color: var(--nav-active-text); }
+.ad-none { padding: 8px; }
+.ad-m { display: inline-block; flex-shrink: 0; min-width: 52px; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; text-align: center;
+  letter-spacing: .03em; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--neutral-soft); color: var(--neutral); }
+.ad-m-get { background: var(--info-soft); color: var(--info); }
+.ad-m-post { background: var(--success-soft); color: var(--success); }
+.ad-m-put { background: var(--warning-soft); color: var(--warning); }
+.ad-m-patch { background: var(--purple-soft); color: var(--purple); }
+.ad-m-delete { background: var(--danger-soft); color: var(--danger); }
+.ad-main { min-width: 0; }
+#adMain:focus { outline: none; }
+#adMain:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ad-main .card-body { padding: 20px 24px 28px; }
+.ad-op-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ad-path { font-size: 14px; overflow-wrap: anywhere; color: var(--text); }
+.ad-title { font-size: 20px; font-weight: 600; margin: 10px 0 6px; }
+.ad-small { font-size: 12px; font-weight: 400; }
+.ad-h { font-size: 15px; font-weight: 600; margin: 22px 0 8px; }
+h4.ad-h { font-size: 14px; margin-top: 16px; }
+.ad-desc { line-height: 1.6; color: var(--text); }
+.ad-desc p { margin: 4px 0 10px; }
+.ad-desc ul, .ad-desc ol, .ad-list { padding-left: 20px; margin: 6px 0 10px; }
+.ad-list { list-style: none; padding: 0; }
+.ad-list li + li { border-top: 1px solid var(--border-soft); }
+.ad-list a { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 4px; color: var(--text); }
+.ad-list a:hover { background: var(--surface-2); text-decoration: none; }
+.ad-list a > span:last-child { flex-basis: 100%; color: var(--text-2); }
+.ad-desc code, .ad-table code, .ad-errors code, .ad-list code, .ad-main p code { background: var(--surface-2); border: 1px solid var(--border); padding: 0 4px; border-radius: 3px; font-size: 12.5px; overflow-wrap: anywhere; }
+.ad-table { border-collapse: collapse; width: 100%; background: var(--surface); font-size: 13px; }
+.ad-table th, .ad-table td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
+.ad-table th { background: var(--surface-2); font-weight: 600; }
+.ad-table td p { margin: 0 0 4px; }
+.ad-access th { width: 170px; white-space: nowrap; }
+.ad-req { color: var(--danger); font-size: 11px; font-weight: 600; }
+.ad-enum { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+.ad-fields summary { cursor: pointer; color: var(--link); font-size: 13px; margin: 4px 0 8px; }
+.ad-example { margin: 8px 0 12px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.ad-example-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 12px; }
+.ad-pre { margin: 0; padding: 10px 12px; background: var(--surface-2); color: var(--text); font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12.5px; line-height: 1.5; overflow: auto; max-height: 420px; white-space: pre; }
+.ad-example .ad-pre { background: var(--surface); }
+.ad-ex-name { font-size: 12px; font-weight: 600; color: var(--text-2); margin-top: 8px; }
+.ad-resp { border-top: 1px solid var(--border-soft); padding: 10px 0 4px; }
+.ad-resp-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ad-resp-head p { margin: 0; }
+.ad-errors { margin: 6px 0 4px; padding-left: 20px; font-size: 13px; line-height: 1.7; }
+.ad-guide .ad-table { margin: 8px 0 12px; }
+@media (max-width: 900px) {
+  .ad-layout { grid-template-columns: 1fr; gap: 12px; }
+  .ad-nav { position: static; max-height: none; padding: 8px; }
+  .ad-nav-toggle { display: inline-flex; }
+  .ad-nav:not(.open) .ad-nav-body { display: none; }
+  .ad-nav.open .ad-nav-toggle { margin-bottom: 8px; }
+  .ad-main .card-body { padding: 14px; }
+  .ad-access th { width: auto; white-space: normal; }
+}
 /* Administration > API keys (docs/decisions/0034) */
 .ak-actions { white-space: nowrap; text-align: right; }
 .ak-actions .btn + .btn { margin-left: 6px; }

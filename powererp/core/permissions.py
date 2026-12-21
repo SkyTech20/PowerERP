@@ -7,7 +7,7 @@ have "create", "edit" and "delete"; some have their own actions (post, print, cr
 Each API route (Flask endpoint) is classified here:
   OPEN_ENDPOINTS   any logged-in user (own account, dashboard, company header)
   ADMIN_ENDPOINTS  the administrator role only (users, roles, backups, system settings, demo data, audit log,
-                 personal data, Agent Keys); SESSION_ADMIN_ENDPOINTS (the Agent Keys, the backup folder and
+                 personal data, Agent Keys, API documentation); SESSION_ADMIN_ENDPOINTS (the Agent Keys, the backup folder and
                  files) also refuse the Agent Keys
   a screen route   the permission of that screen; CRUD routes take the action from the HTTP method
                    (GET view, POST create, PUT edit, DELETE delete)
@@ -268,6 +268,15 @@ SCREENS: tuple[Screen, ...] = (
 
 SCREEN_BY_KEY = {s.key: s for s in SCREENS}
 
+# Paths the guard (powererp/modules/auth) lets through before any authentication: the page, its icon (browsers ask
+# for /favicon.ico at the root, also on the login screen), the health check, signing in and out, and the signed-in
+# user (which answers 401 itself without a session). The API documentation reads this set too (decision 0036).
+OPEN_PATHS = frozenset({"/", "/favicon.ico", "/api/health", "/api/auth/login", "/api/auth/logout", "/api/auth/me"})
+
+# A person's own account: a session only. A key (X-API-Key, an Agent Key) has no person: the guard answers 401
+# unauthorized. Read by the guard and by the API documentation.
+PERSON_ENDPOINTS = frozenset({"auth.me", "auth.change_password", "auth.set_lang"})
+
 # Any logged-in user.
 OPEN_ENDPOINTS = frozenset(
     {
@@ -321,6 +330,10 @@ ADMIN_ENDPOINTS = frozenset(
         "agent_keys.agent_keys_collection",
         "agent_keys.agent_key_revoke",
         "agent_keys.agent_key_activity",
+        # the API documentation (decision 0036): administrators and the Agent Keys (administrators), not ERP_API_KEY
+        "apidocs.api_docs_openapi",
+        "apidocs.api_docs_postman_collection",
+        "apidocs.api_docs_postman_environment",
     }
 )
 

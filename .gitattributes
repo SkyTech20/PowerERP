@@ -1,1 +1,2 @@
 *.pdf binary
+docs/api/*.json linguist-generated=true

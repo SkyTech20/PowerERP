@@ -1,0 +1,360 @@
+{
+ "GET /api/lot-status": {
+  "response": {
+   "counts": {
+    "on_hold": 0,
+    "quarantine": 0,
+    "rejected": 0,
+    "released": 1
+   },
+   "items": [
+    {
+     "cDescEN": "5 lb ABC fire extinguisher",
+     "cDescFR": "Extincteur ABC 5 lb",
+     "cLot": "L2026-09",
+     "cProduct": "EXT-5LB",
+     "cReason": "",
+     "cStatus": "released",
+     "cUOM": "UN",
+     "cUser": "",
+     "cWhere": "ENT-01/B-01-02-A",
+     "dChanged": "",
+     "dExpiry": "2032-09-30",
+     "dOnHand": "5",
+     "iNC": 0
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 1
+  },
+  "status": 200
+ },
+ "GET /api/lot-status/<product>/<lot>": {
+  "response": {
+   "cDescEN": "5 lb ABC fire extinguisher",
+   "cDescFR": "Extincteur ABC 5 lb",
+   "cLot": "L2026-09",
+   "cProduct": "EXT-5LB",
+   "cReason": "",
+   "cStatus": "released",
+   "cUOM": "UN",
+   "cUser": "",
+   "cWhere": "ENT-01/B-01-02-A",
+   "dChanged": "",
+   "dExpiry": "2032-09-30",
+   "dOnHand": "5",
+   "history": [],
+   "iNC": 0
+  },
+  "status": 200
+ },
+ "GET /api/nonconformances": {
+  "response": {
+   "items": [
+    {
+     "cAction": "Inspection du lot",
+     "cCause": "Erreur d'assemblage",
+     "cClosedBy": "",
+     "cDescEN": "5 lb ABC fire extinguisher",
+     "cDescFR": "Extincteur ABC 5 lb",
+     "cDescription": "Goupille manquante",
+     "cDisposition": "use_as_is",
+     "cLot": "L2026-09",
+     "cLotStatus": "on_hold",
+     "cProduct": "EXT-5LB",
+     "cRef": "Plainte 7",
+     "cSeverity": "major",
+     "cSource": "customer",
+     "cStatus": "open",
+     "cUOM": "UN",
+     "cUser": "admin",
+     "dCreated": "2026-12-21T17:13:44",
+     "dDate": "2026-12-21",
+     "dQty": "1",
+     "iNo": 1,
+     "lHoldLot": true
+    },
+    {
+     "cAction": "",
+     "cCause": "",
+     "cClosedBy": "",
+     "cDescEN": "5 lb ABC fire extinguisher",
+     "cDescFR": "Extincteur ABC 5 lb",
+     "cDescription": "Goupille manquante",
+     "cDisposition": "pending",
+     "cLot": "L2026-09",
+     "cLotStatus": "on_hold",
+     "cProduct": "EXT-5LB",
+     "cRef": "Plainte 7",
+     "cSeverity": "major",
+     "cSource": "customer",
+     "cStatus": "open",
+     "cUOM": "UN",
+     "cUser": "admin",
+     "dCreated": "2026-12-21T17:13:45",
+     "dDate": "2026-12-21",
+     "dQty": "1",
+     "iNo": 2,
+     "lHoldLot": true
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 2
+  },
+  "status": 200
+ },
+ "POST /api/lot-status/<product>/<lot>": {
+  "request": {
+   "cStatus": "on_hold",
+   "cReason": "Contrôle qualité"
+  },
+  "response": {
+   "cDescEN": "5 lb ABC fire extinguisher",
+   "cDescFR": "Extincteur ABC 5 lb",
+   "cLot": "L2026-09",
+   "cProduct": "EXT-5LB",
+   "cReason": "Contrôle qualité",
+   "cStatus": "on_hold",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "cWhere": "ENT-01/B-01-02-A",
+   "dChanged": "2026-12-21T17:13:44",
+   "dExpiry": "2032-09-30",
+   "dOnHand": "5",
+   "history": [
+    {
+     "cFrom": "released",
+     "cReason": "Contrôle qualité",
+     "cTo": "on_hold",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:44",
+     "iNC": 0
+    }
+   ],
+   "iNC": 0
+  },
+  "status": 200
+ },
+ "POST /api/lot-status/hold": {
+  "request": {
+   "lots": [
+    {
+     "cProduct": "EXT-5LB",
+     "cLot": "L2026-09"
+    }
+   ],
+   "cReason": "Rappel fournisseur"
+  },
+  "response": {
+   "changed": [],
+   "kept": [
+    {
+     "cLot": "L2026-09",
+     "cProduct": "EXT-5LB"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/nonconformances": {
+  "request": {
+   "cSource": "customer",
+   "cRef": "Plainte 7",
+   "cProduct": "EXT-5LB",
+   "cLot": "L2026-09",
+   "dQty": "1",
+   "cSeverity": "major",
+   "cDescription": "Goupille manquante",
+   "dDate": "2026-12-21"
+  },
+  "response": {
+   "cAction": "",
+   "cCause": "",
+   "cDescEN": "5 lb ABC fire extinguisher",
+   "cDescFR": "Extincteur ABC 5 lb",
+   "cDescription": "Goupille manquante",
+   "cDisposition": "pending",
+   "cLot": "L2026-09",
+   "cLotStatus": "on_hold",
+   "cProduct": "EXT-5LB",
+   "cRef": "Plainte 7",
+   "cSeverity": "major",
+   "cSource": "customer",
+   "cStatus": "open",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "dCreated": "2026-12-21T17:13:44",
+   "dDate": "2026-12-21",
+   "dQty": "1",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:44"
+    }
+   ],
+   "iNo": 1,
+   "lHoldLot": true
+  },
+  "status": 201
+ },
+ "GET /api/nonconformances/<int:no>": {
+  "response": {
+   "cAction": "",
+   "cCause": "",
+   "cClosedBy": "",
+   "cDescEN": "5 lb ABC fire extinguisher",
+   "cDescFR": "Extincteur ABC 5 lb",
+   "cDescription": "Goupille manquante",
+   "cDisposition": "pending",
+   "cLot": "L2026-09",
+   "cLotStatus": "on_hold",
+   "cProduct": "EXT-5LB",
+   "cRef": "Plainte 7",
+   "cSeverity": "major",
+   "cSource": "customer",
+   "cStatus": "open",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "dCreated": "2026-12-21T17:13:44",
+   "dDate": "2026-12-21",
+   "dQty": "1",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:44"
+    }
+   ],
+   "iNo": 1,
+   "lHoldLot": true
+  },
+  "status": 200
+ },
+ "PUT /api/nonconformances/<int:no>": {
+  "request": {
+   "cCause": "Erreur d'assemblage",
+   "cAction": "Inspection du lot"
+  },
+  "response": {
+   "cAction": "Inspection du lot",
+   "cCause": "Erreur d'assemblage",
+   "cClosedBy": "",
+   "cDescEN": "5 lb ABC fire extinguisher",
+   "cDescFR": "Extincteur ABC 5 lb",
+   "cDescription": "Goupille manquante",
+   "cDisposition": "pending",
+   "cLot": "L2026-09",
+   "cLotStatus": "on_hold",
+   "cProduct": "EXT-5LB",
+   "cRef": "Plainte 7",
+   "cSeverity": "major",
+   "cSource": "customer",
+   "cStatus": "open",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "dCreated": "2026-12-21T17:13:44",
+   "dDate": "2026-12-21",
+   "dQty": "1",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:44"
+    }
+   ],
+   "iNo": 1,
+   "lHoldLot": true
+  },
+  "status": 200
+ },
+ "POST /api/nonconformances/<int:no>/close": {
+  "request": {
+   "cDisposition": "use_as_is",
+   "cAction": "Inspection du lot"
+  },
+  "response": {
+   "cAction": "Inspection du lot",
+   "cCause": "Erreur d'assemblage",
+   "cClosedBy": "admin",
+   "cDescEN": "5 lb ABC fire extinguisher",
+   "cDescFR": "Extincteur ABC 5 lb",
+   "cDescription": "Goupille manquante",
+   "cDisposition": "use_as_is",
+   "cLot": "L2026-09",
+   "cLotStatus": "on_hold",
+   "cProduct": "EXT-5LB",
+   "cRef": "Plainte 7",
+   "cSeverity": "major",
+   "cSource": "customer",
+   "cStatus": "closed",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "dClosed": "2026-12-21T17:13:45",
+   "dCreated": "2026-12-21T17:13:44",
+   "dDate": "2026-12-21",
+   "dQty": "1",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:44"
+    }
+   ],
+   "iNo": 1,
+   "lHoldLot": true
+  },
+  "status": 200
+ },
+ "POST /api/nonconformances/<int:no>/reopen": {
+  "request": {
+   "cComment": "Nouvelle plainte"
+  },
+  "response": {
+   "cAction": "Inspection du lot",
+   "cCause": "Erreur d'assemblage",
+   "cClosedBy": "",
+   "cDescEN": "5 lb ABC fire extinguisher",
+   "cDescFR": "Extincteur ABC 5 lb",
+   "cDescription": "Goupille manquante",
+   "cDisposition": "use_as_is",
+   "cLot": "L2026-09",
+   "cLotStatus": "on_hold",
+   "cProduct": "EXT-5LB",
+   "cRef": "Plainte 7",
+   "cSeverity": "major",
+   "cSource": "customer",
+   "cStatus": "open",
+   "cUOM": "UN",
+   "cUser": "admin",
+   "dClosed": "",
+   "dCreated": "2026-12-21T17:13:44",
+   "dDate": "2026-12-21",
+   "dQty": "1",
+   "history": [
+    {
+     "cAction": "created",
+     "cComment": "",
+     "cUser": "admin",
+     "dAt": "2026-12-21T17:13:44"
+    }
+   ],
+   "iNo": 1,
+   "lHoldLot": true
+  },
+  "status": 200
+ },
+ "DELETE /api/nonconformances/<int:no>": {
+  "response": {
+   "error": "nc_holds_lot",
+   "field": "cLot"
+  },
+  "status": 409
+ }
+}

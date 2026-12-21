@@ -53,7 +53,7 @@ const take = (part) => {
 };
 
 const S = await import(pathToFileURL(join(STATIC, "js", "state.js")).href);
-const { route } = await import(pathToFileURL(join(STATIC, "js", "router.js")).href);
+const { resolve: resolveRoute, route } = await import(pathToFileURL(join(STATIC, "js", "router.js")).href);
 const { bindLookup } = await import(pathToFileURL(join(STATIC, "js", "lookups.js")).href);
 const { afterSave, focusKey, focusSelector, formView, initialTab, mergeEdits } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
 const { MENU, activeMenuEntry, redirectOf } = await import(pathToFileURL(join(STATIC, "js", "routes.js")).href);
@@ -218,6 +218,27 @@ test("activeMenuEntry: one menu entry is marked; /gl/projects is Projects, not a
   assert.equal(activeMenuEntry("/gl", routes), "/gl");
   assert.equal(activeMenuEntry("/", routes), "/");
   for (const r of routes) assert.equal(activeMenuEntry(r, routes), r, r); // every entry marks itself
+});
+
+// The API documentation (docs/decisions/0036): no menu entry, the address is typed by hand; administrators only
+test("#/api-docs: in no menu entry, marks no entry, opens for an administrator only", () => {
+  const entries = MENU.flatMap((m) => [m, ...(m.items || [])]).filter((i) => typeof i === "object");
+  assert.deepEqual(entries.filter((i) => /api-?docs/i.test(`${i.k} ${i.route || ""}`)), []);
+  const routes = entries.filter((i) => i.route).map((i) => i.route);
+  assert.equal(activeMenuEntry("/api-docs", routes), null);
+  assert.equal(activeMenuEntry("/api-docs/op/getPurchaseOrders", routes), null);
+  assert.equal(redirectOf("/api-docs"), null);
+  const view = (path) => { const v = resolveRoute(path); S.nextNav(); return v; };
+  for (const path of ["/api-docs", "/api-docs/op/getPurchaseOrders", "/api-docs/tag/PowerWARE%20services"]) {
+    assert.equal(typeof view(path).mainHtml, "function", path); // the documentation screen, not the dashboard
+  }
+  assert.equal(view("/admin/api-docs").mainHtml, undefined); // the old address is no screen any more
+  S.setUser({ username: "bob", name: "Bob", role: "buyer", isAdmin: false, permissions: ["pur.po:view"] });
+  try {
+    assert.equal(view("/api-docs").mainHtml, undefined); // another user: the dashboard, as for the admin screens
+  } finally {
+    S.setUser({ username: "ana", name: "Ana", role: "admin", isAdmin: true, permissions: [] });
+  }
 });
 
 test("redirectOf: the bare /inv/locations (the old list) goes to the warehouses; its forms stay", () => {

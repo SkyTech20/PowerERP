@@ -64,6 +64,6 @@ def _blueprint(backups: BackupService, c: Container) -> Blueprint:
 def register(app: Flask, c: Container) -> BackupService:
     backups = c.register("backups", BackupService(settings.get_setting, settings.set_setting))
     app.register_blueprint(_blueprint(backups, c))
-    if not app.config.get("TESTING"):
+    if not app.config.get("TESTING") and not app.config.get("ROUTES_ONLY"):  # ROUTES_ONLY: factory.routes_app
         backups.start_scheduler()
     return backups

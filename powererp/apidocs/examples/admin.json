@@ -1,0 +1,697 @@
+{
+ "GET /api/summary": {
+  "response": {
+   "activeSuppliers": 14,
+   "costCenters": 6,
+   "glAccounts": 13,
+   "invoices": 57,
+   "openInvoices": 0,
+   "openInvoicesAmount": 0.0,
+   "products": 33,
+   "purchaseOrders": 64,
+   "recentInvoices": [
+    {
+     "cDevise": "CAD",
+     "cNoCommAch": "400057",
+     "cNoFacture": "BE-10057",
+     "cNoFourn": "BUREXP",
+     "cNomFourn": "Bureau Express inc.",
+     "cSource": "ERP",
+     "cStatut": "Posted",
+     "dDateFacture": "2026-07-25",
+     "dSousTotal": "696.12",
+     "dTotalFacture": "800.37",
+     "dTotalTPS": "34.81",
+     "dTotalTVP": "69.44",
+     "dTransport": "0.00",
+     "id": 57,
+     "lineCount": 1,
+     "lines": [
+      {
+       "cCC1": "",
+       "cCC2": "",
+       "cCodeProduit": "PAP-LET-500",
+       "cDescription": "Papier lettre 8,5 x 11 po, 20 lb, caisse de 10 rames",
+       "cGL": "",
+       "cProject": "",
+       "dCoutUnitaire": "58.01",
+       "dMontant": "696.12",
+       "dQuantite": "12",
+       "iNoReception": "600057"
+      }
+     ]
+    }
+   ],
+   "receptions": 64,
+   "reorderItems": 3,
+   "stockValue": 15881.53,
+   "suppliers": 14,
+   "unbilledPOs": 7,
+   "unbilledReceptions": 7,
+   "warehouses": 3
+  },
+  "status": 200
+ },
+ "GET /api/company": {
+  "response": {
+   "cAddress1": "1250, rue Notre-Dame Ouest",
+   "cAddress2": "",
+   "cCity": "Montréal",
+   "cCode": "MAIN",
+   "cCountry": "CA",
+   "cCurrency": "",
+   "cEmail": "facturation@example.com",
+   "cInvoiceNoteEN": "Thank you for your business. Payment according to the terms shown.",
+   "cInvoiceNoteFR": "Merci de votre confiance. Paiement selon les conditions indiquées.",
+   "cLegalName": "Industries Démo PowerERP inc.",
+   "cNEQ": "1170000001",
+   "cName": "Industries Démo PowerERP",
+   "cPhone": "514 555-0100",
+   "cProvince": "QC",
+   "cWebsite": "www.example.com",
+   "cZipCode": "H3C 1K3",
+   "dMatchTolerancePct": "2",
+   "iInvoiceStart": 0,
+   "lHasLogo": false,
+   "taxNumbers": [
+    {
+     "cKind": "gst",
+     "cRegistrationNo": "123456789 RT0001",
+     "cTaxCode": "TPS"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/demo": {
+  "response": {
+   "scenario": "manufacturing",
+   "scenarios": [
+    "maple"
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/audit": {
+  "response": {
+   "items": [
+    {
+     "at": "2026-12-21T22:13:36+00:00",
+     "details": {},
+     "event": "login_ok",
+     "id": 75,
+     "ip": "127.0.0.1",
+     "kind": "security",
+     "method": "POST",
+     "path": "/api/auth/login",
+     "record": "",
+     "screen": "",
+     "status": 0,
+     "username": "admin"
+    },
+    {
+     "at": "2026-12-21T22:11:53+00:00",
+     "details": {},
+     "event": "delete",
+     "id": 74,
+     "ip": "127.0.0.1",
+     "kind": "change",
+     "method": "DELETE",
+     "path": "/api/roles/DOCS1",
+     "record": "DOCS1",
+     "screen": "admin.roles",
+     "status": 200,
+     "username": "admin"
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 75
+  },
+  "status": 200
+ },
+ "GET /api/audit/filters": {
+  "response": {
+   "events": {
+    "change": [
+     "create"
+    ],
+    "security": [
+     "login_ok"
+    ]
+   },
+   "users": [
+    "admin"
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/admin/backup": {
+  "response": {
+   "files": [],
+   "nextRun": null,
+   "settings": {
+    "enabled": false,
+    "intervalHours": 24,
+    "keep": 7,
+    "path": "/var/backups/powererp"
+   },
+   "status": {}
+  },
+  "status": 200
+ },
+ "GET /api/privacy/policy": {
+  "response": {
+   "cHosting": "",
+   "cOfficerEmail": "",
+   "cOfficerName": "",
+   "cOfficerTitle": "",
+   "cRegion": "",
+   "iRetentionMonths": 24
+  },
+  "status": 200
+ },
+ "GET /api/privacy/retention": {
+  "response": {
+   "before": "2024-12-20",
+   "items": [],
+   "months": 24
+  },
+  "status": 200
+ },
+ "GET /api/privacy/search": {
+  "response": {
+   "items": [
+    {
+     "active": true,
+     "anonymized": false,
+     "email": "",
+     "kind": "user",
+     "lastLogin": "2026-12-21T22:13:36+00:00",
+     "name": "Administrator",
+     "phone": "",
+     "ref": "1",
+     "where": "admin"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/help/toc": {
+  "response": {
+   "lang": "en",
+   "screens": [
+    {
+     "screen": "_intro",
+     "sections": [
+      {
+       "code": "_intro.find",
+       "title": "Finding an answer"
+      }
+     ],
+     "summary": "This help explains each screen of PowerERP, field by field.",
+     "title": "Using the help"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/help/page/<screen>": {
+  "response": {
+   "items": [
+    {
+     "code": "admin.taxes",
+     "html": "<p>The tax codes (TPS, TVQ, HST...) with their rates over time, and the tax groups that say which taxes apply. A product, a customer or a sales invoice only keeps a group code (for example <code>QC</code>); the group gives the taxes, in order.</p>\n<p><strong>Where:</strong> <strong>Administration &gt; Taxes</strong>, tabs <strong>Tax codes</strong> and <strong>Tax groups</strong>.</p>\n",
+     "lang": "en",
+     "level": 1,
+     "path": [],
+     "screen": "admin.taxes",
+     "summary": "The tax codes (TPS, TVQ, HST...) with their rates over time, and the tax groups that say which taxes apply.",
+     "title": "Taxes",
+     "untranslated": false
+    },
+    {
+     "code": "admin.taxes.list",
+     "html": "<p>Columns: Code, Description, Kind, Jurisdiction, Current rate, Registration number and Active. <strong>New</strong> creates a tax code. A tax code used by a tax group cannot be deleted.</p>\n",
+     "lang": "en",
+     "level": 2,
+     "path": [
+      "Taxes"
+     ],
+     "screen": "admin.taxes",
+     "summary": "Columns: Code, Description, Kind, Jurisdiction, Current rate, Registration number and Active.",
+     "title": "Tax codes",
+     "untranslated": false
+    }
+   ],
+   "lang": "en",
+   "screen": "admin.taxes"
+  },
+  "status": 200
+ },
+ "GET /api/help/item/<code>": {
+  "response": {
+   "code": "admin.taxes.cCode",
+   "html": "<p>Short code of the tax (for example <code>TPS</code>, <code>TVQ</code>). Required. It cannot be changed later.</p>\n",
+   "lang": "en",
+   "level": 3,
+   "path": [
+    "Taxes"
+   ],
+   "screen": "admin.taxes",
+   "summary": "Short code of the tax (for example TPS , TVQ ).",
+   "title": "Code",
+   "untranslated": false
+  },
+  "status": 200
+ },
+ "GET /api/help/search": {
+  "response": {
+   "items": [
+    {
+     "code": "pur.receptions.lines.cSupplierLot",
+     "path": [
+      "Receptions"
+     ],
+     "screen": "pur.receptions",
+     "snippet": "The supplier's lot number, as printed on the package or the delivery slip. Kept with the lot and shown on the stock movement: it answers \"which lot of the suppl …",
+     "title": "Supplier lot",
+     "untranslated": false
+    },
+    {
+     "code": "pur.receptions.lines.cLot",
+     "path": [
+      "Receptions"
+     ],
+     "screen": "pur.receptions",
+     "snippet": "Our lot number in the stock. Leave it empty: for a product with lot control the ERP gives <reception>-<line> (for example 900107-1 ). Type one only if you numbe …",
+     "title": "Lot",
+     "untranslated": false
+    }
+   ],
+   "lang": "en",
+   "q": "lot"
+  },
+  "status": 200
+ },
+ "GET /api/lookups/<kind>": {
+  "response": [
+   {
+    "code": "TECBUR",
+    "label": "Techno Bureau Plus inc."
+   }
+  ],
+  "status": 200
+ },
+ "GET /api/kpi/scor": {
+  "response": {
+   "assets": [
+    {
+     "den": null,
+     "key": "inventory_value",
+     "num": null,
+     "unit": "money",
+     "value": 15881.53
+    }
+   ],
+   "cost": [
+    {
+     "den": 0.0,
+     "key": "cost_variance",
+     "num": 0.0,
+     "unit": "pct",
+     "value": null
+    }
+   ],
+   "deviations": [],
+   "lots": {
+    "expiring": [],
+    "held": []
+   },
+   "nonconformances": {
+    "bySeverity": {},
+    "bySource": {},
+    "found": 0,
+    "open": 0
+   },
+   "period": {
+    "days": 90,
+    "from": "2026-09-23",
+    "horizon": 30,
+    "to": "2026-12-21"
+   },
+   "products": {
+    "rows": [
+     {
+      "cDescEN": "14\" laptop Core i7, 16 GB / 512 GB SSD",
+      "cDescFR": "Portable 14 po Core i7, 16 Go / 512 Go SSD",
+      "cProduct": "LAP-14I7",
+      "cUOM": "UN",
+      "dDaysSupply": null,
+      "dLastOut": "",
+      "dQty": 3.0,
+      "dUsed": 0.0,
+      "dValue": 3750.0
+     }
+    ],
+    "slow": 15,
+    "total": 15
+   },
+   "reliability": [
+    {
+     "den": 0,
+     "key": "perfect_order",
+     "num": 0,
+     "unit": "pct",
+     "value": null
+    }
+   ],
+   "responsiveness": [
+    {
+     "den": 0,
+     "key": "prod_cycle",
+     "num": 0,
+     "unit": "days",
+     "value": null
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/audit/export": {
+  "status": 200
+ },
+ "GET /api/privacy/<kind>/<ref>": {
+  "response": {
+   "canAnonymize": false,
+   "documents": [
+    {
+     "column": "created_by",
+     "count": 1,
+     "records": [
+      "skyai-agent"
+     ],
+     "table": "agent_keys"
+    }
+   ],
+   "events": 255,
+   "identity": {
+    "active": true,
+    "created": "2026-12-21T22:01:17+00:00",
+    "email": "",
+    "lang": "en",
+    "lastLogin": "2026-12-21T22:14:56+00:00",
+    "name": "Administrator",
+    "role": "ADMIN",
+    "username": "admin"
+   },
+   "kind": "user",
+   "recentEvents": [
+    {
+     "at": "2026-12-21T22:14:57+00:00",
+     "details": {},
+     "event": "delete",
+     "id": 258,
+     "ip": "127.0.0.1",
+     "kind": "change",
+     "method": "DELETE",
+     "path": "/api/product-mfg/CLAV-SF",
+     "record": "CLAV-SF",
+     "screen": "prod.items",
+     "status": 200,
+     "username": "admin"
+    }
+   ],
+   "ref": "1",
+   "refusal": "user_active"
+  },
+  "status": 200
+ },
+ "GET /api/privacy/<kind>/<ref>/export": {
+  "response": {
+   "exported": "2026-12-21T22:14:57+00:00",
+   "person": {
+    "username": "admin",
+    "name": "Administrator",
+    "email": "",
+    "role": "ADMIN",
+    "lang": "en",
+    "active": true,
+    "created": "2026-12-21T22:01:17+00:00",
+    "lastLogin": "2026-12-21T22:14:56+00:00"
+   },
+   "kind": "user",
+   "documents": [
+    {
+     "table": "agent_keys",
+     "column": "created_by",
+     "count": 1,
+     "records": [
+      "skyai-agent"
+     ]
+    }
+   ],
+   "auditLog": [
+    {
+     "id": 259,
+     "at": "2026-12-21T22:14:57+00:00",
+     "username": "admin",
+     "kind": "security",
+     "event": "privacy_viewed",
+     "screen": "admin.privacy",
+     "method": "GET",
+     "path": "/api/privacy/user/1",
+     "record": "1",
+     "status": 200,
+     "ip": "127.0.0.1",
+     "details": {
+      "kind": "user"
+     }
+    }
+   ],
+   "policy": {
+    "cOfficerName": "",
+    "cOfficerTitle": "",
+    "cOfficerEmail": "",
+    "cHosting": "",
+    "cRegion": "",
+    "iRetentionMonths": 24
+   }
+  },
+  "status": 200
+ },
+ "PUT /api/privacy/policy": {
+  "request": {
+   "cHosting": "",
+   "cOfficerEmail": "",
+   "cOfficerName": "",
+   "cOfficerTitle": "",
+   "cRegion": "",
+   "iRetentionMonths": 24
+  },
+  "response": {
+   "cHosting": "",
+   "cOfficerEmail": "",
+   "cOfficerName": "",
+   "cOfficerTitle": "",
+   "cRegion": "",
+   "iRetentionMonths": 24
+  },
+  "status": 200
+ },
+ "POST /api/privacy/retention/<action>": {
+  "request": {},
+  "response": {
+   "anonymized": 0,
+   "ok": true
+  },
+  "status": 200
+ },
+ "POST /api/privacy/<kind>/<ref>/<action>": {
+  "request": {},
+  "response": {
+   "changed": 6,
+   "kind": "user",
+   "name": "anon-3",
+   "ok": true,
+   "ref": "3"
+  },
+  "status": 200
+ },
+ "PUT /api/admin/backup": {
+  "request": {
+   "enabled": false,
+   "intervalHours": 24,
+   "keep": 7,
+   "path": "/var/backups/powererp"
+  },
+  "response": {
+   "files": [],
+   "nextRun": null,
+   "settings": {
+    "enabled": false,
+    "intervalHours": 24,
+    "keep": 7,
+    "path": "/var/backups/powererp"
+   },
+   "status": {}
+  },
+  "status": 200
+ },
+ "POST /api/admin/backup/run": {
+  "request": {},
+  "response": {
+   "error": "pg_dump_missing"
+  },
+  "status": 500
+ },
+ "PUT /api/admin/company": {
+  "request": {
+   "cAddress1": "1250, rue Notre-Dame Ouest",
+   "cAddress2": "",
+   "cCity": "Montréal",
+   "cCode": "MAIN",
+   "cCountry": "CA",
+   "cCurrency": "",
+   "cEmail": "facturation@example.com",
+   "cInvoiceNoteEN": "Thank you for your business. Payment according to the terms shown.",
+   "cInvoiceNoteFR": "Merci de votre confiance. Paiement selon les conditions indiquées.",
+   "cLegalName": "Industries Démo PowerERP inc.",
+   "cNEQ": "1170000001",
+   "cName": "Industries Démo PowerERP",
+   "cPhone": "514 555-0100",
+   "cProvince": "QC",
+   "cWebsite": "www.example.com",
+   "cZipCode": "H3C 1K3",
+   "dMatchTolerancePct": "2",
+   "iInvoiceStart": 0,
+   "lHasLogo": false,
+   "taxNumbers": [
+    {
+     "cKind": "gst",
+     "cRegistrationNo": "123456789 RT0001",
+     "cTaxCode": "TPS"
+    },
+    {
+     "cKind": "pst",
+     "cRegistrationNo": "1234567890 TQ0001",
+     "cTaxCode": "TVQ"
+    }
+   ]
+  },
+  "response": {
+   "cAddress1": "1250, rue Notre-Dame Ouest",
+   "cAddress2": "",
+   "cCity": "Montréal",
+   "cCode": "MAIN",
+   "cCountry": "CA",
+   "cCurrency": "CAD",
+   "cEmail": "facturation@example.com",
+   "cInvoiceNoteEN": "Thank you for your business. Payment according to the terms shown.",
+   "cInvoiceNoteFR": "Merci de votre confiance. Paiement selon les conditions indiquées.",
+   "cLegalName": "Industries Démo PowerERP inc.",
+   "cNEQ": "1170000001",
+   "cName": "Industries Démo PowerERP",
+   "cPhone": "514 555-0100",
+   "cProvince": "QC",
+   "cWebsite": "www.example.com",
+   "cZipCode": "H3C 1K3",
+   "dMatchTolerancePct": "2",
+   "iInvoiceStart": 0,
+   "lHasLogo": false,
+   "taxNumbers": [
+    {
+     "cKind": "gst",
+     "cRegistrationNo": "123456789 RT0001",
+     "cTaxCode": "TPS"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "PUT /api/admin/company/logo": {
+  "request": {
+   "cLogo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+  },
+  "response": {
+   "cAddress1": "1250, rue Notre-Dame Ouest",
+   "cAddress2": "",
+   "cCity": "Montréal",
+   "cCode": "MAIN",
+   "cCountry": "CA",
+   "cCurrency": "CAD",
+   "cEmail": "facturation@example.com",
+   "cInvoiceNoteEN": "Thank you for your business. Payment according to the terms shown.",
+   "cInvoiceNoteFR": "Merci de votre confiance. Paiement selon les conditions indiquées.",
+   "cLegalName": "Industries Démo PowerERP inc.",
+   "cNEQ": "1170000001",
+   "cName": "Industries Démo PowerERP",
+   "cPhone": "514 555-0100",
+   "cProvince": "QC",
+   "cWebsite": "www.example.com",
+   "cZipCode": "H3C 1K3",
+   "dMatchTolerancePct": "2",
+   "iInvoiceStart": 0,
+   "lHasLogo": true,
+   "taxNumbers": [
+    {
+     "cKind": "gst",
+     "cRegistrationNo": "123456789 RT0001",
+     "cTaxCode": "TPS"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/company/logo": {
+  "status": 200
+ },
+ "DELETE /api/admin/company/logo": {
+  "response": {
+   "cAddress1": "1250, rue Notre-Dame Ouest",
+   "cAddress2": "",
+   "cCity": "Montréal",
+   "cCode": "MAIN",
+   "cCountry": "CA",
+   "cCurrency": "CAD",
+   "cEmail": "facturation@example.com",
+   "cInvoiceNoteEN": "Thank you for your business. Payment according to the terms shown.",
+   "cInvoiceNoteFR": "Merci de votre confiance. Paiement selon les conditions indiquées.",
+   "cLegalName": "Industries Démo PowerERP inc.",
+   "cNEQ": "1170000001",
+   "cName": "Industries Démo PowerERP",
+   "cPhone": "514 555-0100",
+   "cProvince": "QC",
+   "cWebsite": "www.example.com",
+   "cZipCode": "H3C 1K3",
+   "dMatchTolerancePct": "2",
+   "iInvoiceStart": 0,
+   "lHasLogo": false,
+   "taxNumbers": [
+    {
+     "cKind": "gst",
+     "cRegistrationNo": "123456789 RT0001",
+     "cTaxCode": "TPS"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/reset": {
+  "request": {
+   "scenario": "manufacturing"
+  },
+  "response": {
+   "ok": true,
+   "scenario": "manufacturing"
+  },
+  "status": 200
+ },
+ "POST /api/clear": {
+  "request": {},
+  "response": {
+   "ok": true
+  },
+  "status": 200
+ }
+}

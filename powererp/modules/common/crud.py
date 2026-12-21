@@ -135,5 +135,8 @@ def register_crud_routes(bp: Blueprint, url: str, name: str, service: CrudServic
             return jsonify({"ok": True})
         return jsonify(service.view(service.update(parts, json_payload())))
 
+    for view in (collection, item):  # read by the API documentation (powererp/apidocs: the record's fields)
+        setattr(view, "crud_service", service)  # noqa: B010 (an attribute of a function)
+        setattr(view, "crud_search", search)  # noqa: B010
     bp.add_url_rule(f"/api/{url}", f"{name}_collection", collection, methods=["GET", "POST"])
     bp.add_url_rule(f"/api/{url}/<path:key>", f"{name}_item", item, methods=["GET", "PUT", "DELETE"])

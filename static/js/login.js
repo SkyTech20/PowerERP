@@ -2,6 +2,7 @@
 import { $, I18N, api, lang, setLangValue, setUnauthorizedHandler, t } from "./core.js";
 import { applyStaticI18n, closeNav, renderSidebar, resetNavGroups } from "./menu.js";
 import { closeHelpPanel } from "./helpui.js";
+import { forgetApiDocs } from "./screens/apidocs.js";
 import { route } from "./router.js";
 import { clearLookups, nextNav, setUser, setView, user, view } from "./state.js";
 import { clearListState } from "./views.js";
@@ -37,6 +38,7 @@ export function showLogin() {
   resetNavGroups(); // and its open menu groups
   clearListState();
   clearLookups();
+  forgetApiDocs(); // the API documentation read by the administrator who leaves
   document.body.classList.add("logged-out");
   $("#login").hidden = false;
   $("#loginError").hidden = true;

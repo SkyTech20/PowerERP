@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import database, settings
+from . import apidocs, database, settings
 from .container import Container
 from .core.errors import register_error_handlers
 from .integrations import powerware
@@ -85,19 +86,11 @@ def create_app(database_url: str | None = None, dataset: str | None = None) -> F
 
 
 def _build(app: Flask, c: Container, dataset: str | None) -> None:
-    audit.register(app, c)  # the audit trail (its hook runs after the commit of each request)
-    auth.register(app, c)  # login, users, access control
     # the scenario chosen when the demo data was last reset (System settings), else the one the database was
     # seeded with (an upgrade never replaces the data with the new default scenario), else ERP_SCENARIO
-    demo = DemoData.load(dataset, settings.get_setting("demo_scenario") or seeded_scenario())
-    _register_modules(app, c, demo)
-    c.get("lookups").register("roles", auth.role_lookup(c.get("roles")))
-    c.get("lifecycle").after_load(c.get("roles").load_demo)  # the example roles of the demo
-    admin.register(app, c)  # Administration > Backups (BackupService "backups")
-    privacy.register(app, c)  # Administration > Personal data (Quebec Law 25)
-    agent_keys.register(app, c)  # Administration > API keys (Agent Keys; its activity hook runs after the commit)
-    manual.register(app, c)  # the help: manual of the screens (help/)
-    database.init_app(app)  # one transaction per request
+    demo = _register_all(
+        app, c, lambda: DemoData.load(dataset, settings.get_setting("demo_scenario") or seeded_scenario())
+    )
     c.get("lifecycle").scenarios(
         demo.scenario,
         SCENARIOS,
@@ -106,6 +99,37 @@ def _build(app: Flask, c: Container, dataset: str | None) -> None:
         rebuild=lambda scenario: demo_snapshot(dataset, scenario),
     )
     _seed_or_migrate(c, demo)
+
+
+def routes_app(dataset: str | None = None) -> Flask:
+    """Every route of the server, with no database (python -m powererp.apidocs export, docs/decisions/0036): the
+    modules register their services and routes on an app whose ROUTES_ONLY config skips their start-up work on the
+    database (secret key, first administrator, purge of the Agent Key activity, backup scheduler). No connection,
+    no migration, no seed, nothing written. Its routes are those of create_app (tests/test_apidocs.py)."""
+    app = Flask("powererp", root_path=str(ROOT), static_folder=None)
+    app.config["ROUTES_ONLY"] = True
+    c = Container()
+    app.extensions["powererp"] = c
+    register_error_handlers(app)
+    _register_all(app, c, lambda: DemoData.load(dataset, ""))
+    return app
+
+
+def _register_all(app: Flask, c: Container, demo_of: Callable[[], DemoData]) -> DemoData:
+    """The modules, their services and routes, in their order (create_app and routes_app)."""
+    audit.register(app, c)  # the audit trail (its hook runs after the commit of each request)
+    auth.register(app, c)  # login, users, access control
+    demo = demo_of()
+    _register_modules(app, c, demo)
+    c.get("lookups").register("roles", auth.role_lookup(c.get("roles")))
+    c.get("lifecycle").after_load(c.get("roles").load_demo)  # the example roles of the demo
+    admin.register(app, c)  # Administration > Backups (BackupService "backups")
+    privacy.register(app, c)  # Administration > Personal data (Quebec Law 25)
+    agent_keys.register(app, c)  # Administration > API keys (Agent Keys; its activity hook runs after the commit)
+    manual.register(app, c)  # the help: manual of the screens (help/)
+    apidocs.register(app, c)  # the API documentation, #/api-docs (OpenAPI, Postman; decision 0036)
+    database.init_app(app)  # one transaction per request
+    return demo
 
 
 def seeded_scenario() -> str:

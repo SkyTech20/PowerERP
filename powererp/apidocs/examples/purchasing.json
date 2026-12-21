@@ -1,0 +1,1062 @@
+{
+ "GET /api/purchase-orders": {
+  "response": {
+   "items": [
+    {
+     "COMPANY": "MA2",
+     "cApplicantCode": "ACHETEUR1",
+     "cBuyerCode": "ACHETEUR1",
+     "cBuyerName": "ACHETEUR1",
+     "cPO": "400001",
+     "cReference": "",
+     "cSource": "",
+     "cSupplierCode": "ALUQC",
+     "cSupplierName": "Aluminium Québec inc.",
+     "dCreationDate": "2025-10-04",
+     "dDueDate": "2025-10-11",
+     "dFreight": "0.00",
+     "dGST": "353.29",
+     "dPST": "704.81",
+     "dSubTotal": "7065.75",
+     "dTotalAmount": "8123.85",
+     "lBlanketOrder": false,
+     "lUnbilled": false,
+     "lineCount": 3
+    },
+    {
+     "COMPANY": "MA2",
+     "cApplicantCode": "ACHETEUR1",
+     "cBuyerCode": "ACHETEUR1",
+     "cBuyerName": "ACHETEUR1",
+     "cPO": "400002",
+     "cReference": "",
+     "cSource": "",
+     "cSupplierCode": "ALUQC",
+     "cSupplierName": "Aluminium Québec inc.",
+     "dCreationDate": "2025-11-19",
+     "dDueDate": "2025-11-26",
+     "dFreight": "0.00",
+     "dGST": "39.10",
+     "dPST": "78.00",
+     "dSubTotal": "781.92",
+     "dTotalAmount": "899.02",
+     "lBlanketOrder": false,
+     "lUnbilled": false,
+     "lineCount": 1
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 64
+  },
+  "status": 200
+ },
+ "GET /api/purchase-orders/<cpo>": {
+  "response": {
+   "COMPANY": "MA2",
+   "cApplicantCode": "ACHETEUR1",
+   "cBuyerCode": "ACHETEUR1",
+   "cBuyerName": "ACHETEUR1",
+   "cPO": "500101",
+   "cReference": "",
+   "cSource": "",
+   "cSupplierCode": "TECBUR",
+   "cSupplierName": "Techno Bureau Plus inc.",
+   "dCreationDate": "2026-09-15",
+   "dDueDate": "",
+   "dFreight": "0.00",
+   "dGST": "292.00",
+   "dPST": "582.54",
+   "dSubTotal": "5840.00",
+   "dTotalAmount": "6714.54",
+   "lBlanketOrder": false,
+   "lUnbilled": true,
+   "lineCount": 2,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cGL": "",
+     "cProductDesc": "Portable 14 po Core i7, 16 Go / 512 Go SSD",
+     "cProductcode": "LAP-14I7",
+     "cProject": "",
+     "cUnique": "1",
+     "dQuantity": "4",
+     "dTotalAmount": "5000.00",
+     "dUnitCost": "1250.00"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/receptions": {
+  "response": {
+   "items": [
+    {
+     "COMPANY": "MA2",
+     "CodeFournisseur": "ALUQC",
+     "Commentaires": "",
+     "DateReception": "2025-10-09",
+     "Devise": "CAD",
+     "Entrepot": "ENT-01",
+     "Fournisseur": "Aluminium Québec inc.",
+     "MontantTotal": "8123.85",
+     "NoBonCommande": "400001",
+     "NoReception": "600001",
+     "ResponsableReception": "ACHETEUR1",
+     "SousTotal": "7065.75",
+     "Statut": "Reçu",
+     "TPS": "353.29",
+     "TVQ": "704.81",
+     "Transport": "0.00",
+     "cStockPostedBy": "",
+     "dStockPosted": "",
+     "dTauxChange": "",
+     "lStockPosted": false,
+     "lUnbilled": false,
+     "lineCount": 3
+    },
+    {
+     "COMPANY": "MA2",
+     "CodeFournisseur": "ALUQC",
+     "Commentaires": "Livraison partielle",
+     "DateReception": "2025-11-22",
+     "Devise": "CAD",
+     "Entrepot": "ENT-01",
+     "Fournisseur": "Aluminium Québec inc.",
+     "MontantTotal": "749.18",
+     "NoBonCommande": "400002",
+     "NoReception": "600002",
+     "ResponsableReception": "ACHETEUR1",
+     "SousTotal": "651.60",
+     "Statut": "Reçu",
+     "TPS": "32.58",
+     "TVQ": "65.00",
+     "Transport": "0.00",
+     "cStockPostedBy": "",
+     "dStockPosted": "",
+     "dTauxChange": "",
+     "lStockPosted": false,
+     "lUnbilled": false,
+     "lineCount": 1
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 64
+  },
+  "status": 200
+ },
+ "GET /api/receptions/<no>": {
+  "response": {
+   "COMPANY": "MA2",
+   "CodeFournisseur": "ALUQC",
+   "Commentaires": "",
+   "DateReception": "2025-10-09",
+   "Devise": "CAD",
+   "Entrepot": "ENT-01",
+   "Fournisseur": "Aluminium Québec inc.",
+   "MontantTotal": "8123.85",
+   "NoBonCommande": "400001",
+   "NoReception": "600001",
+   "ResponsableReception": "ACHETEUR1",
+   "SousTotal": "7065.75",
+   "Statut": "Reçu",
+   "TPS": "353.29",
+   "TVQ": "704.81",
+   "Transport": "0.00",
+   "cStockPostedBy": "",
+   "dStockPosted": "",
+   "dTauxChange": "",
+   "lStockPosted": false,
+   "lUnbilled": false,
+   "lineCount": 3,
+   "lines": [
+    {
+     "CodeArticle": "AL6061-T200-20",
+     "Description": "Tube carré aluminium 6061 2 x 2 x 1/8 po, 20 pi",
+     "Montant": "1463.25",
+     "PrixUnitaire": "97.55",
+     "QuantiteCommandee": "15",
+     "QuantiteRecue": "15",
+     "cCC1": "",
+     "cCC2": "",
+     "cGL": "",
+     "cLocation": "",
+     "cLot": "",
+     "cProject": "",
+     "cSerial": "",
+     "cSupplierLot": "",
+     "dExpiry": ""
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/invoices": {
+  "response": {
+   "items": [
+    {
+     "cDevise": "CAD",
+     "cNoCommAch": "400001",
+     "cNoFacture": "AQ-10001",
+     "cNoFourn": "ALUQC",
+     "cNomFourn": "Aluminium Québec inc.",
+     "cSource": "ERP",
+     "cStatut": "Posted",
+     "dDateFacture": "2025-10-10",
+     "dSousTotal": "7065.75",
+     "dTotalFacture": "8123.85",
+     "dTotalTPS": "353.29",
+     "dTotalTVP": "704.81",
+     "dTransport": "0.00",
+     "id": 1,
+     "lineCount": 3
+    },
+    {
+     "cDevise": "CAD",
+     "cNoCommAch": "400002",
+     "cNoFacture": "AQ-10002",
+     "cNoFourn": "ALUQC",
+     "cNomFourn": "Aluminium Québec inc.",
+     "cSource": "ERP",
+     "cStatut": "Posted",
+     "dDateFacture": "2025-11-23",
+     "dSousTotal": "651.60",
+     "dTotalFacture": "749.18",
+     "dTotalTPS": "32.58",
+     "dTotalTVP": "65.00",
+     "dTransport": "0.00",
+     "id": 2,
+     "lineCount": 1
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 57
+  },
+  "status": 200
+ },
+ "GET /api/invoices/<int:inv_id>": {
+  "response": {
+   "cDevise": "CAD",
+   "cNoCommAch": "400001",
+   "cNoFacture": "AQ-10001",
+   "cNoFourn": "ALUQC",
+   "cNomFourn": "Aluminium Québec inc.",
+   "cSource": "ERP",
+   "cStatut": "Posted",
+   "costAdjustments": [],
+   "costWarnings": [
+    {
+     "cProduct": "AL6061-T200-20",
+     "cReception": "600001",
+     "code": "not_in_stock",
+     "detail": "",
+     "iLine": 1
+    }
+   ],
+   "dDateFacture": "2025-10-10",
+   "dSousTotal": "7065.75",
+   "dTotalFacture": "8123.85",
+   "dTotalTPS": "353.29",
+   "dTotalTPSCalc": "353.29",
+   "dTotalTVP": "704.81",
+   "dTotalTVPCalc": "704.80",
+   "dTransport": "0.00",
+   "id": 1,
+   "lPosted": true,
+   "lineCount": 3,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cCodeProduit": "AL6061-T200-20",
+     "cDescription": "Tube carré aluminium 6061 2 x 2 x 1/8 po, 20 pi",
+     "cGL": "",
+     "cProject": "",
+     "dCoutUnitaire": "97.55",
+     "dMontant": "1463.25",
+     "dQuantite": "15",
+     "iNoReception": "600001",
+     "match": {
+      "blocking": false,
+      "dOpen": "15",
+      "dPOPrice": "97.55",
+      "dRecPrice": "97.55",
+      "issues": [],
+      "ok": true
+     }
+    }
+   ],
+   "matchSummary": {
+    "dTolerance": "2",
+    "iBlocking": 0,
+    "iChecked": 3,
+    "iOk": 3
+   },
+   "taxDiff": [],
+   "taxWarnings": []
+  },
+  "status": 200
+ },
+ "GET /api/invoices/billable": {
+  "response": {
+   "cDevise": "CAD",
+   "cNoCommAch": "500901",
+   "cNoFourn": "TECBUR",
+   "cNomFourn": "Techno Bureau Plus inc.",
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cCodeProduit": "CLAV-SF",
+     "cDescription": "Clavier sans fil",
+     "cGL": "",
+     "cProject": "",
+     "dCoutUnitaire": "45.00",
+     "dQuantite": "12",
+     "iNoReception": "600901"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "GET /api/invoices/price-variances": {
+  "response": {
+   "dTotalAmount": "0.00",
+   "dTotalDiff": "0.00",
+   "dTotalStockAmount": "0.00",
+   "items": [],
+   "total": 0
+  },
+  "status": 200
+ },
+ "GET /api/suppliers/<code>": {
+  "response": {
+   "cAddress1": "4200 boul. Saint-Laurent, bureau 300",
+   "cAddress2": "",
+   "cCity": "Montréal",
+   "cCode": "TECBUR",
+   "cCodeAch": "ACHETEUR1",
+   "cCountry": "CA",
+   "cDeptSauv": "",
+   "cDescAch": "ACHETEUR1",
+   "cName": "Techno Bureau Plus inc.",
+   "cNoTPS": "812345678RT0001",
+   "cNoTVQ": "1223456789TQ0001",
+   "cProvince": "qc",
+   "cTermCode": "n30",
+   "cTermDesc": "net 30 jours",
+   "cZipCode": "H2W 1Z3",
+   "iStatutAch": 1,
+   "iTypePO": 1
+  },
+  "status": 200
+ },
+ "POST /api/purchase-orders/calc": {
+  "request": {
+   "cPO": "500901",
+   "cSupplierCode": "TECBUR",
+   "dCreationDate": "2026-12-21",
+   "dFreight": "0",
+   "cBuyerCode": "ACHETEUR1",
+   "lines": [
+    {
+     "cUnique": "1",
+     "cProductcode": "CLAV-SF",
+     "cProductDesc": "Clavier sans fil",
+     "dQuantity": "10",
+     "dUnitCost": "45.00"
+    }
+   ]
+  },
+  "response": {
+   "cBuyerCode": "ACHETEUR1",
+   "cPO": "500901",
+   "cSupplierCode": "TECBUR",
+   "dCreationDate": "2026-12-21",
+   "dFreight": "0",
+   "dGST": "22.50",
+   "dOrderDate": "2026-12-21",
+   "dPST": "44.89",
+   "dSubTotal": "450.00",
+   "dTotalAmount": "517.39",
+   "lines": [
+    {
+     "cProductDesc": "Clavier sans fil",
+     "cProductcode": "CLAV-SF",
+     "cUnique": "1",
+     "dQuantity": "10",
+     "dUnitCost": "45.00"
+    }
+   ],
+   "taxWarnings": []
+  },
+  "status": 200
+ },
+ "POST /api/purchase-orders": {
+  "request": {
+   "cPO": "500901",
+   "cSupplierCode": "TECBUR",
+   "dCreationDate": "2026-12-21",
+   "dFreight": "0",
+   "cBuyerCode": "ACHETEUR1",
+   "lines": [
+    {
+     "cUnique": "1",
+     "cProductcode": "CLAV-SF",
+     "cProductDesc": "Clavier sans fil",
+     "dQuantity": "10",
+     "dUnitCost": "45.00"
+    }
+   ]
+  },
+  "response": {
+   "COMPANY": "MA2",
+   "cApplicantCode": "",
+   "cBuyerCode": "ACHETEUR1",
+   "cBuyerName": "",
+   "cPO": "500901",
+   "cReference": "",
+   "cSource": "",
+   "cSupplierCode": "TECBUR",
+   "cSupplierName": "Techno Bureau Plus inc.",
+   "dCreationDate": "2026-12-21",
+   "dDueDate": "",
+   "dFreight": "0.00",
+   "dGST": "22.50",
+   "dPST": "44.89",
+   "dSubTotal": "450.00",
+   "dTotalAmount": "517.39",
+   "lBlanketOrder": false,
+   "lUnbilled": true,
+   "lineCount": 1,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cGL": "",
+     "cProductDesc": "Clavier sans fil",
+     "cProductcode": "CLAV-SF",
+     "cProject": "",
+     "cUnique": "1",
+     "dQuantity": "10",
+     "dTotalAmount": "450.00",
+     "dUnitCost": "45.00"
+    }
+   ]
+  },
+  "status": 201
+ },
+ "PUT /api/purchase-orders/<cpo>": {
+  "request": {
+   "cPO": "500901",
+   "cSupplierCode": "TECBUR",
+   "dCreationDate": "2026-12-21",
+   "dFreight": "0",
+   "cBuyerCode": "ACHETEUR1",
+   "lines": [
+    {
+     "cUnique": "1",
+     "cProductcode": "CLAV-SF",
+     "cProductDesc": "Clavier sans fil",
+     "dQuantity": "12",
+     "dUnitCost": "45.00"
+    }
+   ]
+  },
+  "response": {
+   "COMPANY": "MA2",
+   "cApplicantCode": "",
+   "cBuyerCode": "ACHETEUR1",
+   "cBuyerName": "",
+   "cPO": "500901",
+   "cReference": "",
+   "cSource": "",
+   "cSupplierCode": "TECBUR",
+   "cSupplierName": "Techno Bureau Plus inc.",
+   "dCreationDate": "2026-12-21",
+   "dDueDate": "",
+   "dFreight": "0.00",
+   "dGST": "27.00",
+   "dPST": "53.87",
+   "dSubTotal": "540.00",
+   "dTotalAmount": "620.87",
+   "lBlanketOrder": false,
+   "lUnbilled": true,
+   "lineCount": 1,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cGL": "",
+     "cProductDesc": "Clavier sans fil",
+     "cProductcode": "CLAV-SF",
+     "cProject": "",
+     "cUnique": "1",
+     "dQuantity": "12",
+     "dTotalAmount": "540.00",
+     "dUnitCost": "45.00"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/receptions/calc": {
+  "request": {
+   "NoReception": "600901",
+   "NoBonCommande": "500901",
+   "DateReception": "2026-12-21",
+   "CodeFournisseur": "TECBUR",
+   "Devise": "CAD",
+   "Entrepot": "ENT-01",
+   "lines": [
+    {
+     "CodeArticle": "CLAV-SF",
+     "Description": "Clavier sans fil",
+     "QuantiteCommandee": "12",
+     "QuantiteRecue": "12",
+     "PrixUnitaire": "45.00",
+     "cLocation": "A-01-02-A"
+    }
+   ]
+  },
+  "response": {
+   "CodeFournisseur": "TECBUR",
+   "DateReception": "2026-12-21",
+   "Devise": "CAD",
+   "Entrepot": "ENT-01",
+   "MontantTotal": "620.87",
+   "NoBonCommande": "500901",
+   "NoReception": "600901",
+   "SousTotal": "540.00",
+   "TPS": "27.00",
+   "TVQ": "53.87",
+   "lines": [
+    {
+     "CodeArticle": "CLAV-SF",
+     "Description": "Clavier sans fil",
+     "PrixUnitaire": "45.00",
+     "QuantiteCommandee": "12",
+     "QuantiteRecue": "12",
+     "cLocation": "A-01-02-A"
+    }
+   ],
+   "taxWarnings": []
+  },
+  "status": 200
+ },
+ "POST /api/receptions": {
+  "request": {
+   "NoReception": "600901",
+   "NoBonCommande": "500901",
+   "DateReception": "2026-12-21",
+   "CodeFournisseur": "TECBUR",
+   "Devise": "CAD",
+   "Entrepot": "ENT-01",
+   "lines": [
+    {
+     "CodeArticle": "CLAV-SF",
+     "Description": "Clavier sans fil",
+     "QuantiteCommandee": "12",
+     "QuantiteRecue": "12",
+     "PrixUnitaire": "45.00",
+     "cLocation": "A-01-02-A"
+    }
+   ]
+  },
+  "response": {
+   "COMPANY": "MA2",
+   "CodeFournisseur": "TECBUR",
+   "Commentaires": "",
+   "DateReception": "2026-12-21",
+   "Devise": "CAD",
+   "Entrepot": "ENT-01",
+   "Fournisseur": "Techno Bureau Plus inc.",
+   "MontantTotal": "620.87",
+   "NoBonCommande": "500901",
+   "NoReception": "600901",
+   "ResponsableReception": "",
+   "SousTotal": "540.00",
+   "Statut": "",
+   "TPS": "27.00",
+   "TVQ": "53.87",
+   "Transport": "0.00",
+   "cStockPostedBy": "",
+   "dStockPosted": "",
+   "dTauxChange": "",
+   "lStockPosted": false,
+   "lUnbilled": true,
+   "lineCount": 1,
+   "lines": [
+    {
+     "CodeArticle": "CLAV-SF",
+     "Description": "Clavier sans fil",
+     "Montant": "540.00",
+     "PrixUnitaire": "45.00",
+     "QuantiteCommandee": "12",
+     "QuantiteRecue": "12",
+     "cCC1": "",
+     "cCC2": "",
+     "cGL": "",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProject": "",
+     "cSerial": "",
+     "cSupplierLot": "",
+     "dExpiry": ""
+    }
+   ]
+  },
+  "status": 201
+ },
+ "PUT /api/receptions/<no>": {
+  "request": {
+   "NoReception": "600901",
+   "NoBonCommande": "500901",
+   "DateReception": "2026-12-21",
+   "CodeFournisseur": "TECBUR",
+   "Devise": "CAD",
+   "Entrepot": "ENT-01",
+   "lines": [
+    {
+     "CodeArticle": "CLAV-SF",
+     "Description": "Clavier sans fil",
+     "QuantiteCommandee": "12",
+     "QuantiteRecue": "12",
+     "PrixUnitaire": "45.00",
+     "cLocation": "A-01-02-A"
+    }
+   ],
+   "Commentaires": "Livraison complète"
+  },
+  "response": {
+   "COMPANY": "MA2",
+   "CodeFournisseur": "TECBUR",
+   "Commentaires": "Livraison complète",
+   "DateReception": "2026-12-21",
+   "Devise": "CAD",
+   "Entrepot": "ENT-01",
+   "Fournisseur": "Techno Bureau Plus inc.",
+   "MontantTotal": "620.87",
+   "NoBonCommande": "500901",
+   "NoReception": "600901",
+   "ResponsableReception": "",
+   "SousTotal": "540.00",
+   "Statut": "",
+   "TPS": "27.00",
+   "TVQ": "53.87",
+   "Transport": "0.00",
+   "cStockPostedBy": "",
+   "dStockPosted": "",
+   "dTauxChange": "",
+   "lStockPosted": false,
+   "lUnbilled": true,
+   "lineCount": 1,
+   "lines": [
+    {
+     "CodeArticle": "CLAV-SF",
+     "Description": "Clavier sans fil",
+     "Montant": "540.00",
+     "PrixUnitaire": "45.00",
+     "QuantiteCommandee": "12",
+     "QuantiteRecue": "12",
+     "cCC1": "",
+     "cCC2": "",
+     "cGL": "",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProject": "",
+     "cSerial": "",
+     "cSupplierLot": "",
+     "dExpiry": ""
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/receptions/<no>/check": {
+  "request": {},
+  "response": {
+   "entries": [
+    {
+     "cDescription": "Clavier sans fil",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProduct": "CLAV-SF",
+     "cSerial": "",
+     "cSkip": "",
+     "cSupplierLot": "",
+     "cUOM": "UN",
+     "dExpiry": "",
+     "dPrice": "45.00",
+     "dQty": "12",
+     "dUnitCost": "45.00",
+     "iLine": 1
+    }
+   ],
+   "ok": true,
+   "problems": [],
+   "warnings": []
+  },
+  "status": 200
+ },
+ "POST /api/receptions/<no>/post": {
+  "request": {},
+  "response": {
+   "COMPANY": "MA2",
+   "CodeFournisseur": "TECBUR",
+   "Commentaires": "Livraison complète",
+   "DateReception": "2026-12-21",
+   "Devise": "CAD",
+   "Entrepot": "ENT-01",
+   "Fournisseur": "Techno Bureau Plus inc.",
+   "MontantTotal": "620.87",
+   "NoBonCommande": "500901",
+   "NoReception": "600901",
+   "ResponsableReception": "",
+   "SousTotal": "540.00",
+   "Statut": "",
+   "TPS": "27.00",
+   "TVQ": "53.87",
+   "Transport": "0.00",
+   "cStockPostedBy": "admin",
+   "dStockPosted": "2026-12-21T17:13:42",
+   "dTauxChange": "",
+   "entries": [
+    {
+     "cDescription": "Clavier sans fil",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProduct": "CLAV-SF",
+     "cSerial": "",
+     "cSkip": "",
+     "cSupplierLot": "",
+     "cUOM": "UN",
+     "dExpiry": "",
+     "dPrice": "45.00",
+     "dQty": "12",
+     "dUnitCost": "45.00",
+     "dValue": "540.00",
+     "iLine": 1,
+     "iMovement": 23
+    }
+   ],
+   "lStockPosted": true,
+   "lUnbilled": true,
+   "lineCount": 1,
+   "lines": [
+    {
+     "CodeArticle": "CLAV-SF",
+     "Description": "Clavier sans fil",
+     "Montant": "540.00",
+     "PrixUnitaire": "45.00",
+     "QuantiteCommandee": "12",
+     "QuantiteRecue": "12",
+     "cCC1": "",
+     "cCC2": "",
+     "cGL": "",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProject": "",
+     "cSerial": "",
+     "cSupplierLot": "",
+     "dExpiry": ""
+    }
+   ],
+   "movements": [
+    {
+     "cComment": "PO 500901",
+     "cDescEN": "Wireless keyboard and mouse set",
+     "cDescFR": "Ensemble clavier et souris sans fil",
+     "cDocNo": "600901",
+     "cDocType": "REC",
+     "cLocTo": "",
+     "cLocation": "A-01-02-A",
+     "cLot": "",
+     "cProduct": "CLAV-SF",
+     "cReason": "TECBUR",
+     "cSerial": "",
+     "cType": "IN",
+     "cUOM": "UN",
+     "cUser": "admin",
+     "cWarehouse": "ENT-01",
+     "cWhTo": "",
+     "dAvgCostAfter": "51.4615",
+     "dCreated": "2026-12-21T17:13:42",
+     "dDate": "2026-12-21",
+     "dExpiry": "",
+     "dQty": "12",
+     "dUnitCost": "45.00",
+     "dValue": "540.00",
+     "iNo": 23
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/invoices/calc": {
+  "request": {
+   "cNoFourn": "TECBUR",
+   "cNoFacture": "TB-90901",
+   "dDateFacture": "2026-12-21",
+   "cNoCommAch": "500901",
+   "dTransport": "0",
+   "lines": [
+    {
+     "cCodeProduit": "CLAV-SF",
+     "cDescription": "Clavier sans fil",
+     "dQuantite": "12",
+     "dCoutUnitaire": "45.00",
+     "iNoReception": "600901"
+    }
+   ]
+  },
+  "response": {
+   "cNoCommAch": "500901",
+   "cNoFacture": "TB-90901",
+   "cNoFourn": "TECBUR",
+   "cNomFourn": "Techno Bureau Plus inc.",
+   "dDateFacture": "2026-12-21",
+   "dSousTotal": "540.00",
+   "dTotalFacture": "620.87",
+   "dTotalTPS": "27.00",
+   "dTotalTPSCalc": "27.00",
+   "dTotalTVP": "53.87",
+   "dTotalTVPCalc": "53.87",
+   "dTransport": "0",
+   "lines": [
+    {
+     "cCodeProduit": "CLAV-SF",
+     "cDescription": "Clavier sans fil",
+     "dCoutUnitaire": "45.00",
+     "dQuantite": "12",
+     "iNoReception": "600901",
+     "match": {
+      "blocking": false,
+      "dOpen": "12",
+      "dPOPrice": "45.00",
+      "dRecPrice": "45.00",
+      "issues": [],
+      "ok": true
+     }
+    }
+   ],
+   "matchSummary": {
+    "dTolerance": "2",
+    "iBlocking": 0,
+    "iChecked": 1,
+    "iOk": 1
+   },
+   "taxDiff": [],
+   "taxWarnings": []
+  },
+  "status": 200
+ },
+ "POST /api/invoices": {
+  "request": {
+   "cNoFourn": "TECBUR",
+   "cNoFacture": "TB-90901",
+   "dDateFacture": "2026-12-21",
+   "cNoCommAch": "500901",
+   "dTransport": "0",
+   "lines": [
+    {
+     "cCodeProduit": "CLAV-SF",
+     "cDescription": "Clavier sans fil",
+     "dQuantite": "12",
+     "dCoutUnitaire": "45.00",
+     "iNoReception": "600901"
+    }
+   ]
+  },
+  "response": {
+   "cDevise": "CAD",
+   "cNoCommAch": "500901",
+   "cNoFacture": "TB-90901",
+   "cNoFourn": "TECBUR",
+   "cNomFourn": "Techno Bureau Plus inc.",
+   "cSource": "ERP",
+   "cStatut": "Draft",
+   "costAdjustments": [],
+   "costWarnings": [],
+   "dDateFacture": "2026-12-21",
+   "dSousTotal": "540.00",
+   "dTotalFacture": "540.00",
+   "dTotalTPS": "0.00",
+   "dTotalTPSCalc": "27.00",
+   "dTotalTVP": "0.00",
+   "dTotalTVPCalc": "53.87",
+   "dTransport": "0.00",
+   "id": 58,
+   "lPosted": false,
+   "lineCount": 1,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cCodeProduit": "CLAV-SF",
+     "cDescription": "Clavier sans fil",
+     "cGL": "",
+     "cProject": "",
+     "dCoutUnitaire": "45.00",
+     "dMontant": "540.00",
+     "dQuantite": "12",
+     "iNoReception": "600901",
+     "match": {
+      "blocking": false,
+      "dOpen": "12",
+      "dPOPrice": "45.00",
+      "dRecPrice": "45.00",
+      "issues": [],
+      "ok": true
+     }
+    }
+   ],
+   "matchSummary": {
+    "dTolerance": "2",
+    "iBlocking": 0,
+    "iChecked": 1,
+    "iOk": 1
+   },
+   "taxDiff": [
+    {
+     "dCalc": "27.00",
+     "f": "dTotalTPS"
+    }
+   ],
+   "taxWarnings": []
+  },
+  "status": 201
+ },
+ "PUT /api/invoices/<int:inv_id>": {
+  "request": {
+   "cNoFourn": "TECBUR",
+   "cNoFacture": "TB-90901",
+   "dDateFacture": "2026-12-21",
+   "cNoCommAch": "500901",
+   "dTransport": "0",
+   "lines": [
+    {
+     "cCodeProduit": "CLAV-SF",
+     "cDescription": "Clavier sans fil",
+     "dQuantite": "12",
+     "dCoutUnitaire": "45.00",
+     "iNoReception": "600901"
+    }
+   ],
+   "cStatut": "Posted"
+  },
+  "response": {
+   "cDevise": "CAD",
+   "cNoCommAch": "500901",
+   "cNoFacture": "TB-90901",
+   "cNoFourn": "TECBUR",
+   "cNomFourn": "Techno Bureau Plus inc.",
+   "cSource": "ERP",
+   "cStatut": "Posted",
+   "costAdjustments": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cCostMethod": "avg",
+     "cDevise": "CAD",
+     "cGL": "",
+     "cNoFacture": "TB-90901",
+     "cNoFourn": "TECBUR",
+     "cProduct": "CLAV-SF",
+     "cReception": "600901",
+     "cUser": "admin",
+     "dAmount": "0.00",
+     "dAvgAfter": "51.4615",
+     "dAvgBefore": "51.4615",
+     "dBookedUnitCost": "45.00",
+     "dDateFacture": "2026-12-21",
+     "dExchangeRate": "1",
+     "dInvoicePrice": "45.00",
+     "dInvoiceUnitCost": "45.00",
+     "dQty": "12",
+     "dStockAmount": "0.00",
+     "dStockQty": "12",
+     "dTotalDiff": "0.00",
+     "dUnitDiff": "0.00",
+     "iInvoice": 58,
+     "iLine": 1,
+     "iMovement": "",
+     "iReceptionLine": 1
+    }
+   ],
+   "costWarnings": [],
+   "dDateFacture": "2026-12-21",
+   "dSousTotal": "540.00",
+   "dTotalFacture": "540.00",
+   "dTotalTPS": "0.00",
+   "dTotalTPSCalc": "27.00",
+   "dTotalTVP": "0.00",
+   "dTotalTVPCalc": "53.87",
+   "dTransport": "0.00",
+   "id": 58,
+   "lPosted": true,
+   "lineCount": 1,
+   "lines": [
+    {
+     "cCC1": "",
+     "cCC2": "",
+     "cCodeProduit": "CLAV-SF",
+     "cDescription": "Clavier sans fil",
+     "cGL": "",
+     "cProject": "",
+     "dCoutUnitaire": "45.00",
+     "dMontant": "540.00",
+     "dQuantite": "12",
+     "iNoReception": "600901",
+     "match": {
+      "blocking": false,
+      "dOpen": "12",
+      "dPOPrice": "45.00",
+      "dRecPrice": "45.00",
+      "issues": [],
+      "ok": true
+     }
+    }
+   ],
+   "matchSummary": {
+    "dTolerance": "2",
+    "iBlocking": 0,
+    "iChecked": 1,
+    "iOk": 1
+   },
+   "taxDiff": [
+    {
+     "dCalc": "27.00",
+     "f": "dTotalTPS"
+    }
+   ],
+   "taxWarnings": []
+  },
+  "status": 200
+ },
+ "DELETE /api/invoices/<int:inv_id>": {
+  "response": {
+   "ok": true
+  },
+  "status": 200
+ },
+ "GET /api/invoices/price-variances/export": {
+  "response": "Invoice date,Invoice (ERP),Invoice number,Supplier,Line,Reception,Reception line,Product,Costing method,Quantity,Invoice price,Currency,Exchange rate,Invoice unit cost,Received unit cost,Unit difference,Total difference,Qty on hand,Absorbe…\n",
+  "status": 200
+ },
+ "DELETE /api/receptions/<no>": {
+  "response": {
+   "ok": true
+  },
+  "status": 200
+ },
+ "DELETE /api/purchase-orders/<cpo>": {
+  "response": {
+   "ok": true
+  },
+  "status": 200
+ }
+}

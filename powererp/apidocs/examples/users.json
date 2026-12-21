@@ -1,0 +1,287 @@
+{
+ "GET /api/permissions": {
+  "response": [
+   {
+    "actions": [
+     "view"
+    ],
+    "cModule": "gl",
+    "cScreen": "gl.accounts"
+   }
+  ],
+  "status": 200
+ },
+ "GET /api/roles": {
+  "response": {
+   "items": [
+    {
+     "cCode": "ADMIN",
+     "cDescEN": "Administrator",
+     "cDescFR": "Administrateur",
+     "iScreens": 33,
+     "iUsers": 1,
+     "lActive": true,
+     "lAdmin": true,
+     "permissions": [
+      "gl.accounts:view"
+     ]
+    },
+    {
+     "cCode": "PRODUCTION",
+     "cDescEN": "Production planning",
+     "cDescFR": "Planification de la production",
+     "iScreens": 16,
+     "iUsers": 0,
+     "lActive": true,
+     "lAdmin": false,
+     "permissions": [
+      "inv.items:view"
+     ]
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 5
+  },
+  "status": 200
+ },
+ "GET /api/users": {
+  "response": {
+   "items": [
+    {
+     "active": true,
+     "created_at": "2026-12-21T22:01:17.081116+00:00",
+     "email": "",
+     "failed_logins": 0,
+     "hasPassword": true,
+     "id": 1,
+     "isAdmin": true,
+     "lang": "en",
+     "last_login": "2026-12-21T22:13:36+00:00",
+     "locked": false,
+     "locked_until": null,
+     "name": "Administrator",
+     "role": "ADMIN",
+     "username": "admin"
+    }
+   ],
+   "page": 1,
+   "size": 2,
+   "total": 1
+  },
+  "status": 200
+ },
+ "GET /api/roles/<code>": {
+  "response": {
+   "cCode": "ADMIN",
+   "cDescEN": "Administrator",
+   "cDescFR": "Administrateur",
+   "iScreens": 33,
+   "iUsers": 1,
+   "lActive": true,
+   "lAdmin": true,
+   "permissions": [
+    "gl.accounts:view"
+   ],
+   "users": [
+    {
+     "active": true,
+     "id": 1,
+     "name": "Administrator",
+     "username": "admin"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "POST /api/roles": {
+  "request": {
+   "cCode": "DOCS1",
+   "cDescEN": "Administrator",
+   "cDescFR": "Administrateur",
+   "iScreens": 33,
+   "iUsers": 1,
+   "lActive": true,
+   "lAdmin": true,
+   "permissions": [
+    "gl.accounts:view",
+    "gl.accounts:create"
+   ],
+   "users": [
+    {
+     "active": true,
+     "id": 1,
+     "name": "Administrator",
+     "username": "admin"
+    }
+   ]
+  },
+  "response": {
+   "cCode": "DOCS1",
+   "cDescEN": "Administrator",
+   "cDescFR": "Administrateur",
+   "iScreens": 33,
+   "iUsers": 0,
+   "lActive": true,
+   "lAdmin": false,
+   "permissions": [
+    "gl.accounts:view"
+   ],
+   "users": []
+  },
+  "status": 201
+ },
+ "PUT /api/roles/<code>": {
+  "request": {
+   "cDescEN": "Administrator (updated)",
+   "cDescFR": "Administrateur",
+   "iScreens": 33,
+   "iUsers": 1,
+   "lActive": true,
+   "lAdmin": true,
+   "permissions": [
+    "gl.accounts:view",
+    "gl.accounts:create"
+   ],
+   "users": [
+    {
+     "active": true,
+     "id": 1,
+     "name": "Administrator",
+     "username": "admin"
+    }
+   ]
+  },
+  "response": {
+   "cCode": "DOCS1",
+   "cDescEN": "Administrator (updated)",
+   "cDescFR": "Administrateur",
+   "iScreens": 33,
+   "iUsers": 0,
+   "lActive": true,
+   "lAdmin": false,
+   "permissions": [
+    "gl.accounts:view"
+   ],
+   "users": []
+  },
+  "status": 200
+ },
+ "DELETE /api/roles/<code>": {
+  "response": {
+   "ok": true
+  },
+  "status": 200
+ },
+ "GET /api/users/<int:user_id>": {
+  "response": {
+   "active": true,
+   "created_at": "2026-12-21T22:01:17.081116+00:00",
+   "email": "",
+   "failed_logins": 0,
+   "hasPassword": true,
+   "id": 1,
+   "isAdmin": true,
+   "lang": "en",
+   "last_login": "2026-12-21T22:13:36+00:00",
+   "locked": false,
+   "locked_until": null,
+   "name": "Administrator",
+   "role": "ADMIN",
+   "username": "admin"
+  },
+  "status": 200
+ },
+ "GET /api/roles/<code>/history": {
+  "response": [
+   {
+    "cChange": "created",
+    "cUser": "system",
+    "dAt": "2026-12-21T22:01:15.332677+00:00",
+    "details": {
+     "note": "migration 0023"
+    }
+   }
+  ],
+  "status": 200
+ },
+ "POST /api/users": {
+  "request": {
+   "username": "j.tremblay",
+   "name": "Julie Tremblay",
+   "email": "julie.tremblay@example.com",
+   "role": "PRODUCTION",
+   "password": "Change-me-2027",
+   "active": true,
+   "lang": "fr"
+  },
+  "response": {
+   "active": true,
+   "created_at": "2026-12-21T22:13:40.613814+00:00",
+   "email": "julie.tremblay@example.com",
+   "failed_logins": 0,
+   "hasPassword": true,
+   "id": 2,
+   "isAdmin": false,
+   "lang": "fr",
+   "last_login": null,
+   "locked": false,
+   "locked_until": null,
+   "name": "Julie Tremblay",
+   "role": "PRODUCTION",
+   "username": "j.tremblay"
+  },
+  "status": 201
+ },
+ "PUT /api/users/<int:user_id>": {
+  "request": {
+   "name": "Julie Tremblay-Roy",
+   "email": "julie.tremblay@example.com",
+   "role": "PRODUCTION",
+   "active": true
+  },
+  "response": {
+   "active": true,
+   "created_at": "2026-12-21T22:13:40.613814+00:00",
+   "email": "julie.tremblay@example.com",
+   "failed_logins": 0,
+   "hasPassword": true,
+   "id": 2,
+   "isAdmin": false,
+   "lang": "fr",
+   "last_login": null,
+   "locked": false,
+   "locked_until": null,
+   "name": "Julie Tremblay-Roy",
+   "role": "PRODUCTION",
+   "username": "j.tremblay"
+  },
+  "status": 200
+ },
+ "POST /api/users/<int:user_id>/unlock": {
+  "request": {},
+  "response": {
+   "active": true,
+   "created_at": "2026-12-21T22:13:40.613814+00:00",
+   "email": "julie.tremblay@example.com",
+   "failed_logins": 0,
+   "hasPassword": true,
+   "id": 2,
+   "isAdmin": false,
+   "lang": "fr",
+   "last_login": null,
+   "locked": false,
+   "locked_until": null,
+   "name": "Julie Tremblay-Roy",
+   "role": "PRODUCTION",
+   "username": "j.tremblay"
+  },
+  "status": 200
+ },
+ "DELETE /api/users/<int:user_id>": {
+  "response": {
+   "ok": true
+  },
+  "status": 200
+ }
+}
