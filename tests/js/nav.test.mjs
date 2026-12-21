@@ -191,6 +191,27 @@ test("listRoute: a hideTab resource goes back to the first screen of its tab set
   assert.equal(listRoute(RES.categories), RES.categories.route);
 });
 
+test("sidebar groups: only the group of the screen shown opens; the user's choices win until the next page load", async () => {
+  const { arriveOnGroup, groupOf, userToggledGroup } = await import(pathToFileURL(join(STATIC, "js", "menu.js")).href);
+  assert.equal(groupOf("/gl/projects"), "gl");
+  assert.equal(groupOf("/po"), "pur");
+  assert.equal(groupOf("/"), null); // the dashboard is a top entry
+  const open = new Set(), user = new Set();
+  arriveOnGroup(open, user, null, "pur"); // a page load on /po: only Purchasing
+  assert.deepEqual([...open], ["pur"]);
+  arriveOnGroup(open, user, "pur", "pur"); // another screen of the same group, or a redraw: nothing moves
+  userToggledGroup(open, user, "pur", false); // the user closes it: it stays closed while they stay in the group
+  arriveOnGroup(open, user, "pur", "pur");
+  assert.deepEqual([...open], []);
+  arriveOnGroup(open, user, "pur", "ap"); // to supplier invoices: Accounts payable opens
+  assert.deepEqual([...open], ["ap"]);
+  userToggledGroup(open, user, "gl", true); // the user opens General ledger
+  arriveOnGroup(open, user, "ap", "inv"); // to inventory: AP (opened for the screen) closes, GL (the user's) stays
+  assert.deepEqual([...open].sort(), ["gl", "inv"]);
+  arriveOnGroup(open, user, "inv", null); // the dashboard: the groups stay as they are
+  assert.deepEqual([...open].sort(), ["gl", "inv"]);
+});
+
 test("activeMenuEntry: one menu entry is marked; /gl/projects is Projects, not also GL Accounts (/gl)", () => {
   const routes = MENU.flatMap((m) => (m.route ? [m.route] : (m.items || []).filter((i) => typeof i === "object").map((i) => i.route)));
   assert.equal(activeMenuEntry("/gl/projects", routes), "/gl/projects");

@@ -2,8 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="theme-color" content="#FFFFFF">
   <script>
-    /* The theme and the collapsed sidebar before the page paints (no flash); static/js/theme.js keeps them up to date */
+    /* The theme, the browser bar color and the collapsed sidebar before the page paints (no flash); static/js/theme.js
+       keeps them up to date (THEME_COLOR there: the same two colors) */
     (function () {
       var root = document.documentElement, theme = null, nav = null;
       try { theme = localStorage.getItem("powererp.theme"); nav = localStorage.getItem("powererp.nav"); } catch (e) { /* none */ }
@@ -11,11 +13,11 @@
         theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       }
       root.setAttribute("data-theme", theme);
+      document.querySelector('meta[name="theme-color"]').setAttribute("content", theme === "dark" ? "#11161C" : "#FFFFFF");
       if (nav === "collapsed") root.classList.add("nav-collapsed");
     })();
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#090B0E">
   <title>Power ERP</title>
   <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/brand/favicon.ico" sizes="any">
@@ -29,7 +31,8 @@
     <aside class="sidebar" id="sideNav">
       <div class="nav-head">
         <a class="nav-brand" href="#/">
-          <img class="logo-full" src="assets/brand/logo-on-dark.svg" alt="Power ERP" width="119" height="30">
+          <img class="logo-full when-light" src="assets/brand/logo-on-light.svg" alt="Power ERP" width="119" height="30">
+          <img class="logo-full when-dark" src="assets/brand/logo-on-dark.svg" alt="Power ERP" width="119" height="30">
           <img class="logo-mark" src="assets/brand/icon.svg" alt="Power ERP" width="36" height="36">
         </a>
         <button type="button" class="nav-tool nav-collapse" id="navCollapse" data-i18n-aria="app.navCollapse" aria-controls="sideNav">

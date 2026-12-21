@@ -1,6 +1,8 @@
 # 0032 - Visual identity, light and dark theme
 
 - **Status:** Accepted
+- **Superseded in part by 0035** (2026-12-21): the sidebar's colors, the page background of the light theme, the top
+  bar and the sidebar logo; see `0035-sidebar-surface-card.md`.
 - **Date:** 2026-12-21
 - **Decided by:** user (Mohamed's brand kit in `docs/PowerERP-BrandKit/` and the approved redesign mockup)
 
@@ -18,7 +20,7 @@ Palette (brand: blue `#1DA0CE`, yellow `#FFE900`, ink `#090B0E`):
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--bg` | `#F3F5F7` | `#0A0D11` | page background |
+| `--bg` | `#F3F5F7` | `#0A0D11` | page background (light: superseded by 0035, `#EBEEF2`) |
 | `--surface` | `#FFFFFF` | `#11161C` | cards, top bar, inputs |
 | `--surface-2` | `#F7F9FA` | `#161C23` | table headers, search boxes |
 | `--border` | `#E2E7EB` | `#232B34` | lines |
@@ -27,8 +29,8 @@ Palette (brand: blue `#1DA0CE`, yellow `#FFE900`, ink `#090B0E`):
 | `--primary` | `#0A7AA3` | `#1DA0CE` | primary buttons, active tab |
 | `--on-primary` | `#FFFFFF` | `#090B0E` | text on a primary button |
 | `--primary-soft` | `#E4F4FA` | `#0E2B37` | icon tiles, selected rows |
-| `--link` | `#0A7AA3` | `#4CC0E6` | links |
-| `--nav-bg` | `#0B0F14` | `#06080B` | sidebar (dark in both themes) |
+| `--link` | `#0A7AA3` | `#4CC0E6` | links (light: superseded by 0035, `#086588`) |
+| `--nav-bg` | `#0B0F14` | `#06080B` | sidebar (dark in both themes). **Superseded by 0035:** the `--nav-*` tokens are in 0035 |
 | `--accent` | `#FFE900` | `#FFE900` | small marks only: active menu dot, selected tab line in dark theme (`--primary` in light: yellow on white is too faint), counters, notification dot |
 
 Status colors (background / text), light then dark: success `#E5F6EC`/`#176B3A`, `#10301F`/`#6FD69A`;
@@ -46,8 +48,13 @@ Rules:
   (`powererp.theme`). A small inline script in `<head>` sets `data-theme` before the page paints, so there is no flash.
 - The sidebar collapses to icons only (72 px) on desktop, remembered in `localStorage` (`powererp.nav`); on a phone
   it is a drawer over the page.
+- The module groups of the sidebar: a page opens with only the group of the screen shown. Going to a screen of
+  another group opens that group and closes the one opened for the previous screen, unless the user opened it; a
+  group the user opens stays open, and one they close stays closed while they stay on its screens, until the next
+  page load or sign-out. Nothing is stored between page loads.
 - Logo: `brand/logo-on-dark.svg` (white text) in the sidebar and on the dark half of the login screen;
   `brand/icon.svg` when collapsed and on a phone. Printed documents (invoices) keep the company logo, not this one.
+  (**Superseded by 0035** for the sidebar: `logo-on-light.svg` in the light theme; the login keeps `logo-on-dark.svg`.)
 
 Implementation details fixed with PR 1:
 - `static/js/icons.js` and `static/js/theme.js` import nothing. `icon(name, size)` returns the svg string;
@@ -78,7 +85,7 @@ Implementation details fixed with PR 2 (components):
 Implementation details fixed with PR 3 (layout, lists, phone):
 - Floating sidebar from 761 px: a card `--radius-nav` (16 px) at `--nav-gap` (12 px) from the window's edges, with
   `--shadow-nav` (a shadow in light, a faint line in dark), still `--nav-bg` in both themes; the menu scrolls inside
-  it. The active entry is a pill (`border-radius: 999px`, `--nav-active-bg`); sub-entries are indented by a margin,
+  it. (**Superseded by 0035** for the colors and `--shadow-nav`: a surface card in both themes.) The active entry is a pill (`border-radius: 999px`, `--nav-active-bg`); sub-entries are indented by a margin,
   so the pill starts under the text, not at the sidebar's edge. Collapsed (72 px) is unchanged; the phone drawer
   (760 px and below) stays edge to edge.
 - One menu entry is marked, never two: `activeMenuEntry(path, routes)` in `routes.js` (the entry of the screen,
@@ -122,6 +129,7 @@ Implementation details fixed with PR 3 (layout, lists, phone):
 
 ## Rejected alternatives
 - Light sidebar: the brand board shows the logo on ink; a dark sidebar keeps the identity in both themes.
+  (**Superseded by 0035:** the user chose the surface-card sidebar in both themes on 2026-12-21.)
 - Brand blue `#1DA0CE` for buttons in the light theme: fails contrast with white text.
 - Google Fonts CDN: an outside request on every page, and the app is to be hosted in Canada for Law 25.
 - An icon font or a library: one small module of SVG paths is enough and needs no build step.

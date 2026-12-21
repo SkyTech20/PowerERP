@@ -5,6 +5,9 @@
 
 const THEME_KEY = "powererp.theme";
 const NAV_KEY = "powererp.nav";
+// <meta name="theme-color">, the browser's bar: the top bar's color on a phone (--surface); index.html's head script
+// sets the same two before the page paints
+export const THEME_COLOR = { light: "#FFFFFF", dark: "#11161C" };
 
 const stored = (key) => { try { return localStorage.getItem(key); } catch (e) { return null; } };
 const store = (key, value) => { try { localStorage.setItem(key, value); } catch (e) { /* private mode: not kept */ } };
@@ -22,6 +25,8 @@ export function currentTheme() {
 
 export function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", THEME_COLOR[theme === "dark" ? "dark" : "light"]);
   document.querySelectorAll(".theme-btn").forEach((b) => b.setAttribute("aria-pressed", String(theme === "dark")));
 }
 
