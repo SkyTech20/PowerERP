@@ -2,6 +2,7 @@
 import { $, $$, api, decimalShown, enc, esc, isDecimalField, money, num, numOnly, sourceBadge, t, toast } from "../core.js";
 import { bindDatalist, bindLookup, expandSelect, lookupOptions, lookupRows, shortenSelect } from "../lookups.js";
 import { decorateHelp, helpButton } from "../helpui.js";
+import { icon } from "../icons.js";
 import { canOn } from "../routes.js";
 import { RES } from "../registry.js";
 import { clearLookups, formTab, navGuard, prefill, returnTo, setFormTab, setPrefill, setReturnTo } from "../state.js";
@@ -72,12 +73,12 @@ export function subFlag(subs, ln, product) {
   const c = (subs || []).find((x) => x.flag && blank(ln[x.f]));
   return c ? c.flag : null;
 }
-// What the ⚙ / ⚠ button of a line shows: its icon, whether it has the warn style (flagged, or a save error on a field
+// What the ⚙ / ⚠ button of a line shows: its icon (a name of icons.js: settings, or alert when flagged), whether it has the warn style (flagged, or a save error on a field
 // of its row), its title and its aria-label
 export function subToggle(subs, ln, product, subError) {
   const flag = subFlag(subs, ln, product);
   const title = flag ? t(flag) : t("common.accounting");
-  return { text: flag ? "⚠" : "⚙", warn: !!flag || !!subError, title, label: flag ? `${t("common.accounting")} — ${title}` : title };
+  return { icon: flag ? "alert" : "settings", warn: !!flag || !!subError, title, label: flag ? `${t("common.accounting")} — ${title}` : title };
 }
 // The line a save error points at, in a grid without a detail: the server's detail starts with its number (from 1,
 // "2: 9999"), and the field is the column whose c.codes lists the error code. null: no such line, or no column claims
@@ -326,7 +327,7 @@ export function formView(key, id) {
       if (seq !== warnSeq || !live()) return;
       $$("[data-warn]").forEach((el) => {
         const msg = (w || {})[el.dataset.warn] || "";
-        el.textContent = msg ? "⚠ " + msg : "";
+        el.innerHTML = msg ? icon("alert", 13) + " " + esc(msg) : "";
         el.hidden = !msg;
       });
     }).catch(() => {});
@@ -379,7 +380,7 @@ export function formView(key, id) {
   }
 
   // What a line of a grid with a detail shows in its list
-  const detailLabel = (L, ln) => L.cols.map((c) => `<span class="dl-${c.f}">${esc(c.fmt ? c.fmt(ln[c.f], ln, model) : ln[c.f])}</span>`).join(" ");
+  const detailLabel = (L, ln) => L.cols.map((c) => `<span class="dl-${c.f}">${c.html && c.fmt ? c.fmt(ln[c.f], ln, model) : esc(c.fmt ? c.fmt(ln[c.f], ln, model) : ln[c.f])}</span>`).join(" ");
 
   // A grid with a detail: the list of its lines (grouped, in order) and the panel of the selected line
   function detailHtml(L, key) {
@@ -397,9 +398,9 @@ export function formView(key, id) {
       const bad = lineError && lineError.key === key && lineError.i === i;
       return `${head}<div class="dl-row ${i === sel ? "active" : ""} ${bad ? "invalid" : ""}" data-pick="${i}" role="button" tabindex="0" aria-pressed="${i === sel}">
         <span class="dl-label">${detailLabel(L, ln)}</span>
-        ${locked ? "" : `<button type="button" class="link-btn" data-remove="${i}" title="${esc(t("common.removeLine"))}">✕</button>`}</div>`;
+        ${locked ? "" : `<button type="button" class="link-btn" data-remove="${i}" title="${esc(t("common.removeLine"))}" aria-label="${esc(t("common.removeLine"))}">${icon("x", 15)}</button>`}</div>`;
     }).join("");
-    const addBtn = locked ? "" : `<button type="button" class="btn small" data-add style="margin-left:auto">＋ ${esc(t(D.addLabel || "common.addLine"))}</button>`;
+    const addBtn = locked ? "" : `<button type="button" class="btn small" data-add style="margin-left:auto">${icon("plus", 14)} ${esc(t(D.addLabel || "common.addLine"))}</button>`;
     const panel = sel < 0 ? "" : D.sections(rows[sel], model).filter((s) => s.fields.length || s.help).map((s) => {
       const fields = s.fields.map((fd) => detailFieldHtml(key, fd, rows[sel], sel)).join("");
       return `<div class="dl-section"><h3>${esc(t(s.t))}</h3>${s.help ? `<p class="help muted section-help">${esc(t(s.help))}</p>` : ""}${fields ? `<div class="form-grid">${fields}</div>` : ""}</div>`;
@@ -432,19 +433,19 @@ export function formView(key, id) {
       const isOpen = open.has(i);
       const tg = subToggle(subs, ln, L.product, subBad(i));
       const toggle = subs.length ? `<td class="sub-col"><button type="button" class="sub-btn${tg.warn ? " warn" : ""}" data-sub-toggle="${i}" aria-expanded="${isOpen}" aria-controls="sub-${key}-${i}"
-        title="${esc(tg.title)}" aria-label="${esc(tg.label)}">${tg.text}</button></td>` : "";
+        title="${esc(tg.title)}" aria-label="${esc(tg.label)}">${icon(tg.icon, 16)}</button></td>` : "";
       const subRow = subs.length ? `<tr class="sub-row" data-sub="${i}" id="sub-${key}-${i}" ${isOpen ? "" : "hidden"}><td colspan="${span}"><div class="sub-fields">${subs.map((c) => {
         const id = `sl-${key}-${i}-${c.f}`;
         return `<div class="field ${bad(i, c.f) ? "invalid" : ""}"><label for="${id}">${label(c)}</label>${lineCell(c, ln, id)}${bad(i, c.f) ? errText() : ""}</div>`;
       }).join("")}</div></td></tr>` : "";
       return `<tr data-line="${i}" class="${L.rowClass ? L.rowClass(ln) : ""} ${bad(i) ? "invalid" : ""}">${cols.map((c) => `<td class="${c.w || ""} ${c.n ? "num" : ""} ${bad(i, c.f) ? "invalid" : ""}">${lineCell(c, ln)}</td>`).join("")}
       ${amount ? `<td class="num" data-amount>${esc(money(L.amount(ln), cur()))}</td>` : ""}${toggle}
-      ${locked ? "" : `<td><button type="button" class="link-btn" data-remove="${i}" title="${esc(t("common.removeLine"))}">✕</button></td>`}</tr>${subRow}`;
+      ${locked ? "" : `<td class="del-col"><button type="button" class="link-btn" data-remove="${i}" title="${esc(t("common.removeLine"))}" aria-label="${esc(t("common.removeLine"))}">${icon("x", 15)}</button></td>`}</tr>${subRow}`;
     }).join("");
     const allOpen = rows.length > 0 && rows.every((_, i) => open.has(i));
     const subAll = subs.length && rows.length
       ? `<button type="button" class="btn small" data-sub-all aria-pressed="${allOpen}" style="margin-left:auto">${esc(t(allOpen ? "common.hideAccounting" : "common.showAccounting"))}</button>` : "";
-    const addBtn = locked ? "" : `<button type="button" class="btn small" ${key === "lines" ? 'id="addLine"' : ""} data-add ${subAll ? "" : 'style="margin-left:auto"'}>＋ ${esc(t("common.addLine"))}</button>`;
+    const addBtn = locked ? "" : `<button type="button" class="btn small" ${key === "lines" ? 'id="addLine"' : ""} data-add ${subAll ? "" : 'style="margin-left:auto"'}>${icon("plus", 14)} ${esc(t("common.addLine"))}</button>`;
     const help = L.helpOf ? L.helpOf(model) : L.help;
     const minWidth = L.minWidth || (cols.length > 8 ? gridMinWidth(cols, (amount ? 100 : 0) + (subs.length ? 64 : 0) + (locked ? 0 : 56)) : 0);
     return `<div class="card" data-grid="${key}"><div class="card-head"><h2>${esc(t(L.title || "common.lines"))}</h2>${help ? `<span class="help muted">${esc(t(help))}</span>` : ""}${key === "lines" && needsNow() ? `<span class="help warn" data-needs-first role="status">${esc(t(R.needsFirst.msg))}</span>` : ""}${subAll}${addBtn}</div>
@@ -474,7 +475,7 @@ export function formView(key, id) {
     const subs = L.cols.filter((c) => c.sub && (!c.show || c.show(model)));
     const bad = !!lineError && lineError.key === key && lineError.i === i && subs.some((c) => c.f === lineError.f);
     const tg = subToggle(subs, ln, L.product, bad);
-    b.textContent = tg.text;
+    b.innerHTML = icon(tg.icon, 16);
     b.className = "sub-btn" + (tg.warn ? " warn" : "");
     b.title = tg.title;
     b.setAttribute("aria-label", tg.label);
@@ -591,7 +592,7 @@ export function formView(key, id) {
     if (!live()) return; // an answer that arrived once the user had moved to another screen
     if (missing) {
       const back = (opener && opener.route) || (R.parent && R.parent(keyModel())) || listRoute(R);
-      $("#view").innerHTML = pageHead(t(R.one), "", `<a class="btn" href="#${back}" data-home>← ${esc(t("common.back"))}</a>`) + `<div class="card"><div class="empty">${esc(t("common.notFound"))}</div></div>`;
+      $("#view").innerHTML = pageHead(t(R.one), "", `<a class="btn" href="#${back}" data-home>${icon("arrow-left", 16)} ${esc(t("common.back"))}</a>`) + `<div class="card"><div class="empty">${esc(t("common.notFound"))}</div></div>`;
       if (homeTab) $$("[data-home]").forEach((a) => a.addEventListener("click", () => setFormTab(homeTab)));
       return;
     }
@@ -608,12 +609,16 @@ export function formView(key, id) {
       : `<a href="#${listRoute(R)}">${esc(t(R.title))}</a>${R.tabset ? " / " + esc(tabLabel(R)) : ""}`;
     // a.perm: the action of the role it needs (post, print, approve…); without it the button is not shown
     const extra = (R.actions || []).filter((a) => (!a.show || a.show(model, isNew)) && (!a.perm || canOn(R, a.perm)))
-      .map((a) => `<button class="btn ${a.primary ? "primary" : ""}" data-action="${a.id}" ${busy ? "disabled" : ""}>${esc(t(a.l))}</button>`).join("");
+      .map((a) => `<button class="btn ${a.primary ? "primary" : ""}" data-action="${a.id}" ${busy ? "disabled" : ""}>${a.icon ? icon(a.icon, 16) + " " : ""}${esc(t(a.l))}</button>`).join("");
+    // the record's own actions (post, print...) in the head; Cancel / Delete / Save in the bar at the bottom of the
+    // form, kept in view while a long form scrolls (position: sticky)
     const actions = helpButton(R) + (locked
-      ? `<a class="btn" href="#${home()}" data-home>← ${esc(t("common.back"))}</a>${extra}`
-      : `<a class="btn" href="#${home()}" data-home>${esc(t("common.cancel"))}</a>
-      ${isNew || R.noDelete || !canOn(R, "delete") ? "" : `<button class="btn danger" id="deleteBtn" ${busy ? "disabled" : ""}>${esc(t("common.delete"))}</button>`}
-      ${extra}<button class="btn primary" id="saveBtn" ${busy ? "disabled" : ""}>${esc(t("common.save"))}</button>`);
+      ? `<a class="btn" href="#${home()}" data-home>${icon("arrow-left", 16)} ${esc(t("common.back"))}</a>${extra}`
+      : extra);
+    const saveBar = locked ? "" : `<div class="form-bar">
+      ${isNew || R.noDelete || !canOn(R, "delete") ? "" : `<button class="btn danger" id="deleteBtn" ${busy ? "disabled" : ""}>${icon("trash", 16)} ${esc(t("common.delete"))}</button>`}
+      <span class="form-bar-gap"></span><a class="btn" href="#${home()}" data-home>${esc(t("common.cancel"))}</a>
+      <button class="btn primary" id="saveBtn" ${busy ? "disabled" : ""}>${icon("check", 16)} ${esc(t("common.save"))}</button></div>`;
     const badge = R.badge ? R.badge(model, isNew) : (!isNew && model.cSource ? sourceBadge(model.cSource) : "");
     // Tabs: each section / the lines / the panel says its tab; the tab with an error is opened
     const tabOf = (x) => (R.formTabs ? x.tab || R.formTabs[0][0] : null);
@@ -638,9 +643,9 @@ export function formView(key, id) {
     const present = (sections + lines + panel).match(/data-tab="[^"]+"/g) || [];
     if (R.formTabs && present.length && !present.includes(`data-tab="${activeTab}"`)) activeTab = R.formTabs[0][0];
     const tabBar = R.formTabs ? `<div class="tabs form-tabs" role="tablist">${R.formTabs.filter(([k]) => present.includes(`data-tab="${k}"`))
-      .map(([k, l]) => `<a href="#" role="tab" data-ftab="${k}" class="${k === activeTab ? "active" : ""}">${esc(t(l))}${tabHasError(k) ? ' <span class="req">●</span>' : ""}</a>`).join("")}</div>` : "";
+      .map(([k, l]) => `<a href="#" role="tab" data-ftab="${k}" class="${k === activeTab ? "active" : ""}">${esc(t(l))}${tabHasError(k) ? ` <span class="tab-err" aria-hidden="true"></span><span class="sr-only">${esc(t("common.hasErrors"))}</span>` : ""}</a>`).join("")}</div>` : "";
     $("#view").innerHTML = pageHead(title, R.sub2 ? R.sub2(model, isNew) : "", actions, crumbs)
-      + tabBar + `<form id="form" novalidate>${sections}${lines}</form>${panel}`;
+      + tabBar + `<form id="form" novalidate>${sections}${lines}</form>${panel}${saveBar}`;
     if (homeTab) $$("[data-home]").forEach((a) => a.addEventListener("click", () => setFormTab(homeTab)));
     $$("[data-ftab]").forEach((a) => a.addEventListener("click", (e) => {
       e.preventDefault();

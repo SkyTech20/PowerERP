@@ -59,6 +59,22 @@ Implementation details fixed with PR 1:
 - Features shown in the mockup but not built (global search, notifications, "keep me signed in") stay out until
   they exist.
 
+Implementation details fixed with PR 2 (components):
+- No emoji or symbol glyph as an icon inside the screens either: `tests/js/icons.test.mjs` fails on ⚙ ⚠ ✕ ✓ ★ ▸ ▲
+  ⓘ ＋ ⌕ ↺ ⬇ or an emoji in `static/js`. Allowed: the ⚠ inside an `<option>` text (`lookups.js`, an option cannot
+  hold an svg) and typographic signs inside text (`A → B`, the minus sign `−`, `›` in breadcrumbs). An icon that
+  carries meaning (a step kind, a done step, a form tab with errors) has a translated label for screen readers.
+- Generic forms put Delete (left), Cancel and Save (right) in a sticky `.form-bar` at the bottom; the record's own
+  actions (Post, Print...) stay in the page head. A read-only record has no bar and keeps "Back to list" in the head.
+- `yesNo`: "No" is neutral (`badge off`); `.badge.no` stays the danger color for shortages and deviations.
+- Every `.badge` is a pill with a leading `currentColor` dot, hidden when the badge starts with an icon.
+- The CSS of document lines is written `table.grid.lines ...` so it wins over `table.grid`; PO, reception and
+  supplier-invoice lines use `w-prod` / `w-desc` like the sales invoice (0031).
+- A detail-grid column whose `fmt` returns HTML sets `html: true`; a resource action can set `icon`.
+- Hidden screen-reader text uses the `.sr-only` class. The page padding and the sticky bar share `--page-x`,
+  `--page-bottom` and `--form-bar-h`; toasts sit above the bar on a form.
+- Dashboard KPIs: 3 per row by default, 6 from 1700 px, 2 at 1100 px and below, 1 under 360 px.
+
 ## Rejected alternatives
 - Light sidebar: the brand board shows the logo on ink; a dark sidebar keeps the identity in both themes.
 - Brand blue `#1DA0CE` for buttons in the light theme: fails contrast with white text.

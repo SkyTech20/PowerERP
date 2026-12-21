@@ -1,5 +1,6 @@
 /* PowerERP: General ledger, suppliers, purchasing, invoices and users: list / form definitions. */
 import { CURRENCIES, api, esc, fmtDateTime, lang, localDate, money, num, roleName, sourceBadge, statusBadge, t, yesNo } from "../core.js";
+import { icon } from "../icons.js";
 import { RES } from "../registry.js";
 import { canOpen } from "../routes.js";
 import { setPrefill } from "../state.js";
@@ -92,7 +93,9 @@ export function matchText(match) {
     return t("inv.match." + i.code);
   }).join(" · ");
 }
-const matchCell = (v) => (v ? `<span class="${v.ok ? "ok" : "warn"}">${esc((v.ok ? "" : "⚠ ") + matchText(v))}</span>` : "");
+const matchCell = (v) => (!v ? "" : v.ok
+  ? `<span class="ok" role="img" title="${esc(t("inv.match.okLabel"))}" aria-label="${esc(t("inv.match.okLabel"))}">${icon("check", 16)}</span>`
+  : `<span class="warn">${icon("alert", 13)} ${esc(matchText(v))}</span>`);
 
 // The summary under the title ("" for an invoice without a PO, or without a line to match)
 export function matchSummaryText(m) {
@@ -186,7 +189,7 @@ Object.assign(RES, {
       { f: "cDesc", l: "f.cDescFR", req: true, span: 2 }, { f: "cDescEN", l: "f.cDescEN", span: 2 },
     ] }],
     actions: [
-      { id: "addSub", l: "gl.addSub", show: (m, isNew) => !isNew && !m.cCC2,
+      { id: "addSub", l: "gl.addSub", icon: "plus", show: (m, isNew) => !isNew && !m.cCC2,
         run: (m) => { setPrefill({ key: "cc", values: { cCC1: m.cCC1 } }); location.hash = "#/gl/cc/new"; } },
     ],
   },
@@ -277,7 +280,7 @@ Object.assign(RES, {
     currency: (m) => m.cDevise,
     lines: {
       cols: [
-        { f: "cCodeProduit", l: "f.cCodeProduit", w: "w-md", recalc: true }, { f: "cDescription", l: "f.cDescription", w: "w-lg" },
+        { f: "cCodeProduit", l: "f.cCodeProduit", w: "w-prod", recalc: true }, { f: "cDescription", l: "f.cDescription", w: "w-desc" },
         { f: "dQuantite", l: "f.dQuantite", w: "w-sm", n: true, recalc: true }, { f: "dCoutUnitaire", l: "f.dCoutUnitaire", w: "w-sm", n: true, recalc: true },
         ...ACCOUNT_COLS,
         { f: "iNoReception", l: "f.iNoReception", w: "w-sm", lookup: "billable_receptions", lookupParams: (m) => billableReceptions(m), recalc: true },
@@ -324,8 +327,8 @@ Object.assign(RES, {
     ] }],
     lines: {
       cols: [
-        { f: "cUnique", l: "#", w: "w-xs", raw: true }, { f: "cProductcode", l: "f.cProductcode", w: "w-md", recalc: true },
-        { f: "cProductDesc", l: "f.cProductDesc", w: "w-lg" }, { f: "dQuantity", l: "f.dQuantity", w: "w-sm", n: true, recalc: true },
+        { f: "cUnique", l: "#", w: "w-xs", raw: true }, { f: "cProductcode", l: "f.cProductcode", w: "w-prod", recalc: true },
+        { f: "cProductDesc", l: "f.cProductDesc", w: "w-desc" }, { f: "dQuantity", l: "f.dQuantity", w: "w-sm", n: true, recalc: true },
         { f: "dUnitCost", l: "f.dUnitCost", w: "w-sm", n: true, recalc: true },
         ...ACCOUNT_COLS,
       ],
@@ -386,7 +389,7 @@ Object.assign(RES, {
     lines: {
       help: "rec.lines.help",
       cols: [
-        { f: "CodeArticle", l: "f.CodeArticle", w: "w-md", recalc: true }, { f: "Description", l: "f.Description", w: "w-md" },
+        { f: "CodeArticle", l: "f.CodeArticle", w: "w-prod", recalc: true }, { f: "Description", l: "f.Description", w: "w-desc" },
         { f: "QuantiteCommandee", l: "f.QuantiteCommandee", w: "w-sm", n: true }, { f: "QuantiteRecue", l: "f.QuantiteRecue", w: "w-sm", n: true, recalc: true },
         { f: "PrixUnitaire", l: "f.PrixUnitaire", w: "w-sm", n: true, recalc: true },
         { f: "cSupplierLot", l: "f.rec.cSupplierLot", w: "w-md" }, { f: "cLot", l: "f.rec.cLot", w: "w-md", ph: "rec.auto" },

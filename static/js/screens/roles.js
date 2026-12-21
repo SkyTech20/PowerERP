@@ -2,6 +2,7 @@
 import { $, $$, api, enc, esc, fmtDateTime, lang, t, toast } from "../core.js";
 import { actionsOf, byScreen, levelOf, levelsOf, moduleSummary, toPermissions, toggleAction } from "../access.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
+import { icon } from "../icons.js";
 import { navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 
@@ -18,8 +19,8 @@ export function rolesListView() {
     async load() { rows = (await api("roles")).items; },
     render() {
       const shown = rows.filter((r) => !q || (r.cCode + " " + r.cDescFR + " " + r.cDescEN).toLowerCase().includes(q.toLowerCase()));
-      $("#view").innerHTML = pageHead(t("rl.title"), t("rl.subtitle"), helpButtonOf(SCREEN) + `<a class="btn primary" href="#/admin/roles/new">＋ ${esc(t("common.new"))}</a>`) + `
-        <div class="card"><div class="toolbar"><input type="search" id="q" placeholder="${esc(t("common.search"))}" value="${esc(q)}">
+      $("#view").innerHTML = pageHead(t("rl.title"), t("rl.subtitle"), helpButtonOf(SCREEN) + `<a class="btn primary" href="#/admin/roles/new">${icon("plus", 16)} ${esc(t("common.new"))}</a>`) + `
+        <div class="card"><div class="toolbar"><span class="search-box">${icon("search", 16)}<input type="search" id="q" placeholder="${esc(t("common.search"))}" aria-label="${esc(t("common.search"))}" value="${esc(q)}"></span>
           <span class="count">${esc(t("common.records", { n: shown.length }))}</span></div>
         <div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("f.cCode"))}</th><th>${esc(t("f.cDescFR").replace(/ \(.*\)/, ""))}</th>
           <th class="num">${esc(t("rl.users"))}</th><th class="num">${esc(t("rl.screens"))}</th><th>${esc(t("opt.active"))}</th></tr></thead><tbody>
@@ -75,7 +76,7 @@ export function roleFormView(code) {
         </div></div>` : "";
       return `<div class="rl-row"><div class="rl-name">${esc(t("menu." + c.cScreen))}</div>
         ${seg(levelsOf(c.actions), lvl, (l) => `data-screen="${esc(c.cScreen)}" data-level="${l}"`)}
-        <button type="button" class="link rl-cz" data-open="${esc(c.cScreen)}">${esc(t(custom ? "rl.close" : "rl.customize"))}${custom ? " ▴" : ""}</button></div>${extra}`;
+        <button type="button" class="link rl-cz" data-open="${esc(c.cScreen)}">${esc(t(custom ? "rl.close" : "rl.customize"))}${custom ? " " + icon("chevron-up", 14) : ""}</button></div>${extra}`;
     }).join("");
     return `<div class="rl-layout">
       <div class="card rl-mods">${ms.map((m) => `<button type="button" class="${m === module ? "on" : ""}" data-module="${esc(m)}"><span>${esc(t("menu." + m))}</span>${summaryBadge(m)}</button>`).join("")}</div>
@@ -119,7 +120,7 @@ export function roleFormView(code) {
   function previewHtml() {
     const groups = modules().map((m) => [m, screensOf(m).filter((c) => (map[c.cScreen] || []).includes("view"))]).filter(([, s]) => s.length);
     return `<div class="modal-shade" id="pvShade"></div><div class="modal rl-preview" role="dialog" aria-modal="true">
-      <div class="card-head"><h2>${esc(t("rl.previewTitle", { role: role.cCode || "" }))}</h2><button type="button" class="btn small" id="pvClose">✕</button></div>
+      <div class="card-head"><h2>${esc(t("rl.previewTitle", { role: role.cCode || "" }))}</h2><button type="button" class="btn small" id="pvClose" aria-label="${esc(t("common.close"))}" title="${esc(t("common.close"))}">${icon("x", 16)}</button></div>
       <div class="rl-nav">${groups.length ? groups.map(([m, s]) => `<div class="rl-nav-m">${esc(t("menu." + m))}</div>${s.map((c) => `<div class="rl-nav-s">${esc(t("menu." + c.cScreen))}</div>`).join("")}`).join("")
         : `<p class="muted">${esc(t("rl.previewNone"))}</p>`}</div>
       <p class="help" style="padding:0 16px 14px">${esc(t("rl.dashboardNote"))}</p></div>`;
@@ -139,7 +140,7 @@ export function roleFormView(code) {
     render() {
       if (!live()) return; // an answer that arrived once the user had moved to another screen
       const title = isNew ? t("rl.new") : `${t("rl.one")} ${role.cCode} — ${desc(role)}`;
-      const actions = helpButtonOf(SCREEN) + `<button type="button" class="btn" id="rlPreview">👁 ${esc(t("rl.preview"))}</button>
+      const actions = helpButtonOf(SCREEN) + `<button type="button" class="btn" id="rlPreview">${icon("eye", 16)} ${esc(t("rl.preview"))}</button>
         <a class="btn" href="#/admin/roles">${esc(t("common.cancel"))}</a>
         ${!isNew && !ro() ? `<button type="button" class="btn danger" id="rlDelete" ${busy ? "disabled" : ""}>${esc(t("common.delete"))}</button>` : ""}
         ${ro() ? "" : `<button type="button" class="btn primary" id="rlSave" ${busy ? "disabled" : ""}>${esc(t("common.save"))}</button>`}`;

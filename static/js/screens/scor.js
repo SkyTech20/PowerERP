@@ -5,6 +5,7 @@ import { $, $$, api, enc, esc, fmtDateTime, fmtInt, lang, localDate, localDaysAg
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { dl, qtyFmt } from "../resources/inventory.js";
 import { lotBadge } from "../resources/quality.js";
+import { icon } from "../icons.js";
 import { canOpen } from "../routes.js";
 import { navGuard } from "../state.js";
 import { pageHead } from "../views.js";
@@ -163,7 +164,7 @@ function ncCard(data) {
     const max = Math.max(1, ...keys.map((k) => counts[k] || 0));
     return keys.map((k) => `<div class="scor-bar"><span>${esc(t(prefix + k))}</span><div><i style="width:${Math.round(((counts[k] || 0) / max) * 100)}%"></i></div><b>${esc(fmtInt(counts[k] || 0))}</b></div>`).join("");
   };
-  const link = canOpen("/qa/nonconformances") ? `<a class="btn small" style="margin-left:auto" href="#/qa/nonconformances">${esc(t("menu.qa.nc"))} →</a>` : "";
+  const link = canOpen("/qa/nonconformances") ? `<a class="btn small" style="margin-left:auto" href="#/qa/nonconformances">${esc(t("menu.qa.nc"))} ${icon("arrow-right", 14)}</a>` : "";
   return `<div class="card"><div class="card-head"><h2>${esc(t("rep.nc.title"))}</h2>${link}</div><div class="card-body">
     <div class="scor-pair"><div><div class="value">${esc(fmtInt(nc.found))}</div><div class="muted">${esc(t("rep.nc.found"))}</div></div>
       <div><div class="value">${esc(fmtInt(nc.open))}</div><div class="muted">${esc(t("rep.nc.open"))}</div></div></div>

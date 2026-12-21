@@ -8,6 +8,7 @@
                                e.g. sales.customers.check.cProduct, admin.roles.cCode
    <base> is the screen (menu key); for the other tabs of a tab set, <screen>.<resource>, e.g. admin.taxes.taxgroups. */
 import { $, $$, api, enc, esc, lang, t, toast } from "./core.js";
+import { icon as svg } from "./icons.js";
 import { menuItemOf } from "./routes.js";
 import { RES } from "./registry.js";
 import { helpLink, itemsHtml } from "./screens/help.js";
@@ -51,7 +52,7 @@ export const helpButtonOf = (screen) => {
 };
 
 // tabindex -1: Tab goes from field to field, not through the ⓘ (a click opens it; F1 in the field too)
-export const icon = (code, it) => `<button type="button" class="help-i" tabindex="-1" data-help="${esc(code)}" title="${esc(it.summary || it.title)}" aria-label="${esc(t("help.aboutField", { f: it.title }))}">ⓘ</button>`;
+export const icon = (code, it) => `<button type="button" class="help-i" tabindex="-1" data-help="${esc(code)}" title="${esc(it.summary || it.title)}" aria-label="${esc(t("help.aboutField", { f: it.title }))}">${svg("info", 13)}</button>`;
 
 // After a list or form is drawn: show its "?" and put an ⓘ next to every documented field / column
 export const decorateHelp = (R) => decorateScreen(screenOf(R), helpBase(R));
@@ -97,7 +98,7 @@ export async function openHelpPanel(code) {
   document.body.insertAdjacentHTML("beforeend", `<aside class="help-panel" id="helpPanel" role="complementary" aria-label="${esc(t("help.title"))}">
     <div class="help-panel-head"><b>${esc(top.title)}</b>
       <a class="btn small" href="${helpLink(code)}">${esc(t("help.openFull"))}</a>
-      <button type="button" class="icon-btn" data-help-close aria-label="${esc(t("help.close"))}">✕</button></div>
+      <button type="button" class="icon-btn" data-help-close aria-label="${esc(t("help.close"))}">${svg("x", 18)}</button></div>
     <div class="help-panel-body"><div class="help-body help-lead">${top.html}</div>${itemsHtml(rest)}</div></aside>`);
   document.body.classList.add("help-open");
   const target = document.getElementById("help-" + code);

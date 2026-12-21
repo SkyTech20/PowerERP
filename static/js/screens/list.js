@@ -1,6 +1,7 @@
 /* PowerERP: Generic list screen of a resource. */
 import { $, $$, api, enc, esc, fmtInt, t, toast } from "../core.js";
 import { decorateHelp, helpButton } from "../helpui.js";
+import { icon } from "../icons.js";
 import { lookupRows } from "../lookups.js";
 import { RES } from "../registry.js";
 import { canOn, canOpen } from "../routes.js";
@@ -42,8 +43,8 @@ export function listView(key) {
       if (!live()) return; // the user has moved to another screen
       const pages = Math.max(1, Math.ceil(data.total / data.size));
       const head = R.columns.map((c) => {
-        const arrow = st.sort === c.f ? `<span class="arrow">${st.dir === "desc" ? "▼" : "▲"}</span>` : "";
-        return `<th class="sortable ${c.num ? "num" : ""}" data-sort="${c.f}">${esc(t(c.l))}${arrow}</th>`;
+        const arrow = st.sort === c.f ? `<span class="arrow">${icon(st.dir === "desc" ? "chevron-down" : "chevron-up", 13)}</span>` : "";
+        return `<th class="sortable ${c.num ? "num" : ""}" data-sort="${c.f}" ${st.sort === c.f ? `aria-sort="${st.dir === "desc" ? "descending" : "ascending"}"` : ""}>${esc(t(c.l))}${arrow}</th>`;
       }).join("");
       const ownHref = (r) => (R.rowHref ? R.rowHref(r) : R.route + "/" + String(R.id(r)).split("/").map(enc).join("/"));
       const href = (r) => { const h = ownHref(r); return R.rowHref && !canOpen(h) ? "" : h; }; // a link to a screen the role may not open: none
@@ -58,15 +59,15 @@ export function listView(key) {
         </select>`).join("");
       // R.listActions: buttons of the list (e.g. add the standard conversions), next to "New"
       const listActions = (R.listActions || []).filter((a) => canOn(R, a.perm || "create")).map((a) => `<button class="btn" data-list-action="${a.id}">${esc(t(a.l))}</button>`).join("");
-      $("#view").innerHTML = pageHead(t(R.title), t(R.sub), helpButton(R) + listActions + (R.noNew || !canOn(R, "create") ? "" : `<a class="btn primary" href="#${R.route}/new">＋ ${esc(t("common.new"))}</a>`))
+      $("#view").innerHTML = pageHead(t(R.title), t(R.sub), helpButton(R) + listActions + (R.noNew || !canOn(R, "create") ? "" : `<a class="btn primary" href="#${R.route}/new">${icon("plus", 16)} ${esc(t("common.new"))}</a>`))
         + (R.tabset ? tabsHtml(R) : "")
-        + `<div class="card"><div class="toolbar"><input type="search" id="q" placeholder="${esc(t("common.search"))}" value="${esc(st.q)}">${filters}
+        + `<div class="card"><div class="toolbar"><span class="search-box">${icon("search", 16)}<input type="search" id="q" placeholder="${esc(t("common.search"))}" aria-label="${esc(t("common.search"))}" value="${esc(st.q)}"></span>${filters}
             <span class="count">${esc(t("common.records", { n: fmtInt(data.total) }))}</span></div>
           <div class="table-wrap">${data.items.length ? `<table class="grid"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">${esc(t("common.empty"))}</div>`}</div>
           ${R.footer ? R.footer(data) : ""}
           <div class="pager"><span>${esc(t("common.page", { p: data.page, n: pages }))}</span>
-            <button class="btn small" id="prev" ${data.page <= 1 ? "disabled" : ""}>‹ ${esc(t("common.prev"))}</button>
-            <button class="btn small" id="next" ${data.page >= pages ? "disabled" : ""}>${esc(t("common.next"))} ›</button></div></div>`;
+            <button class="btn small" id="prev" ${data.page <= 1 ? "disabled" : ""}>${icon("chevron-left", 14)} ${esc(t("common.prev"))}</button>
+            <button class="btn small" id="next" ${data.page >= pages ? "disabled" : ""}>${esc(t("common.next"))} ${icon("chevron-right", 14)}</button></div></div>`;
 
       // true when the answer was rendered (false: stale, or the user left the screen)
       const reload = async () => { if (!(await this.load()) || !live()) return false; this.render(); return true; };

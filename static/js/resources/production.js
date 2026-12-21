@@ -1,5 +1,6 @@
 /* PowerERP: Production: list / form definitions. P1: the reference lists of the shop floor; P2: calendars. */
 import { $, $$, api, enc, esc, fmtDateTime, lang, localDate, money, num, numOnly, onDateFilter, t, toast, yesNo } from "../core.js";
+import { icon } from "../icons.js";
 import { RES } from "../registry.js";
 import { decorateHelp } from "../helpui.js";
 import { can, setReturnTo } from "../state.js";
@@ -183,7 +184,7 @@ Object.assign(RES, {
 function withResources(panel) {
   return {
     html: (m) => `<div class="card"><div class="card-head"><h2>${esc(t("mfg.res.title"))}</h2>
-        <a class="btn small" style="margin-left:auto" href="#/prod/resources/new" id="wcNewRes">＋ ${esc(t("mfg.res.new"))}</a></div>
+        <a class="btn small" style="margin-left:auto" href="#/prod/resources/new" id="wcNewRes">${icon("plus", 14)} ${esc(t("mfg.res.new"))}</a></div>
       <div id="wcResources"></div></div>` + panel.html(m),
     bind: (m) => {
       api(`resources?f_cWorkCenter=${enc(m.cCode)}&sort=cCode&size=200`).then((r) => {
@@ -434,7 +435,7 @@ if (RES.products) {
       <div class="card-body" id="pmSummary"><div class="empty">…</div></div></div>`,
     bind: (m) => {
       api(`product-mfg/${enc(m.cCode)}`).then((r) => {
-        $("#pmAction").innerHTML = `<a class="btn small" href="#/prod/items/${enc(m.cCode)}">${esc(t("mfg.pm.edit"))} →</a>`;
+        $("#pmAction").innerHTML = `<a class="btn small" href="#/prod/items/${enc(m.cCode)}">${esc(t("mfg.pm.edit"))} ${icon("arrow-right", 14)}</a>`;
         $("#pmAction a").addEventListener("click", () => backToProduct(m));
         const row = (l, v) => `<tr><td>${esc(t(l))}</td><td>${v}</td></tr>`;
         $("#pmSummary").innerHTML = `<table class="grid"><tbody>
@@ -446,7 +447,7 @@ if (RES.products) {
           </tbody></table>`;
       }).catch(() => {
         $("#pmSummary").innerHTML = `<div class="empty">${esc(t("mfg.pm.none"))}</div>`;
-        $("#pmAction").innerHTML = `<button class="btn small" id="pmAdd">＋ ${esc(t("mfg.pm.add"))}</button>`;
+        $("#pmAction").innerHTML = `<button class="btn small" id="pmAdd">${icon("plus", 14)} ${esc(t("mfg.pm.add"))}</button>`;
         $("#pmAdd").addEventListener("click", () => { backToProduct(m); newWith("productmfg", { cProduct: m.cCode }); });
       });
     },
@@ -464,7 +465,16 @@ export const STEP_KINDS = ["instruction", "material_add", "parameter", "measure"
 export const STEP_DATA_TYPES = ["number", "text", "yes_no", "list", "photo"];
 export const STEP_ON_FAIL = ["block", "warn", "hold_lot"];
 export const STEP_FREQUENCIES = ["once", "every_n_units", "every_n_min", "per_lot"];
-const STEP_ICON = { instruction: "📄", material_add: "⚖️", parameter: "🎛️", measure: "📏", check: "☑️", timer: "⏱️", output: "🏷️", signature: "✍️" };
+// the icon of each kind of step (icons.js)
+const STEP_ICON = { instruction: "file", material_add: "scale", parameter: "sliders", measure: "ruler", check: "check-square", timer: "timer", output: "tag", signature: "pen" };
+// the kind is announced and shown on hover (the icon alone says nothing to a screen reader)
+const stepIcon = (kind) => {
+  if (!STEP_ICON[kind]) return "";
+  const name = esc(t("mfg.o.sk." + kind));
+  return `<span role="img" aria-label="${name}" title="${name}">${icon(STEP_ICON[kind], 18)}</span>`;
+};
+// the check of a done step, with its word for a screen reader
+const doneMark = () => `${icon("check", 14)}<span class="sr-only">${esc(t("prod.fl.stepDone"))}</span>`;
 
 // The steps tab: a list of the steps (by operation) and a panel with the fields of the kind of the selected step.
 // The fields a kind does not use are hidden (the server clears the material and the critical flag where unused).
@@ -551,15 +561,15 @@ const operatorPreview = {
           : s.cDataType === "list" ? `<select data-check="${i}"><option value=""></option>${s.cOptions.split(",").map((o) => `<option>${esc(o.trim())}</option>`).join("")}</select>`
             : `<input type="text" data-check="${i}" inputmode="decimal" placeholder="${esc(s.cUOM)}">`;
         return `<div class="step-card ${s.lCritical ? "critical" : ""}">
-          <div class="step-head"><span class="step-no">${esc(s.iStep)}</span><span class="step-icon">${STEP_ICON[s.cKind] || ""}</span><strong>${esc(lang === "fr" ? s.cTitleFR : s.cTitleEN || s.cTitleFR)}</strong>
+          <div class="step-head"><span class="step-no">${esc(s.iStep)}</span><span class="step-icon">${stepIcon(s.cKind)}</span><strong>${esc(lang === "fr" ? s.cTitleFR : s.cTitleEN || s.cTitleFR)}</strong>
             ${s.lCritical ? `<span class="badge no">${esc(t("mfg.f.lCritical"))}</span>` : ""}${s.lSecondSignature ? `<span class="badge">${esc(t("mfg.f.lSecondSignature"))}</span>` : ""}</div>
           ${s.cCondition ? `<div class="muted">${esc(t("mfg.st.onlyIf", { c: s.cCondition }))}</div>` : ""}
           ${(lang === "fr" ? s.cInstructionFR : s.cInstructionEN || s.cInstructionFR) ? `<p>${esc(lang === "fr" ? s.cInstructionFR : s.cInstructionEN || s.cInstructionFR)}</p>` : ""}
-          ${mat ? `<p>⚖️ ${esc(mat.cComponent)} — ${esc(fmtNum(mat.dQtyPer))} ${esc(mat.cUOM)} / ${esc(fmtNum(m.dBaseQty))} ${esc(m.cUOM)}</p>` : ""}
-          ${s.cKind === "timer" ? `<p>⏱️ ${esc(minutesText(s.dDurationMin))}</p>` : ""}
+          ${mat ? `<p class="step-line">${icon("scale", 16)} ${esc(mat.cComponent)} — ${esc(fmtNum(mat.dQtyPer))} ${esc(mat.cUOM)} / ${esc(fmtNum(m.dBaseQty))} ${esc(m.cUOM)}</p>` : ""}
+          ${s.cKind === "timer" ? `<p class="step-line">${icon("timer", 16)} ${esc(minutesText(s.dDurationMin))}</p>` : ""}
           ${valued ? `<div class="step-value"><span>${esc(s.cParam)}${s.cUOM ? ` (${esc(s.cUOM)})` : ""}</span>${input}<span class="muted">${esc(limits(s))}</span><span data-result="${i}"></span></div>` : ""}
           ${s.cFrequency !== "once" ? `<div class="muted">${esc(t("mfg.o.fq." + s.cFrequency))}${s.dFrequencyValue ? " " + esc(fmtNum(s.dFrequencyValue)) : ""}</div>` : ""}
-          ${s.cAttachmentUrl ? `<a href="${esc(s.cAttachmentUrl)}" target="_blank" rel="noopener">📎 ${esc(t("mfg.f.cAttachmentUrl"))}</a>` : ""}
+          ${s.cAttachmentUrl ? `<a href="${esc(s.cAttachmentUrl)}" target="_blank" rel="noopener">${icon("paperclip", 16)} ${esc(t("mfg.f.cAttachmentUrl"))}</a>` : ""}
         </div>`;
       }).join("") : `<div class="empty">${esc(t("mfg.st.none"))}</div>`;
       steps.forEach((s, i) => {
@@ -568,7 +578,7 @@ const operatorPreview = {
         el.addEventListener("change", async () => {
           try {
             const r = await api(`recipes/${enc(m.cProduct)}/${enc(m.cRevision)}/steps/check`, { method: "POST", body: { iOpSeq: s.iOpSeq, iStep: s.iStep, value: el.value } });
-            $(`[data-result="${i}"]`).innerHTML = r.ok ? `<span class="badge yes">✓</span>`
+            $(`[data-result="${i}"]`).innerHTML = r.ok ? `<span class="badge yes">${icon("check", 13)} ${esc(t("prod.st.within"))}</span>`
               : `<span class="badge no">${esc(t("mfg.st.r." + r.reason))} → ${esc(t("mfg.st.a." + r.action))}</span>`;
           } catch (e) { /* ignore */ }
         });
@@ -596,7 +606,7 @@ const versionsPanel = {
     const base = `#/prod/recipes/${enc(m.cProduct)}/`;
     api(`recipes?f_cProduct=${enc(m.cProduct)}&sort=cRevision&size=100`).then((r) => {
       $("#apVersions").innerHTML = `<table class="grid"><thead><tr><th>${esc(t("mfg.f.cRevision"))}</th><th>${esc(t("mfg.f.cStatus"))}</th><th>${esc(t("mfg.f.cChangeReason"))}</th><th>${esc(t("mfg.f.dEffectiveFrom"))}</th><th>${esc(t("mfg.f.dEffectiveTo"))}</th></tr></thead><tbody>
-        ${r.items.map((v) => `<tr class="${v.cRevision === m.cRevision ? "selected" : ""}"><td><a href="${base}${enc(v.cRevision)}">${esc(v.cRevision)}</a></td><td>${statusBadge(v.cStatus)}${v.lDefault ? " ★" : ""}</td><td>${esc(v.cChangeReason)}</td><td>${esc(v.dEffectiveFrom)}</td><td>${esc(v.dEffectiveTo)}</td></tr>`).join("")}</tbody></table>`;
+        ${r.items.map((v) => `<tr class="${v.cRevision === m.cRevision ? "selected" : ""}"><td><a href="${base}${enc(v.cRevision)}">${esc(v.cRevision)}</a></td><td>${statusBadge(v.cStatus)}${v.lDefault ? ` <span class="star-mark" title="${esc(t("mfg.f.lDefault"))}" role="img" aria-label="${esc(t("mfg.f.lDefault"))}">${icon("star", 14)}</span>` : ""}</td><td>${esc(v.cChangeReason)}</td><td>${esc(v.dEffectiveFrom)}</td><td>${esc(v.dEffectiveTo)}</td></tr>`).join("")}</tbody></table>`;
       const others = r.items.filter((v) => v.cRevision !== m.cRevision);
       $("#apOther").innerHTML = `<option value=""></option>` + others.map((v) => `<option value="${esc(v.cRevision)}">${esc(v.cRevision)} — ${esc(t("mfg.o.rs." + v.cStatus))}</option>`).join("");
     }).catch(() => {});
@@ -630,7 +640,7 @@ const explosion = {
         const e = await api(`recipes/${enc(m.cProduct)}/${enc(m.cRevision)}/explode?qty=${enc($("#rcQty").value || "0")}`);
         const money2 = (v) => fmtNum(v);
         const warn = e.warnings.length ? `<div class="card warn-card"><div class="card-body">${e.warnings.map((w) =>
-          `<div>⚠ ${esc(t("mfg.rc.warn", { op: w.iOpSeq, res: w.cResource, attr: w.cAttribute, v: fmtNum(w.dValue), min: w.dMin || "—", max: w.dMax || "—" }))}</div>`).join("")}</div></div>` : "";
+          `<div>${icon("alert", 14)} ${esc(t("mfg.rc.warn", { op: w.iOpSeq, res: w.cResource, attr: w.cAttribute, v: fmtNum(w.dValue), min: w.dMin || "—", max: w.dMax || "—" }))}</div>`).join("")}</div></div>` : "";
         $("#rcExplode").innerHTML = warn + `<h3>${esc(t("mfg.rc.materials"))}</h3><div class="table-wrap"><table class="grid"><thead><tr>
             <th>${esc(t("mfg.f.cComponent"))}</th><th>${esc(t("f.cDescription"))}</th><th class="num">${esc(t("mfg.f.iOpSeq"))}</th><th class="num">${esc(t("mfg.op.qty"))}</th><th class="num">${esc(t("mfg.rc.unitCost"))}</th><th class="num">${esc(t("mfg.rc.cost"))}</th></tr></thead><tbody>
           ${e.materials.map((x) => `<tr><td>${esc(x.cComponent)}</td><td>${esc(dl(x, "cDesc"))}</td><td class="num">${esc(x.iOpSeq || "")}</td><td class="num">${esc(fmtNum(x.dQty))} ${esc(x.cUOM)}${x.cStockUOM && x.cStockUOM !== x.cUOM ? `<div class="muted">= ${esc(fmtNum(x.dStockQty))} ${esc(x.cStockUOM)}</div>` : ""}</td><td class="num">${x.cStockUOM && x.cStockUOM !== x.cUOM ? `${esc(money2(x.dStockUnitCost))} <span class="muted">/ ${esc(x.cStockUOM)}</span>` : esc(money2(x.dUnitCost))}</td><td class="num">${esc(money2(x.dCost))}</td></tr>`).join("")}
@@ -665,11 +675,11 @@ Object.assign(RES, {
       { f: "cProcessType", l: "mfg.f.cProcessType", fmt: (v) => esc(t("mfg.o.pt." + v)) },
       { f: "dBaseQty", l: "mfg.f.dBaseQty", n: true, fmt: (v, r) => `${esc(fmtNum(v))} ${esc(r.cUOM)}` },
       { f: "iMaterials", l: "mfg.rc.materials", n: true }, { f: "iOperations", l: "mfg.rc.operations", n: true }, { f: "iSteps", l: "mfg.st.tab", n: true },
-      { f: "cStatus", l: "mfg.f.cStatus", fmt: (v, r) => statusBadge(v) + (r.lDefault ? ` <span title="${esc(t("mfg.f.lDefault"))}">★</span>` : "") },
+      { f: "cStatus", l: "mfg.f.cStatus", fmt: (v, r) => statusBadge(v) + (r.lDefault ? ` <span class="star-mark" title="${esc(t("mfg.f.lDefault"))}" role="img" aria-label="${esc(t("mfg.f.lDefault"))}">${icon("star", 14)}</span>` : "") },
     ],
     filters: [{ f: "cStatus", l: "mfg.f.cStatus", options: opts("mfg.o.rs.", RECIPE_STATUS) }, { f: "cProcessType", l: "mfg.f.cProcessType", options: opts("mfg.o.pt.", PROCESS_TYPES) }],
     defaults: () => ({ cRevision: "A", cProcessType: "discrete", dBaseQty: "1", dYieldPct: "100", cStatus: "draft", materials: [], outputs: [], operations: [], steps: [] }),
-    badge: (m, isNew) => (isNew ? "" : statusBadge(m.cStatus) + (m.lDefault ? ` <span class="badge yes">★ ${esc(t("mfg.f.lDefault"))}</span>` : "")),
+    badge: (m, isNew) => (isNew ? "" : statusBadge(m.cStatus) + (m.lDefault ? ` <span class="badge yes">${icon("star", 13)} ${esc(t("mfg.f.lDefault"))}</span>` : "")),
     // only a draft is edited; the other versions are read, and changed through their actions
     locked: (m, isNew) => !isNew && m.cStatus !== "draft",
     actions: [
@@ -738,7 +748,7 @@ Object.assign(RES, {
       { key: "steps", tab: "steps", title: "mfg.st.tab", help: "mfg.st.help",
         cols: [
           { f: "iStep", l: "mfg.f.iStep", n: true },
-          { f: "cKind", l: "mfg.f.cStepKind", type: "select", options: opts("mfg.o.sk.", STEP_KINDS), fmt: (v) => STEP_ICON[v] || "" },
+          { f: "cKind", l: "mfg.f.cStepKind", type: "select", options: opts("mfg.o.sk.", STEP_KINDS), html: true, fmt: (v) => stepIcon(v) },
           { f: "cTitleFR", l: "mfg.f.cTitleFR", fmt: (v, s) => (lang === "fr" ? s.cTitleFR : s.cTitleEN || s.cTitleFR) || t("mfg.o.sk." + s.cKind) },
         ],
         detail: stepDetail,
@@ -785,8 +795,8 @@ const orderMaterials = {
     const open = isOpen(m);
     const ownWh = mats.some((x) => x.cWarehouse && x.cWarehouse.toUpperCase() !== String(m.cWarehouse || "").toUpperCase()); // a material taken from another warehouse
     const issued = m.cStatus !== "draft" && m.cStatus !== "released"; // nothing is issued before production starts
-    const alert = open && m.lShort ? `<div class="alert warn">⚠ ${esc(t("prod.ord.shortHelp"))}</div>`
-      : open ? `<div class="alert success">✓ ${esc(t("prod.ord.allAvailable"))}</div>` : "";
+    const alert = open && m.lShort ? `<div class="alert warn">${icon("alert", 16)} ${esc(t("prod.ord.shortHelp"))}</div>`
+      : open ? `<div class="alert success">${icon("check", 16)} ${esc(t("prod.ord.allAvailable"))}</div>` : "";
     return `<div class="card"><div class="card-head"><h2>${esc(t("prod.ord.materials"))}</h2><span class="help muted">${esc(t("prod.ord.materials.help"))}</span></div>
       <div class="card-body">${alert}<div class="table-wrap"><table class="grid"><thead><tr>
         <th>${esc(t("mfg.f.cComponent"))}</th><th>${esc(t("f.cDescription"))}</th><th class="num">${esc(t("mfg.f.iOpSeq"))}</th><th>${esc(t("mfg.f.cIssueMethod"))}</th>${ownWh ? `<th>${esc(t("prod.ord.f.cWarehouse"))}</th>` : ""}
@@ -796,7 +806,7 @@ const orderMaterials = {
           const short = Number(x.dShort) > 0;
           return `<tr><td>${esc(x.cComponent)}</td><td>${esc(dl(x, "cDesc"))}</td><td class="num">${esc(x.iOpSeq || "")}</td><td>${esc(t("mfg.o.issue." + x.cIssueMethod))}</td>
           ${ownWh ? `<td>${esc(x.cWarehouse || m.cWarehouse)}</td>` : ""}<td class="num">${qtyUom(x.dQtyRequired, x.cUOM)}</td>
-          ${open ? `<td class="num">${qtyUom(x.dAvailable, x.cUOM)}</td><td class="num">${short ? `<span class="badge no">${qtyUom(x.dShort, x.cUOM)}</span>` : `<span class="badge yes">✓</span>`}</td>` : ""}
+          ${open ? `<td class="num">${qtyUom(x.dAvailable, x.cUOM)}</td><td class="num">${short ? `<span class="badge no">${qtyUom(x.dShort, x.cUOM)}</span>` : `<span class="badge yes" role="img" aria-label="${esc(t("prod.ord.allAvailable"))}">${icon("check", 13)}</span>`}</td>` : ""}
           ${issued ? `<td class="num">${qtyUom(x.dQtyIssued, x.cUOM)}</td>` : ""}<td class="num">${esc(money4(x.dUnitCost))}</td><td class="num">${esc(money(x.dCost))}</td></tr>`;
         }).join("")}</tbody></table></div></div></div>`;
   },
@@ -958,10 +968,10 @@ function progressHtml(m, p) {
   const current = items.findIndex(([, done]) => !done);
   return `<ol class="fl-progress" aria-label="${esc(t("prod.fl.p.aria"))}">${items.map(([target, done, label], i) =>
     `<li class="${done ? "done" : i === current ? "current" : ""}" ${i === current ? 'aria-current="step"' : ""}><button type="button" data-goto="${target}">
-      <span class="fl-dot">${done ? "✓" : i + 1}</span><span>${esc(label)}</span></button></li>`).join("")}</ol>`;
+      <span class="fl-dot">${done ? doneMark() : i + 1}</span><span>${esc(label)}</span></button></li>`).join("")}</ol>`;
 }
 
-const stepHead = (n, title, done) => `<div class="card-head"><h2><span class="fl-num ${done ? "done" : ""}">${done ? "✓" : n}</span> ${esc(t(title))}</h2></div>`;
+const stepHead = (n, title, done) => `<div class="card-head"><h2><span class="fl-num ${done ? "done" : ""}">${done ? doneMark() : n}</span> ${esc(t(title))}</h2></div>`;
 
 // Step 1: issue what is left in one click (a dialog shows the lots first), or adjust the quantities
 function materialsCard(m, p, n, act) {
@@ -971,11 +981,11 @@ function materialsCard(m, p, n, act) {
   else if (p.pending && act) {
     body = `<div class="fl-row"><span>${esc(t("prod.fl.toIssueN", { n: p.pending }))}</span>
         <button type="button" class="btn primary" id="flIssueAll">${esc(t("prod.fl.issueAll"))}</button>
-        <button type="button" class="fl-link" id="flAdjust" aria-expanded="false" aria-controls="flAdjustBox">${esc(t("prod.fl.adjust"))} ▸</button></div>
+        <button type="button" class="fl-link" id="flAdjust" aria-expanded="false" aria-controls="flAdjustBox">${esc(t("prod.fl.adjust"))} ${icon("chevron-right", 14)}</button></div>
       <div id="flAdjustBox" class="fl-more" hidden><p class="help muted">${esc(t("prod.fl.issue.help"))}</p>${issueTable(m, true)}
         <div class="fl-row"><button type="button" class="btn primary" id="flIssue">${esc(t("prod.fl.issueTyped"))}</button><span class="err" id="flIssueErr" role="alert"></span></div></div>`;
   } else if (p.pending) body = `<p>${esc(t("prod.fl.toIssueN", { n: p.pending }))}</p>${issueTable(m, false)}`;
-  else body = `<details class="fl-done"><summary><span class="badge yes">✓</span> ${esc(t("prod.fl.allIssued"))}</summary>${issueTable(m, false)}</details>`;
+  else body = `<details class="fl-done"><summary><span class="badge yes">${icon("check", 13)}</span> ${esc(t("prod.fl.allIssued"))}</summary>${issueTable(m, false)}</details>`;
   return `<div class="card" id="flMat">${stepHead(n, "prod.fl.issue", p.materialsDone && p.manual > 0)}<div class="card-body">${body}</div></div>`;
 }
 
@@ -996,17 +1006,17 @@ function reportCard(m, p, n, act) {
   const min = String(m.dReleased || "").slice(0, 10);
   // the planned quantity made: one line, like step 1 when all is issued; Report more opens the form (kept open, see repOpen)
   const closed = p.madeAll && repOpen !== repKey(m);
-  const head = p.madeAll ? `<div class="fl-row" id="flRepDone"><span class="badge yes">✓</span> <span>${esc(t("prod.fl.madeAll", { n: `${fmtNum(p.made)} ${m.cUOM || ""}`.trim() }))}</span>
-      <button type="button" class="fl-link" id="flRepMore" aria-expanded="${!closed}" aria-controls="flRepForm">${esc(t("prod.fl.reportMore"))} ▸</button></div>` : "";
+  const head = p.madeAll ? `<div class="fl-row" id="flRepDone"><span class="badge yes">${icon("check", 13)}</span> <span>${esc(t("prod.fl.madeAll", { n: `${fmtNum(p.made)} ${m.cUOM || ""}`.trim() }))}</span>
+      <button type="button" class="fl-link" id="flRepMore" aria-expanded="${!closed}" aria-controls="flRepForm">${esc(t("prod.fl.reportMore"))} ${icon("chevron-right", 14)}</button></div>` : "";
   return `<div class="card" id="flRep">${stepHead(n, "prod.fl.report", p.madeAll)}<div class="card-body">${head}<div id="flRepForm"${closed ? " hidden" : ""}>${made}
     <p class="help muted">${esc(t("prod.fl.report.help"))}</p>
-    ${(m.shopSteps?.blocking || []).length ? `<div class="alert error">⛔ ${esc(t("prod.st.blocked"))} ${esc(m.shopSteps.blocking.join(", "))}</div>` : ""}
+    ${(m.shopSteps?.blocking || []).length ? `<div class="alert error">${icon("stop", 16)} ${esc(t("prod.st.blocked"))} ${esc(m.shopSteps.blocking.join(", "))}</div>` : ""}
     <div class="fl-row fl-report">
       <div class="field"><label for="flQty">${esc(t("prod.fl.qtyMade"))} (${esc(m.cUOM)})<span class="req">*</span></label><input type="text" id="flQty" data-help-f="floor.reportQty" inputmode="decimal" style="text-align:right" value="${esc(todo ? round4(todo) : "")}"></div>
       <button type="button" class="btn primary" id="flReport">${esc(t("prod.fl.reportBtn"))}</button>
     </div>
-    <div class="fl-sum"><span id="flSum"></span> <button type="button" class="fl-link" id="flChange" aria-expanded="${need}" aria-controls="flMore">${esc(t("prod.fl.change"))} ▸</button></div>
-    ${need ? `<div class="alert warn">⚠ ${esc(t("prod.fl.locRequired"))}</div>` : ""}
+    <div class="fl-sum"><span id="flSum"></span> <button type="button" class="fl-link" id="flChange" aria-expanded="${need}" aria-controls="flMore">${esc(t("prod.fl.change"))} ${icon("chevron-right", 14)}</button></div>
+    ${need ? `<div class="alert warn">${icon("alert", 16)} ${esc(t("prod.fl.locRequired"))}</div>` : ""}
     <div class="form-grid fl-more" id="flMore" data-more ${need ? "" : "hidden"}>
       <div class="field"><label for="flLot">${esc(t("f.mv.cLot"))}</label><input type="text" id="flLot" data-help-f="floor.reportLot" placeholder="${esc(t("prod.fl.autoLot", { lot: m.cLot || "MO" + m.iNo }))}"></div>
       <div class="field"><label for="flExpiry">${esc(t("f.mv.dExpiry"))}</label><input type="date" id="flExpiry" data-help-f="floor.reportExpiry"><span class="help">${esc(t("prod.fl.autoExpiry"))}</span></div>
@@ -1022,7 +1032,7 @@ function completeCard(m, p, n) {
   // made in part (less than planned): not a hard stop, the Complete action of the order completes a short order
   const short = p.made > EPS && !p.madeAll && m.cStatus === "in_progress" && can("prod.orders", "complete");
   const rest = `${fmtNum(Math.max(p.qty - p.made, 0))} ${m.cUOM || ""}`.trim();
-  const body = p.complete ? `<div class="fl-row"><span class="badge yes">✓</span> <strong>${esc(t("prod.fl.allDone"))}</strong> ${btn}</div>`
+  const body = p.complete ? `<div class="fl-row"><span class="badge yes">${icon("check", 13)}</span> <strong>${esc(t("prod.fl.allDone"))}</strong> ${btn}</div>`
     : short && p.stepsDone && !p.blocked ? `<p>${esc(t("prod.fl.shortLeft", { n: rest }))}</p><p class="help muted">${esc(t("prod.fl.short"))}</p>`
       : `<p class="muted">${esc(t("prod.fl.missing", { list: missingToComplete(m).join(" · ") }))}</p>${short ? `<p class="help muted">${esc(t("prod.fl.shortLater"))}</p>` : ""}`;
   return `<div class="card" id="flEnd">${stepHead(n, "prod.fl.p.complete", false)}<div class="card-body">${body}</div></div>`;
@@ -1036,7 +1046,7 @@ function issueDialog(m, ctx, lines, opener) {
   const min = String(m.dReleased || "").slice(0, 10);
   $("#view").insertAdjacentHTML("beforeend", `<div class="modal-shade" id="flShade"></div>
     <div class="modal fl-modal" id="flDlg" role="dialog" aria-modal="true" aria-labelledby="flDlgTitle">
-      <div class="card-head"><h2 id="flDlgTitle">${esc(t("prod.fl.issue"))}</h2><button type="button" class="btn small" id="flDlgClose" aria-label="${esc(t("common.cancel"))}">✕</button></div>
+      <div class="card-head"><h2 id="flDlgTitle">${esc(t("prod.fl.issue"))}</h2><button type="button" class="btn small" id="flDlgClose" aria-label="${esc(t("common.cancel"))}">${icon("x", 16)}</button></div>
       <div class="card-body">
         <div class="form-grid"><div class="field"><label for="flIssueDate">${esc(t("prod.fl.date"))}</label><input type="date" id="flIssueDate" data-help-f="floor.issueDate" value="${esc(today())}" max="${esc(today())}" min="${esc(min)}"><span class="help">${esc(t("prod.fl.dateRule"))}</span></div></div>
         <p class="help muted">${esc(t("prod.fl.dlg.help"))}</p>
@@ -1296,7 +1306,7 @@ const recordValue = (r) => {
   const yn = r.cKind === "check" && YES_NO[String(r.cValue).toLowerCase()];
   return yn ? t(yn) : `${r.cValue}${r.cUOM ? " " + r.cUOM : ""}`;
 };
-const recordLine = (r) => `<li class="${r.lOk ? "" : "st-bad"}">${r.lOk ? "✓" : "⚠"} <b>${esc(recordValue(r))}</b>${r.cLot ? ` · ${esc(t("f.mv.cLot"))} ${esc(r.cLot)}` : ""}
+const recordLine = (r) => `<li class="${r.lOk ? "" : "st-bad"}">${icon(r.lOk ? "check" : "alert", 14)} <b>${esc(recordValue(r))}</b>${r.cLot ? ` · ${esc(t("f.mv.cLot"))} ${esc(r.cLot)}` : ""}
   · ${esc(r.cUser)}${r.cSecondUser ? ` + ${esc(r.cSecondUser)}` : ""} · ${esc(fmtDateTime(r.dAt))}
   ${r.lOk ? "" : `<div class="st-why">${esc(t("mfg.st.r." + r.cReason))} → ${esc(t("mfg.st.a." + r.cAction))}${r.cComment ? ` · ${esc(t("prod.st.action"))}: ${esc(r.cComment)}` : ""}</div>`}</li>`;
 
@@ -1341,27 +1351,27 @@ const stepsPanel = {
       // an order that left the shop floor (History tab): every step open, its records in view
       const open = !onFloor(m) || (live && i === next) || s.cState === "deviation" || s.lBlocking;
       return head + `<details class="step-card st-${esc(s.cState)} ${s.lCritical ? "critical" : ""}" id="st${i}" ${open ? "open" : ""}>
-        <summary class="step-head"><span class="step-no">${esc(s.iStep)}</span><span class="step-icon">${STEP_ICON[s.cKind] || ""}</span><strong>${esc(stepTitle(s))}</strong>
+        <summary class="step-head"><span class="step-no">${esc(s.iStep)}</span><span class="step-icon">${stepIcon(s.cKind)}</span><strong>${esc(stepTitle(s))}</strong>
           <span class="badge ${STEP_STATE_CLASS[s.cState]}">${esc(t("prod.st.state." + s.cState))}${esc(many)}</span>
           ${s.lCritical ? `<span class="badge no">${esc(t("mfg.f.lCritical"))} · ${esc(t("mfg.st.a." + s.cOnFail))}</span>` : ""}
           ${s.lRequired ? `<span class="badge">${esc(t("prod.st.required"))}</span>` : ""}
-          ${s.lSecondSignature || s.cKind === "signature" ? `<span class="badge">✍️ ${esc(t("mfg.f.lSecondSignature"))}</span>` : ""}
+          ${s.lSecondSignature || s.cKind === "signature" ? `<span class="badge">${icon("pen", 13)} ${esc(t("mfg.f.lSecondSignature"))}</span>` : ""}
           ${s.cRequiredRole ? `<span class="badge">${esc(t("prod.st.role", { r: s.cRequiredRole }))}</span>` : ""}</summary>
         ${s.cCondition ? `<div class="muted">${esc(t("mfg.st.onlyIf", { c: s.cCondition }))}</div>` : ""}
         ${stepText(s) ? `<p>${esc(stepText(s))}</p>` : ""}
-        ${s.cKind === "timer" ? `<p>⏱️ ${esc(minutesText(s.dDurationMin))}</p>` : ""}
+        ${s.cKind === "timer" ? `<p class="step-line">${icon("timer", 16)} ${esc(minutesText(s.dDurationMin))}</p>` : ""}
         ${s.cFrequency !== "once" ? `<div class="muted">${esc(t("mfg.o.fq." + s.cFrequency))}${num(s.dFrequencyValue) ? " " + esc(fmtNum(s.dFrequencyValue)) : ""}</div>` : ""}
-        ${s.lBlocking ? `<div class="alert error">⛔ ${esc(t("prod.st.blocking"))}</div>` : ""}
+        ${s.lBlocking ? `<div class="alert error">${icon("stop", 16)} ${esc(t("prod.st.blocking"))}</div>` : ""}
         ${recs.length ? `<ul class="st-records">${recs.slice().reverse().map(recordLine).join("")}</ul>` : ""}
         ${form}</details>`;
     }).join("");
     const done = b.iRequiredDone >= b.iRequired;
-    const stepNo = step ? `<span class="fl-num ${step.done ? "done" : ""}">${step.done ? "✓" : esc(step.n)}</span> ` : "";
+    const stepNo = step ? `<span class="fl-num ${step.done ? "done" : ""}">${step.done ? doneMark() : esc(step.n)}</span> ` : "";
     return `<div class="card"><div class="card-head"><h2>${stepNo}${esc(t("prod.st.title"))}</h2><span class="help muted">${esc(t("prod.st.help"))}</span></div>
       <div class="card-body">
         <div class="st-summary"><span class="badge ${done ? "yes" : ""}">${esc(t("prod.st.progress", { n: b.iRequiredDone, of: b.iRequired }))}</span>
           ${b.iDeviations ? `<span class="badge warn">${esc(t("prod.st.deviations", { n: b.iDeviations }))}</span>` : ""}</div>
-        ${b.blocking.length ? `<div class="alert error">⛔ ${esc(t("prod.st.blocked"))}<ul>${b.blocking.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`
+        ${b.blocking.length ? `<div class="alert error">${icon("stop", 16)} ${esc(t("prod.st.blocked"))}<ul>${b.blocking.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`
           : !done && m.cStatus === "in_progress" ? `<div class="alert warn">${esc(t("prod.st.missing"))}</div>` : ""}
         <div class="step-cards">${cards}</div></div></div>`;
   },
@@ -1375,7 +1385,7 @@ const stepsPanel = {
       const show = (r) => {
         const out = $(`#stR${i}`);
         if (!out) return;
-        out.innerHTML = r == null ? esc(stepLimits(s)) : r.ok ? `<span class="badge yes">✓ ${esc(t("prod.st.within"))}</span>`
+        out.innerHTML = r == null ? esc(stepLimits(s)) : r.ok ? `<span class="badge yes">${icon("check", 13)} ${esc(t("prod.st.within"))}</span>`
           : `<span class="badge no">${esc(t("mfg.st.r." + r.reason))} → ${esc(t("mfg.st.a." + r.action))}</span> ${esc(t("prod.st.needAction"))}`;
         const c = $(`#stC${i}`);
         if (c) c.closest(".field").classList.toggle("st-need", !!r && !r.ok);

@@ -18,6 +18,8 @@ const I18N = globalThis.window.ERP_I18N;
 
 for (const f of ["erp.js", "inventory.js", "production.js", "quality.js", "sales.js"]) await import(pathToFileURL(join(STATIC, "js", "resources", f)).href);
 const { RES } = await import(pathToFileURL(join(STATIC, "js", "registry.js")).href);
+const { icon } = await import(pathToFileURL(join(STATIC, "js", "icons.js")).href);
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"); // an icon's svg inside a RegExp
 
 const fieldsOf = (R) => (R.sections || []).flatMap((s) => s.fields);
 const gridsOf = (R) => [...(R.lines ? [{ key: "lines", ...R.lines }] : []), ...(R.grids || [])];
@@ -237,7 +239,7 @@ test("the shop floor: the steps card numbered as step 2, every step open after t
     // the number of the step is an argument of the panel, not text put into its HTML
     let html = floor.html(order({ shopSteps: board(false) }));
     assert.match(html, /<div id="flSteps"><div class="card"><div class="card-head"><h2><span class="fl-num ">2<\/span> /);
-    assert.match(floor.html(order({ shopSteps: board(true) })), /<div id="flSteps"><div class="card"><div class="card-head"><h2><span class="fl-num done">✓<\/span> /);
+    assert.match(floor.html(order({ shopSteps: board(true) })), new RegExp(`<div id="flSteps"><div class="card"><div class="card-head"><h2><span class="fl-num done">${reEsc(icon("check", 14))}<span class="sr-only">Done</span></span> `));
     // on the floor only the next step to do is open; once the order left the floor every step is open (its records)
     const opened = (h) => (h.match(/<details class="step-card[^>]*>/g) || []).map((d) => / open>$/.test(d));
     assert.deepEqual(opened(html), [false, true, false]);
@@ -274,8 +276,8 @@ test("the shop floor: the planned quantity made folds the report card into one l
   S.setUser({ isAdmin: true });
   try {
     let html = card(floor.html(order({ dQtyDone: "100", reportLocation: { cLocation: "", cSource: "", lRequired: true } })));
-    assert.match(html, /<span class="badge yes">✓<\/span> <span>100 UN made<\/span>/);
-    assert.match(html, /<button type="button" class="fl-link" id="flRepMore" aria-expanded="false" aria-controls="flRepForm">Report more ▸<\/button>/);
+    assert.match(html, new RegExp(`<span class="badge yes">${reEsc(icon("check", 13))}</span> <span>100 UN made</span>`));
+    assert.match(html, new RegExp(`<button type="button" class="fl-link" id="flRepMore" aria-expanded="false" aria-controls="flRepForm">Report more ${reEsc(icon("chevron-right", 14))}</button>`));
     assert.match(html, /<div id="flRepForm" hidden>/); // the form is there, hidden until Report more
     assert.match(html, /id="flQty"[^>]*value=""/); // nothing left to make: the quantity starts empty
     html = card(floor.html(order())); // below the planned quantity: the form as before
@@ -501,7 +503,8 @@ test("supplier invoice: the match and tax texts of the server's answer", async (
   const { matchText, matchSummaryText, invoiceTaxWarnings } = await import(pathToFileURL(join(STATIC, "js", "resources", "erp.js")).href);
   const { t } = await import(pathToFileURL(join(STATIC, "js", "core.js")).href);
   assert.equal(matchText(null), "");
-  assert.equal(matchText({ ok: true, issues: [] }), "✓");
+  assert.equal(matchText({ ok: true, issues: [] }), "OK"); // text (the screen draws a check icon with okLabel)
+  assert.equal(I18N.fr["inv.match.ok"], "Conforme");
   const text = matchText({ ok: false, issues: [{ code: "qty", dOpen: "3" }, { code: "price", dPct: "7.14" }, { code: "not_on_po" }] });
   assert.equal(text, [t("inv.match.qty", { d: "3" }), t("inv.match.price", { d: "+7.14" }), t("inv.match.not_on_po")].join(" · "));
   assert.ok(matchText({ ok: false, issues: [{ code: "price", dPct: "-3.00" }] }).includes("-3.00"));
@@ -783,9 +786,9 @@ test("document lines: the accounting columns are secondary, in a row under each 
     { po: "cProductcode", receptions: "CodeArticle", invoices: "cCodeProduit", salesinvoices: "cProduct" });
   for (const k of ["po", "receptions", "invoices"]) assert.equal(RES[k].lines.product, RES[k].totals.noGL, k); // the same lines as the warning
   // the button: ⚙ "Accounting", ⚠ "No GL account"; the warn style also for a save error in its row
-  assert.deepEqual(subToggle(ACCOUNT_COLS, { cProduct: "A", cGL: "4000" }, "cProduct", false), { text: "⚙", warn: false, title: "Accounting", label: "Accounting" });
-  assert.deepEqual(subToggle(ACCOUNT_COLS, { cProduct: "A", cGL: "4000" }, "cProduct", true), { text: "⚙", warn: true, title: "Accounting", label: "Accounting" });
-  assert.deepEqual(subToggle(ACCOUNT_COLS, { cProduct: "A", cGL: "" }, "cProduct", false), { text: "⚠", warn: true, title: "No GL account", label: "Accounting — No GL account" });
+  assert.deepEqual(subToggle(ACCOUNT_COLS, { cProduct: "A", cGL: "4000" }, "cProduct", false), { icon: "settings", warn: false, title: "Accounting", label: "Accounting" });
+  assert.deepEqual(subToggle(ACCOUNT_COLS, { cProduct: "A", cGL: "4000" }, "cProduct", true), { icon: "settings", warn: true, title: "Accounting", label: "Accounting" });
+  assert.deepEqual(subToggle(ACCOUNT_COLS, { cProduct: "A", cGL: "" }, "cProduct", false), { icon: "alert", warn: true, title: "No GL account", label: "Accounting — No GL account" });
   // the open rows follow their lines when one is removed
   assert.deepEqual([...shiftOpen(new Set([0, 2, 3]), 2)], [0, 2]);
   assert.deepEqual([...shiftOpen(new Set([0, 3]), 1)], [0, 2]);
