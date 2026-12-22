@@ -130,7 +130,8 @@ def test_no_transaction_stays_open_during_pg_dump(admin, folder, monkeypatch):
             seen["locks"] = con.execute(
                 text(
                     "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
-                    "WHERE c.relname = 'settings' AND l.pid <> pg_backend_pid()"
+                    "WHERE c.relname = 'settings' AND l.pid <> pg_backend_pid() "
+                    "AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())"
                 )
             ).scalar()
         return real_run(cmd, **kw)

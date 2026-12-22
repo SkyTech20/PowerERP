@@ -44,8 +44,16 @@ api (Flask routes)  ->  service (business rules)  ->  repository (database)  -> 
 - Type hints on public functions and methods.
 - No real client data in the repository or in an image: fictitious data only in `data/demo`, `data/maple` and the
   shared `data/*.json` that are tracked (docs/decisions/0015).
-- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs` (the CI runs the same).
+- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest -n auto`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs` (the CI runs the same).
 - Tests: the API tests in `tests/` are the contract (screens, SkyAI); add unit tests in `tests/unit/` for every service.
+- Test databases (docs/decisions/0037): `-n auto` (pytest-xdist) runs the suite on every CPU; plain `python -m pytest`
+  works too. Every run, and every worker of a run, gets its own database on the `TEST_DATABASE_URL` server, named
+  after it: `powererp_test_r<run id>_gw0`, `_gw1`... (no `_gwN` without `-n`), dropped when the run ends; so two
+  runs at the same time (two agents, two worktrees) never share one. The PostgreSQL user of `TEST_DATABASE_URL` needs
+  the CREATEDB right (the docker-compose and CI one has it). `PYTEST_DB_SUFFIX=dev` uses fixed names
+  (`powererp_test_dev_gw0`...) kept after the run, to look at the data of a failed test. A killed run's databases
+  are dropped by a later run after an hour; kept ones by hand (`DROP DATABASE "powererp_test_dev_gw0"` in psql on
+  the `postgres` database). Tests never depend on their order or on a file in the repository: use `tmp_path`.
 
 ## Adding a module
 
