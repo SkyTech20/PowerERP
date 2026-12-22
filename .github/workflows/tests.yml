@@ -51,7 +51,8 @@ jobs:
 
   pytest:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # the suite takes about 9-10 min on a 4-CPU runner since the SaaS waves; a margin over that
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16-alpine
