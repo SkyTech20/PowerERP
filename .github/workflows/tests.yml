@@ -11,7 +11,44 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+# Two jobs in parallel (docs/decisions/0037-parallel-tests.md): `lint` needs no database, `pytest` runs the
+# migrations and the suite on PostgreSQL, spread over the runner's CPUs with pytest-xdist.
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # pip cache: read here; the pytest job alone saves it (same key: the two jobs do not race to save it)
+      - name: Restore pip cache
+        id: pip-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py3.12-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
+          restore-keys: pip-${{ runner.os }}-py3.12-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Lint and formatting
+        run: |
+          ruff check .
+          black --check .
+          mypy
+
+      # the screen definitions (static/js/resources) and the shared front-end helpers, checked without a browser
+      - name: Run front-end checks
+        run: node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs
+
   pytest:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -31,6 +68,20 @@ jobs:
       TEST_DATABASE_URL: postgresql+psycopg://powererp:powererp@localhost:5432/powererp_test
     steps:
       - uses: actions/checkout@v4
+
+      # A throwaway database: no flush to disk on each commit. The three settings are reloadable, so the service
+      # container (which takes no command-line options) is tuned with ALTER SYSTEM + pg_reload_conf().
+      - name: Tune PostgreSQL for a throwaway database
+        env:
+          PGPASSWORD: powererp
+        run: |
+          psql -h localhost -U powererp -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "SELECT pg_reload_conf()"
+          psql -h localhost -U powererp -d postgres -At \
+            -c "SELECT name || '=' || setting FROM pg_settings WHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes')"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -58,15 +109,8 @@ jobs:
           path: ~/.cache/pip
           key: ${{ steps.pip-cache.outputs.cache-primary-key }}
 
-      - name: Lint and formatting
-        run: |
-          ruff check .
-          black --check .
-          mypy
-
       # The migrations on the empty CI database: every head, then down to nothing and up again (each downgrade()
       # works), then `alembic check`: the models (powererp/models) and the migrations describe the same schema.
-      # tests/conftest.py empties the database again before the tests.
       - name: Migrations (upgrade, downgrade round trip, alembic check)
         env:
           DATABASE_URL: postgresql+psycopg://powererp:powererp@localhost:5432/powererp_test
@@ -76,10 +120,7 @@ jobs:
           alembic upgrade heads
           alembic check
 
-      # tests/conftest.py empties the PostgreSQL test database, migrates it and starts the ERP with the demo dataset.
+      # tests/conftest.py gives each xdist worker a database of its own (powererp_test_r<run>_gw0, ...), migrates it
+      # and starts the ERP with the demo dataset; pytest-cov combines the coverage of the workers.
       - name: Run tests
-        run: python -m pytest -q --cov=powererp --cov-report=term
-
-      # the screen definitions (static/js/resources) and the shared front-end helpers, checked without a browser
-      - name: Run front-end checks
-        run: node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs
+        run: python -m pytest -q -n auto --cov=powererp --cov-report=term
