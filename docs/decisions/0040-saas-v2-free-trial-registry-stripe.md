@@ -1,6 +1,6 @@
 # 0040 - SaaS v2: Free plan, Business trial, one subscription per company, 42-module registry, usage meters, Stripe now
 
-- **Status:** Proposed. Supersedes in part 0038 (§4 "no subscription at sign-up"; §5 plans, modules, limits, no free
+- **Status:** Accepted (2026-12-22). Supersedes in part 0038 (§4 "no subscription at sign-up"; §5 plans, modules, limits, no free
   module, no trial, account-scoped subscriptions, user counting, downgrade rule; the "Stripe later" parts of §5 and §7).
   Supersedes in part 0033 (field validation errors answer **422**, not 400).
 - **Date:** 2026-12-22
@@ -44,7 +44,7 @@ Annual = 10 x monthly for the base plan **and** for committed extras (seats, war
 | Base price month / year | 0 / 0 | 79 / 790 | 249 / 2,490 | 599 / 5,990 | written quote, no checkout |
 | Internal seats included | 1 | 5 | 10 | 20 | negotiated |
 | Extra seat month / year | not sold | 15 / 150 | 20 / 200 | 25 / 250 | negotiated |
-| Warehouses included | 1 (assumed, open question) | 1 (assumed, open question) | 2 | 5 | negotiated |
+| Warehouses included | set per plan (`limit.warehouses`, seed 1) | set per plan (`limit.warehouses`, seed 1) | 2 | 5 | negotiated |
 | Extra warehouse month / year | not sold | not sold | 39 / 390 | 39 / 390 | negotiated |
 | Branches (internal limit, not sold) | 1 | unlimited | unlimited | unlimited | unlimited |
 | Companies per account | 1 | 1 | 1 | 1 | negotiated (`max_companies`) |
@@ -192,8 +192,9 @@ a published plan version that has subscriptions; a change of numbers is a new ve
   (`trial_history.notices`); the end instant is shown everywhere (owner dashboard, banner).
 - Expiry (daily job, controlled clock in tests): without a paid start the trial row becomes `expired`, a new Free row
   is created (`free_started`), the Free bucket of the month is used again (QA-45: one Free run left before the trial
-  -> one left after). Over-limit seats are suspended (the owner and the most recently active members up to the limit
-  stay; the owner can change the choice); paid jobs stop; non-Free features become **read / export** (no premium
+  -> one left after). Over-limit seats are suspended, never deleted: the owner always stays active and chooses which
+  members keep the other seats up to the limit (until the owner chooses, the most recently active ones stay); a
+  suspended member cannot sign in, keeps their data and history, and is reactivated when the company pays again; paid jobs stop; non-Free features become **read / export** (no premium
   writes), open orders stay readable and exportable (QA-28).
 - A paid checkout during the trial converts it (`outcome = 'converted'`): the paid subscription replaces the trial
   row when Stripe confirms; a paid bucket opens.
@@ -255,9 +256,10 @@ Read and export stay allowed in read / export mode within 0038's `readonly_days`
   days 3 and 7 (retry schedule set in the Stripe account; the app sends a notice at each failure); from **day 8**
   (`billing_grace_days = 7` after the failed renewal) status `unpaid` -> read / export mode; `invoice.paid` restores
   `active` at once (QA-32).
-- **Purge:** with a permanent Free plan a company never lacks a subscription; 0038's purge clock now runs only on a
-  closure request or on `purge_days` without any member login (notices 60 / 30 / 7 days kept). To be confirmed by the
-  client (open question 3).
+- **Purge (Law 25):** with a permanent Free plan a company never lacks a subscription, so data is deleted only (a) on
+  the owner's closure request (0038 flow) or (b) after `inactive_purge_days` (platform setting, default 365) without
+  any member login. Before (b) the owner gets a mail 30 and 7 days ahead (`inactive_purge_notice_days`, platform
+  setting, default `[30, 7]`); any login stops the clock. Answered by the client 2026-12-22.
 
 ### 9. Stripe (now, configurable like AgriBridge)
 - **Configuration in Platform > Settings > Stripe**, one JSON document `platform.stripe` in the global `settings`
@@ -539,7 +541,10 @@ with each wave and in full at the end; T13 after everything else, as the client 
 
 ## Open questions (client)
 1. Stripe Tax (automatic, extra fee) or app-computed GST / QST with Stripe Tax Rates (proposed)?
-2. Warehouses included on Free and Team (assumed 1; no extra warehouse sold below Business)?
-3. Purge clock with a permanent Free plan: only closure requests and 365 days without any login (proposed)?
-4. Which members stay active by default when seats are suspended after a trial or a downgrade (proposed: owner +
-   most recently active, the owner can change it)?
+2. ~~Warehouses on Free and Team~~ Answered 2026-12-22: every plan has its own warehouse limit, set by the operator
+   in the plan (`limit.warehouses`); the seed uses 1 for Free and Team.
+3. ~~Purge clock~~ Answered 2026-12-22: closure request, or 365 days without any login with notices 30 and 7 days
+   before; both periods configurable in the platform settings (section 8).
+4. ~~Seats kept after a trial or a downgrade~~ Answered 2026-12-22: the owner always stays; the others are suspended,
+   not deleted; the owner picks who keeps a seat within the new limit; suspended members return when the company
+   pays again.
