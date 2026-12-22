@@ -154,10 +154,15 @@ export function contextHeaders(c = apiContext) {
   if (c && c.companyId != null && c.branchId != null) h["X-Branch"] = String(c.branchId);
   return h;
 }
-// An error's detail as text (a toast adds it in brackets): the limit of a plan { limit, used } as "used / limit"
+// An error's detail as text (a toast adds it in brackets): the limit of a plan { limit, used } as "used / limit", the
+// plans of an upgrade, the reason of a read-only mode
 export function detailText(code, detail) {
   if (detail == null || typeof detail !== "object") return detail;
   if (code === "limit_reached" && "limit" in detail) return `${detail.used} / ${detail.limit}`;
+  // the plan's monthly allowance (decision 0040 §6) and the plans that open a feature (§7)
+  if (code === "quota_exhausted" && "limit" in detail) return `${detail.used} / ${detail.limit}`;
+  if (code === "upgrade_required" && Array.isArray(detail.plans)) return detail.plans.join(", ");
+  if (code === "module_read_only" && detail.reason) return t("plan.reason." + detail.reason);
   if (code === "module_requires" && detail.module) return `${detail.module} → ${detail.requires}`;
   if (Array.isArray(detail)) return detail.map((d) => (d && typeof d === "object" ? Object.values(d).join(" ") : String(d))).join(", ");
   return Object.values(detail).join(" ");

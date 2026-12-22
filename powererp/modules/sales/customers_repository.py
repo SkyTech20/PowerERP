@@ -151,3 +151,16 @@ class CustomerStore(Store):
         """The code of the customer with this external id (ignoring case), else None."""
         q = select(self.cols["cCode"]).where(*self._scope(), ci(self.cols["cExternalId"]) == external_id.lower())
         return database.current().scalar(q.limit(1))
+
+    def active_contacts(self) -> int:
+        """What the Free plan's limit `limit.contacts` counts of the customers that are not archived, in the company:
+        each one's contacts, and 1 for a customer without contact (the customer itself counts: client answer, 0040
+        wave 5 notes); with the open leads that have no customer (docs/decisions/0041 section 2.2)."""
+        lt = self.children[CONTACTS][0]
+        per = select(lt.c.parent_id, func.count().label("n")).group_by(lt.c.parent_id).subquery()
+        q = (
+            select(func.coalesce(func.sum(func.greatest(1, func.coalesce(per.c.n, 0))), 0))
+            .select_from(self.t.outerjoin(per, per.c.parent_id == self.t.c.id))
+            .where(*self._scope(), self.cols["lActive"].is_(True))
+        )
+        return int(database.current().scalar(q) or 0)

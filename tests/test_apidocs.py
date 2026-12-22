@@ -216,6 +216,12 @@ CROSS_PACKAGE = {
     ("powererp.modules.ledger", "invalid_choice", 422): None,  # LineAccounts.defaults: called by no route
     # ProductService.for_new_line: the archive check of the lines of the quotes and orders (decision 0041 §3)
     ("powererp.modules.inventory", "inactive", 422): "ProductService.for_new_line: new lines of the sales documents",
+    # the usage meters and count limits (decision 0040 §6): raised by the usage service inside the write of another
+    # module (the post of a sales invoice, the save of a customer, a new lead)
+    ("powererp.modules.usage", "quota_exhausted", 409): "UsageService.consume: the post of a sales invoice",
+    ("powererp.modules.usage", "limit_reached", 409): "UsageService.check_limit: customers' contacts, new leads",
+    ("powererp.modules.usage", "not_reserved", 409): None,  # UsageService.finalize: the Maestro runs (no route yet)
+    ("powererp.modules.usage", "invalid_value", 422): None,  # UsageService: a request id given by the code
 }
 
 

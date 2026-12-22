@@ -107,6 +107,64 @@ docker compose up -d
 - **Restore** on a new server: the dump carries the grants to `powererp_app`, so create the role first (an empty
   volume with `ERP_APP_DB_PASSWORD` does it), then `pg_restore` as above. Backups always run as the owner.
 
+## SaaS mode (online service: sign-up, plans, many accounts)
+
+`ERP_TENANCY=saas` runs many accounts in one database (decisions 0038 and 0040). It starts on an **empty** volume:
+the migrations create the platform's own account and company, the start-up works on that company and creates the
+**platform operator** (the first administrator) with `ERP_ADMIN_EMAIL`, its e-mail verified: in SaaS everybody signs
+in with a verified e-mail, never with a user name. Set in `docker/.env` **before the first** `docker compose up -d`:
+
+| Variable | Value |
+|---|---|
+| `ERP_TENANCY` | `saas` |
+| `ERP_APP_DB_PASSWORD` | a long random value: the password of `powererp_app` (created on the first start of an empty volume) |
+| `ERP_DATABASE_URL` | `postgresql://powererp_app:<ERP_APP_DB_PASSWORD>@db:5432/powererp` (the app role, under row-level security; the compose file sets `ERP_OWNER_DATABASE_URL` to the owner for the migrations) |
+| `ERP_ADMIN_EMAIL` | the operator's e-mail: the login of the first administrator (password `ERP_ADMIN_PASSWORD`) |
+| `ERP_ADMIN_PASSWORD` | the operator's password (12 characters or more) |
+| `ERP_SECRETS_KEY` | a Fernet key, to store the mail password: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `ERP_PUBLIC_URL` | the address people open, e.g. `https://erp.example.com` or `http://localhost:5050`: the links of the mails (verify, invite, reset) |
+| `ERP_SECRET_KEY` | a long random value (sessions) |
+| `ERP_COOKIE_SECURE` | `1` behind HTTPS; `0` when the browser reaches the ERP over plain HTTP other than `localhost` |
+| `ERP_SIGNUP` | `1` (default) open, `0` closed |
+
+`ERP_API_KEY` is refused in SaaS mode (SkyAI uses an Agent Key) and `ERP_MAIL_FILE_DIR` is ignored (except in a
+demo, below). Without
+`ERP_ADMIN_EMAIL` nothing is created and the log says so; create the operator later with
+`docker compose exec erp flask --app app platform-operator <e-mail> --create`.
+
+Then, signed in as the operator (`/`, with the e-mail):
+
+1. **Platform > Settings > Mail**: an SMTP server with STARTTLS or SSL (or Amazon SES) and a from address, then
+   "Send a test". Without it the sign-up answers 503 `mail_not_configured`.
+2. **Platform > Legal policies**: review the draft terms and privacy policy, fill the placeholders, publish both.
+   Without them the sign-up answers 503 `policies_not_published`.
+3. Open `/signup`: a new account gets the Free plan when its e-mail is verified, then the onboarding wizard.
+
+The platform's own company (the first one) is where the start-up loads the demo data (`ERP_DATASET`); the accounts
+that sign up start empty (or with the demo, if they choose it in the onboarding).
+
+### Demo without SMTP
+
+On a demo machine with no mail server, set in `docker/.env`:
+
+```
+ERP_ENV=development
+ERP_MAIL_FILE_DIR=/app/backups/mail
+ERP_PUBLIC_URL=http://localhost:5050
+```
+
+No mail is sent: every mail of the platform (sign-up verification, invitations, password reset, notices) is written
+as one `.eml` file in that folder, and step 1 above (Platform > Settings > Mail) is not needed. `/app/backups` is
+the mounted backups folder, so the files are in `docker/backups/mail/` on the machine (`ERP_BACKUP_DIR`). Open the
+newest `.eml` with a text editor or a mail program: the verification link is the
+`<ERP_PUBLIC_URL>/signup.html#verify=...` line (invitations `#invite=`, password reset `#reset=`); paste it in the
+browser. The start-up log warns that mail is not sent. **Never use `ERP_ENV=development` in production**: leave it
+empty on a real server (without it `ERP_MAIL_FILE_DIR` is ignored in SaaS mode).
+
+On a real server also leave `ERP_MAIL_FILE_DIR` empty: in single-client mode the folder is used whatever
+`ERP_ENV` says, so a leftover value would write the mails to disk instead of sending them. The `.eml` files hold
+live verification and reset links: delete them after the demo and do not copy them off the machine.
+
 ## Several clients on one server
 
 There is one project per client: its own `.env`, with another project name, port and backups folder.

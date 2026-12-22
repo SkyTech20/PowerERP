@@ -1,0 +1,11 @@
+Subject: $company: your $plan trial ends in $days days
+
+Hello,
+
+Your trial of the $plan plan for $company ends on $ends (in $days days).
+
+Without a paid plan by then, $company goes back to the Free plan: your data is kept, the features outside the Free plan become read and export only, and the seats over the limit are suspended (you choose who keeps them).
+
+To go on without a break, pick a plan in My plan: $link
+
+$product

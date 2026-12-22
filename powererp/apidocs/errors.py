@@ -48,7 +48,25 @@ ERRORS: dict[str, tuple[int, str]] = {
     "module_read_only": (
         403,
         "The plan of this module ended: its data can be read and exported, not changed, until the end of the "
-        "read-only window (`field` = the module).",
+        "read-only window (`field` = the module, or the feature of the company's plan with `detail` = "
+        '`{"reason": "trial_expired" | "payment_failed" | "downgraded" | "plan_ended"}`, decision 0040).',
+    ),
+    "upgrade_required": (
+        403,
+        "The company's plan does not include this feature (`field` = the feature, e.g. `sales.orders`; `detail` = "
+        '`{"plans": ["TEAM"]}`, the cheapest plan that includes it): see My plan (decision 0040 §7; replaces '
+        "`module_locked`, still answered for a company without a plan of decision 0040).",
+    ),
+    "feature_unavailable": (
+        403,
+        "The feature is not released yet (or is internal to the platform): no plan opens it (`field` = the feature).",
+    ),
+    "quota_exhausted": (
+        409,
+        "The meter of the company's plan is used up for the period (`field` = the meter: quotes, invoices, ai_runs; "
+        '`detail` = `{"meter": "invoices", "limit": 5, "used": 5, "resetsAt": "2027-01-01T05:00:00Z", "plans": '
+        '["TEAM"]}`): nothing was done (an invoice stays a draft); it comes back at `resetsAt`, or with a higher plan '
+        "(see My plan; decision 0040 §6).",
     ),
     "account_suspended": (
         403,
@@ -130,8 +148,23 @@ ERRORS: dict[str, tuple[int, str]] = {
     "limit_reached": (
         409,
         "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, "
-        'max_agent_keys...; `detail` = `{"limit": 3, "used": 3}`): creating or reactivating one more is refused, '
+        "max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, "
+        'companies; `detail` = `{"limit": 3, "used": 3}`): creating or reactivating one more is refused, '
         "what exists stays usable.",
+    ),
+    # usage meters of the company's plan (decision 0040 §6)
+    "not_reserved": (409, "The request id has no unit reserved (never reserved, or released): reserve it again."),
+    # the Business trial and the seats (decision 0040 §4-§5)
+    "trial_used": (409, "The company already had its Business trial (one per company)."),
+    "not_free": (
+        409,
+        "The trial starts only from the Free plan: the company is on a paid plan, in a trial, or has a checkout open.",
+    ),
+    "trial_unavailable": (409, "No plan offers a trial (the operator has not published one)."),
+    "seat_suspended": (
+        403,
+        "The user's seat is suspended in every company of the account (over the plan's seats after a trial or a "
+        "downgrade): the data is kept, the owner can give the seat back (My plan > Seats) or the company can pay.",
     ),
     "main_branch": (
         409,
@@ -158,6 +191,15 @@ ERRORS: dict[str, tuple[int, str]] = {
     ),
     "captcha_failed": (422, "The captcha (Cloudflare Turnstile) token is missing or refused."),
     "captcha_unavailable": (503, "The captcha service did not answer: try again (fail closed)."),
+    # the sign-up, the onboarding and the account data (decisions 0038 §4-§5, 0040 §10)
+    "signup_closed": (403, "The sign-up is closed: a single-client server, or `ERP_SIGNUP=0`."),
+    "policies_not_published": (
+        503,
+        "The terms of service or the privacy policy has no version in effect yet: nobody can sign up before.",
+    ),
+    "step_not_reached": (409, "The onboarding has not reached this step yet (`detail`: the current step)."),
+    "already_chosen": (409, "The first session was chosen already (`detail`: the choice made); it is chosen once."),
+    "expired": (410, "The file is no longer kept (an export is kept 7 days): export again."),
     "mail_failed": (400, "The mail server refused the e-mail or could not be reached (`detail`: its answer)."),
     "already_revoked": (409, "The Agent Key is already revoked."),
     "already_verified": (

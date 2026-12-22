@@ -1,0 +1,11 @@
+Subject: $company: one week into your $plan trial
+
+Hello,
+
+Your trial of the $plan plan for $company started a week ago. It ends on $ends.
+
+To make the most of it: add your colleagues (up to $seats seats), set up your warehouses, try purchasing, inventory and the Maestro agents. Each screen has its guide behind the help button (?).
+
+You can pick a plan at any time in My plan: $link
+
+$product

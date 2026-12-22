@@ -13,6 +13,7 @@ sent from the browser, so it is only turned on when ERP_ENV=development too.
 
 import os
 
+from powererp import config
 from powererp.container import container_of
 from powererp.factory import create_app
 
@@ -21,7 +22,7 @@ app = create_app()
 
 def debug_enabled() -> bool:
     """FLASK_DEBUG=1 is honoured only with ERP_ENV=development."""
-    return os.environ.get("FLASK_DEBUG") == "1" and os.environ.get("ERP_ENV", "").strip().lower() == "development"
+    return os.environ.get("FLASK_DEBUG") == "1" and config.is_development()
 
 
 if __name__ == "__main__":

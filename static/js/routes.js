@@ -2,7 +2,8 @@
    state.js and views.js, so the screens, the resources, menu.js and router.js can all use it without an import cycle. */
 import { RES } from "./registry.js";
 import {
-  allowed, can, entitled, hasContext, hasPlans, isAdmin, isPlatform, isSaas, moduleAccess, noBranch, noPlan, setScreenPlans,
+  allowed, can, entitledOn, entryAccess, featureOfScreen, hasContext, hasPlans, isAdmin, isPlatform, isSaas, noBranch, noPlan,
+  setScreenPlans,
 } from "./state.js";
 import { TABSETS, listRoute } from "./views.js";
 
@@ -45,8 +46,8 @@ export const MENU = [
   { k: "fa", icon: "building", items: ["fa.assets", "fa.depreciation"] },
   { k: "proj", icon: "folder", items: ["proj.projects", "proj.jobcost"] },
   { k: "crm", icon: "contacts", items: [
-    { k: "crm.pipeline", route: "/crm/pipeline", soon: true }, { k: "crm.activities", route: "/crm/activities", soon: true }, "crm.contacts",
-    { k: "crm.teams", route: "/crm/teams", soon: true }, { k: "crm.setup", route: "/crm/setup", soon: true },
+    { k: "crm.pipeline", route: "/crm/pipeline" }, { k: "crm.activities", route: "/crm/activities" }, "crm.contacts",
+    { k: "crm.teams", route: "/crm/teams" }, { k: "crm.setup", route: "/crm/setup" },
   ] },
   { k: "rep", icon: "chart", items: [{ k: "rep.scor", route: "/rep/scor" }, "rep.designer", "rep.bi"] },
   { k: "admin", icon: "sliders", items: [
@@ -81,24 +82,31 @@ const present = (i) => !(i.ctx && !hasContext()) && !(i.plans && !hasPlans()) &&
 const roleAllows = (i, action = "view") => (i.platform ? isPlatform() : i.admin ? isAdmin() : allowed(i.k, action));
 // What the menu draws for an entry:
 //   "placeholder" a module still to come (a plain string): disabled;   "hidden" not drawn (not on this server)
-//   "denied"      the role may not open it;   "locked" no plan opens its module ("Available in plan X")
-//   "read"        its plan ended: open read only;   "open" open
+//   "denied"      the role may not open it;   "locked" the company's plan does not open it (upgrade needed, a link
+//                 to My plan);   "read" read / export mode (its plan ended);   "open" open
+// The company's capabilities decide when the server sent them (decision 0040): a feature not released is drawn as a
+// placeholder, never usable; otherwise the 0038 module of the entry (planOf).
 export function itemState(i) {
   if (typeof i !== "object" || i.soon) return "placeholder";
   if (!present(i)) return i.off === "placeholder" ? "placeholder" : "hidden";
   if ((noPlan() || noBranch()) && planOf(i)) return "hidden"; // no plan at all, or no branch: only the account area
   if (!roleAllows(i)) return "denied";
-  const a = moduleAccess(planOf(i));
+  if (!planOf(i)) return "open"; // the account area (Administration's own entries, the operator's)
+  const a = entryAccess(i.k, planOf(i));
+  if (a === "unavailable") return "placeholder";
   return a === "locked" ? "locked" : a === "read" ? "read" : "open";
 }
+// Where a locked entry sends to (My plan on it): its feature when the server names one, else its 0038 module
+export const lockTarget = (i) => (i && (featureOfScreen(i.k) || planOf(i))) || null;
 // A top entry (Dashboard, My plan, Help): My plan only with plans; no dashboard while the account has no plan
 export const topShown = (m) => !(m.plans && !hasPlans()) && !(m.k === "dashboard" && (noPlan() || noBranch()));
 // Menu items the user may open (a read-only one too)
 export const usable = (i) => ["open", "read"].includes(itemState(i));
 
-// My plan, opened on the plans that unlock a module (a locked entry, a locked address)
+// My plan, opened on the plans that unlock a module or a feature (a locked entry, a locked address): a feature key
+// has a dot ("sales.orders"), a 0038 module none ("crm")
 export const PLAN_ROUTE = "/account/plan";
-export const planRoute = (mod) => PLAN_ROUTE + (mod ? "?module=" + encodeURIComponent(mod) : "");
+export const planRoute = (mod) => PLAN_ROUTE + (mod ? (String(mod).includes(".") ? "?feature=" : "?module=") + encodeURIComponent(mod) : "");
 
 // The screen (menu key) of a resource: the menu entry it opens from (a tab opens from the first tab's entry).
 const SCREEN_OF_ROUTE = Object.fromEntries(MENU.flatMap((m) => m.items || []).filter((i) => typeof i === "object").map((i) => [i.route, i]));
@@ -112,13 +120,14 @@ export function menuItemOf(R) {
 export function canOn(R, action = "view") {
   const item = menuItemOf(R);
   if (!item) return isAdmin();
-  return roleAllows(item, action) && entitled(planOf(item), action);
+  return roleAllows(item, action) && (!planOf(item) || entitledOn(item.k, planOf(item), action));
 }
-// The module whose plan the path needs when no plan of the account opens it (the router shows My plan instead), or
-// null. The path of a screen the role may not open anyway is not "locked" (it goes to the dashboard, as before).
+// The feature (or 0038 module) whose plan the path needs when the company's plan does not open it (the router shows
+// My plan instead), or null. The path of a screen the role may not open anyway is not "locked" (it goes to the
+// dashboard, as before).
 export function lockedModuleOf(path) {
   const item = SCREEN_OF_ROUTE[activeMenuRoute(path.split("?")[0])];
-  return item && itemState(item) === "locked" ? planOf(item) : null;
+  return item && itemState(item) === "locked" ? lockTarget(item) : null;
 }
 
 // ------------------------------------------------------------------ Routes
@@ -128,7 +137,7 @@ export function currentPath() {
 }
 
 // Menu entries that open the first screen of a tab set
-export const ALIASES = { "/gl": "gl", "/admin/taxes": "taxcodes" };
+export const ALIASES = { "/gl": "gl", "/admin/taxes": "taxcodes", "/crm/setup": "crmtags" };
 export const routeOf = (path) => {
   const norm = "/" + path.split("/").filter(Boolean).join("/");
   if (ALIASES[norm]) return { key: ALIASES[norm], rest: [] };
@@ -153,6 +162,8 @@ export function canOpen(path) {
   if (parts.join("/") === "qa/lots") return can("qa.lots");
   if (parts.join("/") === "rep/scor") return can("rep.scor");
   if (parts.join("/") === "ap/price-variances") return can("ap.ppv");
+  if (parts.slice(0, 2).join("/") === "crm/pipeline") return can("crm.pipeline"); // the kanban, the list, a lead
+  if (parts.join("/") === "crm/activities") return can("crm.activities");
   const hit = routeOf(parts.join("/"));
   return !hit || canOn(RES[hit.key]);
 }
@@ -170,6 +181,8 @@ export function activeMenuRoute(path) {
   if (path === "/qa/lots") return "/qa/lots";
   if (path === "/rep/scor") return "/rep/scor";
   if (path === "/ap/price-variances") return "/ap/price-variances";
+  if (path === "/crm/pipeline" || path.startsWith("/crm/pipeline/")) return "/crm/pipeline";
+  if (path === "/crm/activities") return "/crm/activities";
   const hit = routeOf(path);
   if (!hit) return path;
   const R = RES[hit.key];

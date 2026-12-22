@@ -170,12 +170,13 @@ def areas() -> list[Area]:
                     "POST /api/v1/crm/leads",
                     "Create a lead or an opportunity",
                     "A lead by default (an opportunity in the first stage of a team that does not use leads). The "
-                    "probability is the stage's unless typed.",
+                    "probability is the stage's unless typed. A lead with no customer counts in the Free plan's limit "
+                    "of active contacts (409 `limit_reached/contacts`).",
                     params=(IDEMPOTENCY_KEY,),
                     body=LEAD,
                     status=201,
                     response=LEAD_EXAMPLE,
-                    errors=(*LEAD_ERRORS, *IDEMPOTENCY_ERRORS),
+                    errors=(*LEAD_ERRORS, "409 limit_reached/contacts", *IDEMPOTENCY_ERRORS),
                 ),
                 Op(
                     "GET /api/v1/crm/leads/<int:no>",

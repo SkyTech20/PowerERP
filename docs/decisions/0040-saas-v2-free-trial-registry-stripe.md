@@ -88,7 +88,7 @@ data), 40 approvals (Team), 41 external API (Business). **06 is internal and nev
 | 05 | Subscription and usage | shared | Free | account area |
 | 06 | SkyTNT SaaS console | internal | never | platform |
 | 07 | Contacts and CRM | sales | Free | `crm`, `master` (customers) |
-| 08 | Catalog and prices | sales | Free (feature `sales.advanced_pricing`: Team) | `master`, `sales` (price lists) |
+| 08 | Catalog and prices | sales | Free (feature `sales.pricing_advanced`: Team) | `master`, `sales` (price lists) |
 | 09 | Quotes and sales orders | sales | 09A Free, 09B Team | `quotes` |
 | 10 | Invoices and collections | sales | Free (feature `sales.recurring_invoices`: Team) | `sales`, `ar` (payments) |
 | 11 | Customer portal and acceptance | sales | Team | portal (new) |
@@ -128,7 +128,7 @@ A module whose business logic does not exist is seeded `release_status = 'unrele
 marked "coming", can never be bought as available and never appears usable in the menu (QA-29, QA-39).
 
 **Features** (the unit of a plan): kind `access` (open or not), `limit` (a count held at any time), `quota` (a
-metered amount per period). Seeded keys, among others: `sales.contacts`, `sales.catalog`, `sales.advanced_pricing`,
+metered amount per period). Seeded keys, among others: `sales.contacts`, `sales.catalog`, `sales.pricing_advanced`,
 `sales.quotes` (09A), `sales.orders` (09B: conversion, deliveries, backorders), `sales.invoices`,
 `sales.recurring_invoices`, `sales.portal`, `sales.campaigns`, `finance.receivables`, ..., one `module.NN` access
 feature per module without sub-features, `agent.A1` .. `agent.A9`, and the numbers: `limit.seats`,
@@ -534,6 +534,137 @@ Departures from section 3 and choices made while building; later tasks follow th
 - **Tests:** `account_subscriptions`, `subscription_events` and `billing_events` are in `UNSCOPED_TABLES` of
   `tests/conftest.py` (account or platform tables with a nullable `company_id`, not under RLS).
 - **Migration chain of wave 4:** 0050 -> 0051 -> 0052 -> 0053 -> 0054 -> 0055 -> 0056 (linear, one head).
+
+#### Implementation notes (wave 5: T3, T4, T5, T6, T7 and the CRM screens; migration 0058)
+Departures from the sections above and choices made while building; later tasks follow them.
+
+**T3 seed (`powererp/seed/registry.py`, run at app start by `modules/capabilities`)**
+- Idempotent; never touches a negotiated price (`account_id` set) nor a published version; operator edits survive a
+  re-run. Every price has a lookup key (`business_base_month_v1`); add-ons: `run_pack` 29, onboarding 490 / 1990 /
+  5000. Migration 0051's downgrade deletes the seed's one-time prices first (lookup key set, no account).
+- The features snapshot of `plan_versions` / `account_subscriptions.features` is `{feature_key: value}`: `-1` =
+  unlimited, `null` = an access feature (present = included); a key absent is not included.
+- Free rows are pinned to the published FREE version: the 0052 backfill rows by the seed at start-up, the rows of
+  sign-up (T6) and of a trial's expiry (T7) on insert. NULL is kept only when no FREE version is published.
+- **Agent Keys per plan (client answer, wave 5 fixes):** the limit is `limit.agent_keys` of the plan version, a
+  value the operator sets like the other limits (-1 = unlimited); the seed's 2 / 2 / 5 / 10 are only defaults. When
+  the company's tier sets it, `capabilities.legacy_limit` answers the tier's number (no longer the larger of it and
+  the 0038 default `max_agent_keys` 2, which would hide a lower value); a live 0038 plan still raises it
+  (`Capabilities.limit`). The 409 keeps its field `max_agent_keys` (API contract). There is no operator API to edit
+  a tier's plan version yet: that is T11 (registry editors, plan versions), which must expose the limit and quota
+  values, `limit.agent_keys` included. Module 42 and its quota / limit features are unreleased until T13.
+- **Naming settled (wave 5 fixes):** the key is `sales.pricing_advanced` everywhere (0041 §12.1, the seed,
+  `SCREEN_FEATURES`); section 2 said `sales.advanced_pricing` and was corrected. It is API contract (error `field`,
+  capabilities body, `?feature=` links).
+
+**T4 capability service (`powererp/core/capabilities.py`, `GET /api/account/capabilities`)**
+- One decision function (`Capabilities.decide`); the request gate (`entitlements.gate` -> `capabilities.enforce`)
+  allows a call when the company's tier opens the feature OR a legacy 0038 subscription opens its module; an
+  unreleased or internal (06) feature never. `ERP_TENANCY=single`: no gate, no meter.
+- `POWERWARE_FEATURE` is `module.41` (External API and integrations, Business), as section 2 says (wave 5 fixes; it
+  was `module.20`, same tier). A legacy plan opens the feeds through the `ap` module as before. The Agent Key routes
+  stay in the account area (no plan gate); their number is `limit.agent_keys`.
+- The quote conversion route must add `ENDPOINT_FEATURES["sales.quote_convert"] = "sales.orders"` when it lands
+  (QA-41 is tested today with a stand-in route).
+- **Legacy 0038 plans on the service checks (wave 5 fixes):** `Capabilities.legacy` holds the account's 0038
+  subscriptions (`entitlements.of_account`). `check()` / `allows()` open an access feature when a live legacy plan
+  opens one of its modules (`permissions.legacy_modules_of`: the modules of its screens and routes; `master` only
+  when no other module answers, so the suppliers screen does not make a master-only plan open Purchasing).
+  `limit()` / `check_limit()` take the larger of the tier's number and the 0038 one (`seats` <- `max_users`,
+  `branches` / `companies` / `agent_keys` <- `max_*`); a limit 0038 never had (warehouses, contacts) is unlimited
+  under a live legacy plan, `ai_agents` stays the tier's. `allowance()`: no quota on quotes / invoices when the
+  legacy plan opens `quotes` / `sales`. A legacy plan in its read window lifts no number. The request gate
+  (`enforce`, `screen_access`) and the `features` of the capabilities body stay tier-only (`legacy=False`): the gate
+  knows the exact module of the call and the menu's `screens` already add the legacy plans.
+- The tests' `plan_tier` fixture no longer adds a 0038 "gate" plan (it would now lift every number); its versions
+  carry the seeded tier's features under those asked. `give_seats(company, n)` (tests/conftest.py) gives a company
+  seats for the tests of users and invitations.
+- `of_company()` reloads the registry per request (about 7-9 queries); a process cache invalidated on publish is a
+  later optimisation. `check_limit` locks the company row; account-wide limits (companies, agent keys) should lock
+  the account row.
+
+**T5 meters (`powererp/modules/usage`, container `"usage"`)**
+- Usage is its own module, registered right after the shared foundations (before sales and CRM, which count).
+- Integration: the usage service is the capability service's `QuotaMeter` (`state` reads the period without
+  creating buckets; `ensure_available` is the pre-check) and its `"contacts"` counter
+  (`capabilities.register_meter` / `register_counter`, in `modules/usage/__init__.py`). The plan numbers it uses
+  (allowances, `limit.contacts`) are read through `capabilities.of_company()`; it keeps its own periods and the
+  atomic conditional UPDATE.
+- The 80% flag is computed on read; the outbox event `usage.warning` is written once, when a unit crosses 80% (the
+  handler only logs until T10 replaces it).
+- Both 409 answers (`quota_exhausted`, `limit_reached`) of the meters add `detail.plans` (the cheapest tier that lifts
+  the limit). Upgrade carry-over: same anchor -> the bucket's allowance is raised; new anchor -> the units used of
+  the free / paid buckets of the moment are carried; a trial's never.
+- **Contacts (client answer, wave 5 fixes):** `limit.contacts` counts each non-archived customer's contacts, and 1
+  for a customer without contact (the customer itself counts), plus the open active leads with no customer (0041
+  §2.2). `CustomerStore.active_contacts` counts `greatest(1, contacts)` per active customer; a customer save checks
+  the difference (`max(1, contacts)` when active, a new customer against nothing), under the company lock of
+  `usage.check_limit`. `/api/account/usage` and the capabilities body show the same count.
+
+**T6 sign-up and onboarding (`modules/signup`, `modules/account`; migration 0058)**
+- Mailed links stay `<ERP_PUBLIC_URL>/signup.html#verify=<token>` (like `#invite=` / `#reset=`); `/signup*`,
+  `/verify`, `/invite`, `/reset-password`, `/legal/*` and `/signup.html` serve `static/signup.html`.
+- Verify creates the Free subscription (pinned, see T3) and the event `free_started`; a repeated token answers the
+  same body (QA-25) through `signup_requests.user_id` (0058).
+- The new company's code is made from its name (letters and digits, upper case, max 10, `CO` when empty); its main
+  branch has the same code; never `MAIN`.
+- The plan recommendation is code (`modules/account/recommend.py`), a suggestion only, never a purchase.
+- Onboarding columns are on `companies` (0058: `lang`, `needs`, `first_session`); the step only moves forward; the
+  demo first session is chosen once (409 `already_chosen`).
+- Exports: `ERP_EXPORT_DIR` (default `instance/exports`), kept 7 days; one xlsx per table + `data.json` +
+  `account.json`.
+- **Purge (section 8):** `account.purge` (daily) is the only job that mails the inactivity notices and purges.
+  Exempt: operator accounts and accounts with a paid live tier (manual or stripe; a trial is not paid). Notices are
+  de-duplicated through audit events `purge_notice`; a purge never happens without the last notice sent at least
+  that many days before. The trial module's `account.inactivity` job only keeps `accounts.purge_after` (shown in
+  My plan) and sends nothing (integration of wave 5: two jobs sent two notices).
+
+**T7 trial and seats (`modules/trial`)**
+- The trial plan is the lowest-ranked active tier with `trial_eligible` and `trial_days > 0` and a published
+  version; none: 409 `trial_unavailable`. The trial row's `features` copy the version's with the trial terms (10
+  seats, 2 warehouses, agents A1-A6, `trial.ai_runs_total` 30, no `quota.ai_runs_month`).
+- At expiry the trial row is `expired`, the capability service answers its features `read` with reason
+  `trial_expired` for `readonly_days` (QA-28 now runs against it); a new Free row (event `free_started`); seats
+  over the Free limit suspended (reason `trial_expired`); the owner always keeps a seat, the others by most recent
+  sign-in. A paid tier already live sets the outcome `converted` but leaves the trial row as is: T8 must end it.
+- Owner = the oldest active administrator of the account. **Starting the trial and choosing the seats (PUT) are the
+  owner's only (wave 5 fixes):** another administrator gets 403 `forbidden` / field `owner`
+  (`trial.service.owner_only`). There is no `billing.manage` permission in the catalog yet; when it is added it opens
+  these two too. Reading the seats stays open to the administrators.
+- The seat limit is asked to the capability service first (`SeatService.capability_limit`), the trial module's own
+  reading only when the live tier does not set `limit.seats`.
+- Suspension reasons: `trial_expired` (shows "choiceNeeded") and `seat_limit` (owner's choice). The ended Free row
+  is `cancelled` (event `replaced`). The trial job runs hourly (section 5 says daily: more precise, same effect).
+- **Seats are checked (wave 5 fixes)** with `capabilities.check_limit(company, "seats")`, each company in its own
+  tenant (row-level security): user creation / invitation (SaaS creates by invitation), re-activation, and an edit
+  that gives an active user a company where it holds no seat (`UserService._check_new_seats`, the companies of
+  `UserRepository.seat_companies`); a suspended seat is never counted nor given back here. Invitation acceptance
+  checks the seat already counted (`adding=0`): over a plan that shrank since (a trial ended), 409
+  `limit_reached` / `seats`, the link stays open. A Free company (1 seat) therefore invites nobody.
+- Not wired yet: the two purge settings on the console screen (T11).
+- The in-app notice is the `notice` field of `GET /api/account/trial`; there is no notification table.
+
+**SaaS start-up on an empty database (wave 5 fixes)**
+- In SaaS there is no default tenant: `create_app` runs the start-up (seed, demo data, first administrator) inside
+  `tenant.use(tenant.first_company_id())`, the platform's own company, as a single-client server uses its only one.
+- `AuthService.ensure_admin` in SaaS creates the first administrator in the platform's own account (the first one)
+  with `ERP_ADMIN_EMAIL` (verified) and the platform operator role, only while that account has no user; without
+  `ERP_ADMIN_EMAIL` it creates nobody and logs how to (`flask platform-operator <e-mail> --create`).
+  `tests/test_saas_startup.py` starts the app in a child process on a fresh copy of the migrated template.
+- `docker/README.md` "SaaS mode" lists the variables; `docker/docker-compose.yml` passes `ERP_ADMIN_EMAIL`,
+  `ERP_SECRETS_KEY`, `ERP_PUBLIC_URL`, `ERP_SIGNUP`. The sign-up still needs a platform mail sender (SMTP with
+  STARTTLS / SSL, or SES: `ERP_MAIL_FILE_DIR` is ignored in SaaS) and the two published policies.
+- Single mode: `company.name` of `GET /api/account/capabilities` is the company's name (it was null).
+
+**Integration (wave 5)**
+- Migration chain: 0056 -> 0058 (no 0057 or 0059 this wave), one head.
+- `platform_settings.inactive_purge_notice_days()` returns a list (largest first, each 1..3650, `[30, 7]` when unset
+  or empty); one key, `platform.inactive_purge_notice_days`.
+- The role with `crm.pipeline` reads the `customers` lookup (the lead form's customer field).
+- Demo without SMTP: `ERP_MAIL_FILE_DIR` is honoured in SaaS mode only with `ERP_ENV=development`
+  (`config.is_development()`): every platform-sender mail is written as an `.eml` there, `platform_ready()` counts it
+  as configured (sign-up, invite, reset answer no 503), and the start-up logs a warning that no mail is sent. Unset
+  or any other `ERP_ENV` (production): ignored in SaaS, as before. A company's own server still sends itself.
 
 ## Rejected alternatives
 - **Keep 0038's a-la-carte, account-scoped, no-free model:** replaced by the client's v2 spec (answer 1).

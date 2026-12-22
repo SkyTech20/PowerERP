@@ -110,6 +110,7 @@ __all__ = [
     "public_page",
     "register",
     "role_lookup",
+    "sign_in_after_commit",
 ]
 
 PW_PREFIX = "/cgi-bin/"
@@ -160,6 +161,11 @@ def _keep_session_after_commit(uid: int, version: int) -> None:
     _apply_new_session runs after the commit of the request. If the commit fails the cookie keeps the old number,
     which the database still has."""
     g._erp_next_session = (uid, version)
+
+
+def sign_in_after_commit(uid: int, version: int) -> None:
+    """Sign this user in once the request is committed (the sign-up's verification, docs/decisions/0038 §4)."""
+    _keep_session_after_commit(uid, version)
 
 
 def _apply_new_session(response):

@@ -8,6 +8,7 @@ import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { allowedCompanies, currentCompany, isAdmin, navGuard, user } from "../state.js";
 import { pageHead } from "../views.js";
+import { bindTrial, trialCards } from "./plan-trial.js";
 
 const SCREEN = "account.plan"; // its help page: help/<lang>/account.plan.md
 // The modules a plan can open (powererp/core/modules.py), in the order of the menu
@@ -134,13 +135,15 @@ function closeCard() {
 export function planView(mod) {
   let data = { subscriptions: [], modules: [], readOnly: {}, limits: {}, available: [], purgeAfter: null };
   let exportsList = [];
+  let trial = {}; // GET /api/account/trial ({} on a single-client server: no trial card)
   let busy = false;
   const live = navGuard(); // false once the user has moved to another screen
   const loadExports = async () => { exportsList = listOf(await api("account/exports").catch(() => [])); };
   return {
     async load() {
-      const [plan] = await Promise.all([api("account/plan"), loadExports()]);
+      const [plan, tr] = await Promise.all([api("account/plan"), api("account/trial").catch(() => ({})), loadExports()]);
       data = plan || data;
+      trial = tr || {};
     },
     render() {
       if (!live()) return;
@@ -150,8 +153,9 @@ export function planView(mod) {
         ? `<div class="alert warn">${esc(t("plan.moduleLocked", { m: moduleName(mod) }))}</div>` : "";
       const purge = data.purgeAfter ? `<div class="alert error">${esc(t("plan.purgeAfter", { d: fmtDay(data.purgeAfter) }))}</div>` : "";
       $("#view").innerHTML = pageHead(t("plan.title"), (user.account && user.account.name) || t("plan.subtitle"), helpButtonOf(SCREEN))
-        + lockedNote + purge + subscriptionsCard(subs) + accessCard(data) + availableCard(data, mod, owned) + exportCard(exportsList) + closeCard();
+        + lockedNote + purge + trialCards(trial, fmtDay) + subscriptionsCard(subs) + accessCard(data) + availableCard(data, mod, owned) + exportCard(exportsList) + closeCard();
       decorateScreen(SCREEN);
+      bindTrial(trial, async () => { await this.load(); this.render(); }, live);
       $$("[data-request]").forEach((b) => b.addEventListener("click", async () => {
         if (busy) return;
         const card = b.closest(".plan-card");

@@ -70,8 +70,9 @@ class CustomerService(CrudService):
     def __init__(self, repo: Store, refs: dict[str, Any], references: ReferenceRegistry):
         """refs: finders given by the container: tax_groups, warehouses, price_lists; and optionally
         record_scope() -> RecordScope (all when missing), company_currency() -> str (CAD), currency_in_use(code)
-        -> bool (the customer has an open document), numbering (next / peek of doc_sequences) and
-        code_format() -> (prefix, digits) for the automatic codes."""
+        -> bool (the customer has an open document), numbering (next / peek of doc_sequences),
+        code_format() -> (prefix, digits) for the automatic codes and contacts_limit(adding) (the plan's limit of
+        active contacts: 409 limit_reached)."""
         super().__init__(repo, S.CUSTOMER, S.DEFAULTS["customers"])
         self.refs = refs
         self.references = references
@@ -157,6 +158,7 @@ class CustomerService(CrudService):
             }
         super()._fill(row, payload, is_new)  # cleans the fields and runs validate()
         self._status(row, prior)
+        self._contacts_limit(row, {} if is_new else prior)
         self._currency(row, prior, is_new)
         self._contact_uids(row, prior.get("contacts") or [])
         row["cEmailNorm"] = normalize_email(row["cEmail"])
@@ -169,6 +171,22 @@ class CustomerService(CrudService):
         if row["cStatus"] == prior.get("cStatus") and bool(row["lActive"]) != bool(prior.get("lActive")):
             row["cStatus"] = "active" if row["lActive"] else ARCHIVED
         row["lActive"] = row["cStatus"] != ARCHIVED
+
+    def _contacts_limit(self, row: Row, prior: Row) -> None:
+        """The Free plan's limit of active contacts (docs/decisions/0040 §6, 0041 §2.2): a save that adds active
+        contacts (new ones, or a customer reactivated with its contacts) asks refs contacts_limit(adding), which
+        answers 409 limit_reached/contacts over the limit. Removing or archiving frees places. An active customer
+        counts its contacts, and 1 when it has none (the customer itself)."""
+        check = self.refs.get("contacts_limit")
+        if check is None:
+            return
+
+        def active(r: Row) -> int:
+            return max(1, len(r.get("contacts") or [])) if r.get("lActive") else 0
+
+        adding = active(row) - active(prior)
+        if adding > 0:
+            check(adding)
 
     def _currency(self, row: Row, prior: Row, is_new: bool) -> None:
         currency = text(row.get("cCurrency")).strip().upper()

@@ -23,7 +23,22 @@ export const accountStatus = () => (user && user.account && user.account.status)
 // The modules the plans open in write, or read only (a plan that ended: { module: { until } }); none at all = only
 // the account area (My plan, users, roles…) is open.
 export const readOnlyModules = () => (hasPlans() && user.readOnly) || {};
-export const noPlan = () => hasPlans() && !user.modules.length && !Object.keys(readOnlyModules()).length;
+// The capabilities of the company (decision 0040 §7): `capabilities` of /api/auth/me (SaaS only), the same body as
+// GET /api/account/capabilities. The screens never decide: they hide or badge, the server checks every call.
+export const caps = () => (user && user.capabilities) || null;
+export const hasCaps = () => !!caps() && !!caps().screens;
+// A company on a plan of decision 0040 (Free at least) is never "no plan"
+export const noPlan = () => hasPlans() && !user.modules.length && !Object.keys(readOnlyModules()).length && !(caps() && caps().subscription);
+// What the company's plan gives on a screen (menu key), the account's 0038 plans included: "write", "read",
+// "upgrade", "unavailable"; null when the server sent nothing for it (single-tenant server, an entry with no feature)
+export const screenAccess = (screen) => (hasCaps() && screen && caps().screens[screen]) || null;
+// The feature of the registry behind a screen (menu key), and the plans that open it: [{ code, name }]
+export const featureOfScreen = (screen) => (hasCaps() && (caps().screenFeatures || {})[screen]) || null;
+export function upgradePlansOf(screen) {
+  const f = featureOfScreen(screen);
+  const names = (hasCaps() && caps().plans) || {};
+  return ((f && hasCaps() && (caps().upgrade || {})[f]) || []).map((code) => ({ code, name: names[code] || code }));
+}
 // No branch left that the user may work in (403 no_branch on the business routes): only the account area too
 export const noBranch = () => hasContext() && !currentBranch();
 // "write", "read" or "locked": what the plans give on a module. No module (the account area), or a server without
@@ -33,6 +48,21 @@ export function moduleAccess(mod) {
   if (hasContext() && !currentBranch()) return "locked";
   if (user.modules.includes(mod)) return accountStatus() === "active" ? "write" : "read"; // a suspended account: read only
   return readOnlyModules()[mod] ? "read" : "locked";
+}
+// What the plans give on a menu entry: its screen's answer in the capabilities when there is one ("unavailable": a
+// feature not released, never usable; "upgrade" -> "locked"), else the 0038 module of the entry (moduleAccess).
+export function entryAccess(screen, mod) {
+  const a = screenAccess(screen);
+  if (a == null) return moduleAccess(mod);
+  if (hasContext() && !currentBranch()) return "locked";
+  if (a === "write") return accountStatus() === "active" ? "write" : "read"; // a suspended account: read only
+  if (a === "read") return "read";
+  return a === "unavailable" ? "unavailable" : "locked";
+}
+// May the plans do this action on the entry? On a read-only one, only "view" (403 module_read_only otherwise)
+export function entitledOn(screen, mod, action = "view") {
+  const a = entryAccess(screen, mod);
+  return a === "write" || (a === "read" && action === "view");
 }
 // The public plans that open a locked module: [{ code, name }]
 export const plansFor = (mod) => (hasPlans() && user.locked && user.locked[mod]) || [];
@@ -48,7 +78,7 @@ export function setScreenPlans(map) { Object.assign(screenPlans, map); }
 export const planOfScreen = (screen) => screenPlans[screen] || null;
 
 // A permission of the user's role on a screen, and the plans allow it ("<screen>:<action>"); the server checks both.
-export const can = (screen, action = "view") => allowed(screen, action) && entitled(planOfScreen(screen), action);
+export const can = (screen, action = "view") => allowed(screen, action) && entitledOn(screen, planOfScreen(screen), action);
 export function setUser(u) { user = u; }
 export function setView(v) { view = v; }
 export function setPrefill(p) { prefill = p; }

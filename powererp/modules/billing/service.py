@@ -741,6 +741,7 @@ class PlatformSettingsService:
         "billingGraceDays": ("billing_grace_days", 1, 3650),
         "policyNoticeDays": ("policy_notice_days", 1, 3650),
         "mailDailyCap": ("mail_daily_cap", 0, 100_000_000),
+        "inactivePurgeDays": ("inactive_purge_days", 30, 3650),  # 0040 section 8: no member login for that long
     }
 
     def __init__(self, turnstile_secret_set: Callable[[], bool]) -> None:
@@ -750,6 +751,7 @@ class PlatformSettingsService:
         mail = platform_settings.mail_stored()
         return {
             **{api: platform_settings.number(name) for api, (name, _lo, _hi) in self.NUMBER_FIELDS.items()},
+            "inactivePurgeNoticeDays": platform_settings.inactive_purge_notice_days(),
             "turnstileSiteKey": platform_settings.turnstile_site_key(),
             "turnstileSecretSet": self.turnstile_secret_set(),
             "mail": {
@@ -826,15 +828,26 @@ class PlatformSettingsService:
             raise AppError("invalid_value", "mail.fromAddress")
         return out
 
+    @staticmethod
+    def _notice_days(value: Any) -> list[int]:
+        """The notices before the inactivity purge: a list of at most 5 days ahead (1..3650), e.g. [30, 7]."""
+        field = "inactivePurgeNoticeDays"
+        if not isinstance(value, list) or len(value) > 5:
+            raise AppError("invalid_value", field)
+        return [_int(v, field, 1, 3650) for v in value]
+
     def save(self, p: Row) -> tuple[Row, list[str]]:
         """Write the settings sent (the others are kept). Returns the settings and the names of those changed (for
         the audit event: never a secret)."""
         before = self.get()
         numbers = {api: _int(p[api], api, lo, hi) for api, (_name, lo, hi) in self.NUMBER_FIELDS.items() if api in p}
         site_key = text(p["turnstileSiteKey"])[:200] if "turnstileSiteKey" in p else None
+        notices = self._notice_days(p["inactivePurgeNoticeDays"]) if "inactivePurgeNoticeDays" in p else None
         mail = self._mail(p["mail"]) if "mail" in p else None
         for api, value in numbers.items():
             platform_settings.save_number(self.NUMBER_FIELDS[api][0], value)
+        if notices is not None:
+            platform_settings.save_notice_days(notices)
         if site_key is not None:
             platform_settings.save_site_key(site_key)
         if mail is not None:

@@ -293,6 +293,9 @@ SCREEN_FILES = {
     "ppv.js": "ap.ppv",
     "replenishment.js": "inv.replenishment",
     "traceability.js": "prod.traceability",
+    "pipeline.js": "crm.pipeline",
+    "lead.js": "crm.pipeline",
+    "activities.js": "crm.activities",
 }
 LOOKUP_CALL = re.compile(r"""(?:lookups/|lookupRows\(")([a-z_0-9]+)""")
 

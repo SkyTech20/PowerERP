@@ -2,8 +2,8 @@ Subject: $account: your data will be deleted on $date
 
 Hello,
 
-The account $account has no active plan any more. Its data will be deleted for good on $date (in $days days).
+Nobody has signed in to the account $account for a long time. Its data will be deleted for good on $date (in $days days).
 
-Before that date, you can export your data (My plan > Export) or pick a plan to go on: $link
+To keep it, simply sign in before that date. You can also export your data (My plan > Export): $link
 
 $product

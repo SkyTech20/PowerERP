@@ -3,7 +3,7 @@
  "info": {
   "title": "PowerERP API",
   "version": "1.0",
-  "description": "The HTTP API of PowerERP: the JSON routes under `/api` that the screens use, and the PowerWARE-compatible web\nservices under `/cgi-bin/` that SkyAI calls. Every route of the server is in this document: it is generated from\nthe code (the routes, their methods and who may call them) and checked by the tests, so it cannot drift from what the\nserver does.\n\n## Getting started\n\n1. An administrator creates an **Agent Key** in *Administration > API keys* and copies it (it is shown once).\n2. Send it in the header `Authorization: Bearer perp_ak_...` with every request. A key acts as an administrator.\n3. Read something:\n\n```\ncurl -H \"Authorization: Bearer $PERP_AGENT_KEY\" \"http://localhost:5050/api/suppliers?size=5\"\n```\n\n4. Read one record. A change (POST, PUT, DELETE) sends JSON with `Content-Type: application/json` (see its operation in this document) and is real, written in the audit log under `agent:<name>`: try changes on a test copy of the database, never on the production data.\n\n```\ncurl -H \"Authorization: Bearer $PERP_AGENT_KEY\" \"http://localhost:5050/api/tax-codes/TPS\"\n```\n\nA Postman collection and its environment are available on the same page (variables `base_url`, `agent_key`,\n`api_key`). Dates are days `YYYY-MM-DD` in the business time zone (`ERP_TIMEZONE`), times of events are ISO 8601\nwith their offset, and amounts and quantities are answered as text (`\"12.50\"`, rounded half away from zero).\n\n## Authentication\n\nThree ways to call the API. Each operation says which ones it accepts and which it refuses.\n\n| Scheme | How | Who | Notes |\n|---|---|---|---|\n| **AgentKey** | `Authorization: Bearer perp_ak_...` | an automated agent | Created by a signed-in administrator in *Administration > API keys*. Acts as the administrator `agent:<name>`: every route an administrator may call, and the PowerWARE services. Refused (403 `forbidden`) on the management of the keys, the saving of the backup settings and the download of a backup file. Never sets a password (403 `agent_no_password`). No CSRF check. Every call is logged in the key's activity. |\n| **ApiKey** | `X-API-Key: <ERP_API_KEY>` | SkyAI and scripts | One shared key set on the server. Opens the PowerWARE services and every `/api` route except the administrator ones (403 `forbidden`). Inside a route it is not an administrator. |\n| **Session** | the cookie `powererp_session` of `POST /api/auth/login` | the screens, a person | Rights of the user's role (`<screen>:<action>` permissions; the administrator role has all). A change (POST, PUT, PATCH, DELETE) also needs the header `X-Requested-With: PowerERP` (CSRF protection), else 403 `csrf`; a request whose `Origin` (or `Referer`) is the same scheme and host as PowerERP also passes. |\n\n- With several credentials, a valid `X-API-Key` is used first; a Bearer is never mixed with a session cookie (the\n  cookie is ignored for that request).\n- No credential: 401 `unauthorized`. An unknown, revoked, expired or malformed Agent Key: 401 `invalid_key`.\n- The PowerWARE services do not accept a session: only `X-API-Key` (or an Agent Key).\n- `GET /api/health`, `POST /api/auth/login` and `POST /api/auth/logout` are open.\n\n## Errors\n\nEvery error of `/api` is JSON with an HTTP status of 4xx or 5xx:\n\n```\n{\"error\": \"duplicate\", \"field\": \"cCode\"}\n```\n\n- `error`: a code of the catalogue below (stable: a client tests the code, never a message).\n- `field`: the field (or query parameter) the error is about, when there is one. For a line of a document it is\n  the list (`lines`, `materials`...).\n- `detail`: more information for some codes (a minimum length, a lot, a status).\n\nStatuses: 400 the request cannot be read (`invalid_body`: not a JSON object, a part of the wrong shape; and\n`mail_failed`, the mail server refused the e-mail), 401 not authenticated, 403 not allowed, 404 not found, 405 wrong\nmethod (with the `Allow` header), 409 the state of the data does not allow it (posted, in use, duplicate, changed by\nanother request), 413 body too large, 422 a value or a rule refuses the request (`required`, `invalid_value`,\n`unknown_ref`, `insufficient_stock`...; also an `Idempotency-Key` sent again with another request), 423 account locked,\n429 too many calls, 500 unexpected (the cause is only in the server log).\nThe PowerWARE services keep their own error format (see *PowerWARE-compatible services*).\n\n### Error codes\n\n| Code | Status | Meaning |\n|---|---|---|\n| `unauthorized` | 401 | No session cookie, no valid `X-API-Key` and no `Authorization: Bearer` header; or a route of a person's own account called without a person (an API key or an Agent Key). |\n| `invalid_key` | 401 | The Agent Key is unknown, revoked, expired or malformed (one answer for all). |\n| `forbidden` | 403 | The caller may not call this route: the role lacks the permission, the route is for administrators (refused to `ERP_API_KEY`), or for a signed-in administrator only (refused to an Agent Key and to `ERP_API_KEY`). |\n| `csrf` | 403 | A change (POST, PUT, PATCH, DELETE) sent with the session cookie without the header `X-Requested-With: PowerERP` (or an `Origin` / `Referer` of the ERP's own address). |\n| `context_forbidden` | 403 | The `X-Company` / `X-Branch` header (or the company / branch asked) is not one the caller may use: another account's, a company or branch not listed for a sub-user, a branch of another company, or an inactive branch (decision 0038). |\n| `no_branch` | 403 | The user has no active branch left that it may use: only the account routes answer (decision 0038). |\n| `module_locked` | 403 | No plan of the account opens this module (`field` = the module): see My plan (decision 0038, SaaS mode). |\n| `module_read_only` | 403 | The plan of this module ended: its data can be read and exported, not changed, until the end of the read-only window (`field` = the module). |\n| `account_suspended` | 403 | The account is suspended or closing: only reads and the routes of one's own account answer (decision 0038). |\n| `policy_acceptance_required` | 403 | A newer version of the terms of service or the privacy policy must be accepted first (`detail`: the `[{policy, version}]` to accept; 422 with `field` `accepted` when an invitation does not accept them). |\n| `agent_no_password` | 403 | An Agent Key sent a `password` field: a key never sets or changes a password. |\n| `self_approval` | 403 | The person who submitted a recipe cannot approve it. |\n| `too_many_attempts` | 429 | Too many failed sign-ins (or wrong Agent Keys) from this address: wait `ERP_LOGIN_IP_MINUTES` minutes (no `Retry-After` header). |\n| `rate_limited` | 429 | The Agent Key made more than `ERP_AGENT_RATE_LIMIT` calls this minute; the `Retry-After` header gives the seconds to wait. |\n| `locked` | 423 | The account is locked after too many wrong passwords. |\n| `bad_login` | 401 | Unknown user, wrong password, inactive user or user without a password (one answer for all). |\n| `bad_password` | 422 | The current password is wrong. |\n| `bad_signature` | 422 | The second signature (user and password of another person) is wrong. |\n| `invalid_body` | 400 | The body is not a JSON object (or a part of it has the wrong shape, see `field`). |\n| `too_large` | 413 | The body is larger than `ERP_MAX_CONTENT_LENGTH` (10 MB by default). |\n| `not_found` | 404 | No record with this key, or no such route (also an unknown action in the path). |\n| `method_not_allowed` | 405 | The route does not take this HTTP method; the `Allow` header lists the ones it takes. |\n| `conflict` | 409 | Another request changed or holds the same rows (unique violation, lock, deadlock): read the record again and retry. |\n| `server_error` | 500 | An unexpected error; the cause is in the server log, never in the answer. |\n| `idempotency_mismatch` | 422 | The `Idempotency-Key` was already used with another request (another path or body): use a new key for a new request. |\n| `idempotency_in_progress` | 409 | The first request with this `Idempotency-Key` is still running: wait a moment and send it again. |\n| `required` | 422 | A required field (or query parameter) is empty. |\n| `invalid_value` | 422 | The value does not have the expected form (a code with characters not allowed...). |\n| `invalid_choice` | 422 | The value is not one of the allowed values. |\n| `invalid_date` | 422 | Not a day `YYYY-MM-DD` (or a date out of the allowed range). |\n| `invalid_dates` | 422 | The validity dates of the rates overlap or are in the wrong order. |\n| `invalid_range` | 422 | The end of a range is before its start. |\n| `invalid_period` | 422 | The period asked is not valid (end before start, too long). |\n| `invalid_time` | 422 | Not a time `HH:MM`. |\n| `invalid_weekday` | 422 | Not a day of the week (1 Monday to 7 Sunday). |\n| `invalid_email` | 422 | Not an e-mail address. |\n| `invalid_code` | 422 | The code has characters that are not allowed. |\n| `invalid_ref` | 422 | A record cannot refer to itself. |\n| `invalid_param` | 422 | A parameter of a step is not valid for its kind. |\n| `invalid_condition` | 422 | The condition of a step cannot be read. |\n| `invalid_predecessors` | 422 | The predecessors of an operation name unknown sequences. |\n| `invalid_status` | 409 | The document's status does not allow this action. |\n| `invalid_transition` | 409 | The status cannot go from the current one to the one asked. |\n| `numeric` | 422 | Not a number. |\n| `positive` | 422 | Must be more than zero. |\n| `negative` | 422 | Must not be negative. |\n| `out_of_range` | 422 | Out of the allowed range (a percentage over 100...). |\n| `max_below_min` | 422 | The maximum is below the minimum. |\n| `end_before_start` | 422 | The end is before the start. |\n| `duplicate` | 409 | A record with this key already exists (or a value is repeated in a list). |\n| `unknown_ref` | 422 | The value names a record that does not exist (a supplier, a product, a step...). |\n| `in_use` | 409 | Other records use this record: it cannot be deleted. |\n| `limit_reached` | 409 | A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys...; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable. |\n| `main_branch` | 409 | The main branch of a company stays active, stays main (make another branch main instead) and cannot be deleted. |\n| `bad_code` | 422 | The code has characters that are not allowed. |\n| `password_short` | 422 | The password is too short (`detail`: the minimum length). |\n| `password_weak` | 422 | The password is the user name, or one character repeated. |\n| `admin_role` | 409 | The administrator role cannot be changed or deleted. |\n| `last_admin` | 409 | The last active administrator who can sign in cannot be removed, demoted or switched off. |\n| `self_delete` | 409 | A user cannot delete their own account. |\n| `invalid_token` | 422 | The link's token is unknown, used or expired (one answer for all): ask for a new link. |\n| `mail_not_configured` | 503 | No mail sender is configured (the platform sender, the company's server, or `ERP_PUBLIC_URL` for the links; `detail` names a missing server setting); nothing was written. |\n| `mail_cap_reached` | 429 | The company sent its daily number of business e-mails through the platform sender (`detail`: the cap). |\n| `captcha_failed` | 422 | The captcha (Cloudflare Turnstile) token is missing or refused. |\n| `captcha_unavailable` | 503 | The captcha service did not answer: try again (fail closed). |\n| `mail_failed` | 400 | The mail server refused the e-mail or could not be reached (`detail`: its answer). |\n| `already_revoked` | 409 | The Agent Key is already revoked. |\n| `already_verified` | 409 | The user's e-mail is already verified: the invitation is not sent again (a forgotten password is a reset). |\n| `password_set` | 409 | Single-client deployment: the user already has a password (signs in with the user name); the invitation is sent again only to a user without one. Set a new password in the user's form instead. |\n| `already_subscribed` | 409 | The account already has a live subscription (active, past due, suspended) to this plan. |\n| `module_requires` | 409 | A module of the plans needs another one the account does not have (`detail` = `{\"module\", \"requires\"}`). |\n| `unknown_module` | 422 | A module key that is not in the catalog (`detail` = the key; GET /api/platform/modules). |\n| `unknown_limit` | 422 | A limit key that is not in the catalog (`detail` = the key; GET /api/platform/limits). |\n| `secrets_unavailable` | 503 | A secret (password, access key) cannot be stored: the server has no `ERP_SECRETS_KEY` (or no encryption); `field` names the secret (`mail.password`, `mail.secretAccessKey`, `smtpPassword`, `imapPassword`). The one code for a missing key (decision 0038); nothing was written. |\n| `user_active` | 409 | Switch the user off before anonymizing them. |\n| `already_anonymized` | 409 | The person is already anonymized. |\n| `cannot_anonymize_self` | 409 | An administrator cannot anonymize their own account. |\n| `folder_not_allowed` | 422 | The backup folder is not allowed (a network path, or inside the ERP folder other than its backups/). |\n| `folder_not_writable` | 422 | The backup folder cannot be written. |\n| `backup_running` | 409 | A backup is already running. |\n| `backup_failed` | 500 | The backup failed (see the backup status and the server log). |\n| `pg_dump_missing` | 500 | The `pg_dump` program is not installed on the server. |\n| `logo_invalid` | 422 | The logo is not a PNG, JPEG, GIF or WebP image (data URL). |\n| `logo_too_big` | 422 | The logo is too large. |\n| `unknown_gl` | 422 | A line names a GL account that does not exist (or is inactive). |\n| `unknown_cc` | 422 | A line names a cost center that does not exist. |\n| `unknown_project` | 422 | A line names a project that does not exist. |\n| `cc_required` | 422 | The GL account of a line needs a cost center. |\n| `no_department` | 422 | The department (cost center level 1) does not exist. |\n| `has_sub_departments` | 409 | A department with sub-departments cannot be deleted. |\n| `po_in_use` | 409 | The purchase order has receptions or invoices: its supplier or lines cannot change. |\n| `posted` | 409 | The document is posted: it cannot be changed or deleted. |\n| `stale_version` | 409 | The document was changed since the version sent (`If-Match` or `iVersion`; decision 0041): `detail` is its current version. Read it again, then send the change again. |\n| `not_posted` | 409 | The document is not posted yet. |\n| `supplier_mismatch` | 422 | The purchase order belongs to another supplier. |\n| `unknown_reception` | 422 | A line names a reception that does not exist. |\n| `reception_supplier` | 422 | The reception belongs to another supplier. |\n| `reception_po` | 422 | The reception belongs to another purchase order. |\n| `reception_invoiced` | 409 | The reception is already invoiced. |\n| `match_failed` | 409 | The invoice does not match its purchase order and receptions within the tolerance. |\n| `not_stocked` | 422 | The product does not keep stock. |\n| `insufficient_stock` | 422 | Not enough stock at this place. |\n| `insufficient_reserved` | 422 | Not enough reserved stock to release. |\n| `insufficient_released` | 422 | Not enough released stock: lots on hold, in quarantine or rejected hold the rest back. |\n| `location_mixed` | 422 | The location takes one product only and holds another one. |\n| `location_mixed_lots` | 422 | The location already holds another lot of this product (`detail`: that lot). |\n| `no_lines` | 422 | The document has no line to post. |\n| `lot_required` | 422 | The product is lot-controlled: a lot is required. |\n| `serial_required` | 422 | The product is serial-controlled: a serial number is required. |\n| `serial_qty` | 422 | A serial number moves a quantity of 1. |\n| `same_location` | 422 | The source and the destination are the same place. |\n| `same_unit` | 422 | A conversion between a unit and itself. |\n| `conversion_exists` | 422 | This conversion (or its inverse) already exists. |\n| `no_conversion` | 422 | No conversion between these units of measure. |\n| `category_cycle` | 422 | The parent category would make a loop. |\n| `blocked_location` | 422 | The location is blocked. |\n| `wrong_location_type` | 422 | The location is not of the type this field needs. |\n| `stock_without_location` | 409 | Stock without a location is left in the warehouse. |\n| `warehouse_default_location` | 409 | The location is a default location of its warehouse. |\n| `too_many_locations` | 422 | The ranges would create too many locations at once. |\n| `bad_range` | 422 | A range of the location generator is not valid. |\n| `before_count` | 422 | The date is before the last posted stock count. |\n| `nothing_counted` | 422 | The stock count has no counted line. |\n| `no_supplier` | 422 | The product has no supplier to order from. |\n| `inactive` | 422 | The customer is inactive, or the product of a new line is archived (inactive or discontinued: it stays on the documents made before, decision 0041 §3); also 409 for a branch or a user that is switched off. |\n| `not_sellable` | 422 | The product cannot be sold. |\n| `below_min_price` | 422 | The price is below the minimum price of the product. |\n| `above_invoice_price` | 422 | A credit note line is above the price of the invoice. |\n| `before_invoice` | 422 | The credit note is dated before its invoice. |\n| `not_invoiced` | 422 | The credit note names a product the invoice does not have. |\n| `over_credit` | 422 | The quantity credited is more than the quantity invoiced and not yet credited. |\n| `fully_credited` | 409 | The invoice is fully credited already. |\n| `no_tax_rate` | 422 | A tax of the tax group has no rate on this date. |\n| `one_default` | 422 | Only one address can be the default one. |\n| `one_primary` | 422 | Only one contact can be the primary one. |\n| `currency_in_use` | 409 | The customer's currency cannot change while it has an open document (`detail`: the current currency). |\n| `not_made` | 422 | The product is not a manufactured product. |\n| `below_min_batch` | 422 | The quantity is below the minimum batch of the recipe. |\n| `no_approved_recipe` | 422 | The product has no approved recipe (on this date). |\n| `recipe_not_valid` | 422 | The recipe revision is not valid on this date. |\n| `recipe_locked` | 409 | The recipe is approved or obsolete: it cannot be changed (copy it to a new revision). |\n| `no_operations` | 422 | The recipe has no operation. |\n| `component_is_product` | 422 | A material or output is the product of the recipe itself. |\n| `cost_share_too_high` | 422 | The cost shares of the outputs are over 100%. |\n| `predecessor_cycle` | 422 | The predecessors of the operations make a loop. |\n| `phantom_is_made` | 422 | A phantom product cannot have its own production. |\n| `lot_control_required` | 422 | Lot traceability needs a lot-controlled product. |\n| `serial_control_required` | 422 | Serial traceability needs a serial-controlled product. |\n| `work_center_or_capability` | 422 | An operation needs a work center or a capability (one of them). |\n| `subcontract_only` | 422 | A supplier is only for a subcontracting work center. |\n| `subcontract_no_resources` | 422 | A subcontracting work center has no resources. |\n| `no_calendar` | 422 | No calendar: neither the resource nor its work center has one. |\n| `shift_overlap` | 422 | Two shifts of the same day overlap. |\n| `break_too_long` | 422 | A break is longer than its shift. |\n| `range_too_long` | 422 | The period asked is too long. |\n| `not_issued` | 409 | Nothing was issued for this material: nothing to return. |\n| `nothing_to_issue` | 409 | Every material of the order is issued already. |\n| `over_return` | 409 | More returned than issued. |\n| `materials_not_issued` | 409 | The required materials are not issued yet. |\n| `nothing_made` | 409 | No quantity was reported: the order cannot be completed. |\n| `steps_missing` | 409 | Required steps of the order are not recorded yet. |\n| `step_blocked` | 409 | A step before this one blocks it. |\n| `step_not_applicable` | 422 | The step does not apply to this order. |\n| `corrective_action` | 422 | A value out of limits needs a corrective action in the comment. |\n| `same_signer` | 422 | The second signature must be another person. |\n| `role_required` | 422 | The step needs a person of a given role. |\n| `before_release` | 422 | The date is before the release of the order. |\n| `future_date` | 422 | The date is in the future. |\n| `expiry_before_day` | 422 | The expiry date is before the day of the report. |\n| `expiry_after_shelf_life` | 422 | The expiry date is after the shelf life of the product. |\n| `target_out_of_limits` | 422 | The target of a step is outside its limits. |\n| `material_other_operation` | 422 | The step names a material of another operation. |\n| `not_current` | 409 | The version accepted is not the one in effect (`detail`: the current version, null when none is published). |\n| `draft_exists` | 409 | The policy already has a draft: edit it (one draft per policy). |\n| `published` | 409 | A published version is never changed nor deleted: create a new version. |\n| `notice_too_short` | 422 | A new version of a published policy takes effect after the notice delay (`detail`: the days, Platform > Settings). |\n| `placeholders_left` | 409 | The texts still have placeholders in brackets (`detail`: the list); publish again with `confirmPlaceholders: true` to keep them. |\n| `stage_not_in_team` | 422 | The stage is one of another sales team (`detail`: its team): a lead takes the stages of its team and the stages of every team. |\n| `unknown_lot` | 404 | No such lot of this product. |\n| `same_status` | 422 | The lot already has this status. |\n| `nc_closed` | 409 | The nonconformance is closed. |\n| `nc_holds_lot` | 409 | The nonconformance holds its lot: close it (or release the lot) first. |\n\n## Lists\n\nThe list routes (`GET` on a collection) answer one page:\n\n```\n{\"total\": 64, \"page\": 1, \"size\": 25, \"items\": [...]}\n```\n\n| Parameter | Meaning |\n|---|---|\n| `page` | Page number, from 1 (default 1). |\n| `size` | Items per page, 1 to 500 (default 25). |\n| `q` | Search: the items containing this text (ignoring case) in the searched fields of the list. |\n| `f_<field>` | Filter: the items whose `<field>` equals this value (ignoring case), e.g. `f_cStatus=draft`. Several filters add up. |\n| `sort` | Field to sort on (numbers sort as numbers). |\n| `dir` | `asc` (default) or `desc`. |\n\nA value of `page` or `size` that is not a number is ignored (page 1 of 25). Some lists (the roles, the lot statuses)\nanswer every item unless `page` or `size` is sent; a few lists have their own filters, written on their operation.\nThe code + label lists of the form fields are `GET /api/lookups/<kind>`.\n\n## Rate limits\n\n- **Agent Key:** at most `ERP_AGENT_RATE_LIMIT` calls per minute per key (600 by default). Beyond: 429\n  `{\"error\": \"rate_limited\"}` with the header `Retry-After` (the seconds left in the minute, 1 to 60).\n- **Throttle per IP address:** after `ERP_LOGIN_IP_ATTEMPTS` failed sign-ins (or second signatures) from one address\n  within `ERP_LOGIN_IP_MINUTES` minutes (20 in 10 by default), its sign-ins get 429 `{\"error\": \"too_many_attempts\"}`\n  until the window ends, with no `Retry-After` header. The wrong Agent Keys of an address are counted the same way, apart: past the limit its wrong\n  keys get 429 `too_many_attempts` (no longer 401). A valid key is looked up first and is never blocked by it.\n- **Account lockout:** `ERP_LOCKOUT_ATTEMPTS` wrong passwords in a row (5) lock the account for `ERP_LOCKOUT_MINUTES`\n  (15): 423 `locked`.\n- **Body size:** `ERP_MAX_CONTENT_LENGTH` bytes (10 MB): 413 `too_large`.\n\n## Request ids and retries\n\n- **`X-Request-Id`:** every answer carries one. Send your own (1 to 128 letters, digits and `._:-`) to follow a call\n  through PowerERP: it is kept as is, else PowerERP makes one. The audit log keeps it with the change, and the work\n  the change starts later carries it too. Quote it when you ask for support.\n- **`Idempotency-Key`:** the actions that say so take this header. Send a new key (a UUID) with each new request; if\n  you do not know whether a call went through (a timeout, a lost answer), send it again with the same key and the same\n  body: you get the first answer again (header `Idempotent-Replayed: true`) and nothing is done twice. The same key with\n  another request: 422 `idempotency_mismatch`; while the first call still runs: 409 `idempotency_in_progress` (retry a\n  moment later). An error answer does not keep the key: the request can be sent again with it. Keys are kept 48 hours.\n\n## Versions and stale copies\n\n- **`/api/v1`:** every route of `/api` also answers under `/api/v1` (`/api/v1/suppliers` is `/api/suppliers`: the\n  same handler, rights and answers). New routes are written under `/api/v1` only (they say so in their path). The\n  `/api` paths keep working for the screens and the integrations; prefer `/api/v1` in new clients. The PowerWARE\n  services keep their paths.\n- **`If-Match`:** a versioned document (the sales invoices, and the Sales v2 documents) has `iVersion` and is read\n  with an `ETag` header (`\"3\"`). Send it back in `If-Match` (or `iVersion` in the body) with a change: if another\n  request changed the document since, the change is refused with 409 `stale_version` (`detail`: the current version)\n  and nothing is saved. Read it again and retry. Without the header the change is not checked (the `/api` routes).\n\n## PowerWARE-compatible services\n\nThe services under `/cgi-bin/cgiip.exe/WService=wsbroker1/wm/custom/vol100/SkyAI/` copy the web services of the\nPowerWARE ERP, so that SkyAI reads suppliers, GL accounts, purchase orders and receptions, and creates invoices and\npurchase orders, the same way in PowerERP. They keep the **PowerWARE contract**:\n\n- Same paths, parameters, XML documents and **field names** (`cCode`, `ttPOheader`, `cNoFourn`...): they are never\n  renamed. The French names and messages are part of the contract.\n- The reads answer XML (`dsGLCC`, `dsPO`, `dsPOdetail`, `dsReceiving`...); `getGLaccounts.p` answers JSON when asked.\n- A missing parameter or a record not found answers JSON `{\"error\": \"<French message>\"}` with 400 / 404.\n- The invoice services answer **200** with an XML `dsOutput`: `ttInvoice` when the invoice is created, `ttError`\n  (with `cErreur`, the reason) when it is refused. A client must read the XML, not only the status.\n- A wrong method answers 405 and an unexpected error 500, both as an XML\n  `<dsOutput><ttError><cErreur>code</cErreur></ttError></dsOutput>`; a body too large 413 the same way.\n- Authentication: `X-API-Key: <ERP_API_KEY>`, or an Agent Key. A session cookie does not open them (401).\n"
+  "description": "The HTTP API of PowerERP: the JSON routes under `/api` that the screens use, and the PowerWARE-compatible web\nservices under `/cgi-bin/` that SkyAI calls. Every route of the server is in this document: it is generated from\nthe code (the routes, their methods and who may call them) and checked by the tests, so it cannot drift from what the\nserver does.\n\n## Getting started\n\n1. An administrator creates an **Agent Key** in *Administration > API keys* and copies it (it is shown once).\n2. Send it in the header `Authorization: Bearer perp_ak_...` with every request. A key acts as an administrator.\n3. Read something:\n\n```\ncurl -H \"Authorization: Bearer $PERP_AGENT_KEY\" \"http://localhost:5050/api/suppliers?size=5\"\n```\n\n4. Read one record. A change (POST, PUT, DELETE) sends JSON with `Content-Type: application/json` (see its operation in this document) and is real, written in the audit log under `agent:<name>`: try changes on a test copy of the database, never on the production data.\n\n```\ncurl -H \"Authorization: Bearer $PERP_AGENT_KEY\" \"http://localhost:5050/api/tax-codes/TPS\"\n```\n\nA Postman collection and its environment are available on the same page (variables `base_url`, `agent_key`,\n`api_key`). Dates are days `YYYY-MM-DD` in the business time zone (`ERP_TIMEZONE`), times of events are ISO 8601\nwith their offset, and amounts and quantities are answered as text (`\"12.50\"`, rounded half away from zero).\n\n## Authentication\n\nThree ways to call the API. Each operation says which ones it accepts and which it refuses.\n\n| Scheme | How | Who | Notes |\n|---|---|---|---|\n| **AgentKey** | `Authorization: Bearer perp_ak_...` | an automated agent | Created by a signed-in administrator in *Administration > API keys*. Acts as the administrator `agent:<name>`: every route an administrator may call, and the PowerWARE services. Refused (403 `forbidden`) on the management of the keys, the saving of the backup settings and the download of a backup file. Never sets a password (403 `agent_no_password`). No CSRF check. Every call is logged in the key's activity. |\n| **ApiKey** | `X-API-Key: <ERP_API_KEY>` | SkyAI and scripts | One shared key set on the server. Opens the PowerWARE services and every `/api` route except the administrator ones (403 `forbidden`). Inside a route it is not an administrator. |\n| **Session** | the cookie `powererp_session` of `POST /api/auth/login` | the screens, a person | Rights of the user's role (`<screen>:<action>` permissions; the administrator role has all). A change (POST, PUT, PATCH, DELETE) also needs the header `X-Requested-With: PowerERP` (CSRF protection), else 403 `csrf`; a request whose `Origin` (or `Referer`) is the same scheme and host as PowerERP also passes. |\n\n- With several credentials, a valid `X-API-Key` is used first; a Bearer is never mixed with a session cookie (the\n  cookie is ignored for that request).\n- No credential: 401 `unauthorized`. An unknown, revoked, expired or malformed Agent Key: 401 `invalid_key`.\n- The PowerWARE services do not accept a session: only `X-API-Key` (or an Agent Key).\n- `GET /api/health`, `POST /api/auth/login` and `POST /api/auth/logout` are open.\n\n## Errors\n\nEvery error of `/api` is JSON with an HTTP status of 4xx or 5xx:\n\n```\n{\"error\": \"duplicate\", \"field\": \"cCode\"}\n```\n\n- `error`: a code of the catalogue below (stable: a client tests the code, never a message).\n- `field`: the field (or query parameter) the error is about, when there is one. For a line of a document it is\n  the list (`lines`, `materials`...).\n- `detail`: more information for some codes (a minimum length, a lot, a status).\n\nStatuses: 400 the request cannot be read (`invalid_body`: not a JSON object, a part of the wrong shape; and\n`mail_failed`, the mail server refused the e-mail), 401 not authenticated, 403 not allowed, 404 not found, 405 wrong\nmethod (with the `Allow` header), 409 the state of the data does not allow it (posted, in use, duplicate, changed by\nanother request), 413 body too large, 422 a value or a rule refuses the request (`required`, `invalid_value`,\n`unknown_ref`, `insufficient_stock`...; also an `Idempotency-Key` sent again with another request), 423 account locked,\n429 too many calls, 500 unexpected (the cause is only in the server log).\nThe PowerWARE services keep their own error format (see *PowerWARE-compatible services*).\n\n### Error codes\n\n| Code | Status | Meaning |\n|---|---|---|\n| `unauthorized` | 401 | No session cookie, no valid `X-API-Key` and no `Authorization: Bearer` header; or a route of a person's own account called without a person (an API key or an Agent Key). |\n| `invalid_key` | 401 | The Agent Key is unknown, revoked, expired or malformed (one answer for all). |\n| `forbidden` | 403 | The caller may not call this route: the role lacks the permission, the route is for administrators (refused to `ERP_API_KEY`), or for a signed-in administrator only (refused to an Agent Key and to `ERP_API_KEY`). |\n| `csrf` | 403 | A change (POST, PUT, PATCH, DELETE) sent with the session cookie without the header `X-Requested-With: PowerERP` (or an `Origin` / `Referer` of the ERP's own address). |\n| `context_forbidden` | 403 | The `X-Company` / `X-Branch` header (or the company / branch asked) is not one the caller may use: another account's, a company or branch not listed for a sub-user, a branch of another company, or an inactive branch (decision 0038). |\n| `no_branch` | 403 | The user has no active branch left that it may use: only the account routes answer (decision 0038). |\n| `module_locked` | 403 | No plan of the account opens this module (`field` = the module): see My plan (decision 0038, SaaS mode). |\n| `module_read_only` | 403 | The plan of this module ended: its data can be read and exported, not changed, until the end of the read-only window (`field` = the module, or the feature of the company's plan with `detail` = `{\"reason\": \"trial_expired\" | \"payment_failed\" | \"downgraded\" | \"plan_ended\"}`, decision 0040). |\n| `upgrade_required` | 403 | The company's plan does not include this feature (`field` = the feature, e.g. `sales.orders`; `detail` = `{\"plans\": [\"TEAM\"]}`, the cheapest plan that includes it): see My plan (decision 0040 §7; replaces `module_locked`, still answered for a company without a plan of decision 0040). |\n| `feature_unavailable` | 403 | The feature is not released yet (or is internal to the platform): no plan opens it (`field` = the feature). |\n| `quota_exhausted` | 409 | The meter of the company's plan is used up for the period (`field` = the meter: quotes, invoices, ai_runs; `detail` = `{\"meter\": \"invoices\", \"limit\": 5, \"used\": 5, \"resetsAt\": \"2027-01-01T05:00:00Z\", \"plans\": [\"TEAM\"]}`): nothing was done (an invoice stays a draft); it comes back at `resetsAt`, or with a higher plan (see My plan; decision 0040 §6). |\n| `account_suspended` | 403 | The account is suspended or closing: only reads and the routes of one's own account answer (decision 0038). |\n| `policy_acceptance_required` | 403 | A newer version of the terms of service or the privacy policy must be accepted first (`detail`: the `[{policy, version}]` to accept; 422 with `field` `accepted` when an invitation does not accept them). |\n| `agent_no_password` | 403 | An Agent Key sent a `password` field: a key never sets or changes a password. |\n| `self_approval` | 403 | The person who submitted a recipe cannot approve it. |\n| `too_many_attempts` | 429 | Too many failed sign-ins (or wrong Agent Keys) from this address: wait `ERP_LOGIN_IP_MINUTES` minutes (no `Retry-After` header). |\n| `rate_limited` | 429 | The Agent Key made more than `ERP_AGENT_RATE_LIMIT` calls this minute; the `Retry-After` header gives the seconds to wait. |\n| `locked` | 423 | The account is locked after too many wrong passwords. |\n| `bad_login` | 401 | Unknown user, wrong password, inactive user or user without a password (one answer for all). |\n| `bad_password` | 422 | The current password is wrong. |\n| `bad_signature` | 422 | The second signature (user and password of another person) is wrong. |\n| `invalid_body` | 400 | The body is not a JSON object (or a part of it has the wrong shape, see `field`). |\n| `too_large` | 413 | The body is larger than `ERP_MAX_CONTENT_LENGTH` (10 MB by default). |\n| `not_found` | 404 | No record with this key, or no such route (also an unknown action in the path). |\n| `method_not_allowed` | 405 | The route does not take this HTTP method; the `Allow` header lists the ones it takes. |\n| `conflict` | 409 | Another request changed or holds the same rows (unique violation, lock, deadlock): read the record again and retry. |\n| `server_error` | 500 | An unexpected error; the cause is in the server log, never in the answer. |\n| `idempotency_mismatch` | 422 | The `Idempotency-Key` was already used with another request (another path or body): use a new key for a new request. |\n| `idempotency_in_progress` | 409 | The first request with this `Idempotency-Key` is still running: wait a moment and send it again. |\n| `required` | 422 | A required field (or query parameter) is empty. |\n| `invalid_value` | 422 | The value does not have the expected form (a code with characters not allowed...). |\n| `invalid_choice` | 422 | The value is not one of the allowed values. |\n| `invalid_date` | 422 | Not a day `YYYY-MM-DD` (or a date out of the allowed range). |\n| `invalid_dates` | 422 | The validity dates of the rates overlap or are in the wrong order. |\n| `invalid_range` | 422 | The end of a range is before its start. |\n| `invalid_period` | 422 | The period asked is not valid (end before start, too long). |\n| `invalid_time` | 422 | Not a time `HH:MM`. |\n| `invalid_weekday` | 422 | Not a day of the week (1 Monday to 7 Sunday). |\n| `invalid_email` | 422 | Not an e-mail address. |\n| `invalid_code` | 422 | The code has characters that are not allowed. |\n| `invalid_ref` | 422 | A record cannot refer to itself. |\n| `invalid_param` | 422 | A parameter of a step is not valid for its kind. |\n| `invalid_condition` | 422 | The condition of a step cannot be read. |\n| `invalid_predecessors` | 422 | The predecessors of an operation name unknown sequences. |\n| `invalid_status` | 409 | The document's status does not allow this action. |\n| `invalid_transition` | 409 | The status cannot go from the current one to the one asked. |\n| `numeric` | 422 | Not a number. |\n| `positive` | 422 | Must be more than zero. |\n| `negative` | 422 | Must not be negative. |\n| `out_of_range` | 422 | Out of the allowed range (a percentage over 100...). |\n| `max_below_min` | 422 | The maximum is below the minimum. |\n| `end_before_start` | 422 | The end is before the start. |\n| `duplicate` | 409 | A record with this key already exists (or a value is repeated in a list). |\n| `unknown_ref` | 422 | The value names a record that does not exist (a supplier, a product, a step...). |\n| `in_use` | 409 | Other records use this record: it cannot be deleted. |\n| `limit_reached` | 409 | A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable. |\n| `not_reserved` | 409 | The request id has no unit reserved (never reserved, or released): reserve it again. |\n| `trial_used` | 409 | The company already had its Business trial (one per company). |\n| `not_free` | 409 | The trial starts only from the Free plan: the company is on a paid plan, in a trial, or has a checkout open. |\n| `trial_unavailable` | 409 | No plan offers a trial (the operator has not published one). |\n| `seat_suspended` | 403 | The user's seat is suspended in every company of the account (over the plan's seats after a trial or a downgrade): the data is kept, the owner can give the seat back (My plan > Seats) or the company can pay. |\n| `main_branch` | 409 | The main branch of a company stays active, stays main (make another branch main instead) and cannot be deleted. |\n| `bad_code` | 422 | The code has characters that are not allowed. |\n| `password_short` | 422 | The password is too short (`detail`: the minimum length). |\n| `password_weak` | 422 | The password is the user name, or one character repeated. |\n| `admin_role` | 409 | The administrator role cannot be changed or deleted. |\n| `last_admin` | 409 | The last active administrator who can sign in cannot be removed, demoted or switched off. |\n| `self_delete` | 409 | A user cannot delete their own account. |\n| `invalid_token` | 422 | The link's token is unknown, used or expired (one answer for all): ask for a new link. |\n| `mail_not_configured` | 503 | No mail sender is configured (the platform sender, the company's server, or `ERP_PUBLIC_URL` for the links; `detail` names a missing server setting); nothing was written. |\n| `mail_cap_reached` | 429 | The company sent its daily number of business e-mails through the platform sender (`detail`: the cap). |\n| `captcha_failed` | 422 | The captcha (Cloudflare Turnstile) token is missing or refused. |\n| `captcha_unavailable` | 503 | The captcha service did not answer: try again (fail closed). |\n| `signup_closed` | 403 | The sign-up is closed: a single-client server, or `ERP_SIGNUP=0`. |\n| `policies_not_published` | 503 | The terms of service or the privacy policy has no version in effect yet: nobody can sign up before. |\n| `step_not_reached` | 409 | The onboarding has not reached this step yet (`detail`: the current step). |\n| `already_chosen` | 409 | The first session was chosen already (`detail`: the choice made); it is chosen once. |\n| `expired` | 410 | The file is no longer kept (an export is kept 7 days): export again. |\n| `mail_failed` | 400 | The mail server refused the e-mail or could not be reached (`detail`: its answer). |\n| `already_revoked` | 409 | The Agent Key is already revoked. |\n| `already_verified` | 409 | The user's e-mail is already verified: the invitation is not sent again (a forgotten password is a reset). |\n| `password_set` | 409 | Single-client deployment: the user already has a password (signs in with the user name); the invitation is sent again only to a user without one. Set a new password in the user's form instead. |\n| `already_subscribed` | 409 | The account already has a live subscription (active, past due, suspended) to this plan. |\n| `module_requires` | 409 | A module of the plans needs another one the account does not have (`detail` = `{\"module\", \"requires\"}`). |\n| `unknown_module` | 422 | A module key that is not in the catalog (`detail` = the key; GET /api/platform/modules). |\n| `unknown_limit` | 422 | A limit key that is not in the catalog (`detail` = the key; GET /api/platform/limits). |\n| `secrets_unavailable` | 503 | A secret (password, access key) cannot be stored: the server has no `ERP_SECRETS_KEY` (or no encryption); `field` names the secret (`mail.password`, `mail.secretAccessKey`, `smtpPassword`, `imapPassword`). The one code for a missing key (decision 0038); nothing was written. |\n| `user_active` | 409 | Switch the user off before anonymizing them. |\n| `already_anonymized` | 409 | The person is already anonymized. |\n| `cannot_anonymize_self` | 409 | An administrator cannot anonymize their own account. |\n| `folder_not_allowed` | 422 | The backup folder is not allowed (a network path, or inside the ERP folder other than its backups/). |\n| `folder_not_writable` | 422 | The backup folder cannot be written. |\n| `backup_running` | 409 | A backup is already running. |\n| `backup_failed` | 500 | The backup failed (see the backup status and the server log). |\n| `pg_dump_missing` | 500 | The `pg_dump` program is not installed on the server. |\n| `logo_invalid` | 422 | The logo is not a PNG, JPEG, GIF or WebP image (data URL). |\n| `logo_too_big` | 422 | The logo is too large. |\n| `unknown_gl` | 422 | A line names a GL account that does not exist (or is inactive). |\n| `unknown_cc` | 422 | A line names a cost center that does not exist. |\n| `unknown_project` | 422 | A line names a project that does not exist. |\n| `cc_required` | 422 | The GL account of a line needs a cost center. |\n| `no_department` | 422 | The department (cost center level 1) does not exist. |\n| `has_sub_departments` | 409 | A department with sub-departments cannot be deleted. |\n| `po_in_use` | 409 | The purchase order has receptions or invoices: its supplier or lines cannot change. |\n| `posted` | 409 | The document is posted: it cannot be changed or deleted. |\n| `stale_version` | 409 | The document was changed since the version sent (`If-Match` or `iVersion`; decision 0041): `detail` is its current version. Read it again, then send the change again. |\n| `not_posted` | 409 | The document is not posted yet. |\n| `supplier_mismatch` | 422 | The purchase order belongs to another supplier. |\n| `unknown_reception` | 422 | A line names a reception that does not exist. |\n| `reception_supplier` | 422 | The reception belongs to another supplier. |\n| `reception_po` | 422 | The reception belongs to another purchase order. |\n| `reception_invoiced` | 409 | The reception is already invoiced. |\n| `match_failed` | 409 | The invoice does not match its purchase order and receptions within the tolerance. |\n| `not_stocked` | 422 | The product does not keep stock. |\n| `insufficient_stock` | 422 | Not enough stock at this place. |\n| `insufficient_reserved` | 422 | Not enough reserved stock to release. |\n| `insufficient_released` | 422 | Not enough released stock: lots on hold, in quarantine or rejected hold the rest back. |\n| `location_mixed` | 422 | The location takes one product only and holds another one. |\n| `location_mixed_lots` | 422 | The location already holds another lot of this product (`detail`: that lot). |\n| `no_lines` | 422 | The document has no line to post. |\n| `lot_required` | 422 | The product is lot-controlled: a lot is required. |\n| `serial_required` | 422 | The product is serial-controlled: a serial number is required. |\n| `serial_qty` | 422 | A serial number moves a quantity of 1. |\n| `same_location` | 422 | The source and the destination are the same place. |\n| `same_unit` | 422 | A conversion between a unit and itself. |\n| `conversion_exists` | 422 | This conversion (or its inverse) already exists. |\n| `no_conversion` | 422 | No conversion between these units of measure. |\n| `category_cycle` | 422 | The parent category would make a loop. |\n| `blocked_location` | 422 | The location is blocked. |\n| `wrong_location_type` | 422 | The location is not of the type this field needs. |\n| `stock_without_location` | 409 | Stock without a location is left in the warehouse. |\n| `warehouse_default_location` | 409 | The location is a default location of its warehouse. |\n| `too_many_locations` | 422 | The ranges would create too many locations at once. |\n| `bad_range` | 422 | A range of the location generator is not valid. |\n| `before_count` | 422 | The date is before the last posted stock count. |\n| `nothing_counted` | 422 | The stock count has no counted line. |\n| `no_supplier` | 422 | The product has no supplier to order from. |\n| `inactive` | 422 | The customer is inactive, or the product of a new line is archived (inactive or discontinued: it stays on the documents made before, decision 0041 §3); also 409 for a branch or a user that is switched off. |\n| `not_sellable` | 422 | The product cannot be sold. |\n| `below_min_price` | 422 | The price is below the minimum price of the product. |\n| `above_invoice_price` | 422 | A credit note line is above the price of the invoice. |\n| `before_invoice` | 422 | The credit note is dated before its invoice. |\n| `not_invoiced` | 422 | The credit note names a product the invoice does not have. |\n| `over_credit` | 422 | The quantity credited is more than the quantity invoiced and not yet credited. |\n| `fully_credited` | 409 | The invoice is fully credited already. |\n| `no_tax_rate` | 422 | A tax of the tax group has no rate on this date. |\n| `one_default` | 422 | Only one address can be the default one. |\n| `one_primary` | 422 | Only one contact can be the primary one. |\n| `currency_in_use` | 409 | The customer's currency cannot change while it has an open document (`detail`: the current currency). |\n| `not_made` | 422 | The product is not a manufactured product. |\n| `below_min_batch` | 422 | The quantity is below the minimum batch of the recipe. |\n| `no_approved_recipe` | 422 | The product has no approved recipe (on this date). |\n| `recipe_not_valid` | 422 | The recipe revision is not valid on this date. |\n| `recipe_locked` | 409 | The recipe is approved or obsolete: it cannot be changed (copy it to a new revision). |\n| `no_operations` | 422 | The recipe has no operation. |\n| `component_is_product` | 422 | A material or output is the product of the recipe itself. |\n| `cost_share_too_high` | 422 | The cost shares of the outputs are over 100%. |\n| `predecessor_cycle` | 422 | The predecessors of the operations make a loop. |\n| `phantom_is_made` | 422 | A phantom product cannot have its own production. |\n| `lot_control_required` | 422 | Lot traceability needs a lot-controlled product. |\n| `serial_control_required` | 422 | Serial traceability needs a serial-controlled product. |\n| `work_center_or_capability` | 422 | An operation needs a work center or a capability (one of them). |\n| `subcontract_only` | 422 | A supplier is only for a subcontracting work center. |\n| `subcontract_no_resources` | 422 | A subcontracting work center has no resources. |\n| `no_calendar` | 422 | No calendar: neither the resource nor its work center has one. |\n| `shift_overlap` | 422 | Two shifts of the same day overlap. |\n| `break_too_long` | 422 | A break is longer than its shift. |\n| `range_too_long` | 422 | The period asked is too long. |\n| `not_issued` | 409 | Nothing was issued for this material: nothing to return. |\n| `nothing_to_issue` | 409 | Every material of the order is issued already. |\n| `over_return` | 409 | More returned than issued. |\n| `materials_not_issued` | 409 | The required materials are not issued yet. |\n| `nothing_made` | 409 | No quantity was reported: the order cannot be completed. |\n| `steps_missing` | 409 | Required steps of the order are not recorded yet. |\n| `step_blocked` | 409 | A step before this one blocks it. |\n| `step_not_applicable` | 422 | The step does not apply to this order. |\n| `corrective_action` | 422 | A value out of limits needs a corrective action in the comment. |\n| `same_signer` | 422 | The second signature must be another person. |\n| `role_required` | 422 | The step needs a person of a given role. |\n| `before_release` | 422 | The date is before the release of the order. |\n| `future_date` | 422 | The date is in the future. |\n| `expiry_before_day` | 422 | The expiry date is before the day of the report. |\n| `expiry_after_shelf_life` | 422 | The expiry date is after the shelf life of the product. |\n| `target_out_of_limits` | 422 | The target of a step is outside its limits. |\n| `material_other_operation` | 422 | The step names a material of another operation. |\n| `not_current` | 409 | The version accepted is not the one in effect (`detail`: the current version, null when none is published). |\n| `draft_exists` | 409 | The policy already has a draft: edit it (one draft per policy). |\n| `published` | 409 | A published version is never changed nor deleted: create a new version. |\n| `notice_too_short` | 422 | A new version of a published policy takes effect after the notice delay (`detail`: the days, Platform > Settings). |\n| `placeholders_left` | 409 | The texts still have placeholders in brackets (`detail`: the list); publish again with `confirmPlaceholders: true` to keep them. |\n| `stage_not_in_team` | 422 | The stage is one of another sales team (`detail`: its team): a lead takes the stages of its team and the stages of every team. |\n| `unknown_lot` | 404 | No such lot of this product. |\n| `same_status` | 422 | The lot already has this status. |\n| `nc_closed` | 409 | The nonconformance is closed. |\n| `nc_holds_lot` | 409 | The nonconformance holds its lot: close it (or release the lot) first. |\n\n## Lists\n\nThe list routes (`GET` on a collection) answer one page:\n\n```\n{\"total\": 64, \"page\": 1, \"size\": 25, \"items\": [...]}\n```\n\n| Parameter | Meaning |\n|---|---|\n| `page` | Page number, from 1 (default 1). |\n| `size` | Items per page, 1 to 500 (default 25). |\n| `q` | Search: the items containing this text (ignoring case) in the searched fields of the list. |\n| `f_<field>` | Filter: the items whose `<field>` equals this value (ignoring case), e.g. `f_cStatus=draft`. Several filters add up. |\n| `sort` | Field to sort on (numbers sort as numbers). |\n| `dir` | `asc` (default) or `desc`. |\n\nA value of `page` or `size` that is not a number is ignored (page 1 of 25). Some lists (the roles, the lot statuses)\nanswer every item unless `page` or `size` is sent; a few lists have their own filters, written on their operation.\nThe code + label lists of the form fields are `GET /api/lookups/<kind>`.\n\n## Rate limits\n\n- **Agent Key:** at most `ERP_AGENT_RATE_LIMIT` calls per minute per key (600 by default). Beyond: 429\n  `{\"error\": \"rate_limited\"}` with the header `Retry-After` (the seconds left in the minute, 1 to 60).\n- **Throttle per IP address:** after `ERP_LOGIN_IP_ATTEMPTS` failed sign-ins (or second signatures) from one address\n  within `ERP_LOGIN_IP_MINUTES` minutes (20 in 10 by default), its sign-ins get 429 `{\"error\": \"too_many_attempts\"}`\n  until the window ends, with no `Retry-After` header. The wrong Agent Keys of an address are counted the same way, apart: past the limit its wrong\n  keys get 429 `too_many_attempts` (no longer 401). A valid key is looked up first and is never blocked by it.\n- **Account lockout:** `ERP_LOCKOUT_ATTEMPTS` wrong passwords in a row (5) lock the account for `ERP_LOCKOUT_MINUTES`\n  (15): 423 `locked`.\n- **Body size:** `ERP_MAX_CONTENT_LENGTH` bytes (10 MB): 413 `too_large`.\n\n## Request ids and retries\n\n- **`X-Request-Id`:** every answer carries one. Send your own (1 to 128 letters, digits and `._:-`) to follow a call\n  through PowerERP: it is kept as is, else PowerERP makes one. The audit log keeps it with the change, and the work\n  the change starts later carries it too. Quote it when you ask for support.\n- **`Idempotency-Key`:** the actions that say so take this header. Send a new key (a UUID) with each new request; if\n  you do not know whether a call went through (a timeout, a lost answer), send it again with the same key and the same\n  body: you get the first answer again (header `Idempotent-Replayed: true`) and nothing is done twice. The same key with\n  another request: 422 `idempotency_mismatch`; while the first call still runs: 409 `idempotency_in_progress` (retry a\n  moment later). An error answer does not keep the key: the request can be sent again with it. Keys are kept 48 hours.\n\n## Versions and stale copies\n\n- **`/api/v1`:** every route of `/api` also answers under `/api/v1` (`/api/v1/suppliers` is `/api/suppliers`: the\n  same handler, rights and answers). New routes are written under `/api/v1` only (they say so in their path). The\n  `/api` paths keep working for the screens and the integrations; prefer `/api/v1` in new clients. The PowerWARE\n  services keep their paths.\n- **`If-Match`:** a versioned document (the sales invoices, and the Sales v2 documents) has `iVersion` and is read\n  with an `ETag` header (`\"3\"`). Send it back in `If-Match` (or `iVersion` in the body) with a change: if another\n  request changed the document since, the change is refused with 409 `stale_version` (`detail`: the current version)\n  and nothing is saved. Read it again and retry. Without the header the change is not checked (the `/api` routes).\n\n## PowerWARE-compatible services\n\nThe services under `/cgi-bin/cgiip.exe/WService=wsbroker1/wm/custom/vol100/SkyAI/` copy the web services of the\nPowerWARE ERP, so that SkyAI reads suppliers, GL accounts, purchase orders and receptions, and creates invoices and\npurchase orders, the same way in PowerERP. They keep the **PowerWARE contract**:\n\n- Same paths, parameters, XML documents and **field names** (`cCode`, `ttPOheader`, `cNoFourn`...): they are never\n  renamed. The French names and messages are part of the contract.\n- The reads answer XML (`dsGLCC`, `dsPO`, `dsPOdetail`, `dsReceiving`...); `getGLaccounts.p` answers JSON when asked.\n- A missing parameter or a record not found answers JSON `{\"error\": \"<French message>\"}` with 400 / 404.\n- The invoice services answer **200** with an XML `dsOutput`: `ttInvoice` when the invoice is created, `ttError`\n  (with `cErreur`, the reason) when it is refused. A client must read the XML, not only the status.\n- A wrong method answers 405 and an unexpected error 500, both as an XML\n  `<dsOutput><ttError><cErreur>code</cErreur></ttError></dsOutput>`; a body too large 413 the same way.\n- Authentication: `X-API-Key: <ERP_API_KEY>`, or an Agent Key. A session cookie does not open them (401).\n"
  },
  "servers": [
   {
@@ -84,6 +84,22 @@
   {
    "name": "Platform: settings",
    "description": "The settings of the online service: read-only and purge days, billing grace days, notice before a new legal policy, the Turnstile site key, the platform mail sender (SES or SMTP) and the daily cap of business mails per company. A secret not sent is kept, `\"\"` clears it, it is never answered. Platform operator only: a session of a user with `platform_role = operator` (set by `flask platform-operator`); other users and every key get 403 `forbidden`."
+  },
+  {
+   "name": "Sign-up",
+   "description": "A new client signs up alone (decision 0038 §4): the request is checked and kept 24 hours, a link is mailed (`<ERP_PUBLIC_URL>/signup.html#verify=<token>`) and only its verification creates the account, its company (with the starter data: units, currencies, payment terms, Canadian tax codes), the main branch, the owner and the Free plan, in one transaction. Open routes (no session, no key). Online service only: a single-client server (`ERP_TENANCY=single`) or `ERP_SIGNUP=0` answers 403 `signup_closed`."
+  },
+  {
+   "name": "Onboarding",
+   "description": "The steps of a new company after the sign-up (decision 0040 §10), kept on the company so the wizard resumes where it stopped: `company` -> `needs` -> `plan` -> `first_session` -> `maestro` -> `done`. `GET /api/auth/me` gives `onboarding` (the step, `null` when done) to an administrator of the online service. The account administrator; open with no plan."
+  },
+  {
+   "name": "Account data",
+   "description": "The export of a company's data (Law 25 portability) and the closing of the account (decision 0038 §5). Open with no plan and while the account is suspended. The purge: a closed account the day after its closing; an account nobody signed in to for the platform's `inactive_purge_days` (365), mailed 30 and 7 days before. The account, its billing records and policy acceptances are kept; the business data goes."
+  },
+  {
+   "name": "My plan: trial and seats",
+   "description": "The 30-day Business trial of a company on the Free plan (no card, once per company), its notices on days 7, 23 and 28, its end back to Free (the features outside Free become read and export only; the seats over the Free limit are suspended, the owner always keeps one), and the seats of the company: who holds one, who is suspended, and the owner's choice. Online service only (`ERP_TENANCY=saas`); a single-client server answers 404 `not_found` (GET /api/account/trial: `{}`). Acts on the current company of the context (`X-Company`)."
   },
   {
    "name": "Legal policies",
@@ -203,6 +219,10 @@
     "Platform: plans",
     "Platform: accounts",
     "Platform: settings",
+    "Sign-up",
+    "Onboarding",
+    "Account data",
+    "My plan: trial and seats",
     "Legal policies",
     "Platform: legal policies",
     "General ledger",
@@ -274,7 +294,22 @@
   {
    "code": "module_read_only",
    "status": 403,
-   "meaning": "The plan of this module ended: its data can be read and exported, not changed, until the end of the read-only window (`field` = the module)."
+   "meaning": "The plan of this module ended: its data can be read and exported, not changed, until the end of the read-only window (`field` = the module, or the feature of the company's plan with `detail` = `{\"reason\": \"trial_expired\" | \"payment_failed\" | \"downgraded\" | \"plan_ended\"}`, decision 0040)."
+  },
+  {
+   "code": "upgrade_required",
+   "status": 403,
+   "meaning": "The company's plan does not include this feature (`field` = the feature, e.g. `sales.orders`; `detail` = `{\"plans\": [\"TEAM\"]}`, the cheapest plan that includes it): see My plan (decision 0040 §7; replaces `module_locked`, still answered for a company without a plan of decision 0040)."
+  },
+  {
+   "code": "feature_unavailable",
+   "status": 403,
+   "meaning": "The feature is not released yet (or is internal to the platform): no plan opens it (`field` = the feature)."
+  },
+  {
+   "code": "quota_exhausted",
+   "status": 409,
+   "meaning": "The meter of the company's plan is used up for the period (`field` = the meter: quotes, invoices, ai_runs; `detail` = `{\"meter\": \"invoices\", \"limit\": 5, \"used\": 5, \"resetsAt\": \"2027-01-01T05:00:00Z\", \"plans\": [\"TEAM\"]}`): nothing was done (an invoice stays a draft); it comes back at `resetsAt`, or with a higher plan (see My plan; decision 0040 §6)."
   },
   {
    "code": "account_suspended",
@@ -499,7 +534,32 @@
   {
    "code": "limit_reached",
    "status": 409,
-   "meaning": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys...; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable."
+   "meaning": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable."
+  },
+  {
+   "code": "not_reserved",
+   "status": 409,
+   "meaning": "The request id has no unit reserved (never reserved, or released): reserve it again."
+  },
+  {
+   "code": "trial_used",
+   "status": 409,
+   "meaning": "The company already had its Business trial (one per company)."
+  },
+  {
+   "code": "not_free",
+   "status": 409,
+   "meaning": "The trial starts only from the Free plan: the company is on a paid plan, in a trial, or has a checkout open."
+  },
+  {
+   "code": "trial_unavailable",
+   "status": 409,
+   "meaning": "No plan offers a trial (the operator has not published one)."
+  },
+  {
+   "code": "seat_suspended",
+   "status": 403,
+   "meaning": "The user's seat is suspended in every company of the account (over the plan's seats after a trial or a downgrade): the data is kept, the owner can give the seat back (My plan > Seats) or the company can pay."
   },
   {
    "code": "main_branch",
@@ -560,6 +620,31 @@
    "code": "captcha_unavailable",
    "status": 503,
    "meaning": "The captcha service did not answer: try again (fail closed)."
+  },
+  {
+   "code": "signup_closed",
+   "status": 403,
+   "meaning": "The sign-up is closed: a single-client server, or `ERP_SIGNUP=0`."
+  },
+  {
+   "code": "policies_not_published",
+   "status": 503,
+   "meaning": "The terms of service or the privacy policy has no version in effect yet: nobody can sign up before."
+  },
+  {
+   "code": "step_not_reached",
+   "status": 409,
+   "meaning": "The onboarding has not reached this step yet (`detail`: the current step)."
+  },
+  {
+   "code": "already_chosen",
+   "status": 409,
+   "meaning": "The first session was chosen already (`detail`: the choice made); it is chosen once."
+  },
+  {
+   "code": "expired",
+   "status": 410,
+   "meaning": "The file is no longer kept (an export is kept 7 days): export again."
   },
   {
    "code": "mail_failed",
@@ -1279,6 +1364,24 @@
           "summary": "Unknown user, wrong password, inactive user or user without a password (one answer for all)",
           "value": {
            "error": "bad_login"
+          }
+         }
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Forbidden.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "seat_suspended": {
+          "summary": "The user's seat is suspended in every company of the account (over the plan's seats after a trial or a downgrade): the data is kept, the owner can give the seat back (My plan > Seats) or the company can pay",
+          "value": {
+           "error": "seat_suspended"
           }
          }
         }
@@ -2055,7 +2158,7 @@
           }
          },
          "limit_reached/max_users": {
-          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys...; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
           "value": {
            "error": "limit_reached",
            "field": "max_users"
@@ -2477,7 +2580,7 @@
           }
          },
          "limit_reached/max_users": {
-          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys...; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
           "value": {
            "error": "limit_reached",
            "field": "max_users"
@@ -3948,7 +4051,7 @@
           }
          },
          "limit_reached/max_agent_keys": {
-          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys...; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
           "value": {
            "error": "limit_reached",
            "field": "max_agent_keys"
@@ -9034,7 +9137,7 @@
           }
          },
          "limit_reached/max_companies": {
-          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys...; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
           "value": {
            "error": "limit_reached",
            "field": "max_companies"
@@ -9430,7 +9533,7 @@
           }
          },
          "limit_reached/max_companies": {
-          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys...; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
           "value": {
            "error": "limit_reached",
            "field": "max_companies"
@@ -9874,7 +9977,7 @@
           }
          },
          "limit_reached/max_branches": {
-          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys...; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
           "value": {
            "error": "limit_reached",
            "field": "max_branches"
@@ -10293,7 +10396,7 @@
           }
          },
          "limit_reached/max_branches": {
-          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys...; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
           "value": {
            "error": "limit_reached",
            "field": "max_branches"
@@ -11215,6 +11318,171 @@
     "x-powererp-endpoint": "billing.account_plan"
    }
   },
+  "/api/account/capabilities": {
+   "get": {
+    "tags": [
+     "My plan"
+    ],
+    "summary": "Capabilities",
+    "description": "What the company's plan opens now (decision 0040 §7, §14): the subscription, every feature of the registry (`write`, `read` = read / export mode, `upgrade` = not in the plan, `unavailable` = not released, `forbidden` = the role), the cheapest plan that opens each `upgrade` feature, the limits (`limit: null` = unlimited) and the usage of the monthly meters; `screens` gives the same answer per menu entry (the 0038 plans of the account included), `screenFeatures` the feature of each entry and `plans` the names of the plans. The screens never decide: the server checks every call again. Single-client mode: every released feature is `write`, no subscription.\n\n**Access**\n\n- Session: any signed-in user\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "operationId": "getAccountCapabilities",
+    "parameters": [
+     {
+      "name": "lang",
+      "in": "query",
+      "description": "Language of the plan names: `fr` (default) or `en`.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "fr",
+        "en"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "company": {
+          "id": 31,
+          "name": "Érablière Nord inc."
+         },
+         "subscription": {
+          "plan": "FREE",
+          "kind": "tier",
+          "status": "active",
+          "interval": null,
+          "periodEnd": null,
+          "trialEndsAt": null,
+          "trialAvailable": true,
+          "readOnlyReason": null,
+          "pendingChange": null,
+          "cancelAtPeriodEnd": false
+         },
+         "features": {
+          "sales.quotes": "write",
+          "sales.orders": "upgrade",
+          "module.37": "unavailable",
+          "module.13": "upgrade"
+         },
+         "upgrade": {
+          "sales.orders": [
+           "TEAM"
+          ],
+          "module.13": [
+           "BUSINESS"
+          ]
+         },
+         "limits": {
+          "seats": {
+           "limit": 1,
+           "used": 1
+          },
+          "warehouses": {
+           "limit": 1,
+           "used": 1
+          },
+          "contacts": {
+           "limit": 100,
+           "used": 97
+          },
+          "branches": {
+           "limit": 1,
+           "used": 1
+          }
+         },
+         "usage": {
+          "quotes": {
+           "allowance": 10,
+           "used": 4,
+           "reserved": 0,
+           "remaining": 6,
+           "resetsAt": "2027-01-01T05:00:00Z",
+           "warning": false
+          },
+          "ai_runs": {
+           "allowance": 3,
+           "used": 1,
+           "reserved": 0,
+           "remaining": 2,
+           "resetsAt": "2027-01-01T05:00:00Z",
+           "warning": false,
+           "packs": []
+          }
+         },
+         "screens": {
+          "sales.invoices": "write",
+          "pur.po": "upgrade",
+          "admin.companies": "write"
+         },
+         "screenFeatures": {
+          "sales.invoices": "sales.invoices",
+          "pur.po": "module.13",
+          "admin.companies": "module.01"
+         },
+         "plans": {
+          "FREE": "Gratuit",
+          "TEAM": "Équipe",
+          "BUSINESS": "Opérations",
+          "INDUSTRY": "Industrie"
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "description": "Forbidden.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "no_branch": {
+          "summary": "The user has no active branch left that it may use: only the account routes answer (decision 0038)",
+          "value": {
+           "error": "no_branch"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": []
+     },
+     {
+      "AgentKey": []
+     },
+     {
+      "ApiKey": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "any signed-in user",
+     "agentKey": "allowed",
+     "apiKey": "allowed"
+    },
+    "x-powererp-endpoint": "capabilities.account_capabilities"
+   }
+  },
   "/api/account/plan/request": {
    "post": {
     "tags": [
@@ -11364,6 +11632,158 @@
      "apiKey": "refused: 403 `forbidden` (administrator routes)"
     },
     "x-powererp-endpoint": "billing.account_plan_request"
+   }
+  },
+  "/api/account/usage": {
+   "get": {
+    "tags": [
+     "My plan"
+    ],
+    "summary": "Usage of the plan",
+    "description": "The meters of the current company's plan (decision 0040 §6): `usage` per meter (`quotes`, `invoices`, `ai_runs`; a meter the plan does not meter is left out) with its allowance, used, reserved, remaining, reset instant and `warning` (80% or more taken: the in-app flag); `limits` (the count limits, e.g. the Free plan's 100 active contacts); the buckets of now (included, then the run packs) and the events, newest first, paged. Periods: Free = calendar month in the company's time zone; paid = the monthly anniversary of the billing anchor; trial = the trial. Open to every user of the company. In single-client mode (`ERP_TENANCY=single`) nothing is metered: empty lists.\n\n**Access**\n\n- Session: any signed-in user\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "operationId": "getAccountUsage",
+    "parameters": [
+     {
+      "name": "meter",
+      "in": "query",
+      "description": "Only this meter.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "quotes",
+        "invoices",
+        "ai_runs"
+       ]
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "description": "Page of the events (from 1).",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "description": "Events per page (1 to 500, default 25).",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "usage": {
+          "ai_runs": {
+           "allowance": 600,
+           "used": 80,
+           "reserved": 1,
+           "remaining": 519,
+           "resetsAt": "2027-01-15T05:00:00Z",
+           "warning": false,
+           "packs": [
+            {
+             "allowance": 100,
+             "used": 0,
+             "reserved": 0,
+             "expiresAt": "2027-01-15T05:00:00Z"
+            }
+           ]
+          }
+         },
+         "limits": {},
+         "buckets": [
+          {
+           "meter": "ai_runs",
+           "source": "paid",
+           "periodStart": "2026-12-15T05:00:00Z",
+           "periodEnd": "2027-01-15T05:00:00Z",
+           "allowance": 500,
+           "used": 80,
+           "reserved": 1
+          },
+          {
+           "meter": "ai_runs",
+           "source": "pack",
+           "periodStart": "2026-12-20T14:00:00Z",
+           "periodEnd": "2027-01-15T05:00:00Z",
+           "allowance": 100,
+           "used": 0,
+           "reserved": 0
+          }
+         ],
+         "events": [
+          {
+           "meter": "ai_runs",
+           "requestId": "run-7f3c",
+           "state": "consumed",
+           "refType": "",
+           "refId": "",
+           "at": "2026-12-21T15:04:00Z"
+          }
+         ],
+         "total": 81,
+         "page": 1,
+         "size": 25
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "422": {
+      "description": "Unprocessable Content.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_choice/meter": {
+          "summary": "The value is not one of the allowed values",
+          "value": {
+           "error": "invalid_choice",
+           "field": "meter"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": []
+     },
+     {
+      "AgentKey": []
+     },
+     {
+      "ApiKey": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "any signed-in user",
+     "agentKey": "allowed",
+     "apiKey": "allowed"
+    },
+    "x-powererp-endpoint": "usage.account_usage"
    }
   },
   "/api/platform/modules": {
@@ -13448,6 +13868,11 @@
          "billingGraceDays": 7,
          "policyNoticeDays": 30,
          "mailDailyCap": 2000,
+         "inactivePurgeDays": 365,
+         "inactivePurgeNoticeDays": [
+          30,
+          7
+         ],
          "turnstileSiteKey": "",
          "turnstileSecretSet": false,
          "mail": {
@@ -13520,6 +13945,17 @@
          },
          "mailDailyCap": {
           "type": "integer"
+         },
+         "inactivePurgeDays": {
+          "type": "integer",
+          "description": "30 to 3650: days without any member login before the account's data is purged (decision 0040 §8)"
+         },
+         "inactivePurgeNoticeDays": {
+          "type": "array",
+          "items": {
+           "type": "integer"
+          },
+          "description": "the notices before that purge, days ahead (at most 5, 1 to 3650)"
          },
          "turnstileSiteKey": {
           "type": "string"
@@ -13594,6 +14030,11 @@
          "billingGraceDays": 7,
          "policyNoticeDays": 30,
          "mailDailyCap": 2000,
+         "inactivePurgeDays": 365,
+         "inactivePurgeNoticeDays": [
+          30,
+          7
+         ],
          "turnstileSiteKey": "",
          "turnstileSecretSet": false,
          "mail": {
@@ -13660,6 +14101,20 @@
           "value": {
            "error": "invalid_value",
            "field": "mailDailyCap"
+          }
+         },
+         "invalid_value/inactivePurgeDays": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "inactivePurgeDays"
+          }
+         },
+         "invalid_value/inactivePurgeNoticeDays": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "inactivePurgeNoticeDays"
           }
          },
          "invalid_value/mail": {
@@ -13919,6 +14374,2057 @@
      "apiKey": "refused: 403 `forbidden`"
     },
     "x-powererp-endpoint": "billing.platform_mail_test"
+   }
+  },
+  "/api/public/config": {
+   "get": {
+    "tags": [
+     "Sign-up"
+    ],
+    "summary": "Public configuration",
+    "description": "What the public pages need: is the sign-up open, the Cloudflare Turnstile site key (`\"\"`: no captcha), the languages.\n\n**Access**\n\n- Session: open: no authentication\n- Agent Key: open: no authentication\n- `X-API-Key`: open: no authentication",
+    "operationId": "getPublicConfig",
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "signup": true,
+         "turnstileSiteKey": "",
+         "langs": [
+          "fr",
+          "en"
+         ]
+        }
+       }
+      }
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {}
+    ],
+    "x-powererp-access": {
+     "session": "open: no authentication",
+     "agentKey": "open: no authentication",
+     "apiKey": "open: no authentication"
+    },
+    "x-powererp-endpoint": "signup.public_config"
+   }
+  },
+  "/api/signup": {
+   "post": {
+    "tags": [
+     "Sign-up"
+    ],
+    "summary": "Sign up",
+    "description": "The request of a new account: checked (password policy, policies accepted: the versions in effect of `GET /api/legal/terms` and `/privacy`, captcha when configured), kept, and the link mailed. The same answer when the e-mail already has an account (it gets an \"you already have an account\" e-mail instead) or got 3 links this hour (nothing sent). Throttled per address (`ERP_SIGNUP_IP_ATTEMPTS`, 5 per `ERP_LOGIN_IP_MINUTES`).\n\n**Access**\n\n- Session: open: no authentication\n- Agent Key: open: no authentication\n- `X-API-Key`: open: no authentication",
+    "operationId": "postSignup",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "companyName": {
+          "type": "string"
+         },
+         "province": {
+          "type": "string",
+          "description": "QC (default), ON, ..."
+         },
+         "name": {
+          "type": "string"
+         },
+         "email": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string"
+         },
+         "lang": {
+          "type": "string",
+          "enum": [
+           "fr",
+           "en"
+          ]
+         },
+         "locale": {
+          "type": "string",
+          "enum": [
+           "fr",
+           "en"
+          ]
+         },
+         "accepted": {
+          "type": "array",
+          "items": {
+           "type": "object"
+          },
+          "description": "[{policy, version}]"
+         },
+         "marketingConsent": {
+          "type": "boolean"
+         },
+         "captcha": {
+          "type": "string",
+          "description": "the Turnstile token"
+         }
+        },
+        "required": [
+         "companyName",
+         "name",
+         "email",
+         "password",
+         "accepted"
+        ]
+       },
+       "example": {
+        "companyName": "Érablière Nord inc.",
+        "province": "QC",
+        "name": "Marie Tremblay",
+        "email": "marie@erabliere.example",
+        "password": "Sirop-d-erable-2027",
+        "lang": "fr",
+        "locale": "fr",
+        "accepted": [
+         {
+          "policy": "terms",
+          "version": 1
+         },
+         {
+          "policy": "privacy",
+          "version": 1
+         }
+        ],
+        "marketingConsent": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "status": "verification_sent"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad Request.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_body": {
+          "summary": "The body is not a JSON object (or a part of it has the wrong shape, see `field`)",
+          "value": {
+           "error": "invalid_body"
+          }
+         }
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Forbidden.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "signup_closed": {
+          "summary": "The sign-up is closed: a single-client server, or `ERP_SIGNUP=0`",
+          "value": {
+           "error": "signup_closed"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "description": "Unprocessable Content.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "required/companyName": {
+          "summary": "A required field (or query parameter) is empty",
+          "value": {
+           "error": "required",
+           "field": "companyName"
+          }
+         },
+         "required/email": {
+          "summary": "A required field (or query parameter) is empty",
+          "value": {
+           "error": "required",
+           "field": "email"
+          }
+         },
+         "invalid_value/email": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "email"
+          }
+         },
+         "invalid_choice/province": {
+          "summary": "The value is not one of the allowed values",
+          "value": {
+           "error": "invalid_choice",
+           "field": "province"
+          }
+         },
+         "password_short/password": {
+          "summary": "The password is too short (`detail`: the minimum length)",
+          "value": {
+           "error": "password_short",
+           "field": "password",
+           "detail": "10"
+          }
+         },
+         "password_weak/password": {
+          "summary": "The password is the user name, or one character repeated",
+          "value": {
+           "error": "password_weak",
+           "field": "password"
+          }
+         },
+         "policy_acceptance_required/accepted": {
+          "summary": "A newer version of the terms of service or the privacy policy must be accepted first (`detail`: the `[{policy, version}]` to accept; 422 with `field` `accepted` when an invitation does not accept them)",
+          "value": {
+           "error": "policy_acceptance_required",
+           "field": "accepted"
+          }
+         },
+         "captcha_failed/captcha": {
+          "summary": "The captcha (Cloudflare Turnstile) token is missing or refused",
+          "value": {
+           "error": "captcha_failed",
+           "field": "captcha"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/TooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     },
+     "503": {
+      "description": "Service Unavailable.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "policies_not_published": {
+          "summary": "The terms of service or the privacy policy has no version in effect yet: nobody can sign up before",
+          "value": {
+           "error": "policies_not_published"
+          }
+         },
+         "mail_not_configured": {
+          "summary": "No mail sender is configured (the platform sender, the company's server, or `ERP_PUBLIC_URL` for the links; `detail` names a missing server setting); nothing was written",
+          "value": {
+           "error": "mail_not_configured"
+          }
+         },
+         "captcha_unavailable": {
+          "summary": "The captcha service did not answer: try again (fail closed)",
+          "value": {
+           "error": "captcha_unavailable"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {}
+    ],
+    "x-powererp-access": {
+     "session": "open: no authentication",
+     "agentKey": "open: no authentication",
+     "apiKey": "open: no authentication"
+    },
+    "x-powererp-endpoint": "signup.signup"
+   }
+  },
+  "/api/signup/resend": {
+   "post": {
+    "tags": [
+     "Sign-up"
+    ],
+    "summary": "Send the link again",
+    "description": "A new 24-hour link for the newest open request of the e-mail; the same answer whatever the e-mail.\n\n**Access**\n\n- Session: open: no authentication\n- Agent Key: open: no authentication\n- `X-API-Key`: open: no authentication",
+    "operationId": "postSignupResend",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string"
+         },
+         "captcha": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "email"
+        ]
+       },
+       "example": {
+        "email": "marie@erabliere.example"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "status": "verification_sent"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad Request.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_body": {
+          "summary": "The body is not a JSON object (or a part of it has the wrong shape, see `field`)",
+          "value": {
+           "error": "invalid_body"
+          }
+         }
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Forbidden.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "signup_closed": {
+          "summary": "The sign-up is closed: a single-client server, or `ERP_SIGNUP=0`",
+          "value": {
+           "error": "signup_closed"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "description": "Unprocessable Content.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "required/email": {
+          "summary": "A required field (or query parameter) is empty",
+          "value": {
+           "error": "required",
+           "field": "email"
+          }
+         },
+         "invalid_value/email": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "email"
+          }
+         },
+         "captcha_failed/captcha": {
+          "summary": "The captcha (Cloudflare Turnstile) token is missing or refused",
+          "value": {
+           "error": "captcha_failed",
+           "field": "captcha"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/TooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     },
+     "503": {
+      "description": "Service Unavailable.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "mail_not_configured": {
+          "summary": "No mail sender is configured (the platform sender, the company's server, or `ERP_PUBLIC_URL` for the links; `detail` names a missing server setting); nothing was written",
+          "value": {
+           "error": "mail_not_configured"
+          }
+         },
+         "captcha_unavailable": {
+          "summary": "The captcha service did not answer: try again (fail closed)",
+          "value": {
+           "error": "captcha_unavailable"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {}
+    ],
+    "x-powererp-access": {
+     "session": "open: no authentication",
+     "agentKey": "open: no authentication",
+     "apiKey": "open: no authentication"
+    },
+    "x-powererp-endpoint": "signup.resend"
+   }
+  },
+  "/api/signup/verify": {
+   "post": {
+    "tags": [
+     "Sign-up"
+    ],
+    "summary": "Verify the e-mail",
+    "description": "Creates the account and signs its owner in (201). The same link verified again (a refresh, a retry) answers 200 with the same rows and creates nothing (QA-25). The owner then goes through the onboarding (`onboarding.step`).\n\n**Access**\n\n- Session: open: no authentication\n- Agent Key: open: no authentication\n- `X-API-Key`: open: no authentication",
+    "operationId": "postSignupVerify",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "token"
+        ]
+       },
+       "example": {
+        "token": "kJ3...the token of the link"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "account": {
+          "id": 12,
+          "name": "Érablière Nord inc."
+         },
+         "company": {
+          "id": 31,
+          "code": "ERABLIEREN",
+          "name": "Érablière Nord inc."
+         },
+         "branch": {
+          "id": 44,
+          "code": "ERABLIEREN",
+          "name": "Siège social"
+         },
+         "user": {
+          "id": 87,
+          "username": "marie",
+          "name": "Marie Tremblay",
+          "email": "marie@erabliere.example"
+         },
+         "onboarding": {
+          "step": "company"
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad Request.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_body": {
+          "summary": "The body is not a JSON object (or a part of it has the wrong shape, see `field`)",
+          "value": {
+           "error": "invalid_body"
+          }
+         }
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Forbidden.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "signup_closed": {
+          "summary": "The sign-up is closed: a single-client server, or `ERP_SIGNUP=0`",
+          "value": {
+           "error": "signup_closed"
+          }
+         }
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Conflict.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "duplicate/email": {
+          "summary": "A record with this key already exists (or a value is repeated in a list)",
+          "value": {
+           "error": "duplicate",
+           "field": "email"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "description": "Unprocessable Content.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_token/token": {
+          "summary": "The link's token is unknown, used or expired (one answer for all): ask for a new link",
+          "value": {
+           "error": "invalid_token",
+           "field": "token"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {}
+    ],
+    "x-powererp-access": {
+     "session": "open: no authentication",
+     "agentKey": "open: no authentication",
+     "apiKey": "open: no authentication"
+    },
+    "x-powererp-endpoint": "signup.verify"
+   }
+  },
+  "/api/account/onboarding": {
+   "get": {
+    "tags": [
+     "Onboarding"
+    ],
+    "summary": "Onboarding state",
+    "description": "The current step, the answers so far, the choices, and the plan recommended from the needs (`null` before the needs step). The recommendation never buys anything.\n\n**Access**\n\n- Session: the administrator role only (403 `forbidden` for other roles)\n- Agent Key: allowed (a key acts as an administrator)\n- `X-API-Key`: refused: 403 `forbidden` (administrator routes)",
+    "operationId": "getAccountOnboarding",
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "step": "needs",
+         "steps": [
+          "company",
+          "needs",
+          "plan",
+          "first_session",
+          "maestro"
+         ],
+         "done": false,
+         "company": {
+          "name": "Érablière Nord inc.",
+          "country": "CA",
+          "province": "QC",
+          "timezone": "America/Toronto",
+          "currency": "CAD",
+          "lang": "fr",
+          "industry": "",
+          "staffRange": "",
+          "needs": [],
+          "firstObjective": ""
+         },
+         "firstSession": "",
+         "recommendation": null,
+         "choices": {
+          "provinces": [
+           "QC",
+           "ON",
+           "NB",
+           "NS",
+           "PE",
+           "NL",
+           "MB",
+           "SK",
+           "AB",
+           "BC",
+           "YT",
+           "NT",
+           "NU"
+          ],
+          "timezones": [
+           "America/Toronto",
+           "America/Halifax",
+           "America/Vancouver"
+          ],
+          "currencies": [
+           "CAD",
+           "USD"
+          ],
+          "langs": [
+           "fr",
+           "en"
+          ],
+          "industries": [
+           "services",
+           "retail",
+           "manufacturing",
+           "other"
+          ],
+          "staffRanges": [
+           "1",
+           "2-5",
+           "6-10",
+           "11-20",
+           "21-50",
+           "51+"
+          ],
+          "needs": [
+           "contacts",
+           "quotes",
+           "invoicing",
+           "inventory",
+           "manufacturing"
+          ],
+          "plans": [
+           "free",
+           "trial",
+           "subscribe",
+           "contact"
+          ],
+          "firstSessions": [
+           "clean",
+           "demo"
+          ]
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "description": "Not Found.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "not_found": {
+          "summary": "No record with this key, or no such route (also an unknown action in the path)",
+          "value": {
+           "error": "not_found"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": []
+     },
+     {
+      "AgentKey": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "the administrator role only (403 `forbidden` for other roles)",
+     "agentKey": "allowed (a key acts as an administrator)",
+     "apiKey": "refused: 403 `forbidden` (administrator routes)"
+    },
+    "x-powererp-endpoint": "account.onboarding_state"
+   }
+  },
+  "/api/account/onboarding/{step}": {
+   "put": {
+    "tags": [
+     "Onboarding"
+    ],
+    "summary": "Save a step",
+    "description": "The answers of a step; the company moves to the next step (never back; a step reached may be saved again). `company`: `{name, country: CA, province, timezone, currency, lang}`; `needs`: `{industry, staffRange, needs: [...], firstObjective}`; `plan`: `{choice: free | trial | subscribe | contact}` (recorded only: the plan picker does it); `first_session`: `{choice: clean | demo}` (demo loads the demo data in this company and marks the account as a demo; chosen once); `maestro`: `{}`. Answers the state, as GET. Once the wizard is `done` (and for every company made before the sign-up) every save answers 409 `invalid_status` (detail `done`); after the demo first session the `company` step is closed (detail `first_session`). A signed-in person only (an Agent Key gets 403); 404 outside the online service.\n\n**Access**\n\n- Session: a signed-in administrator only (403 `forbidden` for other roles)\n- Agent Key: refused: 403 `forbidden` (a signed-in administrator only)\n- `X-API-Key`: refused: 403 `forbidden`",
+    "operationId": "putAccountOnboardingByStep",
+    "parameters": [
+     {
+      "name": "step",
+      "in": "path",
+      "required": true,
+      "description": "The `step` of the record.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "company",
+        "needs",
+        "plan",
+        "first_session",
+        "maestro"
+       ]
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "choice": {
+          "type": "string"
+         },
+         "needs": {
+          "type": "array",
+          "items": {
+           "type": "object"
+          }
+         },
+         "industry": {
+          "type": "string"
+         },
+         "staffRange": {
+          "type": "string"
+         }
+        }
+       },
+       "example": {
+        "industry": "manufacturing",
+        "staffRange": "6-10",
+        "needs": [
+         "quotes",
+         "inventory"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "step": "plan",
+         "steps": [
+          "company",
+          "needs",
+          "plan",
+          "first_session",
+          "maestro"
+         ],
+         "done": false,
+         "company": {
+          "name": "Érablière Nord inc.",
+          "country": "CA",
+          "province": "QC",
+          "timezone": "America/Toronto",
+          "currency": "CAD",
+          "lang": "fr",
+          "industry": "",
+          "staffRange": "",
+          "needs": [],
+          "firstObjective": ""
+         },
+         "firstSession": "",
+         "recommendation": {
+          "plan": "BUSINESS",
+          "categories": [
+           "sales",
+           "supply"
+          ],
+          "seats": 10,
+          "extraSeats": 0,
+          "assisted": false,
+          "needs": {
+           "quotes": "FREE",
+           "inventory": "BUSINESS"
+          },
+          "coming": []
+         },
+         "choices": {
+          "provinces": [
+           "QC",
+           "ON",
+           "NB",
+           "NS",
+           "PE",
+           "NL",
+           "MB",
+           "SK",
+           "AB",
+           "BC",
+           "YT",
+           "NT",
+           "NU"
+          ],
+          "timezones": [
+           "America/Toronto",
+           "America/Halifax",
+           "America/Vancouver"
+          ],
+          "currencies": [
+           "CAD",
+           "USD"
+          ],
+          "langs": [
+           "fr",
+           "en"
+          ],
+          "industries": [
+           "services",
+           "retail",
+           "manufacturing",
+           "other"
+          ],
+          "staffRanges": [
+           "1",
+           "2-5",
+           "6-10",
+           "11-20",
+           "21-50",
+           "51+"
+          ],
+          "needs": [
+           "contacts",
+           "quotes",
+           "invoicing",
+           "inventory",
+           "manufacturing"
+          ],
+          "plans": [
+           "free",
+           "trial",
+           "subscribe",
+           "contact"
+          ],
+          "firstSessions": [
+           "clean",
+           "demo"
+          ]
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad Request.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_body": {
+          "summary": "The body is not a JSON object (or a part of it has the wrong shape, see `field`)",
+          "value": {
+           "error": "invalid_body"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "$ref": "#/components/responses/ForbiddenOrCsrf"
+     },
+     "404": {
+      "description": "Not Found.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "not_found": {
+          "summary": "No record with this key, or no such route (also an unknown action in the path)",
+          "value": {
+           "error": "not_found"
+          }
+         }
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Conflict.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "step_not_reached/step": {
+          "summary": "The onboarding has not reached this step yet (`detail`: the current step)",
+          "value": {
+           "error": "step_not_reached",
+           "field": "step"
+          }
+         },
+         "invalid_status": {
+          "summary": "The document's status does not allow this action",
+          "value": {
+           "error": "invalid_status"
+          }
+         },
+         "already_chosen/choice": {
+          "summary": "The first session was chosen already (`detail`: the choice made); it is chosen once",
+          "value": {
+           "error": "already_chosen",
+           "field": "choice"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "description": "Unprocessable Content.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "required/needs": {
+          "summary": "A required field (or query parameter) is empty",
+          "value": {
+           "error": "required",
+           "field": "needs"
+          }
+         },
+         "invalid_choice/needs": {
+          "summary": "The value is not one of the allowed values",
+          "value": {
+           "error": "invalid_choice",
+           "field": "needs"
+          }
+         },
+         "invalid_choice/province": {
+          "summary": "The value is not one of the allowed values",
+          "value": {
+           "error": "invalid_choice",
+           "field": "province"
+          }
+         },
+         "invalid_choice/timezone": {
+          "summary": "The value is not one of the allowed values",
+          "value": {
+           "error": "invalid_choice",
+           "field": "timezone"
+          }
+         },
+         "invalid_choice/choice": {
+          "summary": "The value is not one of the allowed values",
+          "value": {
+           "error": "invalid_choice",
+           "field": "choice"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": [],
+      "Csrf": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "a signed-in administrator only (403 `forbidden` for other roles)",
+     "agentKey": "refused: 403 `forbidden` (a signed-in administrator only)",
+     "apiKey": "refused: 403 `forbidden`"
+    },
+    "x-powererp-endpoint": "account.onboarding_save"
+   }
+  },
+  "/api/account/exports": {
+   "get": {
+    "tags": [
+     "Account data"
+    ],
+    "summary": "List the exports",
+    "description": "The exports of the account, newest first (`queued`, `ready`, `failed`, `expired` after 7 days).\n\n**Access**\n\n- Session: any signed-in user\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "operationId": "getAccountExports",
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "object"
+         }
+        },
+        "example": [
+         {
+          "id": 5,
+          "companyId": 31,
+          "status": "ready",
+          "size": 48213,
+          "requestedBy": "marie",
+          "createdAt": "2027-03-02T14:00:00+00:00",
+          "expiresAt": "2027-03-09T14:01:00+00:00"
+         }
+        ]
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": []
+     },
+     {
+      "AgentKey": []
+     },
+     {
+      "ApiKey": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "any signed-in user",
+     "agentKey": "allowed",
+     "apiKey": "allowed"
+    },
+    "x-powererp-endpoint": "account.exports_list"
+   },
+   "post": {
+    "tags": [
+     "Account data"
+    ],
+    "summary": "Export a company",
+    "description": "Queues the export of a company of the account (the current one by default): a zip with one `.xlsx` per table, `data.json` and `account.json`, built within a minute. One at a time per account. The account administrator.\n\n**Access**\n\n- Session: the administrator role only (403 `forbidden` for other roles)\n- Agent Key: allowed (a key acts as an administrator)\n- `X-API-Key`: refused: 403 `forbidden` (administrator routes)",
+    "operationId": "postAccountExports",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "companyId": {
+          "type": "integer"
+         }
+        }
+       },
+       "example": {
+        "companyId": 31
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "id": 6,
+         "status": "queued"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad Request.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_body": {
+          "summary": "The body is not a JSON object (or a part of it has the wrong shape, see `field`)",
+          "value": {
+           "error": "invalid_body"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "$ref": "#/components/responses/ForbiddenOrCsrf"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "description": "Unprocessable Content.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_value/companyId": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "companyId"
+          }
+         },
+         "unknown_ref/companyId": {
+          "summary": "The value names a record that does not exist (a supplier, a product, a step...)",
+          "value": {
+           "error": "unknown_ref",
+           "field": "companyId"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Too Many Requests.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "too_many_attempts": {
+          "summary": "Too many failed sign-ins (or wrong Agent Keys) from this address: wait `ERP_LOGIN_IP_MINUTES` minutes (no `Retry-After` header)",
+          "value": {
+           "error": "too_many_attempts"
+          }
+         },
+         "rate_limited": {
+          "summary": "The Agent Key made more than `ERP_AGENT_RATE_LIMIT` calls this minute; the `Retry-After` header gives the seconds to wait",
+          "value": {
+           "error": "rate_limited"
+          }
+         }
+        }
+       }
+      },
+      "headers": {
+       "Retry-After": {
+        "$ref": "#/components/headers/RetryAfter"
+       }
+      }
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": [],
+      "Csrf": []
+     },
+     {
+      "AgentKey": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "the administrator role only (403 `forbidden` for other roles)",
+     "agentKey": "allowed (a key acts as an administrator)",
+     "apiKey": "refused: 403 `forbidden` (administrator routes)"
+    },
+    "x-powererp-endpoint": "account.export_create"
+   }
+  },
+  "/api/account/exports/{export_id}/file": {
+   "get": {
+    "tags": [
+     "Account data"
+    ],
+    "summary": "Download an export",
+    "description": "The zip of a ready export of the account (kept 7 days). The account administrator.\n\n**Access**\n\n- Session: the administrator role only (403 `forbidden` for other roles)\n- Agent Key: allowed (a key acts as an administrator)\n- `X-API-Key`: refused: 403 `forbidden` (administrator routes)",
+    "operationId": "getAccountExportsByExportIdFile",
+    "parameters": [
+     {
+      "name": "export_id",
+      "in": "path",
+      "required": true,
+      "description": "The `export_id` of the record.",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/zip": {
+        "schema": {
+         "type": "string"
+        },
+        "example": "(the zip file)"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "description": "Not Found.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "not_found": {
+          "summary": "No record with this key, or no such route (also an unknown action in the path)",
+          "value": {
+           "error": "not_found"
+          }
+         }
+        }
+       }
+      }
+     },
+     "410": {
+      "description": "Gone.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "expired": {
+          "summary": "The file is no longer kept (an export is kept 7 days): export again",
+          "value": {
+           "error": "expired"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": []
+     },
+     {
+      "AgentKey": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "the administrator role only (403 `forbidden` for other roles)",
+     "agentKey": "allowed (a key acts as an administrator)",
+     "apiKey": "refused: 403 `forbidden` (administrator routes)"
+    },
+    "x-powererp-endpoint": "account.export_file"
+   }
+  },
+  "/api/account/close": {
+   "post": {
+    "tags": [
+     "Account data"
+    ],
+    "summary": "Close the account",
+    "description": "The account administrator, signed in (a session: keys get 403), types the account's name to confirm. The account becomes `closing` (reads and the account area only), its administrators are mailed, and its data is purged on `purgeOn` (export it before).\n\n**Access**\n\n- Session: a signed-in administrator only (403 `forbidden` for other roles)\n- Agent Key: refused: 403 `forbidden` (a signed-in administrator only)\n- `X-API-Key`: refused: 403 `forbidden`",
+    "operationId": "postAccountClose",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "confirm": {
+          "type": "string",
+          "description": "the account's name"
+         }
+        },
+        "required": [
+         "confirm"
+        ]
+       },
+       "example": {
+        "confirm": "Érablière Nord inc."
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "status": "closing",
+         "purgeOn": "2027-03-02"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad Request.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_body": {
+          "summary": "The body is not a JSON object (or a part of it has the wrong shape, see `field`)",
+          "value": {
+           "error": "invalid_body"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "$ref": "#/components/responses/ForbiddenOrCsrf"
+     },
+     "404": {
+      "description": "Not Found.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "not_found": {
+          "summary": "No record with this key, or no such route (also an unknown action in the path)",
+          "value": {
+           "error": "not_found"
+          }
+         }
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Conflict.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_status": {
+          "summary": "The document's status does not allow this action",
+          "value": {
+           "error": "invalid_status"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "description": "Unprocessable Content.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_value/confirm": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "confirm"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": [],
+      "Csrf": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "a signed-in administrator only (403 `forbidden` for other roles)",
+     "agentKey": "refused: 403 `forbidden` (a signed-in administrator only)",
+     "apiKey": "refused: 403 `forbidden`"
+    },
+    "x-powererp-endpoint": "account.close"
+   }
+  },
+  "/api/account/trial": {
+   "get": {
+    "tags": [
+     "My plan: trial and seats"
+    ],
+    "summary": "Trial status",
+    "description": "Every user: the tier of the company (`plan`, `kind` `tier` or `trial`, `status`), whether the owner can start a trial (`trialAvailable`), the trial when there is one (`status` `trialing`, `expired` or `converted`; `daysLeft`, the last notice sent `d7` / `d23` / `d28` for the banner, the trial's runs), the read / export mode after it (`readOnlyReason` `trial_expired` until `readOnlyUntil`) and the seats (their `members` and `ownerId` for an administrator only).\n\n**Access**\n\n- Session: any signed-in user\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "operationId": "getAccountTrial",
+    "parameters": [
+     {
+      "name": "lang",
+      "in": "query",
+      "description": "Language of the plan names: `fr` (default) or `en`.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "fr",
+        "en"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "plan": "BUSINESS",
+         "planName": "Opérations",
+         "kind": "trial",
+         "status": "trialing",
+         "trialAvailable": false,
+         "trial": {
+          "plan": "BUSINESS",
+          "planName": "Opérations",
+          "status": "trialing",
+          "startedAt": "2026-12-22T15:04:00Z",
+          "endsAt": "2027-01-21T15:04:00Z",
+          "endedAt": null,
+          "daysLeft": 7,
+          "notice": "d23",
+          "aiRuns": {
+           "allowance": 30,
+           "used": 4,
+           "reserved": 0
+          }
+         },
+         "readOnlyReason": null,
+         "readOnlyUntil": null,
+         "seats": {
+          "limit": 10,
+          "used": 2,
+          "suspended": 0,
+          "choiceNeeded": false,
+          "ownerId": 1,
+          "members": [
+           {
+            "userId": 1,
+            "username": "marie",
+            "name": "Marie Tremblay",
+            "email": "marie@erabliere-nord.ca",
+            "lastLogin": "2027-01-20T13:02:00Z",
+            "owner": true,
+            "seatState": "active",
+            "suspendedReason": null
+           },
+           {
+            "userId": 8,
+            "username": "luc",
+            "name": "Luc Gagnon",
+            "email": "luc@erabliere-nord.ca",
+            "lastLogin": "2027-01-19T18:40:00Z",
+            "owner": false,
+            "seatState": "suspended",
+            "suspendedReason": "trial_expired"
+           }
+          ]
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": []
+     },
+     {
+      "AgentKey": []
+     },
+     {
+      "ApiKey": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "any signed-in user",
+     "agentKey": "allowed",
+     "apiKey": "allowed"
+    },
+    "x-powererp-endpoint": "trial.trial_status"
+   },
+   "post": {
+    "tags": [
+     "My plan: trial and seats"
+    ],
+    "summary": "Start the Business trial",
+    "description": "The account administrator (a person) starts the trial of the current company: the Free subscription ends (event `replaced`), a `trial` subscription `trialing` on the published Business version (10 seats, 2 warehouses, agents A1-A6), and a separate bucket of 30 AI runs for the whole trial (no pack, no extra seat or warehouse). The Free buckets of the month are kept for after the trial. Answers 201.\n\n**Access**\n\n- Session: a signed-in administrator only (403 `forbidden` for other roles)\n- Agent Key: refused: 403 `forbidden` (a signed-in administrator only)\n- `X-API-Key`: refused: 403 `forbidden`",
+    "operationId": "postAccountTrial",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {}
+       },
+       "example": {}
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "plan": "BUSINESS",
+         "status": "trialing",
+         "startedAt": "2026-12-22T15:04:00Z",
+         "endsAt": "2027-01-21T15:04:00Z",
+         "aiRuns": {
+          "allowance": 30,
+          "used": 0
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad Request.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_body": {
+          "summary": "The body is not a JSON object (or a part of it has the wrong shape, see `field`)",
+          "value": {
+           "error": "invalid_body"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "$ref": "#/components/responses/ForbiddenOrCsrf"
+     },
+     "404": {
+      "description": "Not Found.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "not_found": {
+          "summary": "No record with this key, or no such route (also an unknown action in the path)",
+          "value": {
+           "error": "not_found"
+          }
+         }
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Conflict.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "trial_used": {
+          "summary": "The company already had its Business trial (one per company)",
+          "value": {
+           "error": "trial_used"
+          }
+         },
+         "not_free": {
+          "summary": "The trial starts only from the Free plan: the company is on a paid plan, in a trial, or has a checkout open",
+          "value": {
+           "error": "not_free"
+          }
+         },
+         "trial_unavailable": {
+          "summary": "No plan offers a trial (the operator has not published one)",
+          "value": {
+           "error": "trial_unavailable"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": [],
+      "Csrf": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "a signed-in administrator only (403 `forbidden` for other roles)",
+     "agentKey": "refused: 403 `forbidden` (a signed-in administrator only)",
+     "apiKey": "refused: 403 `forbidden`"
+    },
+    "x-powererp-endpoint": "trial.trial_start"
+   }
+  },
+  "/api/account/seats": {
+   "get": {
+    "tags": [
+     "My plan: trial and seats"
+    ],
+    "summary": "Seats of the company",
+    "description": "The account administrator: the seat limit of the company's tier (`null` = unlimited), the active seats, the members in the order they keep a seat (the owner, then the most recently signed in), and `choiceNeeded` while members suspended at the end of the trial wait for the owner's choice.\n\n**Access**\n\n- Session: a signed-in administrator only (403 `forbidden` for other roles)\n- Agent Key: refused: 403 `forbidden` (a signed-in administrator only)\n- `X-API-Key`: refused: 403 `forbidden`",
+    "operationId": "getAccountSeats",
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "limit": 1,
+         "used": 1,
+         "suspended": 1,
+         "choiceNeeded": true,
+         "ownerId": 1,
+         "members": [
+          {
+           "userId": 1,
+           "username": "marie",
+           "name": "Marie Tremblay",
+           "email": "marie@erabliere-nord.ca",
+           "lastLogin": "2027-01-20T13:02:00Z",
+           "owner": true,
+           "seatState": "active",
+           "suspendedReason": null
+          },
+          {
+           "userId": 8,
+           "username": "luc",
+           "name": "Luc Gagnon",
+           "email": "luc@erabliere-nord.ca",
+           "lastLogin": "2027-01-19T18:40:00Z",
+           "owner": false,
+           "seatState": "suspended",
+           "suspendedReason": "trial_expired"
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "description": "Not Found.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "not_found": {
+          "summary": "No record with this key, or no such route (also an unknown action in the path)",
+          "value": {
+           "error": "not_found"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "a signed-in administrator only (403 `forbidden` for other roles)",
+     "agentKey": "refused: 403 `forbidden` (a signed-in administrator only)",
+     "apiKey": "refused: 403 `forbidden`"
+    },
+    "x-powererp-endpoint": "trial.account_seats"
+   },
+   "put": {
+    "tags": [
+     "My plan: trial and seats"
+    ],
+    "summary": "Choose who keeps a seat",
+    "description": "The account administrator (a person): the members listed keep (or get back) a seat, every other internal member of the company is suspended (`suspendedReason` `seat_limit`; their sessions end, their data stays). The owner must be listed; at most the limit (`detail`).\n\n**Access**\n\n- Session: a signed-in administrator only (403 `forbidden` for other roles)\n- Agent Key: refused: 403 `forbidden` (a signed-in administrator only)\n- `X-API-Key`: refused: 403 `forbidden`",
+    "operationId": "putAccountSeats",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "keepUserIds": {
+          "type": "array",
+          "items": {
+           "type": "integer"
+          },
+          "description": "user ids"
+         }
+        },
+        "required": [
+         "keepUserIds"
+        ]
+       },
+       "example": {
+        "keepUserIds": [
+         1
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "limit": 1,
+         "used": 1,
+         "suspended": 1,
+         "choiceNeeded": true,
+         "ownerId": 1,
+         "members": [
+          {
+           "userId": 1,
+           "username": "marie",
+           "name": "Marie Tremblay",
+           "email": "marie@erabliere-nord.ca",
+           "lastLogin": "2027-01-20T13:02:00Z",
+           "owner": true,
+           "seatState": "active",
+           "suspendedReason": null
+          },
+          {
+           "userId": 8,
+           "username": "luc",
+           "name": "Luc Gagnon",
+           "email": "luc@erabliere-nord.ca",
+           "lastLogin": "2027-01-19T18:40:00Z",
+           "owner": false,
+           "seatState": "suspended",
+           "suspendedReason": "trial_expired"
+          }
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad Request.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_body": {
+          "summary": "The body is not a JSON object (or a part of it has the wrong shape, see `field`)",
+          "value": {
+           "error": "invalid_body"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "$ref": "#/components/responses/ForbiddenOrCsrf"
+     },
+     "404": {
+      "description": "Not Found.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "not_found": {
+          "summary": "No record with this key, or no such route (also an unknown action in the path)",
+          "value": {
+           "error": "not_found"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "description": "Unprocessable Content.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "required/keepUserIds": {
+          "summary": "A required field (or query parameter) is empty",
+          "value": {
+           "error": "required",
+           "field": "keepUserIds"
+          }
+         },
+         "invalid_value/keepUserIds": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "keepUserIds"
+          }
+         },
+         "unknown_ref/keepUserIds": {
+          "summary": "The value names a record that does not exist (a supplier, a product, a step...)",
+          "value": {
+           "error": "unknown_ref",
+           "field": "keepUserIds"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": [],
+      "Csrf": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "a signed-in administrator only (403 `forbidden` for other roles)",
+     "agentKey": "refused: 403 `forbidden` (a signed-in administrator only)",
+     "apiKey": "refused: 403 `forbidden`"
+    },
+    "x-powererp-endpoint": "trial.account_seats"
    }
   },
   "/api/legal/terms": {
@@ -24397,6 +26903,13 @@
            "error": "conflict",
            "field": "cCode"
           }
+         },
+         "limit_reached/contacts": {
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "value": {
+           "error": "limit_reached",
+           "field": "contacts"
+          }
          }
         }
        }
@@ -24863,6 +27376,13 @@
          "$ref": "#/components/schemas/Error"
         },
         "examples": {
+         "limit_reached/contacts": {
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "value": {
+           "error": "limit_reached",
+           "field": "contacts"
+          }
+         },
          "stale_version/iVersion": {
           "summary": "The document was changed since the version sent (`If-Match` or `iVersion`; decision 0041): `detail` is its current version",
           "value": {
@@ -28302,7 +30822,7 @@
      "Sales invoices"
     ],
     "summary": "Post a sales invoice",
-    "description": "Gives the invoice its number, takes the goods out of the stock (first expiry, first in) and freezes it. A credit note brings the goods back.\n\nIt checks everything first, like `check`: the first problem is the error (422, `detail` names the line) and nothing moves. 409 `posted` when it is no longer a draft. Stores its due date (`dDueDate`) from its payment term. With `If-Match`, only that version is posted.\n\n**Access**\n\n- Session: the permission `sales.invoices:post` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "Gives the invoice its number, takes the goods out of the stock (first expiry, first in) and freezes it. A credit note brings the goods back.\n\nIt checks everything first, like `check`: the first problem is the error (422, `detail` names the line) and nothing moves. 409 `posted` when it is no longer a draft. Stores its due date (`dDueDate`) from its payment term. With `If-Match`, only that version is posted.\n\nOn a plan with a quota of issued invoices (Free: 5 a month, decision 0040 §6) an invoice takes one unit when it is posted (a credit note none): 409 `quota_exhausted` when none is left, the invoice stays a draft.\n\n**Access**\n\n- Session: the permission `sales.invoices:post` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "postSalesInvoicesByNoPost",
     "parameters": [
      {
@@ -28532,6 +31052,13 @@
          "$ref": "#/components/schemas/Error"
         },
         "examples": {
+         "quota_exhausted/invoices": {
+          "summary": "The meter of the company's plan is used up for the period (`field` = the meter: quotes, invoices, ai_runs; `detail` = `{\"meter\": \"invoices\", \"limit\": 5, \"used\": 5, \"resetsAt\": \"2027-01-01T05:00:00Z\", \"plans\": [\"TEAM\"]}`): nothing was done (an invoice stays a draft); it comes back at `resetsAt`, or with a higher plan (see My plan; decision 0040 §6)",
+          "value": {
+           "error": "quota_exhausted",
+           "field": "invoices"
+          }
+         },
          "posted": {
           "summary": "The document is posted: it cannot be changed or deleted",
           "value": {
@@ -30434,7 +32961,7 @@
      "CRM"
     ],
     "summary": "Create a lead or an opportunity",
-    "description": "A lead by default (an opportunity in the first stage of a team that does not use leads). The probability is the stage's unless typed.\n\n**Access**\n\n- Session: the permission `crm.pipeline:create` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "A lead by default (an opportunity in the first stage of a team that does not use leads). The probability is the stage's unless typed. A lead with no customer counts in the Free plan's limit of active contacts (409 `limit_reached/contacts`).\n\n**Access**\n\n- Session: the permission `crm.pipeline:create` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "postV1CrmLeads",
     "parameters": [
      {
@@ -30693,6 +33220,13 @@
          "$ref": "#/components/schemas/Error"
         },
         "examples": {
+         "limit_reached/contacts": {
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "value": {
+           "error": "limit_reached",
+           "field": "contacts"
+          }
+         },
          "idempotency_in_progress/Idempotency-Key": {
           "summary": "The first request with this `Idempotency-Key` is still running: wait a moment and send it again",
           "value": {
@@ -65713,6 +68247,9 @@
        "no_branch",
        "module_locked",
        "module_read_only",
+       "upgrade_required",
+       "feature_unavailable",
+       "quota_exhausted",
        "account_suspended",
        "policy_acceptance_required",
        "agent_no_password",
@@ -65758,6 +68295,11 @@
        "unknown_ref",
        "in_use",
        "limit_reached",
+       "not_reserved",
+       "trial_used",
+       "not_free",
+       "trial_unavailable",
+       "seat_suspended",
        "main_branch",
        "bad_code",
        "password_short",
@@ -65770,6 +68312,11 @@
        "mail_cap_reached",
        "captcha_failed",
        "captcha_unavailable",
+       "signup_closed",
+       "policies_not_published",
+       "step_not_reached",
+       "already_chosen",
+       "expired",
        "mail_failed",
        "already_revoked",
        "already_verified",

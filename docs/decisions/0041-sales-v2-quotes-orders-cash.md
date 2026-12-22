@@ -86,8 +86,8 @@ dropped): 422 `required/cLostReason` (QA-03).
   `(company_id, uid)`), `lBilling` (today's `lInvoices`, renamed in the API with an alias kept for one release),
   `lPurchasing`, `lPrimary`, `cMobile`, consent fields of 0039. Documents, activities, portal users and campaign
   recipients reference `cContactUid`.
-- Free plan limit: 100 active contacts (0040 `contacts` limit = active `customers_contacts` rows + open leads with
-  no customer). Checked by lock + count on create / reactivate / import, 409 `limit_reached` (0040).
+- Free plan limit: 100 active contacts (0040 `contacts` limit = active `customers_contacts` rows, 1 for an active
+  customer without contact (client answer, 0040 wave 5 notes), + open leads with no customer). Checked by lock + count on create / reactivate / import, 409 `limit_reached` (0040).
 
 #### 2.3 Saved views (generic)
 `saved_views`: `id`, `company_id`, `user_id` (NULL = shared with the company, needs the screen's `edit_shared_views`
@@ -788,6 +788,28 @@ Departures from this decision and choices made while building; later tasks follo
 - An empty customer code takes the next `CUSTOMER` number (`cCustomerPrefix` + `iCustomerDigits`).
 - Follow-ups: `customers.salesperson` is not in privacy `USER_COLUMNS` yet; `cTermCode` is still free text (payment
   terms now exist: make it a reference); the roles and customer screens do not show the new fields yet.
+
+#### Implementation notes (wave 5: the CRM screens of 0039 and the meters of 0040 T5)
+Departures from this decision and choices made while building; later tasks follow them.
+
+- **CRM screens built** (`static/js/screens/pipeline.js`, `lead.js`, `activities.js`, `crm-common.js`,
+  `crm-dialog.js`; `static/js/resources/crm.js` for teams, stages and setup; texts in `static/i18n-crm.js`, French
+  block first, loaded by `static/index.html`). `soon` is gone from the four CRM menu entries; their feature is
+  `crm.basic` (Free), drawn by the menu from `GET /api/account/capabilities`.
+- `tests/test_static.py` reads i18n files whose French block comes first (it assumed English first).
+- `crm.pipeline` reads the `customers` lookup (the lead form's customer field). The `salespersons` lookup (0039 §5)
+  is not there yet: owner and assignee are free text.
+- `api()` in `core.js` sends no `Idempotency-Key` (optional on the server); the CRM POSTs go without one.
+- Backend follow-ups: `GET /crm/pipeline` returns open cards only (the Won column is always empty; a won opportunity
+  is reopened from its form); the lead form reads its team's stages through
+  `GET /api/v1/crm/pipeline?team=X&salesperson=__none__` (a light stages-of-team read would be cleaner).
+- **Meters of section 12 / 0040 §6:** invoices consume one `invoices` unit at posting (request id
+  `sales_invoice:<iNo>`; credit notes are not counted); quotes must consume at the first save of a quote root
+  (`quote_root:<id>`) when the quotes screens land. Contacts follow §2.2 (see 0040 wave 5 notes): a new lead with no
+  customer, a lead becoming a prospect again and a customer (re)activated with contacts check `limit.contacts`.
+- Feature key naming: `sales.pricing_advanced` (§12.1) everywhere; 0040 §2 was corrected to match (0040 wave 5
+  notes).
+- Nobody has opened the CRM screens in a browser yet (1440 / 390 px, FR / EN).
 
 ## Rejected alternatives
 - Keep 0039's single quotes / orders table: revisions, per-revision acceptance and unique conversion need a

@@ -4,6 +4,18 @@ The plans of the account on the online service: what they open, their prices, th
 
 **Where:** **My plan**, at the bottom of the menu. A module locked in the menu (padlock, *Available in plan …*) opens this page on the plans that would open it.
 
+## Plan of the company and free trial {#account.plan.trial}
+
+The plan of the current company: *Free* or the *Trial* of the Business plan, with the end of the trial, its AI runs and the seats used. On the Free plan, an administrator of the account can start a **free 30-day Business trial**, once per company and without a card (10 seats, 2 warehouses, agents A1 to A6, 30 AI runs for the whole trial). A banner counts down the days and gives a tip on day 7 and a reminder on days 23 and 28 (also sent by e-mail). Without a paid plan at the end, the company goes back to Free: the data stays, the features outside Free become read and export only, and the seats over the Free limit are suspended.
+
+## Seats {#account.plan.seats}
+
+Shown when members of the company have a suspended seat. A suspended member cannot sign in; their data and history are kept, and they come back when the company pays again. The owner of the account always keeps a seat; until the owner chooses, the members who signed in most recently keep the other seats.
+
+### Keeps a seat {#account.plan.keepUserIds}
+
+Check the members who keep a seat (at most the seats of the plan), then **Save the seats**: the others are suspended and signed out.
+
 ## My subscriptions {#account.plan.subscriptions}
 
 Each plan of the account with its status, its price, its period and the modules it opens. *Active*: the modules are open. *Payment overdue*: still open for a few days of grace. *Suspended*, *Cancelled*, *Expired*: the modules of the plan are **read only** for 365 days (you can read and export the data, not change it), then locked; the data stays until the account is deleted.

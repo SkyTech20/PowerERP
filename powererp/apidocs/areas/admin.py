@@ -46,7 +46,7 @@ def areas() -> list[Area]:
                     "minutes) without checking the password.\n\nIn the example the `permissions` list of the "
                     "administrator is cut short: an administrator gets every permission.",
                     body=obj({"username": "string", "password": "string"}, ("username", "password")),
-                    errors=("401 bad_login", "423 locked", "429 too_many_attempts"),
+                    errors=("401 bad_login", "403 seat_suspended", "423 locked", "429 too_many_attempts"),
                 ),
                 Op(
                     "POST /api/auth/logout",

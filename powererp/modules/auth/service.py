@@ -47,7 +47,7 @@ from sqlalchemy.orm import Session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from powererp import config, database, settings
-from powererp.core import clock, tenant
+from powererp.core import capabilities, clock, tenant
 from powererp.core.errors import AppError, NotFound
 from powererp.core.mail import MailService, not_configured, valid_email
 from powererp.core.security import reserved_username
@@ -449,11 +449,35 @@ class UserRepository:
 
     @staticmethod
     def set_access(s: Session, user: User, companies: list[tuple[int, list[int]]]) -> None:
-        """Replaces the companies / branches of a user (none when it works in every company)."""
+        """Replaces the companies / branches of a user (none when it works in every company). A seat suspended in a
+        company the user keeps stays suspended (decision 0040 §4: only the owner's choice or a payment gives it back).
+        """
+        suspended = {
+            int(r.company_id): r.suspended_reason
+            for r in s.execute(
+                select(UserCompany.company_id, UserCompany.suspended_reason).where(
+                    UserCompany.user_id == user.id, UserCompany.seat_state == "suspended"
+                )
+            )
+            if user.deleted_at is None  # a deleted user keeps no row
+        }
         s.execute(delete(UserCompany).where(UserCompany.user_id == user.id))  # its user_branches go (CASCADE)
         s.flush()
-        for cid, branches in companies:
-            s.add(UserCompany(account_id=user.account_id, user_id=user.id, company_id=cid, all_branches=not branches))
+        kept = [(cid, not branches) for cid, branches in companies]
+        if user.all_companies:  # every company: a row only where the seat is suspended
+            kept = [(cid, True) for cid in suspended]
+        for cid, every_branch in kept:
+            state = "suspended" if cid in suspended else "active"
+            s.add(
+                UserCompany(
+                    account_id=user.account_id,
+                    user_id=user.id,
+                    company_id=cid,
+                    all_branches=every_branch,
+                    seat_state=state,
+                    suspended_reason=suspended.get(cid, ""),
+                )
+            )
         s.flush()
         for cid, branches in companies:
             s.add_all(UserBranch(user_id=user.id, company_id=cid, branch_id=b) for b in branches)
@@ -476,6 +500,54 @@ class UserRepository:
                 .execution_options(synchronize_session=False)
             ).scalar_one()
         )
+
+    @staticmethod
+    def seat_companies(
+        s: Session,
+        account_id: int,
+        user_id: int | None,
+        all_companies: bool,
+        companies: list[tuple[int, list[int]]] | None = None,
+    ) -> set[int]:
+        """The companies where the user holds an active seat (decision 0040 §4, capabilities.count_seats): with
+        all_companies every active company of the account, else its internal rows; a suspended seat never. `companies`
+        given: the companies of that list instead of the stored rows (the access about to be saved); a suspended
+        seat stays suspended (set_access keeps it)."""
+        rows = (
+            s.execute(
+                select(UserCompany.company_id, UserCompany.kind, UserCompany.seat_state).where(
+                    UserCompany.user_id == user_id
+                )
+            ).all()
+            if user_id is not None
+            else []
+        )
+        suspended = {int(r.company_id) for r in rows if r.seat_state == "suspended"}
+        if all_companies:
+            every = s.scalars(select(Company.id).where(Company.account_id == account_id, Company.active.is_(True)))
+            return {int(c) for c in every} - suspended
+        if companies is not None:
+            return {int(cid) for cid, _ in companies} - suspended
+        return {int(r.company_id) for r in rows if r.kind == "internal" and r.seat_state == "active"}
+
+    @staticmethod
+    def seat_suspended(s: Session, user_id: int, account_id: int, all_companies: bool) -> bool:
+        """Every seat of the user is suspended (decision 0040 §4): over the plan's seats after a trial or a downgrade.
+        A user with no company row (a sub-user without access, the users of every company) is not."""
+        rows = s.execute(
+            select(UserCompany.company_id, UserCompany.seat_state).where(
+                UserCompany.user_id == user_id, UserCompany.account_id == account_id
+            )
+        ).all()
+        suspended = {int(r.company_id) for r in rows if r.seat_state == "suspended"}
+        if not suspended:
+            return False
+        if all_companies:
+            active = set(
+                s.scalars(select(Company.id).where(Company.account_id == account_id, Company.active.is_(True)))
+            )
+            return bool(active) and active <= suspended
+        return all(r.seat_state == "suspended" for r in rows)
 
     @staticmethod
     def count_failure(s: Session, user_id: int, attempts: int, until: datetime) -> tuple[int, bool]:
@@ -655,6 +727,35 @@ class UserService:
         if used >= limit:
             raise limit_reached("max_users", limit, used)
 
+    @staticmethod
+    def _check_seats(companies: set[int], adding: int = 1) -> None:
+        """The plan's seats of each company (decision 0040 §4): 409 limit_reached/seats (detail {limit, used}) when
+        `adding` more would go over limit.seats. Each company is counted in its own tenant (row-level security).
+        Nothing in single-tenant mode (capabilities.check_limit)."""
+        if not config.is_saas():
+            return
+        for cid in sorted(companies):
+            with tenant.use(cid):
+                capabilities.check_limit(cid, "seats", adding=adding)
+
+    def _check_new_seats(
+        self,
+        s: Session,
+        user_id: int | None,
+        was_active: bool,
+        was_all: bool,
+        active: bool,
+        companies: list[tuple[int, list[int]]] | None,
+    ) -> None:
+        """A creation, an invitation, a re-activation or new companies: a seat is checked in every company where the
+        user will hold one and does not hold one now."""
+        if not active or not config.is_saas():
+            return
+        account = tenant.account_id()
+        before = self.repo.seat_companies(s, account, user_id, was_all) if was_active and user_id else set()
+        after = self.repo.seat_companies(s, account, user_id, companies is None, companies)
+        self._check_seats(after - before)
+
     def list(self) -> list[Row]:
         s = self._s()
         rows = self.repo.all(s, tenant.account_id())
@@ -708,6 +809,7 @@ class UserService:
         companies = self._access(s, p, None, self.repo.is_admin_role(s, row["role_id"]))
         if row["active"]:
             self._check_users_limit(s)
+        self._check_new_seats(s, None, False, False, bool(row["active"]), companies)  # 409 limit_reached/seats
         invite = self._invitation(row) if saas else None  # 503 mail_not_configured before anything is written
         u = User(
             **row,
@@ -779,6 +881,11 @@ class UserService:
         companies = self._access(s, p, existing, self.repo.is_admin_role(s, row["role_id"]))
         if row["active"] and not existing["active"]:
             self._check_users_limit(s)  # reactivating counts as a new user
+        # a re-activation or a company added takes a seat there (409 limit_reached/seats); `companies` is the access
+        # saved below (None: every company)
+        self._check_new_seats(
+            s, user_id, bool(existing["active"]), bool(existing["all_companies"]), bool(row["active"]), companies
+        )
         # SaaS, a new address: verified again through an invitation-style link (503 before anything is written)
         invite = self._invitation(row) if saas_email else None
         u = s.get(User, user_id)
@@ -952,6 +1059,8 @@ class AuthService:
                 info["attempt"] = count
                 return "bad_password", info
             u.failed_logins, u.locked_until = 0, None
+            if login and config.is_saas() and self.repo.seat_suspended(s, u.id, u.account_id, u.all_companies):
+                return "seat_suspended", info  # decision 0040 §4: the data stays, the person cannot sign in
             if login:
                 u.last_login = now
             role = s.get(Role, u.role_id)
@@ -975,6 +1084,9 @@ class AuthService:
         if outcome == "locked":
             self.audit("login_locked", name, account_id=acc, minutes=info["minutes"])
             raise AuthError("locked", status=423, detail=str(info["minutes"]))
+        if outcome == "seat_suspended":
+            self.audit("login_failed", name, account_id=acc, reason="seat_suspended")
+            raise AuthError("seat_suspended", status=403)
         if outcome == "now_locked":
             self.audit("login_failed", name, account_id=acc, reason="bad_password")
             self.audit("locked", name, account_id=acc, minutes=info["minutes"], attempts=info["attempts"])
@@ -1168,6 +1280,8 @@ class AuthService:
                 raise DetailError("policy_acceptance_required", "accepted", 422, missing)
         if self.repo.email_taken(s, u.email, except_id=u.id):
             raise AuthError("duplicate", "email", 409)
+        if u.active:  # the seat is counted since the invitation: over the plan now (a smaller plan), 409 limit_reached
+            UserService._check_seats(self.repo.seat_companies(s, u.account_id, u.id, u.all_companies), adding=0)
         now = _now()
         u.password_hash = generate_password_hash(password)
         u.email_verified_at = now  # active stays what the administrator set (a deactivated invitee: invalid_token)
@@ -1206,10 +1320,33 @@ class AuthService:
         """The first start creates the administrator ERP_ADMIN_USER / ERP_ADMIN_PASSWORD. Without
         ERP_ADMIN_PASSWORD a random password is generated and written once to admin_password_file() (owner only),
         never to the log; if that file cannot be written the start fails (set ERP_ADMIN_PASSWORD).
-        create_app calls it under database.startup_lock(), so two processes starting together create one."""
+        create_app calls it under database.startup_lock(), so two processes starting together create one.
+
+        ERP_TENANCY=saas: there is no tenant at start-up, and people sign in with a verified e-mail only. The
+        administrator is created in the platform's own account (the first one, as `flask platform-operator`) with
+        the e-mail ERP_ADMIN_EMAIL, verified, and the platform operator role; only while that account has no user.
+        Without ERP_ADMIN_EMAIL nothing is created (a warning says how to create the operator)."""
+        saas = config.is_saas()
+        email = os.environ.get("ERP_ADMIN_EMAIL", "").strip()
         with database.session_scope() as s:
-            if s.scalar(select(func.count()).select_from(User)):
-                return
+            if saas:
+                account = s.scalar(select(Account.id).order_by(Account.id).limit(1))
+                if account is None:
+                    raise RuntimeError("PowerERP: no account in the database (migration 0001 creates the first one)")
+                if s.scalar(select(func.count()).select_from(User).where(User.account_id == account)):
+                    return
+                if not email:
+                    logger.warning(
+                        "PowerERP: ERP_TENANCY=saas and no platform administrator: set ERP_ADMIN_EMAIL (and "
+                        "ERP_ADMIN_PASSWORD) and restart, or run `flask platform-operator <e-mail> --create`"
+                    )
+                    return
+                if not valid_email(email):
+                    raise RuntimeError(f"PowerERP: ERP_ADMIN_EMAIL is not an e-mail address: {email!r}")
+            else:
+                if s.scalar(select(func.count()).select_from(User)):
+                    return
+                account = tenant.account_id()
             username = os.environ.get("ERP_ADMIN_USER", "admin").strip() or "admin"
             password = os.environ.get("ERP_ADMIN_PASSWORD", "")
             generated = not password
@@ -1222,10 +1359,12 @@ class AuthService:
                 )
             s.add(
                 User(
-                    account_id=(account := tenant.account_id()),
+                    account_id=account,
                     username=username,
                     name="Administrator",
-                    email="",
+                    email=email if saas else "",
+                    email_verified_at=_now() if saas else None,
+                    platform_role="operator" if saas else "",
                     role_id=s.scalar(select(Role.id).where(Role.account_id == account, Role.code == ADMIN_ROLE)),
                     all_companies=True,
                     lang="en",
@@ -1235,13 +1374,14 @@ class AuthService:
             )
             s.flush()
             where = cls._write_password(username, password) if generated else None  # fails: nothing is created
+        who = f"{username} <{email}>, platform operator" if saas else username
         if where is None:
-            logger.warning("PowerERP: created administrator '%s' (password from ERP_ADMIN_PASSWORD)", username)
+            logger.warning("PowerERP: created administrator '%s' (password from ERP_ADMIN_PASSWORD)", who)
         else:
             logger.warning(
                 "PowerERP: created administrator '%s' with a generated password, written to %s: read it, sign in, "
                 "change the password (My account) and delete the file",
-                username,
+                who,
                 where,
             )
 

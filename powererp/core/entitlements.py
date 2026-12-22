@@ -5,7 +5,8 @@
     entitlements.limit(account_id, "max_branches")   the account's limit, -1 = unlimited
     entitlements.check_limit(account_id, "max_branches")   409 limit_reached when one more is over the limit
     entitlements.usage(account_id)             {limit: {"limit": n | None, "used": n}} (me, My plan)
-    entitlements.gate()                        the module gate of the request (the guard calls it once)
+    entitlements.gate()                        the plan gate of the request (the guard calls it once): the
+                                               capability service decides (core/capabilities.py, decision 0040 §7)
 
 Single-tenant mode (ERP_TENANCY=single, the default): every module in write, no limit, the gate lets everything
 through (except the platform operator's routes, which stay the operator's).
@@ -224,7 +225,10 @@ def limit_or_none(account_id: int, name: str) -> int | None:
     if not config.is_saas():
         return None
     value = limit(account_id, name)
-    return None if value == UNLIMITED else value
+    from . import capabilities
+
+    # the tier of the request's company may raise it (0040: branches unlimited on paid tiers)
+    return capabilities.legacy_limit(None if value == UNLIMITED else value, name)
 
 
 def used(account_id: int, name: str) -> int:
@@ -376,13 +380,12 @@ def is_operator(user: Mapping[str, Any] | None) -> bool:
 
 
 def caller_readable() -> Callable[[str], bool]:
-    """Is this module readable (write or read-only) by the account of the request's caller? Everything is in single
-    mode. For a route of the account area that shows figures of other modules (the dashboard)."""
-    if not config.is_saas():
-        return lambda module: True
-    user, _agent = _caller()
-    account = int(user_attr(user, "account_id")) if user is not None else tenant.account_id()
-    return of_account(account).readable
+    """Is this screen (a key of permissions.SCREENS) readable (write or read / export mode) by the plans of the
+    request's caller: its company's tier or the account's 0038 subscriptions? Everything is in single mode. For a
+    route of the account area that shows figures of other screens (the dashboard)."""
+    from . import capabilities
+
+    return capabilities.caller_screen_readable()
 
 
 def check(ent: Entitlement, needed: list[tuple[str, str]]) -> None:
@@ -400,9 +403,11 @@ def check(ent: Entitlement, needed: list[tuple[str, str]]) -> None:
 
 
 def gate(endpoint: str | None = None, method: str | None = None, args: Mapping[str, str] | None = None) -> None:
-    """The module gate of a request (decision 0038 §5), after its caller is known and the permission checked: the
-    module its endpoint needs must be in the account's plans (a change: in write). Raises AppError 403 (forbidden,
-    module_locked, module_read_only, account_suspended); returns None when the call may go on.
+    """The plan gate of a request, after its caller is known and the permission checked: the feature its endpoint
+    needs must be open in the company's tier, or its module in the account's 0038 plans (a change: in write); the
+    capability service decides (core/capabilities.enforce, decision 0040 §7). Raises AppError 403 (forbidden,
+    feature_unavailable, upgrade_required, module_locked, module_read_only, account_suspended); returns None when
+    the call may go on.
 
     The platform operator's routes: a session of an operator only (both modes). The rest: SaaS mode only."""
     endpoint = request.endpoint if endpoint is None else endpoint
@@ -420,10 +425,13 @@ def gate(endpoint: str | None = None, method: str | None = None, args: Mapping[s
         return
     if not config.is_saas():
         return
-    needed = permissions.modules_needed(endpoint, method, args)
+    needed = permissions.features_needed(endpoint, method, args)
     if needed is None:
         return  # the account area: open with no plan
     if not needed:
         raise _forbidden()  # unclassified: refused until it gets a rule
+    from . import capabilities
+
     account = int(user_attr(user, "account_id")) if user is not None else tenant.account_id()
-    check(of_account(account), needed)
+    known = tenant.peek()
+    capabilities.enforce(needed, account, known.company_id if known is not None else None)

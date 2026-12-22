@@ -4,11 +4,15 @@
 
 Readers for the other parts of the ERP (no Flask, no rule):
     readonly_days()        days a module stays readable after its plan ended (365)
-    purge_days()           days without a write subscription before an account is purged (365)
+    purge_days()           days without a write subscription before an account is purged (365; the 0038 rule)
+    inactive_purge_days()  days without any member login before an account is purged (365; 0040 section 8)
+    inactive_purge_notice_days()   the notices before that purge, days ahead ([30, 7])
     billing_grace_days()   days a past_due subscription keeps write access after its period (7)
     policy_notice_days()   notice before a new version of a legal policy takes effect (30)
     turnstile_site_key()   the Turnstile site key of the public pages ("" = no captcha)
     mail_daily_cap()       business mails a day per company through the platform sender (2,000)
+    inactive_purge_days()  days without any member login before an account is purged (365, decision 0040 §8)
+    inactive_purge_notice_days()  the days before that purge the owner is mailed ([30, 7])
     mail_stored()          the platform sender as stored (secrets encrypted); core/mail.py PlatformMail sends with it
 
 Stored as text: the numbers and the site key one key each ("platform.<name>"); the sender as one JSON document
@@ -30,7 +34,10 @@ NUMBERS: dict[str, int] = {
     "billing_grace_days": 7,
     "policy_notice_days": 30,
     "mail_daily_cap": 2000,
+    "inactive_purge_days": 365,  # decision 0040 §8: no member login for this long -> the account is purged
 }
+NOTICE_KEY = PREFIX + "inactive_purge_notice_days"  # a JSON list of days ahead, e.g. [30, 7]
+NOTICE_DEFAULT = (30, 7)
 MAIL_KEY = PREFIX + "mail"
 SITE_KEY = PREFIX + "turnstile_site_key"
 MAIL_PROVIDERS = ("ses", "smtp")
@@ -77,6 +84,25 @@ def policy_notice_days() -> int:
 
 def mail_daily_cap() -> int:
     return number("mail_daily_cap")
+
+
+def inactive_purge_days() -> int:
+    return number("inactive_purge_days")
+
+
+def inactive_purge_notice_days() -> list[int]:
+    """The days ahead of the inactivity purge the owner gets a notice (largest first, each 1..3650)."""
+    raw = settings.get_setting(NOTICE_KEY)
+    if not raw:
+        return list(NOTICE_DEFAULT)
+    try:
+        return sorted({int(d) for d in json.loads(raw) if 1 <= int(d) <= 3650}, reverse=True)
+    except (TypeError, ValueError):
+        return list(NOTICE_DEFAULT)
+
+
+def save_notice_days(days: list[int]) -> None:
+    settings.set_setting(NOTICE_KEY, json.dumps(sorted(set(days), reverse=True)))
 
 
 def turnstile_site_key() -> str:

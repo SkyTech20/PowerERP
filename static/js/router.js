@@ -5,18 +5,22 @@ import { RES } from "./registry.js";
 import { setContextChangedHandler, syncContext } from "./context.js";
 import { canOn, currentPath, lockedModuleOf, planRoute, redirectOf, routeOf } from "./routes.js";
 import { accountView } from "./screens/account.js";
+import { activitiesView } from "./screens/activities.js";
 import { agentKeyActivityView, agentKeysView } from "./screens/agentkeys.js";
 import { apiDocsView } from "./screens/apidocs.js";
 import { auditView } from "./screens/audit.js";
 import { backupView } from "./screens/backups.js";
 import { branchesView, companiesView } from "./screens/companies.js";
 import { mailView } from "./screens/mail.js";
+import { onboardingView } from "./screens/onboarding.js";
 import { planView } from "./screens/plan.js";
 import { privacyView } from "./screens/privacy.js";
 import { ppvView } from "./screens/ppv.js";
+import { pipelineView } from "./screens/pipeline.js";
 import { dashboardView } from "./screens/dashboard.js";
 import { formView } from "./screens/form.js";
 import { helpView } from "./screens/help.js";
+import { leadView } from "./screens/lead.js";
 import { listView } from "./screens/list.js";
 import { lotsView } from "./screens/lots.js";
 import { scorView } from "./screens/scor.js";
@@ -26,7 +30,7 @@ import { traceabilityView } from "./screens/traceability.js";
 import { roleFormView, rolesListView } from "./screens/roles.js";
 import { settingsView } from "./screens/settings.js";
 import {
-  can, hasContext, hasPlans, isAdmin, isPlatform, navGuard, navSeq, nextNav, noBranch, noPlan, setReturnTo, setView,
+  can, hasContext, hasPlans, isAdmin, isPlatform, navGuard, navSeq, nextNav, noBranch, noPlan, setReturnTo, setView, user,
 } from "./state.js";
 import { listRoute, pageHead } from "./views.js";
 
@@ -57,12 +61,23 @@ export function platformView(page, rest) {
   };
 }
 
+// The onboarding of a new company (decision 0040 §10): GET api/auth/me gives its step until it is done (null after,
+// and for every company made before the sign-up). While it is set, the app opens the wizard, but for the account
+// area (My plan, the password), the help and the platform screens.
+export const onboardingStep = () => (user && user.onboarding) || null;
+const ONBOARDING_FREE = ["onboarding", "account", "help", "platform"];
+export function onboardingRedirect(path) {
+  const first = String(path || "").split("?")[0].split("/").filter(Boolean)[0] || "";
+  return onboardingStep() && isAdmin() && !ONBOARDING_FREE.includes(first) ? "/onboarding" : null;
+}
+
 export function resolve(path) {
   const [where, query] = path.split("?");
   const parts = where.split("/").filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(query || "");
   // no plan at all (decision 0038): only the account area; the home page is My plan
   if (!parts.length) return noPlan() && hasPlans() ? planView("") : noBranch() ? accountView() : dashboardView();
+  if (parts[0] === "onboarding") return isAdmin() && onboardingStep() ? onboardingView(parts[1] || "") : dashboardView();
   if (parts[0] === "account") return parts[1] === "plan" && hasPlans() ? planView(params.get("module") || "") : accountView();
   if (parts[0] === "platform") return isPlatform() ? platformView(parts[1] || "", parts.slice(2)) : dashboardView();
   // companies (the list: the server's answer may be a page or a plain list) and the mail settings of a company
@@ -87,6 +102,14 @@ export function resolve(path) {
   if (parts.join("/") === "qa/lots") return can("qa.lots") ? lotsView() : dashboardView();
   if (parts.join("/") === "rep/scor") return can("rep.scor") ? scorView() : dashboardView();
   if (parts.join("/") === "ap/price-variances") return can("ap.ppv") ? ppvView() : dashboardView();
+  // CRM (decision 0039): the kanban / list (?view=list), a lead (/new: ?type=&team=&stage=), the activities
+  if (parts[0] === "crm" && parts[1] === "pipeline") {
+    if (!can("crm.pipeline")) return dashboardView();
+    if (parts.length === 2) return pipelineView(params);
+    if (parts[2] === "new" && parts.length === 3) return can("crm.pipeline", "create") ? leadView(null, params) : pipelineView(params);
+    return /^\d+$/.test(parts[2]) && parts.length === 3 ? leadView(Number(parts[2]), params) : dashboardView();
+  }
+  if (parts.join("/") === "crm/activities") return can("crm.activities") ? activitiesView() : dashboardView();
   if (parts[0] === "admin" && parts[1] === "roles") {
     if (!isAdmin()) return dashboardView();
     if (parts.length === 2) return rolesListView();
@@ -112,6 +135,8 @@ export async function route() {
   // a screen of a module no plan of the account opens: My plan, on the plans that would (decision 0038)
   const locked = lockedModuleOf(currentPath());
   if (locked) history.replaceState(null, "", "#" + planRoute(locked));
+  const wizard = onboardingRedirect(currentPath()); // a new company: its onboarding first
+  if (wizard) history.replaceState(null, "", "#" + wizard);
   renderSidebar();
   const v = resolve(currentPath());
   setReturnTo(null); // formView (synchronous, inside resolve) has taken it already: it never outlives one navigation

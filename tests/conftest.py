@@ -456,6 +456,211 @@ def clock():
         module.reset()
 
 
+# ---------------------------------------------------------------- a company on a plan tier (decision 0040, T5)
+
+# the features of each tier the meters and count limits read (decision 0040 §1); -1 = unlimited
+TIER_FEATURES = {
+    "FREE": {"quota.quotes_month": 10, "quota.invoices_month": 5, "quota.ai_runs_month": 3, "limit.contacts": 100},
+    "TEAM": {"quota.quotes_month": -1, "quota.invoices_month": -1, "quota.ai_runs_month": 100, "limit.contacts": -1},
+    "BUSINESS": {
+        "quota.quotes_month": -1,
+        "quota.invoices_month": -1,
+        "quota.ai_runs_month": 500,
+        "trial.ai_runs_total": 30,
+        "limit.contacts": -1,
+    },
+    "INDUSTRY": {
+        "quota.quotes_month": -1,
+        "quota.invoices_month": -1,
+        "quota.ai_runs_month": 1500,
+        "limit.contacts": -1,
+    },
+}
+TIER_RANKS = {"FREE": 0, "TEAM": 1, "BUSINESS": 2, "INDUSTRY": 3}
+_FEATURE_ROWS = {  # key -> (kind, meter, period)
+    "quota.quotes_month": ("quota", "quotes", "month"),
+    "quota.invoices_month": ("quota", "invoices", "month"),
+    "quota.ai_runs_month": ("quota", "ai_runs", "month"),
+    "trial.ai_runs_total": ("quota", "ai_runs", "trial"),
+    "limit.contacts": ("limit", None, "none"),
+}
+
+
+class PlanTier:
+    """plan_tier(company_id, "FREE" | "TEAM" | "BUSINESS" | "INDUSTRY", features=None, anchor=None, trial=False):
+    ends the company's live tier / trial and starts this one (its features on a version of its own: those of
+    TIER_FEATURES, updated with `features`; a paid tier is anchored at `anchor`, default the ERP clock's now; a trial
+    runs 30 days from `anchor`). Returns the subscription id. The version holds the seeded tier's features (its access
+    features) under those asked. The first call switches the app to ERP_TENANCY=saas: sign the clients in before it
+    (in SaaS the login is by verified e-mail). No 0038 plan is added: a live legacy plan would lift the tier's numbers
+    (capabilities.Legacy)."""
+
+    def __init__(self, monkeypatch):
+        self.monkeypatch = monkeypatch
+
+    @staticmethod
+    def _one(con, sql, **params):
+        return con.execute(text(sql), params).scalar()
+
+    def _plan(self, con, code):
+        pid = self._one(con, "SELECT id FROM plans WHERE code = :c", c=code)
+        if pid is None:
+            pid = self._one(
+                con,
+                "INSERT INTO plans (code, name_en, name_fr, public, active, sort, kind, tier_rank, self_service) "
+                "VALUES (:c, :c, :c, true, true, :r, 'tier', :r, true) RETURNING id",
+                c=code,
+                r=TIER_RANKS[code],
+            )
+        return pid
+
+    def _version(self, con, code, values):
+        """A new version of the plan with these features: published when the plan has none published (the upgrade
+        guidance reads the published ones), else a draft."""
+        plan_id = self._plan(con, code)
+        published = self._one(
+            con, "SELECT id FROM plan_versions WHERE plan_id = :p AND status = 'published'", p=plan_id
+        )
+        version = self._one(
+            con,
+            "INSERT INTO plan_versions (plan_id, version, status, published_at) VALUES (:p, "
+            "(SELECT coalesce(max(version), 0) + 1 FROM plan_versions WHERE plan_id = :p), :status, now()) "
+            "RETURNING id",
+            p=plan_id,
+            status="draft" if published is not None else "published",
+        )
+        con.execute(text("UPDATE plans SET self_service = true WHERE id = :p"), {"p": plan_id})
+        if published is not None:  # the seeded tier's features (its access features), then those asked
+            seeded = con.execute(
+                text("SELECT feature_key, value FROM plan_features WHERE plan_version_id = :v"), {"v": published}
+            ).all()
+            values = {**{r.feature_key: r.value for r in seeded if r.feature_key not in values}, **values}
+        for key, value in values.items():
+            if key in _FEATURE_ROWS:
+                kind, meter, period = _FEATURE_ROWS[key]
+                con.execute(
+                    text(
+                        "INSERT INTO catalog_features (key, name_en, name_fr, kind, meter, period) "
+                        "VALUES (:k, :k, :k, :kind, :meter, :period) ON CONFLICT (key) DO NOTHING"
+                    ),
+                    {"k": key, "kind": kind, "meter": meter, "period": period},
+                )
+            con.execute(
+                text("INSERT INTO plan_features (plan_version_id, feature_key, value) VALUES (:v, :k, :val)"),
+                {"v": version, "k": key, "val": value},
+            )
+        return plan_id, version
+
+    def publish(self, code, features=None):
+        """The tier exists with these features (TIER_FEATURES + `features`), published unless it has a published
+        version already: what the upgrade guidance (detail.plans of the 409 answers) offers."""
+        from powererp import database
+
+        with database.engine.begin() as con:
+            self._version(con, code.upper(), {**TIER_FEATURES[code.upper()], **(features or {})})
+
+    def _price(self, con, plan_id, version_id):
+        return self._one(
+            con,
+            "INSERT INTO plan_prices (plan_id, interval_unit, interval_count, amount, currency, plan_version_id, "
+            "purpose, billing) VALUES (:p, 'month', 1, 1, 'CAD', :v, 'base', 'recurring') RETURNING id",
+            p=plan_id,
+            v=version_id,
+        )
+
+    def __call__(self, company_id, code="FREE", features=None, anchor=None, trial=False):
+        from datetime import timedelta
+
+        from powererp import database
+        from powererp.core import clock as erp_clock
+
+        code = code.upper()
+        values = {**TIER_FEATURES[code], **(features or {})}
+        start = anchor or erp_clock.utcnow()
+        with database.engine.begin() as con:
+            account_id = self._one(con, "SELECT account_id FROM companies WHERE id = :c", c=company_id)
+            plan_id, version = self._version(con, code, values)
+            con.execute(
+                text(
+                    "UPDATE account_subscriptions SET status = 'expired', ended_at = :now WHERE company_id = :c "
+                    "AND kind IN ('tier', 'trial') AND status IN ('trialing', 'active', 'past_due', 'unpaid')"
+                ),
+                {"c": company_id, "now": erp_clock.utcnow()},
+            )
+            free = code == "FREE" and not trial
+            price = None if free or trial else self._price(con, plan_id, version)
+            sub = self._one(
+                con,
+                "INSERT INTO account_subscriptions (account_id, company_id, plan_id, plan_price_id, plan_code, "
+                "plan_name_en, plan_name_fr, interval_unit, interval_count, amount, status, source, kind, "
+                "plan_version_id, billing_anchor, current_period_start, current_period_end) VALUES (:a, :c, :p, "
+                ":price, :code, :code, :code, 'month', 1, 0, :status, :source, :kind, :v, :anchor, :start, :end) "
+                "RETURNING id",
+                a=account_id,
+                c=company_id,
+                p=plan_id,
+                price=price,
+                code=code,
+                status="trialing" if trial else "active",
+                source="trial" if trial else ("free" if free else "manual"),
+                kind="trial" if trial else "tier",
+                v=version,
+                anchor=None if free or trial else start,
+                start=start,
+                end=start + timedelta(days=30) if trial else None,
+            )
+        self.monkeypatch.setenv("ERP_TENANCY", "saas")
+        return sub
+
+
+def give_seats(company_id, seats=-1):
+    """The live tier of the company gets `seats` (limit.seats, -1 = unlimited): tests of the users and invitations,
+    not of the seats (decision 0040 §4: Free has one seat, so a Free company invites nobody)."""
+    set_tier_value(company_id, "limit.seats", seats)
+
+
+def set_tier_value(company_id, key, value):
+    """The live tier of the company gets `key` = `value` in its features snapshot (what an operator's plan version
+    or a negotiated plan sets), the other features of its version kept."""
+    import json
+
+    from powererp import database
+
+    with database.engine.begin() as con:
+        row = con.execute(
+            text(
+                "SELECT s.id, coalesce(s.plan_version_id, (SELECT v.id FROM plan_versions v WHERE v.plan_id = s.plan_id "
+                "AND v.status = 'published' LIMIT 1)) AS version FROM account_subscriptions s WHERE s.company_id = :c "
+                "AND s.kind IN ('tier', 'trial') AND s.status IN ('trialing', 'active', 'past_due', 'unpaid') "
+                "ORDER BY s.id DESC LIMIT 1"
+            ),
+            {"c": company_id},
+        ).first()
+        if row is None:
+            return
+        values = dict(
+            con.execute(
+                text(
+                    "SELECT feature_key, value FROM plan_features WHERE plan_version_id = :v AND feature_key NOT "
+                    "LIKE 'legacy.%'"
+                ),
+                {"v": row.version},
+            ).all()
+        )
+        values[key] = value
+        con.execute(
+            text("UPDATE account_subscriptions SET features = CAST(:f AS jsonb) WHERE id = :s"),
+            {"f": json.dumps(values), "s": row.id},
+        )
+
+
+@pytest.fixture
+def plan_tier(monkeypatch):
+    """Put a company on a plan tier (PlanTier above) and switch to SaaS mode; the ERP clock is the `clock` fixture
+    (clock.set(...), clock.advance(days=...)): the periods of the meters follow it."""
+    return PlanTier(monkeypatch)
+
+
 def new_po(client, cpo="990001", **over):
     body = {
         "cPO": cpo,
@@ -923,6 +1128,7 @@ UNSCOPED_CALLERS: dict[str, str] = {
     "powererp/core/outbox.py:_next_due": "the outbox dispatcher: a platform job over every company (decision 0042)",
     "powererp/core/outbox.py:purge": "the purge of the published events: a platform job (decision 0042)",
     "powererp/core/idempotency.py:purge": "the 48-hour purge of the idempotency keys: a platform job (decision 0042)",
+    "powererp/modules/usage/repository.py:stale_events": "the stale-reservation job: every company (decision 0040 §6)",
 }
 
 

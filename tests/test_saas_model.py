@@ -385,6 +385,9 @@ def test_an_item_stays_on_a_subscription_of_its_company(tenants, con):
 
 def test_one_published_version_per_plan_and_one_time_prices_have_no_interval(app, con):
     plan = _free_plan(con)
+    # the registry seed (task T3) gave FREE its prices and pinned the Free subscriptions to its version
+    con.execute(text("UPDATE account_subscriptions SET plan_version_id = NULL WHERE plan_id = :p"), {"p": plan})
+    con.execute(text("DELETE FROM plan_prices WHERE plan_id = :p"), {"p": plan})
     con.execute(text("DELETE FROM plan_versions WHERE plan_id = :p"), {"p": plan})
     add = "INSERT INTO plan_versions (plan_id, version, status, published_at) VALUES (:p, :v, :s, now())"
     con.execute(text(add), {"p": plan, "v": 1, "s": "published"})

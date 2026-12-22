@@ -4,6 +4,18 @@ Les forfaits du compte sur le service en ligne : ce qu'ils ouvrent, leurs prix, 
 
 **Où :** **Mon forfait**, au bas du menu. Un module verrouillé dans le menu (cadenas, *Offert dans le forfait …*) ouvre cette page sur les forfaits qui l'ouvriraient.
 
+## Forfait de l'entreprise et essai gratuit {#account.plan.trial}
+
+Le forfait de l'entreprise courante : *Gratuit* ou l'*Essai* du forfait Opérations, avec la fin de l'essai, ses exécutions IA et les places utilisées. Au forfait Gratuit, un administrateur du compte peut démarrer un **essai gratuit de 30 jours du forfait Opérations**, une fois par entreprise et sans carte (10 places, 2 entrepôts, agents A1 à A6, 30 exécutions IA pour tout l'essai). Une bannière compte les jours et donne un conseil le 7e jour et un rappel les 23e et 28e jours (aussi envoyés par courriel). Sans forfait payant à la fin, l'entreprise revient au Gratuit : les données restent, les fonctions hors du Gratuit passent en lecture et exportation seulement, et les places au-delà de la limite du Gratuit sont suspendues.
+
+## Places {#account.plan.seats}
+
+Affiché quand des membres de l'entreprise ont une place suspendue. Un membre suspendu ne peut plus se connecter; ses données et son historique sont conservés, et il revient quand l'entreprise paie de nouveau. Le propriétaire du compte garde toujours sa place; tant qu'il n'a pas choisi, les membres connectés le plus récemment gardent les autres places.
+
+### Garde une place {#account.plan.keepUserIds}
+
+Cochez les membres qui gardent une place (au plus les places du forfait), puis **Enregistrer les places** : les autres sont suspendus et déconnectés.
+
 ## Mes abonnements {#account.plan.subscriptions}
 
 Chaque forfait du compte avec son statut, son prix, sa période et les modules qu'il ouvre. *Actif* : les modules sont ouverts. *Paiement en retard* : encore ouverts pendant quelques jours de grâce. *Suspendu*, *Annulé*, *Expiré* : les modules du forfait sont en **lecture seule** pendant 365 jours (vous pouvez consulter et exporter les données, mais pas les modifier), puis verrouillés; les données restent jusqu'à la suppression du compte.

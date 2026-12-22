@@ -26,7 +26,7 @@ from typing import Any
 
 from powererp import database
 from powererp import schemas as S
-from powererp.core import clock, outbox, tenant
+from powererp.core import capabilities, clock, outbox, tenant
 from powererp.core.errors import AppError, NotFound
 from powererp.core.values import business_tz, text
 from powererp.modules.common.crud import CrudService
@@ -38,6 +38,7 @@ from .repository import ActivityRepository, MessageRepository
 logger = logging.getLogger(__name__)
 
 REMINDER_EVENT = "activity.reminder"
+REMINDER_FEATURE = "crm.basic"  # the reminders pause when the plan no longer opens the CRM (0041 §12.1)
 MAX_PAGE = 200
 
 
@@ -558,12 +559,15 @@ class ActivityService:
         for company_id in self.companies():
             try:
                 with tenant.use(company_id), database.unit_of_work():
+                    if not capabilities.allows(company_id, REMINDER_FEATURE, "edit"):
+                        continue  # rechecked at execution (decision 0040 §7, QA-38): reminders pause with the plan
                     sent += self.remind_company()
             except Exception:  # one company's failure never stops the others
                 logger.exception("PowerERP: the activity reminders of company %s failed", company_id)
         return sent
 
 
+@capabilities.gated(REMINDER_FEATURE, "edit")
 def reminder_delivered(event: Any) -> None:
     """The handler of "activity.reminder": the in-app notification is the reminders() list (reminded_at is set);
     the e-mail to the assignee is added by the mail task (decision 0039 §2.3) by replacing this handler."""

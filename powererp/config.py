@@ -55,3 +55,11 @@ def tenancy() -> str:
 
 def is_saas() -> bool:
     return tenancy() == TENANCY_SAAS
+
+
+# ---------------------------------------------------------------- environment
+def is_development() -> bool:
+    """ERP_ENV=development: a developer's or a demo machine, never production (the default: unset or any other
+    value). It turns on FLASK_DEBUG in `python app.py` and, in SaaS mode, the development mail folder
+    (ERP_MAIL_FILE_DIR, powererp/core/mail.py)."""
+    return os.environ.get("ERP_ENV", "").strip().lower() == "development"

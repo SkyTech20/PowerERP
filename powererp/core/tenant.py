@@ -206,8 +206,9 @@ def _companies(r: Any, account_id: int, only: dict[int, bool] | None, branch_lis
 
 
 def allowed_for_user(user_id: int) -> Allowed | None:
-    """What a user may use (docs/decisions/0038 §1), None when the user is gone."""
-    from powererp.models import User, UserBranch, UserCompany
+    """What a user may use (docs/decisions/0038 §1), None when the user is gone. Not the companies where the user's
+    seat is suspended (decision 0040 §4)."""
+    from powererp.models import Company, User, UserBranch, UserCompany
 
     with _reader() as r:
         u = r.execute(
@@ -232,6 +233,25 @@ def allowed_for_user(user_id: int) -> Allowed | None:
                 select(UserBranch.company_id, UserBranch.branch_id).where(UserBranch.user_id == user_id)
             ):
                 lists.setdefault(row.company_id, set()).add(row.branch_id)
+        # a seat suspended over the plan's seats (decision 0040 §4): that company is not the user's any more
+        suspended = set(
+            r.scalars(
+                select(UserCompany.company_id).where(
+                    UserCompany.user_id == user_id,
+                    UserCompany.account_id == u.account_id,
+                    UserCompany.seat_state == "suspended",
+                )
+            )
+        )
+        if suspended:
+            if only is None:
+                only = {
+                    int(cid): True
+                    for cid in r.scalars(select(Company.id).where(Company.account_id == u.account_id))
+                    if int(cid) not in suspended
+                }
+            else:
+                only = {cid: every for cid, every in only.items() if cid not in suspended}
         return Allowed(
             account_id=int(u.account_id),
             companies=_companies(r, int(u.account_id), only, lists),
@@ -292,7 +312,9 @@ def _companies_inactive(company_id: int) -> tuple[CompanyInfo, ...]:
 _single: weakref.WeakKeyDictionary[Engine, Tenant] = weakref.WeakKeyDictionary()
 
 
-def _first_company_id() -> int:
+def first_company_id() -> int:
+    """The first company (the active ones first): the single-tenant default, and the platform's own company that
+    the start-up works on in SaaS mode (powererp.factory)."""
     from powererp.models import Company
 
     with _reader() as r:
@@ -308,7 +330,7 @@ def single_default() -> Tenant:
     assert engine is not None, "database.init() first"
     t = _single.get(engine)
     if t is None:
-        cid = _first_company_id()
+        cid = first_company_id()
         t = choose(allowed_for_company(cid))
         _single[engine] = t
         if known() is t:  # outside a request and a use(): the open transaction works on it from now on
@@ -548,6 +570,7 @@ __all__: Sequence[str] = (
     "account_id",
     "allowed",
     "branch_id",
+    "first_company_id",
     "branch_ids",
     "branch_scope",
     "choose",

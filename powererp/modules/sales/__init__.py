@@ -32,6 +32,7 @@ from flask import Blueprint, Flask, Response, jsonify, render_template, request
 
 from powererp import schemas as S
 from powererp.container import Container
+from powererp.core import tenant
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import if_match, json_payload, versioned
 from powererp.core.idempotency import idempotent
@@ -80,6 +81,9 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         "code_format": code_format,
     }
     customer_store = CustomerStore(refs["company_currency"])
+    if "usage" in c:  # the plan's limit of active contacts (decision 0040 §6; the seed's scratch app has no usage)
+        refs["contacts_limit"] = lambda adding: c.get("usage").check_limit(tenant.company_id(), "contacts", adding)
+        c.get("usage").register_counter("contacts", customer_store.active_contacts)
     customers = c.register("customers", CustomerService(customer_store, refs, c.get("references")))
     price_lists.customers_of = customers.using_price_list
     pricing = c.register("pricing", PriceResolver(price_lists, customers, products, categories, converter))
@@ -197,6 +201,12 @@ def _register_invoices(
         "currency_decimals": c.get("currencies").decimals,
         "company_currency": lambda: c.get("company_profile").get().get("cCurrency") or "CAD",
         "payment_terms": c.get("payment_terms"),
+        # the plan's meter of issued invoices (decision 0040 §6): one unit at the post, in its transaction
+        "usage": (
+            (lambda meter, request_id, **kw: c.get("usage").consume(tenant.company_id(), meter, request_id, **kw))
+            if "usage" in c
+            else None
+        ),
     }
     numbering = c.get("numbering")
     invoices = c.register(

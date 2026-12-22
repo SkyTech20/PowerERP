@@ -1,0 +1,11 @@
+Subject: $company : votre essai $plan, une semaine déjà
+
+Bonjour,
+
+Votre essai du forfait $plan pour $company est en cours depuis une semaine. Il prend fin le $ends.
+
+Pour en tirer le meilleur parti : ajoutez vos collègues (jusqu'à $seats places), créez vos entrepôts, essayez les achats, l'inventaire et les agents Maestro. Le guide de chaque écran est dans le bouton d'aide (?).
+
+Vous pouvez choisir un forfait à tout moment dans Mon forfait : $link
+
+$product

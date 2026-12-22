@@ -16,11 +16,16 @@ Each API route (Flask endpoint) is classified here:
   the lookups      GET /api/lookups/<kind> (LOOKUP_SCREENS): the view of a screen that owns or shows that list
 A route that is in none of these is refused (tests/test_permissions.py fails when one is added unclassified).
 
-The plans (docs/decisions/0038 §5, the gate of powererp/core/entitlements.py, SaaS mode only): each screen names the
-module that opens it (`plan`); ENDPOINT_MODULES the module of the other routes of a module (companies, branches,
-mail, system settings); the /cgi-bin/ services are `ap`. ACCOUNT_ENDPOINTS open with no plan (own account, users,
-roles, keys, audit, personal data, My plan, export, legal, sign-up). PLATFORM_ENDPOINTS: the platform operator only
-(a session of a user with platform_role "operator"; keys: 403).
+The plans (SaaS mode only; the gate of powererp/core/entitlements.py calls the capability service of
+powererp/core/capabilities.py, docs/decisions/0040 §7): each screen names its feature of the registry
+(SCREEN_FEATURES, e.g. "sales.orders") and, for the 0038 subscriptions still running (kind legacy), the module that
+opens it (`plan`); ENDPOINT_FEATURES / ENDPOINT_MODULES the feature and module of the other routes (companies,
+branches, mail, system settings; a route of a screen whose feature differs from its screen's, e.g. a quote's
+conversion into an order: "sales.orders"); the /cgi-bin/ services are `module.41` (External API and integrations,
+0040 §2) / `ap`. A call is allowed when the company's tier opens the feature or a legacy subscription of the account
+opens the module. ACCOUNT_ENDPOINTS open with no plan (own account, users, roles, keys, audit, personal data, My
+plan, capabilities, export, legal, sign-up).
+PLATFORM_ENDPOINTS: the platform operator only (a session of a user with platform_role "operator"; keys: 403).
 """
 
 from __future__ import annotations
@@ -400,6 +405,15 @@ OPEN_PATHS = frozenset(
         "/api/auth/invite/accept",
         "/api/legal/terms",
         "/api/legal/privacy",
+        # the public pages (static/signup.html, served by the signup module; task C, decision 0040 §10)
+        "/signup",
+        "/signup/verify",
+        "/verify",
+        "/invite",
+        "/reset-password",
+        "/legal/terms",
+        "/legal/privacy",
+        "/signup.html",
     }
 )
 
@@ -442,6 +456,7 @@ OPEN_ENDPOINTS = frozenset(
         "signup.signup",
         "signup.resend",
         "signup.verify",
+        "signup.page",
         "auth.password_reset",
         "auth.password_reset_confirm",
         "auth.invite_accept",
@@ -450,7 +465,11 @@ OPEN_ENDPOINTS = frozenset(
         "legal.accept",
         # My plan and the account export: reads to every user (the writes: ADMIN_ENDPOINTS)
         "billing.account_plan",
+        "usage.account_usage",  # GET /api/account/usage (decision 0040 §6, task T5)
         "account.exports_list",
+        # what the company's plan opens (docs/decisions/0040 §7): the menu reads it
+        "capabilities.account_capabilities",
+        "trial.trial_status",  # GET /api/account/trial: the trial banner of every user (decision 0040 §5)
     }
 )
 
@@ -483,6 +502,10 @@ PLATFORM_ENDPOINTS = frozenset(
 SAAS_PLATFORM_ENDPOINTS = frozenset(
     {"backup.backup_settings", "backup.backup_settings_save", "backup.backup_file", "backup.backup_run"}
 )
+
+# The owner's actions on the company's plan (decision 0040 §4-§5): start the Business trial, choose who keeps a seat.
+# An account administrator signed in (a person: an Agent Key and ERP_API_KEY get 403); open with no plan.
+TRIAL_OWNER_ENDPOINTS = frozenset({"trial.trial_start", "trial.account_seats"})
 
 # The administrator role only.
 ADMIN_ENDPOINTS = frozenset(
@@ -534,6 +557,9 @@ ADMIN_ENDPOINTS = frozenset(
         "account.export_create",
         "account.export_file",
         "account.close",
+        "account.onboarding_state",  # the onboarding of a new company (decision 0040 §10)
+        "account.onboarding_save",
+        *TRIAL_OWNER_ENDPOINTS,
         *PLATFORM_ENDPOINTS,
     }
 )
@@ -541,8 +567,8 @@ ADMIN_ENDPOINTS = frozenset(
 # A logged-in administrator only (docs/decisions/0034). Also in ADMIN_ENDPOINTS (the API key gets 403); an Agent Key,
 # which acts as an administrator everywhere else, gets 403 here too: the management of the keys, and the backup
 # folder and files (a dump holds the password hashes of the users: one cracked offline would be a login that
-# outlives the revoked key). A key may still read the backup settings and run a backup. The closing of the account
-# and the platform operator's routes: a person too.
+# outlives the revoked key). A key may still read the backup settings and run a backup. The closing of the
+# account, the onboarding saves (the demo replaces the data) and the platform operator's routes: a person too.
 SESSION_ADMIN_ENDPOINTS = frozenset(
     {
         "agent_keys.agent_keys_collection",
@@ -551,6 +577,8 @@ SESSION_ADMIN_ENDPOINTS = frozenset(
         "backup.backup_settings_save",
         "backup.backup_file",
         "account.close",
+        "account.onboarding_save",  # the demo first session replaces the company's data
+        *TRIAL_OWNER_ENDPOINTS,
         *PLATFORM_ENDPOINTS,
     }
 )
@@ -589,6 +617,9 @@ ACCOUNT_ENDPOINTS = frozenset(
         "account.export_create",
         "account.export_file",
         "account.close",
+        "account.onboarding_state",
+        "account.onboarding_save",
+        *TRIAL_OWNER_ENDPOINTS,
         "system.favicon",
     }
 )
@@ -651,7 +682,7 @@ LOOKUP_SCREENS: Mapping[str, tuple[str, ...]] = {
     "po": ("pur.po", "ap.invoices", "pur.receptions"),
     "billable_receptions": ("pur.receptions", "ap.invoices"),
     # Sales
-    "customers": ("sales.customers", "sales.invoices"),
+    "customers": ("sales.customers", "sales.invoices", "crm.pipeline"),  # the lead form picks a customer (0039)
     "customer_terms": ("sales.customers", "sales.invoices"),
     "customer_addresses": ("sales.customers", "sales.invoices"),
     "price_lists": ("sales.priceLists", "sales.customers"),
@@ -721,16 +752,109 @@ LOOKUP_SCREENS: Mapping[str, tuple[str, ...]] = {
     # "roles" (the Role field of the users): not listed, the administrator role only
 }
 
-# ---- CRM (wave V2): the feature of each CRM screen in the registry of decision 0040 (0041 §12.1), for its
-# capability service; until it lands the plan module "crm" of the screens opens them all. crm.advanced (import,
-# merge, assignment, scoring, web-to-lead, team inbox, CRM reports) comes with the screens of wave W2.
+# The feature of the registry (docs/decisions/0040 §2, 0041 §12.1; seeded by powererp/seed/registry.py) that opens
+# each screen in the company's tier. A new screen adds its line (tests/test_capabilities.py fails on a screen
+# without one, or with a key the registry does not seed). The keys of screens still to come are listed ahead.
 SCREEN_FEATURES: Mapping[str, str] = {
+    "gl.accounts": "module.22",
+    "gl.projects": "module.31",
+    "ap.suppliers": "module.13",
+    "ap.invoices": "module.20",
+    "ap.ppv": "module.20",
+    "pur.po": "module.13",
+    "pur.receptions": "module.13",
+    "sales.customers": "sales.contacts",
+    "sales.priceLists": "sales.pricing_advanced",
+    "sales.invoices": "sales.invoices",
+    "sales.quotes": "sales.quotes",  # 09A (screens of decision 0041)
+    "sales.orders": "sales.orders",  # 09B
+    "inv.items": "sales.catalog",
+    "inv.stock": "module.14",
+    "inv.movements": "module.14",
+    "inv.replenishment": "module.16",
+    "inv.count": "module.14",
+    "inv.valuation": "module.14",
+    "inv.warehouses": "module.03",  # how many: limit.warehouses
+    "inv.params": "module.14",
+    "inv.setup": "sales.catalog",
+    "prod.recipes": "module.25",
+    "prod.items": "module.25",
+    "prod.operations": "module.26",
+    "prod.setup": "module.26",
+    "prod.resources": "module.28",
+    "prod.workcenters": "module.28",
+    "prod.setupmatrix": "module.28",
+    "prod.calendars": "module.28",
+    "prod.orders": "module.29",
+    "prod.traceability": "module.29",
+    "qa.lots": "module.30",
+    "qa.nc": "module.30",
+    # ---- CRM (wave V2): crm.advanced (import, merge, assignment, scoring, web-to-lead, team inbox, CRM reports)
+    # comes with the screens of wave W2
     "crm.pipeline": "crm.basic",
     "crm.activities": "crm.basic",
     "crm.teams": "crm.basic",
     "crm.setup": "crm.basic",
+    # ---- end CRM ----
+    "rep.scor": "module.39",
+    "admin.taxes": "module.03",
 }
-# ---- end CRM ----
+# The menu entries that are not a screen of SCREENS (their routes are ENDPOINT_FEATURES'): their feature
+MENU_FEATURES: Mapping[str, str] = {
+    "admin.companies": "module.01",
+    "admin.branches": "module.01",
+    "admin.mail": "module.01",
+    "admin.settings": "module.01",
+}
+# The feature of a route that is not a screen's, or whose feature is not its screen's (it wins over the screen's).
+# E.g. the conversion of a quote into an order is a route of the quotes screen that needs "sales.orders" (09B,
+# QA-41): "sales.quote_convert": "sales.orders" (added with that route).
+ENDPOINT_FEATURES: Mapping[str, str] = {
+    "companies.companies_collection": "module.01",
+    "companies.companies_item": "module.01",
+    "companies.branches_collection": "module.01",
+    "companies.branches_item": "module.01",
+    "companies.company_mail": "module.01",
+    "companies.company_mail_test": "module.01",
+    "sales.company_profile": "module.01",
+    "sales.company_logo": "module.01",
+    "sales.company_save": "module.01",
+    "sales.company_logo_save": "module.01",
+    "system.demo": "module.01",
+    "system.reset": "module.01",
+    "system.clear": "module.01",
+}
+POWERWARE_FEATURE = "module.41"  # the /cgi-bin/ feeds SkyAI calls: External API and integrations (0040 §2)
+
+
+def _legacy_index() -> dict[str, tuple[str, ...]]:
+    out: dict[str, list[str]] = {}
+
+    def add(feature: str, module: str) -> None:
+        if module not in out.setdefault(feature, []):
+            out[feature].append(module)
+
+    for screen, feature in SCREEN_FEATURES.items():
+        if screen in SCREEN_BY_KEY:
+            add(feature, SCREEN_BY_KEY[screen].module_key)
+    for endpoint, feature in ENDPOINT_FEATURES.items():
+        if endpoint in ENDPOINT_MODULES:
+            add(feature, ENDPOINT_MODULES[endpoint])
+    add(POWERWARE_FEATURE, POWERWARE_MODULE)
+    # master (the base data every plan opens) answers for a feature only when no other module does: the suppliers
+    # screen (master) does not make a master-only plan open Purchasing (module.13, the pur screens)
+    return {k: tuple(m for m in v if m != "master" or len(v) == 1) for k, v in out.items()}
+
+
+def legacy_modules_of(feature: str) -> tuple[str, ...]:
+    """The 0038 modules whose subscription opens this feature (its screens', its routes'): a live legacy subscription
+    keeps working on the v2 checks too (powererp/core/capabilities.py). () when none."""
+    return _LEGACY_OF.get(feature, ())
+
+
+def feature_of_screen(screen: str) -> str | None:
+    """The registry feature of a screen or menu entry (None: none, the account area)."""
+    return SCREEN_FEATURES.get(screen) or MENU_FEATURES.get(screen)
 
 
 def lookup_allowed(kind: str, perms: Iterable[str], admin: bool) -> bool:
@@ -767,11 +891,11 @@ def dashboard_for(
     can: Callable[[str], bool],
     readable: Callable[[str], bool] | None = None,
 ) -> dict[str, object]:
-    """The figures of the dashboard the user may see (a figure no screen claims is left out). `readable`: is this
-    module of the plans open to the account (decision 0038 §5, SaaS mode)? None: every module is."""
+    """The figures of the dashboard the user may see (a figure no screen claims is left out). `readable`: may the
+    plans of the company read this screen (its feature, or its legacy module; SaaS mode)? None: every screen."""
 
     def shown(screen: str) -> bool:
-        return can(screen + ":view") and (readable is None or readable(SCREEN_BY_KEY[screen].module_key))
+        return can(screen + ":view") and (readable is None or readable(screen))
 
     return {k: v for k, v in summary.items() if k in DASHBOARD_KEYS and shown(DASHBOARD_KEYS[k])}
 
@@ -834,6 +958,38 @@ def modules_needed(endpoint: str, method: str, args: Mapping[str, str]) -> list[
     return out
 
 
+# (feature, legacy module, action): one way the plans open a call
+Need = tuple[str, str, str]
+
+
+def features_needed(endpoint: str, method: str, args: Mapping[str, str]) -> list[Need] | None:
+    """What the plans must open for this call (decision 0040 §7): [(feature, legacy module, action)], any one is
+    enough; an action "view" needs it readable (write or read / export mode), any other its write access. None: no
+    plan (the account area, the platform operator's routes, a list only the administrators read). []: an
+    unclassified endpoint (refused)."""
+    if endpoint in ACCOUNT_ENDPOINTS or endpoint in PLATFORM_ENDPOINTS or endpoint in SAAS_PLATFORM_ENDPOINTS:
+        return None
+    if endpoint == LOOKUP_ENDPOINT:
+        screens = LOOKUP_SCREENS.get(args.get("kind", ""), ())
+        views = [(SCREEN_FEATURES[s], SCREEN_BY_KEY[s].module_key, "view") for s in screens]
+        return list(dict.fromkeys(views)) or None
+    if endpoint in ENDPOINT_MODULES:
+        return [(ENDPOINT_FEATURES[endpoint], ENDPOINT_MODULES[endpoint], _action_of_method(method))]
+    if endpoint.startswith(POWERWARE_PREFIX):
+        return [(POWERWARE_FEATURE, POWERWARE_MODULE, _action_of_method(method))]
+    needed = required(endpoint, method, args)
+    if needed is None:
+        return []
+    override = ENDPOINT_FEATURES.get(endpoint)
+    out: list[Need] = []
+    for perm in needed:
+        screen, action = perm.split(":", 1)
+        need = (override or SCREEN_FEATURES[screen], SCREEN_BY_KEY[screen].module_key, action)
+        if need not in out:
+            out.append(need)
+    return out
+
+
 def required(endpoint: str, method: str, args: Mapping[str, str]) -> list[str] | None:
     """The permissions that each allow the call (any one is enough); None for an unclassified endpoint."""
     if endpoint not in _RULES:
@@ -870,3 +1026,6 @@ def clean(perms: Iterable[str]) -> list[str]:
     """Known permissions only, without duplicates, in menu order."""
     wanted = set(perms)
     return [p for p in all_permissions() if p in wanted]
+
+
+_LEGACY_OF = _legacy_index()  # feature -> its 0038 modules (legacy_modules_of)

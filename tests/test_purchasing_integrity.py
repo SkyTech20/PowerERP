@@ -214,7 +214,7 @@ def test_a_reception_and_the_delete_of_its_po_at_once_never_both_succeed(app, cl
     }
     res = _together(app, client, ("post", "/api/receptions", body), ("delete", "/api/purchase-orders/990903", None))
     codes = sorted(r[0] for r in res)
-    assert codes in ([201, 409], [200, 400]), res
+    assert codes in ([201, 409], [200, 422]), res
     po = client.get("/api/purchase-orders/990903").status_code
     rec = client.get("/api/receptions/990904").status_code
     assert (po, rec) in ((200, 200), (404, 404))

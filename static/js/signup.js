@@ -1,7 +1,8 @@
 /* PowerERP: The public pages of the online service (decision 0038 §4 and §4b), in static/signup.html, French first:
      /signup                     sign up: company, administrator, the terms of service and privacy policy to accept,
                                  an unchecked marketing box (CASL), Cloudflare Turnstile when the operator set a key
-     /signup/verify#token=…      the link of the e-mail: creates the account and signs in
+     /signup/verify#token=…      the link of the e-mail: creates the account and signs in, then the onboarding
+     /signup.html#verify=… | #invite=… | #reset=…   the links the server mails (the key names the page)
      /invite#token=…             an invited user sets a password and accepts the policies
      /reset-password             asks for a password reset link;   /reset-password#token=…   sets the new password
      /legal/terms, /legal/privacy  the current version of a policy (?version=N: an older one)
@@ -11,11 +12,14 @@ import { $, $$, I18N, api, enc, esc, lang, setLangValue, t, toast } from "./core
 import { POLICIES, legalFrame } from "./legal.js";
 
 // ------------------------------------------------------------------ Addresses
-const PAGE_PATH = /^(.*?\/)(assets\/signup\.html|signup\/verify|signup|invite|reset-password|legal\/terms|legal\/privacy)\/?$/;
+const PAGE_PATH = /^(.*?\/)(assets\/signup\.html|signup\.html|signup\/verify|signup|verify|invite|reset-password|legal\/terms|legal\/privacy)\/?$/;
 const BY_PATH = {
-  signup: "signup", "signup/verify": "verify", invite: "invite", "reset-password": "reset", "legal/terms": "terms", "legal/privacy": "privacy",
+  signup: "signup", "signup/verify": "verify", verify: "verify", invite: "invite", "reset-password": "reset", "legal/terms": "terms", "legal/privacy": "privacy",
 };
 export const PAGES = ["signup", "verify", "invite", "reset", "terms", "privacy"];
+// The links the server mails (<ERP_PUBLIC_URL>/signup.html#verify=…, #invite=…, #reset=…): the key names the page
+const LINK_KEYS = ["verify", "invite", "reset"];
+const FILES = ["assets/signup.html", "signup.html"];
 // The root of the app (where index.html and api/ are) from the path of a public page: "/erp/legal/terms" -> "/erp/".
 // static/signup.html runs the same rule before the page loads (its <base>).
 export function rootOf(pathname) {
@@ -27,9 +31,11 @@ export function pageOf(pathname, search = "", hash = "") {
   const q = new URLSearchParams(search || "");
   const h = new URLSearchParams(String(hash || "").replace(/^#/, ""));
   const m = PAGE_PATH.exec(pathname || "/");
-  let page = m && m[2] !== "assets/signup.html" ? BY_PATH[m[2]] : q.get("page") || "signup";
+  const link = LINK_KEYS.find((k) => h.get(k));
+  let page = m && !FILES.includes(m[2]) ? BY_PATH[m[2]] : link || q.get("page") || "signup";
   if (!PAGES.includes(page)) page = "signup";
-  const out = { page, token: h.get("token") || q.get("token") || "", version: q.get("version") || "" };
+  const token = h.get("token") || (link ? h.get(link) : "") || q.get("token") || "";
+  const out = { page, token, version: q.get("version") || "" };
   if (page === "terms" || page === "privacy") { out.policy = page; out.page = "legal"; }
   return out;
 }
@@ -66,6 +72,9 @@ export function signupBody(v, versions, captcha, locale) {
   if (captcha) body.captcha = captcha;
   return body;
 }
+
+// Where the app opens after the verification: the onboarding while it is not done (decision 0040 §10), else My plan
+export const afterVerify = (r) => (r && r.onboarding && r.onboarding.step && r.onboarding.step !== "done" ? "./#/onboarding" : "./#/account/plan");
 
 // ------------------------------------------------------------------ Page
 // The text of an error code: the public pages' own wording first (pub.err.*), then the shared one (err.*).
@@ -242,8 +251,9 @@ async function runVerify() {
   try {
     const r = await api("signup/verify", { method: "POST", body: { token: where.token }, noAuthRedirect: true });
     const name = (r && r.account && r.account.name) || "";
-    view().innerHTML = message(t("pub.verify.done"), t("pub.verify.doneText", { name }), `<a class="btn primary" href="./#/account/plan">${esc(t("pub.openApp"))}</a>`);
-    setTimeout(() => { location.href = "./#/account/plan"; }, 2500);
+    const next = afterVerify(r);
+    view().innerHTML = message(t("pub.verify.done"), t("pub.verify.doneText", { name }), `<a class="btn primary" href="${next}">${esc(t("pub.openApp"))}</a>`);
+    setTimeout(() => { location.href = next; }, 2500);
   } catch (err) {
     const links = err.code === "duplicate" ? linkTo("login", "pub.toLogin") + " " + linkTo("reset", "pub.reset.link") : linkTo("signup", "pub.signup.again");
     view().innerHTML = message(t("pub.verify.title"), err.code === "duplicate" ? t("pub.verify.known") : errText(err.code), links);

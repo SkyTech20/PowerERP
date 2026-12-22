@@ -113,7 +113,9 @@ class SalesInvoiceService:
         pricing (PriceResolver), tax_calculator (TaxCalculator); for the posting: stock (StockService),
         unit_factor (UnitConverter.factor) and invoice_start (the first invoice number); for the snapshot printed:
         company() (the company profile's view) and tax_codes() (the tax codes); optional, for the accounting of the
-        lines (decision 0026): fill_accounts (LineAccounts.fill) and check_lines (AccountingCheck.lines)."""
+        lines (decision 0026): fill_accounts (LineAccounts.fill) and check_lines (AccountingCheck.lines); optional,
+        the plan's meter (decision 0040 §6): usage(meter, request_id, ref_type=, ref_id=), called at the post of an
+        invoice (not a credit note), 409 quota_exhausted when the month's invoices are used up."""
         self.repo = repo
         self.refs = refs
         self.numbering = numbering
@@ -753,6 +755,9 @@ class SalesInvoiceService:
         if result["problems"]:
             p = result["problems"][0]
             raise AppError(p["code"], p["field"] or None, detail=p["detail"])
+        meter = self.refs.get("usage")
+        if meter is not None and not credit:  # the plan's quota of issued invoices: 409 quota_exhausted, still a draft
+            meter("invoices", f"sales_invoice:{current['iNo']}", ref_type="sales_invoice", ref_id=str(current["iNo"]))
         # the prefix of the branch the document belongs to (where its draft was created), not the poster's branch
         branch = self.repo.branch_of(no)
         number_ = self._next_credit_no(branch) if credit else self._next_invoice_no(branch)

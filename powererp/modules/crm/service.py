@@ -200,7 +200,8 @@ class LeadService:
         can_close: Callable[[], bool],
     ) -> None:
         """masters: teams, stages, tags, lost_reasons, sources, mediums, campaigns; refs: user_exists(name) -> bool,
-        customer(code) -> row | None, currency() -> the company's currency; can_close() -> the caller has
+        customer(code) -> row | None, currency() -> the company's currency, optionally contacts_limit(adding) (the plan's
+        limit of active contacts: 409 limit_reached); can_close() -> the caller has
         crm.pipeline:close (winning or reopening through a stage needs it, as /win and /restore do)."""
         self.repo = repo
         self.teams: TeamService = masters["teams"]  # type: ignore[assignment]
@@ -366,7 +367,15 @@ class LeadService:
         if not row["lProbabilityManual"]:
             row["dProbability"] = row["dAutoProbability"]
 
+    @staticmethod
+    def _prospect(row: Row) -> bool:
+        """An open, active lead with no customer: a contact of the plan's limit (decision 0041 §2.2)."""
+        return row.get("cStatus") == "open" and bool(row.get("lActive")) and not row.get("cCustomer")
+
     def _save(self, before: Row, after: Row) -> Row:
+        limit = self.refs.get("contacts_limit")
+        if limit is not None and self._prospect(after) and not self._prospect(before):
+            limit(1)  # the customer cleared, a lost one restored, a won one reopened: one more contact (409)
         changes = {k: v for k, v in after.items() if k not in ("id", "branchId") and before.get(k) != v}
         if changes:
             self.repo.update(before["id"], changes)
@@ -386,6 +395,9 @@ class LeadService:
         elif row["cType"] == "lead" and team is not None and not team.get("lUseLeads"):
             row["cType"] = "opportunity"  # the team works with opportunities only (0039 §2)
         self._check_refs(row, None)
+        limit = self.refs.get("contacts_limit")
+        if limit is not None and not row["cCustomer"]:  # a prospect is a contact of the Free plan's limit
+            limit(1)
         now = clock.utcnow()
         row.update(
             {

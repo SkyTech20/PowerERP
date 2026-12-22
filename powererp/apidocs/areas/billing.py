@@ -124,6 +124,8 @@ SETTINGS_EX = {
     "billingGraceDays": 7,
     "policyNoticeDays": 30,
     "mailDailyCap": 2000,
+    "inactivePurgeDays": 365,
+    "inactivePurgeNoticeDays": [30, 7],
     "turnstileSiteKey": "",
     "turnstileSecretSet": False,
     "mail": {
@@ -210,6 +212,79 @@ def areas() -> list[Area]:
                     },
                 ),
                 Op(
+                    "GET /api/account/capabilities",
+                    "Capabilities",
+                    "What the company's plan opens now (decision 0040 §7, §14): the subscription, every feature of the "
+                    "registry (`write`, `read` = read / export mode, `upgrade` = not in the plan, `unavailable` = not "
+                    "released, `forbidden` = the role), the cheapest plan that opens each `upgrade` feature, the limits "
+                    "(`limit: null` = unlimited) and the usage of the monthly meters; `screens` gives the same answer per "
+                    "menu entry (the 0038 plans of the account included), `screenFeatures` the feature of each entry and `plans` "
+                    "the names of the plans. The screens "
+                    "never decide: the server checks every call again. Single-client mode: every released feature is "
+                    "`write`, no subscription.",
+                    params=(P("lang", "Language of the plan names: `fr` (default) or `en`.", enum=("fr", "en")),),
+                    response={
+                        "company": {"id": 31, "name": "Érablière Nord inc."},
+                        "subscription": {
+                            "plan": "FREE",
+                            "kind": "tier",
+                            "status": "active",
+                            "interval": None,
+                            "periodEnd": None,
+                            "trialEndsAt": None,
+                            "trialAvailable": True,
+                            "readOnlyReason": None,
+                            "pendingChange": None,
+                            "cancelAtPeriodEnd": False,
+                        },
+                        "features": {
+                            "sales.quotes": "write",
+                            "sales.orders": "upgrade",
+                            "module.37": "unavailable",
+                            "module.13": "upgrade",
+                        },
+                        "upgrade": {"sales.orders": ["TEAM"], "module.13": ["BUSINESS"]},
+                        "limits": {
+                            "seats": {"limit": 1, "used": 1},
+                            "warehouses": {"limit": 1, "used": 1},
+                            "contacts": {"limit": 100, "used": 97},
+                            "branches": {"limit": 1, "used": 1},
+                        },
+                        "usage": {
+                            "quotes": {
+                                "allowance": 10,
+                                "used": 4,
+                                "reserved": 0,
+                                "remaining": 6,
+                                "resetsAt": "2027-01-01T05:00:00Z",
+                                "warning": False,
+                            },
+                            "ai_runs": {
+                                "allowance": 3,
+                                "used": 1,
+                                "reserved": 0,
+                                "remaining": 2,
+                                "resetsAt": "2027-01-01T05:00:00Z",
+                                "warning": False,
+                                "packs": [],
+                            },
+                        },
+                        "screens": {"sales.invoices": "write", "pur.po": "upgrade", "admin.companies": "write"},
+                        "screenFeatures": {
+                            "sales.invoices": "sales.invoices",
+                            "pur.po": "module.13",
+                            "admin.companies": "module.01",
+                        },
+                        "plans": {
+                            "FREE": "Gratuit",
+                            "TEAM": "Équipe",
+                            "BUSINESS": "Opérations",
+                            "INDUSTRY": "Industrie",
+                        },
+                    },
+                    errors=("403 no_branch",),
+                ),
+                Op(
                     "POST /api/account/plan/request",
                     "Ask for a plan",
                     "The account administrator asks for a public plan at one of its active prices: the request is "
@@ -218,6 +293,73 @@ def areas() -> list[Area]:
                     status=202,
                     response={"status": "requested"},
                     errors=("404 not_found", "409 already_subscribed/planCode", "422 unknown_ref/priceId"),
+                ),
+                Op(
+                    "GET /api/account/usage",
+                    "Usage of the plan",
+                    "The meters of the current company's plan (decision 0040 §6): `usage` per meter (`quotes`, "
+                    "`invoices`, `ai_runs`; a meter the plan does not meter is left out) with its allowance, used, "
+                    "reserved, remaining, reset instant and `warning` (80% or more taken: the in-app flag); `limits` "
+                    "(the count limits, e.g. the Free plan's 100 active contacts); the buckets of now (included, then "
+                    "the run packs) and the events, newest first, paged. Periods: Free = calendar month in the "
+                    "company's time zone; paid = the monthly anniversary of the billing anchor; trial = the trial. "
+                    "Open to every user of the company. In single-client mode (`ERP_TENANCY=single`) nothing is "
+                    "metered: empty lists.",
+                    params=(
+                        P("meter", "Only this meter.", enum=("quotes", "invoices", "ai_runs")),
+                        P("page", "Page of the events (from 1).", type="integer"),
+                        P("size", "Events per page (1 to 500, default 25).", type="integer"),
+                    ),
+                    response={
+                        "usage": {
+                            "ai_runs": {
+                                "allowance": 600,
+                                "used": 80,
+                                "reserved": 1,
+                                "remaining": 519,
+                                "resetsAt": "2027-01-15T05:00:00Z",
+                                "warning": False,
+                                "packs": [
+                                    {"allowance": 100, "used": 0, "reserved": 0, "expiresAt": "2027-01-15T05:00:00Z"}
+                                ],
+                            }
+                        },
+                        "limits": {},
+                        "buckets": [
+                            {
+                                "meter": "ai_runs",
+                                "source": "paid",
+                                "periodStart": "2026-12-15T05:00:00Z",
+                                "periodEnd": "2027-01-15T05:00:00Z",
+                                "allowance": 500,
+                                "used": 80,
+                                "reserved": 1,
+                            },
+                            {
+                                "meter": "ai_runs",
+                                "source": "pack",
+                                "periodStart": "2026-12-20T14:00:00Z",
+                                "periodEnd": "2027-01-15T05:00:00Z",
+                                "allowance": 100,
+                                "used": 0,
+                                "reserved": 0,
+                            },
+                        ],
+                        "events": [
+                            {
+                                "meter": "ai_runs",
+                                "requestId": "run-7f3c",
+                                "state": "consumed",
+                                "refType": "",
+                                "refId": "",
+                                "at": "2026-12-21T15:04:00Z",
+                            }
+                        ],
+                        "total": 81,
+                        "page": 1,
+                        "size": 25,
+                    },
+                    errors=("422 invalid_choice/meter",),
                 ),
             ],
         ),
@@ -394,6 +536,13 @@ def areas() -> list[Area]:
                             "billingGraceDays": "integer",
                             "policyNoticeDays": "integer",
                             "mailDailyCap": "integer",
+                            "inactivePurgeDays": "integer 30 to 3650: days without any member login before the "
+                            "account's data is purged (decision 0040 §8)",
+                            "inactivePurgeNoticeDays": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "the notices before that purge, days ahead (at most 5, 1 to 3650)",
+                            },
                             "turnstileSiteKey": "string",
                             "mail": obj(
                                 {
@@ -417,6 +566,8 @@ def areas() -> list[Area]:
                     errors=(
                         "422 invalid_value/readonlyDays",
                         "422 invalid_value/mailDailyCap",
+                        "422 invalid_value/inactivePurgeDays",
+                        "422 invalid_value/inactivePurgeNoticeDays",
                         "422 invalid_value/mail",
                         "422 invalid_choice/mail.provider",
                         "422 required/mail.accessKeyId",

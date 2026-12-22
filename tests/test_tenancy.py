@@ -178,7 +178,12 @@ ROUTES = {
     "/api/branches/<int:branch_id>": R({"branch_id": Side("branch_id")}, body={"name": "x"}),
     # ---- plans: My plan of the account, and the platform operator's routes (an account's admin gets 403)
     "/api/account/plan": R(),
+    "/api/account/capabilities": R(),
+    "/api/account/usage": R(),  # the usage of the current company (decision 0040 §6)
     "/api/account/plan/request": R(body={}),
+    # the Business trial and the seats (decision 0040 §4-§5): the current company of the caller only
+    "/api/account/trial": R(),
+    "/api/account/seats": R(body={"keepUserIds": []}),
     "/api/platform/modules": R(),
     "/api/platform/limits": R(),
     "/api/platform/plans": R(body={}),
@@ -194,6 +199,24 @@ ROUTES = {
     ),
     "/api/platform/settings": R(body={}),
     "/api/platform/settings/mail-test": R(body={"to": "x@example.com"}),
+    # ---- sign-up (open: no tenant data; 403 signup_closed / 422 here), onboarding and account data (0040 §10)
+    "/signup": R(),
+    "/signup/verify": R(),
+    "/verify": R(),
+    "/invite": R(),
+    "/reset-password": R(),
+    "/legal/terms": R(),
+    "/legal/privacy": R(),
+    "/signup.html": R(),
+    "/api/public/config": R(),
+    "/api/signup": R(body={}),
+    "/api/signup/resend": R(body={}),
+    "/api/signup/verify": R(body={"token": "x"}),
+    "/api/account/onboarding": R(),
+    "/api/account/onboarding/<step>": R({"step": Lit("maestro")}, body={}),
+    "/api/account/exports": R(body={}),
+    "/api/account/exports/<int:export_id>/file": R({"export_id": Lit(999999)}),
+    "/api/account/close": R(body={"confirm": "not the name of the account"}),
     # ---- legal policies (decision 0038 §4b): platform texts (no tenant data); an acceptance is the caller's own
     "/api/legal/terms": R(),
     "/api/legal/privacy": R(),
@@ -582,9 +605,13 @@ def give_plan(account_id, modules=MODULE_KEYS, limits=None, status="active"):
 
 def enter(mode, request, plans=True):
     """Switch to `mode` once the callers are signed in (in SaaS the login is by e-mail only: their sessions go on).
-    plans: A and B each get every module, no limit."""
+    plans: A and B each get every module, no limit. The companies' tiers of decision 0040 (Free) are taken away: the
+    sweeps check the 0038 plans (the tiers: tests/test_capabilities.py)."""
     if mode != "saas":
         return
+    from test_entitlements import legacy_only
+
+    legacy_only()
     if plans:
         tenants = request.getfixturevalue("tenants")
         for side in (tenants.a, tenants.b):

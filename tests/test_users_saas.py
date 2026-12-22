@@ -8,7 +8,7 @@ from email import message_from_bytes
 from email.policy import default as email_policy
 
 import pytest
-from conftest import ADMIN_PASSWORD
+from conftest import ADMIN_PASSWORD, give_seats
 from sqlalchemy import func, select, text, update
 
 from powererp import database, settings
@@ -164,6 +164,7 @@ def saas(app, admin, monkeypatch):
         ).to_json(),
     )
     verify_admin_email()
+    give_seats(main_company()[0])  # these tests are about users and invitations, not seats (Free has one)
     return admin
 
 

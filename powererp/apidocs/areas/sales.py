@@ -107,8 +107,10 @@ def areas() -> list[Area]:
                         "422 one_primary/contacts",
                         "409 duplicate/cExternalId",
                         "409 conflict/cCode",
+                        "409 limit_reached/contacts",
                     ),
                     update_errors=(
+                        "409 limit_reached/contacts",
                         "409 stale_version/iVersion",
                         "409 currency_in_use/cCurrency",
                         "422 invalid_value/iVersion",
@@ -265,11 +267,15 @@ def areas() -> list[Area]:
                     "freezes it. A credit note brings the goods back.\n\n"
                     "It checks everything first, like `check`: the first problem is the error (422, `detail` names "
                     "the line) and nothing moves. 409 `posted` when it is no longer a draft. Stores its due date "
-                    "(`dDueDate`) from its payment term. With `If-Match`, only that version is posted.",
+                    "(`dDueDate`) from its payment term. With `If-Match`, only that version is posted.\n\n"
+                    "On a plan with a quota of issued invoices (Free: 5 a month, decision 0040 §6) an invoice takes one "
+                    "unit when it is posted (a credit note none): 409 `quota_exhausted` when none is left, the invoice "
+                    "stays a draft.",
                     path_params=NO,
                     params=(IF_MATCH,),
                     errors=(
                         *LINE_ERRORS,
+                        "409 quota_exhausted/invoices",
                         "422 no_lines/lines",
                         "422 required/cWarehouse",
                         "422 no_conversion/lines",

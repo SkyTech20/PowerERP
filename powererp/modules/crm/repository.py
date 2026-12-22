@@ -272,3 +272,14 @@ class LeadRepository:
         return int(
             database.current().scalar(select(func.count()).select_from(self.t).where(*tenant.scope(self.t))) or 0
         )
+
+    def open_prospects(self) -> int:
+        """The open, active leads of the company that have no customer: what the Free plan's limit `limit.contacts`
+        counts with the customers' contacts (docs/decisions/0041 section 2.2; every branch)."""
+        t = self.t
+        q = (
+            select(func.count())
+            .select_from(t)
+            .where(*tenant.scope(t), t.c.status == "open", t.c.active.is_(True), t.c.customer == "")
+        )
+        return int(database.current().scalar(q) or 0)

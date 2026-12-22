@@ -1,0 +1,11 @@
+Subject: $company : votre essai $plan prend fin dans $days jours
+
+Bonjour,
+
+Votre essai du forfait $plan pour $company prend fin le $ends (dans $days jours).
+
+Sans forfait payant à cette date, $company revient au forfait Gratuit : vos données sont conservées, les fonctions hors du forfait Gratuit passent en lecture et exportation seulement, et les places au-delà de la limite sont suspendues (vous choisissez qui les garde).
+
+Pour continuer sans interruption, choisissez un forfait dans Mon forfait : $link
+
+$product

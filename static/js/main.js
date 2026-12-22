@@ -4,6 +4,7 @@ import "./resources/inventory.js";
 import "./resources/production.js";
 import "./resources/quality.js";
 import "./resources/sales.js";
+import "./resources/crm.js";
 import "./resources/admin.js"; // after erp.js: it completes the users form
 import { $$, api } from "./core.js";
 import { bindHelpUi } from "./helpui.js";

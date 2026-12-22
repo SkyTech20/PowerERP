@@ -20,7 +20,8 @@
 Global tables (no company_id, no row-level security): read by every company, written by the platform operator. No
 data here: the backfill (plan_modules / plan_limits -> version 1) is in 0052, the seed is task T3.
 
-Downgrade: the new tables and columns go; it stops when a one-time price exists (its interval cannot be made up).
+Downgrade: the new tables and columns go; the one-time prices of the registry seed (lookup key, no account) are
+deleted (the seed makes them again); it stops when another one-time price exists (its interval cannot be made up).
 
 Revision ID: 0051
 Revises: 0050
@@ -271,6 +272,11 @@ def upgrade():
 
 
 def downgrade():
+    # the one-time prices of the registry seed (powererp/seed/registry.py: a lookup key, no negotiated account) are
+    # made again by the seed after an upgrade; any other one stops the downgrade
+    op.execute(
+        "DELETE FROM plan_prices WHERE billing = 'one_time' AND account_id IS NULL AND stripe_lookup_key IS NOT NULL"
+    )
     one_time = op.get_bind().execute(sa.text("SELECT count(*) FROM plan_prices WHERE billing = 'one_time'")).scalar()
     if one_time:
         raise RuntimeError(

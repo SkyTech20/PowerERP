@@ -162,8 +162,9 @@ test("menu: open, read only (plan ended) and locked (Available in plan X) entrie
 });
 
 test("menu: a `soon` entry (permissions on the server, page not built) is a disabled placeholder, never opened", () => {
-  const soon = routes.MENU.flatMap((m) => m.items || []).filter((i) => typeof i === "object" && i.soon);
-  assert.deepEqual(soon.map((i) => i.k), ["crm.pipeline", "crm.activities", "crm.teams", "crm.setup"]);
+  // the CRM screens were the last ones (decision 0039 T7-T9): a stand-in checks the rule
+  const soon = [...routes.MENU.flatMap((m) => m.items || []).filter((i) => typeof i === "object" && i.soon), { k: "crm.pipeline", route: "/x/soon", soon: true }];
+  assert.deepEqual(soon.map((i) => i.k), ["crm.pipeline"]);
   for (const modules of [["crm"], []]) {
     S.setUser({ ...SAAS, modules, readOnly: {}, locked: {} });
     for (const i of soon) {

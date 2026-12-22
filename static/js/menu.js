@@ -2,8 +2,8 @@
 import { $, $$, esc, lang, t, toast } from "./core.js";
 import { icon } from "./icons.js";
 import { renderContextBar } from "./context.js";
-import { MENU, activeMenuEntry, currentPath, itemState, planOf, planRoute, topShown } from "./routes.js";
-import { isAdmin, isPlatform, noPlan, plansFor, readOnlyModules } from "./state.js";
+import { MENU, activeMenuEntry, currentPath, itemState, lockTarget, planOf, planRoute, topShown } from "./routes.js";
+import { isAdmin, isPlatform, noPlan, plansFor, readOnlyModules, upgradePlansOf } from "./state.js";
 import { isNavCollapsed, setNavCollapsed } from "./theme.js";
 
 // The menu entries and the permission helpers live in routes.js (a leaf module: no import cycle); kept here too
@@ -14,6 +14,12 @@ export { MENU, canOn, menuItemOf, usable } from "./routes.js";
 export function lockedText(mod) {
   const names = plansFor(mod).map((p) => p.name || p.code).filter(Boolean);
   return names.length ? t("plan.availableIn", { plans: names.join(", ") }) : t("plan.notInPlans");
+}
+// A menu entry the company's plan does not open (decision 0040): "Upgrade needed: Équipe", from the capabilities;
+// without them, the 0038 text of its module
+export function lockedTextOf(i) {
+  const names = upgradePlansOf(i.k).map((p) => p.name || p.code).filter(Boolean);
+  return names.length ? t("plan.upgradeNeeded", { plans: names.join(", ") }) : lockedText(planOf(i));
 }
 // A read-only entry (its plan ended): the badge, with until when it stays readable
 export function readOnlyBadge(mod) {
@@ -89,8 +95,8 @@ export function renderSidebar() {
         return `<a class="nav-link ${on ? "active" : ""}" href="#${i.route}"${on ? ' aria-current="page"' : ""}>${name}${st === "read" ? readOnlyBadge(planOf(i)) : ""}<span class="nav-dot" aria-hidden="true"></span></a>`;
       }
       if (st === "locked") {
-        const why = lockedText(planOf(i));
-        return `<a class="nav-link locked" href="#${planRoute(planOf(i))}" title="${esc(why)}">${name}<span class="sr-only"> (${esc(why)})</span><span class="lock" aria-hidden="true">${icon("lock", 14)}</span></a>`;
+        const why = lockedTextOf(i);
+        return `<a class="nav-link locked" href="#${planRoute(lockTarget(i))}" title="${esc(why)}">${name}<span class="sr-only"> (${esc(why)})</span><span class="lock" aria-hidden="true">${icon("lock", 14)}</span></a>`;
       }
       if (st === "hidden" || !showAll) return "";
       return `<span class="nav-link disabled" aria-disabled="true" title="${esc(t("app.menuUnavailable"))}">${name}<span class="lock">${icon("lock", 14)}</span></span>`;

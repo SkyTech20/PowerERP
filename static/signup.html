@@ -8,7 +8,7 @@
        every link, asset and api/ call is relative to the root. The same rule as rootOf() in assets/js/signup.js. */
     (function () {
       var p = location.pathname;
-      var m = /^(.*?\/)(assets\/signup\.html|signup\/verify|signup|invite|reset-password|legal\/terms|legal\/privacy)\/?$/.exec(p);
+      var m = /^(.*?\/)(assets\/signup\.html|signup\.html|signup\/verify|signup|verify|invite|reset-password|legal\/terms|legal\/privacy)\/?$/.exec(p);
       var b = document.createElement("base");
       b.href = m ? m[1] : p.replace(/[^\/]*$/, "");
       document.head.appendChild(b);

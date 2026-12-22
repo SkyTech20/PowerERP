@@ -25,6 +25,7 @@ from __future__ import annotations
 from flask import Blueprint, Flask, jsonify, request
 
 from powererp.container import Container
+from powererp.core import tenant
 from powererp.core.http import json_payload
 from powererp.core.idempotency import idempotent
 from powererp.core.security import current_can, current_username
@@ -84,11 +85,18 @@ def register(app: Flask, c: Container) -> None:
                 "user_exists": user_exists,
                 "customer": customers.find,
                 "currency": lambda: text(c.get("company_profile").get().get("cCurrency")) or "CAD",
+                **(
+                    {"contacts_limit": lambda n: c.get("usage").check_limit(tenant.company_id(), "contacts", n)}
+                    if "usage" in c
+                    else {}
+                ),
             },
             current_username,
             lambda: current_can("crm.pipeline:close"),
         ),
     )
+    if "usage" in c:  # open leads with no customer count as contacts (decision 0041 §2.2)
+        c.get("usage").register_counter("contacts", repo.open_prospects)
     c.get("activities").register_model(
         MODEL, RecordModel(branch_of=repo.branch_of, on_done=leads.activity_done, labels=leads.labels)
     )

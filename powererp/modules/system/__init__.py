@@ -135,6 +135,26 @@ class DataLifecycle:
             raise KeyError(sorted(missing))
         return rows
 
+    def seed_rows(self, key: str) -> list:
+        """A copy of the demo seed of one table ([] when it has none)."""
+        return copy.deepcopy(self._snapshot.get(key, []))
+
+    def load_standard(self, extra: dict[str, list] | None = None) -> list[str]:
+        """The starter data of a new company (the sign-up, decision 0038 §4), in the current company: the standard rows
+        of the reference tables (clear_to: units of measure, currencies, payment terms...) and the rows of `extra`
+        for other tables (e.g. the tax codes). No other table is touched and no hook runs. Returns the keys loaded."""
+        extra = extra or {}
+        done = []
+        for repo, key in self._repos:
+            if key in self._clear_to:
+                repo.replace_all(self._clear_to[key]())
+            elif key in extra:
+                repo.replace_all(copy.deepcopy(extra[key]))
+            else:
+                continue
+            done.append(key)
+        return done
+
     def replace_snapshot(self, snapshot: dict[str, Any]) -> None:
         self._snapshot = copy.deepcopy(snapshot)
 

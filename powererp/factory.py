@@ -12,22 +12,25 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import apidocs, database, settings
+from . import apidocs, config, database, settings
 from .container import Container
-from .core import api_version, correlation, idempotency, jobs, outbox
+from .core import api_version, correlation, idempotency, jobs, outbox, tenant
 from .core.errors import register_error_handlers
 from .integrations import powerware
 from .modules import (
+    account,
     admin,
     agent_keys,
     audit,
     auth,
     billing,
+    capabilities,
     catalog,
     companies,
     crm,
@@ -42,9 +45,12 @@ from .modules import (
     records,
     reports,
     sales,
+    signup,
     suppliers,
     system,
     taxes,
+    trial,
+    usage,
 )
 from .modules.common.registry import ReferenceRegistry
 from .seed.demo import SCENARIOS, DemoData
@@ -88,10 +94,19 @@ def create_app(database_url: str | None = None, dataset: str | None = None) -> F
     c.register("database_url", settings.init(database_url))  # migrations, under the start-up lock
     # secret key, first administrator and seed: one process at a time (gunicorn workers, two containers), as the
     # owner of the tables (ERP_OWNER_DATABASE_URL, docs/decisions/0038 §2)
-    with database.startup_lock(), database.as_owner():
+    with database.startup_lock(), database.as_owner(), _startup_tenant():
         _build(app, c, dataset)
     c.get("jobs").start()  # the outbox and the purges (BACKUP_SCHEDULER=0: not in this process)
     return app
+
+
+def _startup_tenant() -> AbstractContextManager[object]:
+    """The company the start-up works on: in SaaS mode there is no default tenant (core/tenant.py), so the start-up
+    seed, the demo data and the first administrator use the platform's own company (the first one), as a single-tenant
+    server uses its only one."""
+    if not config.is_saas():
+        return nullcontext()
+    return tenant.use(tenant.first_company_id())
 
 
 def _build(app: Flask, c: Container, dataset: str | None) -> None:
@@ -128,6 +143,7 @@ def _register_all(app: Flask, c: Container, demo_of: Callable[[], DemoData]) -> 
     """The modules, their services and routes, in their order (create_app and routes_app)."""
     correlation.init_app(app)  # X-Request-Id: first, so every hook and audit row of the request has it
     _register_foundations(c)
+    usage.register(app, c)  # the usage meters and count limits (decision 0040 §6): before the modules that count
     audit.register(app, c)  # the audit trail (its hook runs after the commit of each request)
     auth.register(app, c)  # login, users, access control
     demo = demo_of()
@@ -138,7 +154,11 @@ def _register_all(app: Flask, c: Container, demo_of: Callable[[], DemoData]) -> 
     privacy.register(app, c)  # Administration > Personal data (Quebec Law 25)
     agent_keys.register(app, c)  # Administration > API keys (Agent Keys; its activity hook runs after the commit)
     billing.register(app, c)  # plans, subscriptions, My plan, platform settings (decision 0038)
+    capabilities.register(app, c)  # the plan registry seed and GET /api/account/capabilities (decision 0040)
+    trial.register(app, c)  # the Business trial, the seats, the inactivity purge clock (decision 0040 §4, §5, §8)
     legal.register(app, c)  # terms of service and privacy policy, their acceptances and the gate (0038 §4b)
+    signup.register(app, c)  # the sign-up and its public pages, the captcha (0038 §4, 0040 §10)
+    account.register(app, c)  # onboarding, account export and closing, the purge (0038 §5, 0040 §8 and §10)
     manual.register(app, c)  # the help: manual of the screens (help/)
     apidocs.register(app, c)  # the API documentation, #/api-docs (OpenAPI, Postman; decision 0036)
     idempotency.init_app(app)  # before the commit hook: its after_request runs after the commit (decision 0042)

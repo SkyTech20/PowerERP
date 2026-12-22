@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from conftest import ADMIN_PASSWORD
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from test_plans import account_id, make_operator, new_plan, subscribe
 
 from powererp import database
@@ -124,7 +124,7 @@ def test_check_raises_the_right_code():
 
 # ------------------------------------------------------------------ the classification of every endpoint
 def test_every_screen_names_a_module_of_the_catalog():
-    assert all(s.plan for s in P.SCREENS)
+    assert all(s.plan for s in P.SCREENS)  # the 0038 module, for the legacy subscriptions (features: test_capabilities)
     assert {s.module_key for s in P.SCREENS} <= set(MODULE_KEYS)
     assert set(P.ENDPOINT_MODULES.values()) <= set(MODULE_KEYS)
 
@@ -185,9 +185,22 @@ def operator_client(app):
     return c
 
 
+def legacy_only():
+    """No company has a tier of decision 0040 (its Free row and events deleted): the 0038 rules alone, as these
+    tests check them (the tiers: tests/test_capabilities.py)."""
+    from powererp.models import SubscriptionEvent
+
+    tiers = select(AccountSubscription.id).where(AccountSubscription.kind.in_(("tier", "trial")))
+    with database.session_scope() as s:
+        s.execute(delete(SubscriptionEvent).where(SubscriptionEvent.subscription_id.in_(tiers)))
+        s.execute(delete(AccountSubscription).where(AccountSubscription.kind.in_(("tier", "trial"))))
+
+
 @pytest.fixture
 def saas(monkeypatch, admin, operator_client):
-    """ERP_TENANCY=saas, once `admin` and `operator_client` are signed in (their sessions go on)."""
+    """ERP_TENANCY=saas, once `admin` and `operator_client` are signed in (their sessions go on); the 0038 plans
+    only (legacy_only)."""
+    legacy_only()
     monkeypatch.setenv("ERP_TENANCY", "saas")
 
 

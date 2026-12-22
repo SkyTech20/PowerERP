@@ -4,7 +4,7 @@ Two senders:
 - the **platform sender**, configured by the operator (Platform > Settings, kept in `settings` under PLATFORM_KEY):
   provider `ses` (region, access key id, secret access key; Amazon SES API v2 signed here with SigV4, no SDK) or
   `smtp` (host, port, security, user name, password), from address, from name. It always sends the account mails
-  (ACCOUNT_KINDS: sign-up, invitation, password reset, plan, policy, read-only and purge notices). For a business
+  (ACCOUNT_KINDS: sign-up, invitation, password reset, plan, policy, trial, read-only and purge notices). For a business
   mail of a company without its own server it sends "<Company> via <from name>" with Reply-To the company's address,
   and those mails are capped at `mail_daily_cap` (CAP_KEY, default 2,000) a UTC day per company: above it 429
   `mail_cap_reached` (detail: the cap). Account mails are never capped;
@@ -17,7 +17,8 @@ code of the ERP for a missing key (the platform settings and the company mail se
 
 Nothing configured: prepare() raises 503 `mail_not_configured` before anything is written, so a route that asks for a
 mail answers it; a job catches it, logs the code and goes on. Development and tests: ERP_MAIL_FILE_DIR writes one
-.eml per mail there instead of sending (the provider `file`; ignored, with a warning, when ERP_TENANCY=saas).
+.eml per mail there instead of sending (the provider `file`; with ERP_TENANCY=saas only when ERP_ENV=development too,
+a demo without SMTP: ignored otherwise, with a warning at start-up).
 
 A mail asked by a request is sent **after the commit** of the request (init_app: an after_request hook registered
 before the commit hook of powererp.database); a failure is logged and kept in `mail_log` (status failed), the user
@@ -80,6 +81,7 @@ ACCOUNT_KINDS = frozenset(
         "policy_notice",
         "readonly_notice",
         "purge_notice",
+        "trial_notice",  # the Business trial: help on day 7, reminders on days 23 and 28 (0040 section 5)
         "account_closing",
         "platform_test",
     }
@@ -292,9 +294,10 @@ def _scrub(message: str, secret: str) -> str:
 
 
 def file_dir() -> Path | None:
-    """ERP_MAIL_FILE_DIR, never in SaaS mode (a warning at start-up instead)."""
+    """ERP_MAIL_FILE_DIR. In SaaS mode only with ERP_ENV=development (a demo without SMTP: every mail of the platform
+    sender is written there, nothing is sent); otherwise ignored in SaaS (a warning at start-up instead)."""
     raw = os.environ.get("ERP_MAIL_FILE_DIR", "").strip()
-    if not raw or config.is_saas():
+    if not raw or (config.is_saas() and not config.is_development()):
         return None
     return Path(raw)
 
@@ -746,8 +749,18 @@ def init_app(app: Any, service: MailService) -> None:
 
     service.defer = defer
     app.after_request(after)
-    if os.environ.get("ERP_MAIL_FILE_DIR", "").strip() and config.is_saas():
-        logger.warning("PowerERP: ERP_MAIL_FILE_DIR is ignored with ERP_TENANCY=saas (development only)")
+    folder = os.environ.get("ERP_MAIL_FILE_DIR", "").strip()
+    if folder and config.is_saas():
+        if config.is_development():
+            logger.warning(
+                "PowerERP: ERP_ENV=development with ERP_TENANCY=saas: NO MAIL IS SENT, every mail is written to %s "
+                "(ERP_MAIL_FILE_DIR). Demo and development only: never use this in production.",
+                folder,
+            )
+        else:
+            logger.warning(
+                "PowerERP: ERP_MAIL_FILE_DIR is ignored with ERP_TENANCY=saas (only with ERP_ENV=development)"
+            )
 
 
 __all__ = [

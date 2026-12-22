@@ -45,6 +45,7 @@ ACCOUNT_STATUSES = ("active", "suspended", "closing", "closed")
 MEMBERSHIP_KINDS = ("internal", "external")  # external: portal buyers, never a seat
 SEAT_STATES = ("active", "suspended")
 ONBOARDING_STEPS = ("company", "needs", "plan", "first_session", "maestro", "done")
+FIRST_SESSIONS = ("", "clean", "demo")  # the first session chosen in the onboarding ("" = not chosen yet)
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -99,6 +100,8 @@ class Company(Base):
         ),
         CheckConstraint("country = 'CA'", name="ck_companies_country"),  # market: Canada only (0040)
         CheckConstraint(_in("onboarding_step", ONBOARDING_STEPS), name="ck_companies_onboarding_step"),
+        CheckConstraint(_in("lang", LANGS), name="ck_companies_lang"),
+        CheckConstraint(_in("first_session", FIRST_SESSIONS), name="ck_companies_first_session"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -124,6 +127,11 @@ class Company(Base):
     onboarding_step: Mapped[str] = mapped_column(String(20), default="done", server_default="done")
     stripe_customer_id: Mapped[str | None] = mapped_column(String(255))
     billing_email: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    # the onboarding (0040 §10, migration 0058): the language of the company's documents, the needs ticked (the plan
+    # recommendation reads them) and the first session chosen (clean workspace or demo data)
+    lang: Mapped[str] = mapped_column(String(5), default="fr", server_default="fr")
+    needs: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    first_session: Mapped[str] = mapped_column(String(5), default="", server_default="")
 
 
 class Branch(Base):
@@ -503,6 +511,10 @@ class SignupRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # the owner the verification created (migration 0058): a repeated verification answers the same rows (QA-25)
+    user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", name="fk_signup_requests_user", ondelete="SET NULL")
+    )
 
 
 class UserToken(Base):

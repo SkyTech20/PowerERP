@@ -2,8 +2,8 @@ Subject: $account : vos données seront supprimées le $date
 
 Bonjour,
 
-Le compte $account n'a plus de forfait actif. Ses données seront supprimées définitivement le $date (dans $days jours).
+Personne ne s'est connecté au compte $account depuis longtemps. Ses données seront supprimées définitivement le $date (dans $days jours).
 
-Avant cette date, vous pouvez exporter vos données (Mon forfait > Exporter) ou choisir un forfait pour continuer : $link
+Pour les garder, il suffit de vous connecter avant cette date. Vous pouvez aussi exporter vos données (Mon forfait > Exporter) : $link
 
 $product

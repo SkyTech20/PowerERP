@@ -79,6 +79,7 @@ def test_nothing_configured_answers_503(service, monkeypatch):
 
 
 def test_the_development_folder(service, tmp_path, monkeypatch):
+    monkeypatch.delenv("ERP_ENV", raising=False)
     monkeypatch.setenv("ERP_MAIL_FILE_DIR", str(tmp_path))
     assert service.send_test("dev@example.com", "en") == {"ok": True}
     [eml] = list(tmp_path.glob("*.eml"))
@@ -90,6 +91,63 @@ def test_the_development_folder(service, tmp_path, monkeypatch):
     with pytest.raises(AppError) as e:
         service.send_test("dev@example.com")
     assert e.value.code == "mail_not_configured"
+
+
+def test_single_mode_uses_the_folder_whatever_erp_env(service, tmp_path, monkeypatch):
+    monkeypatch.setenv("ERP_TENANCY", "single")
+    monkeypatch.setenv("ERP_MAIL_FILE_DIR", str(tmp_path))
+    for env in ("", "production", "development"):
+        monkeypatch.setenv("ERP_ENV", env)
+        assert mail.file_dir() == tmp_path and service.platform_ready()
+
+
+def test_saas_in_development_writes_every_mail_to_the_folder(service, tmp_path, monkeypatch):
+    """A demo without SMTP (ERP_TENANCY=saas + ERP_ENV=development): no platform sender in the settings, yet the
+    mails are prepared (no 503) and written to the folder, account mails and a company's business mails alike."""
+    monkeypatch.setenv("ERP_TENANCY", "saas")
+    monkeypatch.setenv("ERP_ENV", " Development ")
+    monkeypatch.setenv("ERP_MAIL_FILE_DIR", str(tmp_path))
+    assert mail.file_dir() == tmp_path and service.platform_ready()
+    service.deliver(service.prepare("signup_verify", "new@example.com", "mail_test", "en"))
+    service.deliver(service.prepare("company_notice", "c@example.com", "mail_test", "fr", company_id=company_id()))
+    emls = sorted(tmp_path.glob("*.eml"))
+    assert len(emls) == 2
+    to = {message_from_bytes(e.read_bytes(), policy=email_policy)["To"] for e in emls}
+    assert to == {"new@example.com", "c@example.com"}
+    assert [r["status"] for r in log_rows()] == ["sent", "sent"]
+
+
+@pytest.mark.parametrize("env", [None, "", "production", "dev"])
+def test_saas_without_development_ignores_the_folder(service, tmp_path, monkeypatch, env):
+    monkeypatch.setenv("ERP_TENANCY", "saas")
+    monkeypatch.setenv("ERP_MAIL_FILE_DIR", str(tmp_path))
+    if env is None:
+        monkeypatch.delenv("ERP_ENV", raising=False)
+    else:
+        monkeypatch.setenv("ERP_ENV", env)
+    assert mail.file_dir() is None and not service.platform_ready()
+    with pytest.raises(AppError) as e:
+        service.prepare("signup_verify", "new@example.com", "mail_test")
+    assert (e.value.code, e.value.status) == ("mail_not_configured", 503)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_start_up_warning_in_saas(tmp_path, monkeypatch, caplog):
+    class App:
+        def after_request(self, fn):
+            return fn
+
+    monkeypatch.setenv("ERP_TENANCY", "saas")
+    monkeypatch.setenv("ERP_MAIL_FILE_DIR", str(tmp_path))
+    monkeypatch.delenv("ERP_ENV", raising=False)
+    with caplog.at_level("WARNING", logger=mail.logger.name):
+        mail.init_app(App(), mail.MailService(lambda key, default=None: default))
+    assert "ignored" in caplog.text and "NO MAIL IS SENT" not in caplog.text
+    caplog.clear()
+    monkeypatch.setenv("ERP_ENV", "development")
+    with caplog.at_level("WARNING", logger=mail.logger.name):
+        mail.init_app(App(), mail.MailService(lambda key, default=None: default))
+    assert "NO MAIL IS SENT" in caplog.text and "never use this in production" in caplog.text
 
 
 def test_the_platform_smtp_sender(service, smtp, monkeypatch):
