@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..model import Area, Op, P, crud, load_examples, obj
+from ..model import IDEMPOTENCY_ERRORS, IDEMPOTENCY_KEY, Area, Op, P, crud, load_examples, obj
 
 SALES_INVOICE = obj(
     {
@@ -36,22 +36,22 @@ SALES_INVOICE = obj(
     ("cCustomer", "dDate"),
 )
 LINE_ERRORS = (
-    "400 inactive/cCustomer",
-    "400 unknown_ref/cShipTo",
-    "400 unknown_ref/cWarehouse",
-    "400 invalid_choice/cLang",
-    "400 unknown_ref/lines",
-    "400 not_sellable/lines",
-    "400 positive/lines",
-    "400 negative/lines",
-    "400 out_of_range/lines",
-    "400 below_min_price/lines",
-    "400 no_tax_rate/lines",
-    "400 required/cOrigInvoice",
-    "400 before_invoice/dDate",
-    "400 not_invoiced/lines",
-    "400 over_credit/lines",
-    "400 above_invoice_price/lines",
+    "422 inactive/cCustomer",
+    "422 unknown_ref/cShipTo",
+    "422 unknown_ref/cWarehouse",
+    "422 invalid_choice/cLang",
+    "422 unknown_ref/lines",
+    "422 not_sellable/lines",
+    "422 positive/lines",
+    "422 negative/lines",
+    "422 out_of_range/lines",
+    "422 below_min_price/lines",
+    "422 no_tax_rate/lines",
+    "422 required/cOrigInvoice",
+    "422 before_invoice/dDate",
+    "422 not_invoiced/lines",
+    "422 over_credit/lines",
+    "422 above_invoice_price/lines",
 )
 NO = {"no": "The invoice number (`iNo`)."}
 
@@ -71,15 +71,15 @@ def areas() -> list[Area]:
                     "customers",
                     description="A customer with its `addresses` (one is the default ship-to) and `contacts`.",
                     create_errors=(
-                        "400 unknown_ref",
-                        "400 unknown_ref/cWarehouse",
-                        "400 unknown_ref/cPriceList",
-                        "400 out_of_range/dDiscountPct",
-                        "400 invalid_email",
-                        "400 required/addresses",
-                        "400 duplicate/addresses",
-                        "400 one_default/addresses",
-                        "400 required/contacts",
+                        "422 unknown_ref",
+                        "422 unknown_ref/cWarehouse",
+                        "422 unknown_ref/cPriceList",
+                        "422 out_of_range/dDiscountPct",
+                        "422 invalid_email",
+                        "422 required/addresses",
+                        "422 duplicate/addresses",
+                        "422 one_default/addresses",
+                        "422 required/contacts",
                     ),
                 ),
                 *crud(
@@ -90,13 +90,13 @@ def areas() -> list[Area]:
                     description="A price list: prices per product, unit and minimum quantity (`lines`), and "
                     "discounts per category (`discounts`), valid between two dates.",
                     create_errors=(
-                        "400 invalid_range/dEndDate",
-                        "400 unknown_ref/lines",
-                        "400 not_sellable/lines",
-                        "400 no_conversion/lines",
-                        "400 duplicate/lines",
-                        "400 unknown_ref/discounts",
-                        "400 duplicate/discounts",
+                        "422 invalid_range/dEndDate",
+                        "422 unknown_ref/lines",
+                        "422 not_sellable/lines",
+                        "422 no_conversion/lines",
+                        "422 duplicate/lines",
+                        "422 unknown_ref/discounts",
+                        "422 duplicate/discounts",
                     ),
                 ),
                 Op(
@@ -112,11 +112,11 @@ def areas() -> list[Area]:
                         P("date", "The day (today by default).", type="date"),
                     ),
                     errors=(
-                        "400 required/product",
-                        "400 invalid_date/date",
-                        "400 unknown_ref/customer",
-                        "400 positive/qty",
-                        "400 no_conversion/uom",
+                        "422 required/product",
+                        "422 invalid_date/date",
+                        "422 unknown_ref/customer",
+                        "422 positive/qty",
+                        "422 no_conversion/uom",
                     ),
                 ),
             ],
@@ -147,7 +147,7 @@ def areas() -> list[Area]:
                     "Creates a draft invoice (or credit note). Prices come from the customer's price list unless sent.",
                     status=201,
                     body=SALES_INVOICE,
-                    errors=("400 required/cCustomer", *LINE_ERRORS),
+                    errors=("422 required/cCustomer", *LINE_ERRORS),
                 ),
                 Op(
                     "GET /api/sales-invoices/<int:no>",
@@ -190,27 +190,30 @@ def areas() -> list[Area]:
                     "Post a sales invoice",
                     "Gives the invoice its number, takes the goods out of the stock (first expiry, first in) and "
                     "freezes it. A credit note brings the goods back.\n\n"
-                    "It checks everything first, like `check`: the first problem is the error (400, `detail` names "
+                    "It checks everything first, like `check`: the first problem is the error (422, `detail` names "
                     "the line) and nothing moves. 409 `posted` when it is no longer a draft.",
                     path_params=NO,
                     errors=(
                         *LINE_ERRORS,
-                        "400 no_lines/lines",
-                        "400 required/cWarehouse",
-                        "400 no_conversion/lines",
-                        "400 insufficient_stock/lines",
-                        "400 insufficient_released/lines",
-                        "400 over_return/lines",
+                        "422 no_lines/lines",
+                        "422 required/cWarehouse",
+                        "422 no_conversion/lines",
+                        "422 insufficient_stock/lines",
+                        "422 insufficient_released/lines",
+                        "422 over_return/lines",
                         "409 posted",
                     ),
                 ),
                 Op(
                     "POST /api/sales-invoices/<int:no>/credit",
                     "Credit a sales invoice",
-                    "Creates a draft credit note of a posted invoice, with the quantities not credited yet.",
+                    "Creates a draft credit note of a posted invoice, with the quantities not credited yet.\n\n"
+                    "Send an `Idempotency-Key` to retry safely: the same key with the same request answers the same "
+                    "draft again (header `Idempotent-Replayed: true`) instead of a second one (decision 0042).",
                     path_params=NO,
+                    params=(IDEMPOTENCY_KEY,),
                     status=201,
-                    errors=("409 not_posted", "409 fully_credited"),
+                    errors=("409 not_posted", "409 fully_credited", *IDEMPOTENCY_ERRORS),
                 ),
                 Op(
                     "GET /api/sales-invoices/<int:no>/print",

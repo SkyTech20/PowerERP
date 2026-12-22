@@ -172,7 +172,7 @@ def test_a_sub_user_needs_companies_of_its_account(admin):
     cid, bid = main_company()
     base = {"username": "sub1", "name": "Sub", "role": "USER", "password": PW, "allCompanies": False}
     r = admin.post("/api/users", json=base)
-    assert r.status_code == 400 and r.get_json() == {"error": "required", "field": "companies"}
+    assert r.status_code == 422 and r.get_json() == {"error": "required", "field": "companies"}
     r = admin.post("/api/users", json={**base, "companies": [{"companyId": 999999, "branchIds": []}]})
     assert r.get_json() == {"error": "unknown_ref", "field": "companies"}
     _, other_main = add_company("A2")
@@ -302,7 +302,7 @@ def test_password_reset_by_email(app, admin, anon, maildir):
     assert old.get("/api/auth/me").status_code == 401  # every session ended
     sign_in(app, "rita", NEW_PW)
     r = anon.post("/api/auth/password-reset/confirm", json={"token": token, "password": NEW_PW})
-    assert r.status_code == 400 and r.get_json() == {"error": "invalid_token", "field": "token"}  # single use
+    assert r.status_code == 422 and r.get_json() == {"error": "invalid_token", "field": "token"}  # single use
     assert admin.get(f"/api/users/{u['id']}").get_json()["hasPassword"] is True
 
 
@@ -404,7 +404,7 @@ def test_saas_invitation_checks_the_policies_with_the_legal_module(app, saas, mo
     token = token_of(FakeSMTP.sent[0][1], "invite")
     c = app.test_client()
     r = c.post("/api/auth/invite/accept", json={"token": token, "password": NEW_PW})
-    assert r.status_code == 400 and r.get_json() == {
+    assert r.status_code == 422 and r.get_json() == {
         "error": "policy_acceptance_required",
         "field": "accepted",
         "detail": [{"policy": "terms", "version": 2}],
@@ -423,7 +423,7 @@ def test_a_deactivated_invitee_cannot_accept_the_invitation(app, saas, monkeypat
     assert saas.put(f"/api/users/{uid}", json={"active": False}).status_code == 200
     c = app.test_client()
     r = c.post("/api/auth/invite/accept", json={"token": token, "password": NEW_PW})
-    assert r.status_code == 400 and r.get_json() == {"error": "invalid_token", "field": "token"}
+    assert r.status_code == 422 and r.get_json() == {"error": "invalid_token", "field": "token"}
     assert c.get("/api/auth/me").status_code == 401
     # switching the user on again does not bring back the spent link, nor does it get past max_users
     monkeypatch.setitem(container_of(app)._items, "limits", lambda account, key: 1 if key == "max_users" else None)
@@ -431,7 +431,7 @@ def test_a_deactivated_invitee_cannot_accept_the_invitation(app, saas, monkeypat
     assert r.status_code == 409 and r.get_json()["error"] == "limit_reached"
     monkeypatch.setitem(container_of(app)._items, "limits", lambda account, key: None)
     assert saas.put(f"/api/users/{uid}", json={"active": True}).status_code == 200
-    assert c.post("/api/auth/invite/accept", json={"token": token, "password": NEW_PW}).status_code == 400
+    assert c.post("/api/auth/invite/accept", json={"token": token, "password": NEW_PW}).status_code == 422
     assert saas.get(f"/api/users/{uid}").get_json()["emailVerified"] is False
 
 
@@ -550,11 +550,67 @@ def test_an_invitation_is_not_sent_again_to_whom_cannot_accept_it(app, saas):
 def test_an_invitation_without_an_email_is_refused(admin, maildir):
     u = new_user(admin, "nomail")
     r = admin.post(f"/api/users/{u['id']}/invite", json={})
-    assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "email"})
-    v = new_user(admin, "withmail", email="withmail@example.com")  # single tenancy: the invitation is resent too
+    assert (r.status_code, r.get_json()) == (422, {"error": "required", "field": "email"})
+
+
+def test_single_tenancy_invites_only_a_user_without_a_password(admin, maildir):
+    """Single tenancy: a user with a usable password signs in with its user name, the invitation is not sent (409
+    password_set, nothing written); a user without one (e.g. made by an Agent Key) is invited, and the resend is kept
+    in the audit log (invite_sent)."""
+    from powererp.modules.auth.service import NO_PASSWORD
+
+    v = new_user(admin, "withmail", email="withmail@example.com")
+    r = admin.post(f"/api/users/{v['id']}/invite", json={})
+    assert (r.status_code, r.get_json()) == (409, {"error": "password_set"})
+    assert mails(maildir) == []
+    with database.session_scope() as s:
+        assert not s.scalar(select(func.count()).select_from(UserToken).where(UserToken.user_id == v["id"]))
+        s.execute(update(User).where(User.id == v["id"]).values(password_hash=NO_PASSWORD))
+    assert admin.get(f"/api/users/{v['id']}").get_json()["hasPassword"] is False
     assert admin.post(f"/api/users/{v['id']}/invite", json={}).status_code == 202
     [msg] = mails(maildir)
     assert msg["To"] == "withmail@example.com" and token_of(msg, "invite")
+    log = admin.get("/api/audit?event=invite_sent").get_json()["items"]
+    assert [(e["username"], e["kind"], e["details"].get("by")) for e in log] == [("withmail", "security", "admin")]
+    # its own security event, not a change row of the same call
+    assert not [e for e in admin.get("/api/audit?kind=change").get_json()["items"] if e["path"].endswith("/invite")]
+
+
+def test_saas_login_events_are_the_accounts_and_anonymized_with_the_user(app, saas):
+    """SaaS: the login events of a user (recorded before its session exists) keep the user's account, so the person's
+    file has them and the anonymization renames them: no audit row keeps the old user name."""
+    from powererp.models import AuditEvent
+
+    r = saas.post(
+        "/api/users", json={"username": "ivy", "name": "Ivy Leaf", "role": "USER", "email": "ivy@example.com"}
+    )
+    uid = r.get_json()["id"]
+    c = app.test_client()
+    token = token_of(FakeSMTP.sent[0][1], "invite")
+    assert c.post("/api/auth/invite/accept", json={"token": token, "password": NEW_PW}).status_code == 204
+    sign_in(app, "ivy@example.com", NEW_PW)
+    bad = app.test_client().post("/api/auth/login", json={"username": "ivy@example.com", "password": "wrong-pw-1"})
+    assert bad.status_code == 401
+    account = int(saas.get("/api/auth/me").get_json()["account"]["id"])
+    with database.session_scope() as s:
+        rows = s.execute(
+            select(AuditEvent.event, AuditEvent.account_id).where(
+                AuditEvent.username == "ivy", AuditEvent.kind == "security"
+            )
+        ).all()
+    events = {e for e, _a in rows}
+    assert {"invite_accepted", "login_ok", "login_failed"} <= events
+    assert {a for _e, a in rows} == {account}
+    file = saas.get(f"/api/privacy/user/{uid}").get_json()
+    assert {"login_ok", "login_failed"} <= {e["event"] for e in file["recentEvents"]}
+    assert saas.put(f"/api/users/{uid}", json={"active": False}).status_code == 200
+    r = saas.post(f"/api/privacy/user/{uid}/anonymize")
+    assert r.status_code == 200, r.get_json()
+    with database.session_scope() as s:
+        left = s.scalar(select(func.count()).select_from(AuditEvent).where(func.lower(AuditEvent.username) == "ivy"))
+        renamed = s.scalars(select(AuditEvent.event).where(AuditEvent.username == f"anon-{uid}")).all()
+    assert left == 0
+    assert {"login_ok", "login_failed"} <= set(renamed)
 
 
 def test_saas_legal_gate(app, saas, monkeypatch):
@@ -614,9 +670,9 @@ def test_platform_routes_are_for_the_operator_only(app, admin, client):
 def test_a_user_who_accepted_a_policy_is_marked_deleted(admin):
     u = new_user(admin, "evi")
     with database.session_scope() as s:
-        s.add(PolicyVersion(policy="terms", version=1, locale="fr", content="<p>x</p>", status="published"))
+        s.add(PolicyVersion(policy="terms", version=90, locale="fr", content="<p>x</p>", status="published"))
         s.flush()
-        s.add(PolicyAcceptance(user_id=u["id"], account_id=1, policy="terms", version=1, locale="fr", source="app"))
+        s.add(PolicyAcceptance(user_id=u["id"], account_id=1, policy="terms", version=90, locale="fr", source="app"))
     assert admin.delete(f"/api/users/{u['id']}").status_code == 200
     assert admin.get(f"/api/users/{u['id']}").status_code == 404
     with database.session_scope() as s:

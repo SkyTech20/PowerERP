@@ -144,7 +144,7 @@ def test_a_credit_note_never_pays_back_more_than_the_invoice(client):
 
     def err(line, **over):
         r = client.post("/api/sales-invoices", json={**base, "lines": [{"cProduct": "TUBE-T8", **line}], **over})
-        assert r.status_code == 400, r.get_json()
+        assert r.status_code == 422, r.get_json()
         return r.get_json()["error"], r.get_json()["field"]
 
     assert err({"dQty": "1", "dPrice": "-5"}) == ("negative", "lines")
@@ -172,7 +172,7 @@ def test_two_credit_notes_at_the_same_time_do_not_over_credit(app, client):
     for t, _out in runs:
         t.join(30)
     answers = sorted((out["r"].status_code, out["r"].get_json().get("error", "")) for _t, out in runs)
-    assert answers == [(200, ""), (400, "over_credit")], answers
+    assert answers == [(200, ""), (422, "over_credit")], answers
     assert on_hand(client, "TUBE-T8") == before + 10  # the goods came back once
 
 
@@ -232,7 +232,7 @@ def test_a_tax_without_a_rate_at_the_date_is_an_error(client):
     assert client.put(f"/api/tax-codes/{code}", json={**tax, "lines": lines}).status_code == 200
 
     r = client.post("/api/sales-invoices", json={"cCustomer": "HOTEL-LAURIER", "dDate": DAY, "lines": inv["lines"]})
-    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, "no_tax_rate", "lines")
+    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (422, "no_tax_rate", "lines")
     assert code in r.get_json()["detail"]
     # the preview calculates without it and says so
     r = client.post(

@@ -19,6 +19,15 @@ def database_url(url: str | None = None) -> str:
     return url
 
 
+def owner_database_url() -> str | None:
+    """ERP_OWNER_DATABASE_URL (normalized as DATABASE_URL), None when not set: the owner of the tables, for the
+    migrations, the start-up loads, the backups, the purge and the privacy work (docs/decisions/0038 §2). Set it when
+    DATABASE_URL connects as the application role (powererp_app, under row-level security); without it the
+    application's own connection does that work (a single-client deployment that connects as the owner)."""
+    raw = (os.environ.get("ERP_OWNER_DATABASE_URL") or "").strip()
+    return database_url(raw) if raw else None
+
+
 def masked(url: str) -> str:
     """The URL without its password, for logs."""
     head, sep, tail = url.rpartition("@")

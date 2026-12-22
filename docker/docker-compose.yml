@@ -16,8 +16,11 @@ services:
       POSTGRES_USER: powererp
       POSTGRES_PASSWORD: ${ERP_DB_PASSWORD:?set ERP_DB_PASSWORD in docker/.env}
       POSTGRES_DB: powererp
+      # read once, by initdb-app-role.sql on the first start: the login of the application role powererp_app
+      ERP_APP_DB_PASSWORD: ${ERP_APP_DB_PASSWORD:-}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./initdb-app-role.sql:/docker-entrypoint-initdb.d/10-app-role.sql:ro
     # Not published on the host: only the ERP reaches it, inside the network.
     # To open it (e.g. a database tool on the server), add:  ports: ["127.0.0.1:5432:5432"]
     healthcheck:
@@ -33,7 +36,12 @@ services:
     image: ${ERP_IMAGE:-powererp:latest}
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://powererp:${ERP_DB_PASSWORD}@db:5432/powererp
+      # the ERP's connection: the owner (powererp, as before) or, with ERP_DATABASE_URL, the application role
+      # powererp_app under row-level security (docs/decisions/0038 §2; README.md "Row-level security")
+      DATABASE_URL: ${ERP_DATABASE_URL:-postgresql://powererp:${ERP_DB_PASSWORD}@db:5432/powererp}
+      # the owner of the tables: migrations, start-up loads, backups, purge and privacy work
+      ERP_OWNER_DATABASE_URL: postgresql://powererp:${ERP_DB_PASSWORD}@db:5432/powererp
+      ERP_TENANCY: ${ERP_TENANCY:-single}
       ERP_ADMIN_USER: ${ERP_ADMIN_USER:-admin}
       ERP_TIMEZONE: ${ERP_TIMEZONE:-America/Toronto}  # the business dates (docs/decisions/0019)
       TZ: ${ERP_TIMEZONE:-America/Toronto}

@@ -22,13 +22,19 @@ Where the tenant comes from:
   threads: one client per deployment); ERP_TENANCY=saas raises NoTenant, never a default company.
 
 choose() is the decision itself, a pure function on what the caller may use (unit tests: tests/unit/test_tenant.py).
+
+Row-level security (0038 §2): every transaction of a session begins with set_config('app.company_id', ...) of the
+tenant known at that moment (known(): never resolves, never queries), and the tenant is applied at once to the open
+transaction when it changes (resolve_request(), switch(), use() and its end, the single-tenant default when first
+found). Single tenancy sets it too (the request's tenant, else the first company): a single-client deployment that
+connects as the owner bypasses the policies, one that connects as powererp_app works the same.
 """
 
 from __future__ import annotations
 
 import weakref
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
@@ -305,6 +311,8 @@ def single_default() -> Tenant:
         cid = _first_company_id()
         t = choose(allowed_for_company(cid))
         _single[engine] = t
+        if known() is t:  # outside a request and a use(): the open transaction works on it from now on
+            _apply(t)
     return t
 
 
@@ -380,6 +388,7 @@ def resolve_request(require_branch: bool = True) -> Tenant | None:
     else:
         t = single_default()  # ERP_API_KEY and the open paths of a single-tenant deployment: the headers are ignored
     g._erp_tenant = t
+    _apply(t)
     return t
 
 
@@ -401,6 +410,7 @@ def switch(company_id: int, branch_id: int | None = None) -> Tenant:
                     raise AppError("inactive", "branchId", status=409)
     t = choose(replace(found, default_branch_id=None), company_id, branch_id)
     g._erp_tenant = t
+    _apply(t)
     return t
 
 
@@ -445,9 +455,50 @@ def use(company: int | Tenant, branch_id: int | None = None) -> Iterator[Tenant]
     t = company if isinstance(company, Tenant) else choose(allowed_for_company(company), company, branch_id)
     token = _used.set((t, _request_marker()))
     try:
+        _apply(t)  # e.g. the sign-up's verify, after the company insert, in the same transaction
         yield t
-    finally:
+    except BaseException:
         _used.reset(token)
+        with suppress(Exception):  # the transaction may be failed already: the error of the block is the one to see
+            _apply(known())
+        raise
+    _used.reset(token)
+    _apply(known())  # the enclosing tenant again (none: no row under RLS) for the rest of the transaction
+
+
+# ---------------------------------------------------------------- the database context (row-level security)
+
+
+def known() -> Tenant | None:
+    """The tenant already chosen for the work being done, without resolving one and without a query (it runs in the
+    begin of every transaction): the use() of this request / context, else the request's resolved tenant, else
+    (single tenancy, outside a request) the cached first company. None: nothing set, no row under RLS."""
+    used = _used.get()
+    if used is not None and used[1] is _request_marker():
+        return used[0]
+    if has_request_context():
+        return g.get("_erp_tenant")
+    if config.tenancy() != config.TENANCY_SAAS and database.engine is not None:
+        return _single.get(database.engine)
+    return None
+
+
+def _ids(t: Tenant | None) -> tuple[int, int] | None:
+    return None if t is None else (t.company_id, t.account_id)
+
+
+def _known_ids() -> tuple[int, int] | None:
+    try:
+        return _ids(known())
+    except Exception:  # never break the begin of a transaction: no context = no row (fail closed)
+        return None
+
+
+def _apply(t: Tenant | None) -> None:
+    database.apply_context(_ids(t))
+
+
+database.set_context_provider(_known_ids)
 
 
 def account_id() -> int:
@@ -503,6 +554,7 @@ __all__: Sequence[str] = (
     "company_id",
     "current",
     "forget",
+    "known",
     "peek",
     "resolve_request",
     "scope",

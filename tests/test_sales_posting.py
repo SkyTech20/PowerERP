@@ -74,7 +74,7 @@ def test_nothing_moves_while_a_problem_is_left(client):
     [p] = check["problems"]
     assert (p["iLine"], p["cProduct"], p["code"]) == (2, "TUBE-T8", "insufficient_stock")
     r = client.post(f"/api/sales-invoices/{no}/post")
-    assert r.status_code == 400 and r.get_json()["error"] == "insufficient_stock"
+    assert r.status_code == 422 and r.get_json()["error"] == "insufficient_stock"
     assert "line 2" in r.get_json()["detail"]
     assert on_hand(client, "TUBE-T8") == before
     assert client.get(f"/api/sales-invoices/{no}").get_json()["cStatus"] == "draft"

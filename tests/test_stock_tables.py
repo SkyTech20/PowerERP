@@ -80,7 +80,7 @@ def test_two_simultaneous_issues_cannot_both_take_the_last_units(app, client):
         t.start()
     for t in threads:
         t.join()
-    assert sorted(results) == [201, 400]
+    assert sorted(results) == [201, 422]
     left = _sql(
         "SELECT qty - reserved FROM stock_balances WHERE lower(product) = 'clav-sf' AND lower(location) = 'a-01-02-a' "
         "AND lot = '' AND serial = ''"

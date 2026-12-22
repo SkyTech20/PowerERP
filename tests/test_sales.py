@@ -43,7 +43,7 @@ def test_crud(client):
 def test_rules(client):
     def err(**over):
         r = client.post("/api/customers", json={**NEW, **over})
-        assert r.status_code == 400, r.get_json()
+        assert r.status_code == 422, r.get_json()
         return r.get_json()["error"], r.get_json()["field"]
 
     assert err(cName="") == ("required", "cName")

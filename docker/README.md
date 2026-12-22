@@ -7,6 +7,7 @@ Each project is one client, with its own database volume, port and backups folde
 |---|---|
 | `docker/docker-compose.yml` | the ERP on a server (this guide) |
 | `docker/.env.example` | the settings to copy into `docker/.env` |
+| `docker/initdb-app-role.sql` | first start of an empty volume: the application role `powererp_app` (row-level security, below) |
 | `../docker-compose.yml` | development and tests: PostgreSQL on port 5433 (databases `powererp` and `powererp_test`) |
 | `../../docker/docker-compose.demo.yml` | the demo server: SkyAI + PowerERP together |
 
@@ -71,6 +72,40 @@ docker compose exec -T db createdb -U powererp powererp
 docker compose exec -T db pg_restore -U powererp -d powererp --no-owner < backups/powererp-20261120-030000.dump
 docker compose start erp
 ```
+
+## Row-level security (application role)
+
+The database protects each company's rows itself (PostgreSQL row-level security, `docs/decisions/0038` §2,
+migration 0050): connected as the **application role** `powererp_app`, the ERP sees only the company of the work
+being done; a query without it sees no row. The owner `powererp` is not limited: it runs the migrations, the start-up
+loads, the backups, the purge and the privacy work (`ERP_OWNER_DATABASE_URL`, set by the compose file).
+
+| Variable (`.env`) | Use |
+|---|---|
+| `ERP_APP_DB_PASSWORD` | password of `powererp_app`, created on the first start of an **empty** volume (`initdb-app-role.sql`) |
+| `ERP_DATABASE_URL` | the ERP's connection; empty = the owner, as before. With RLS: `postgresql://powererp_app:<password>@db:5432/powererp` |
+| `ERP_TENANCY` | `single` (one client per server, the default) or `saas` (many accounts in one database: always with `powererp_app`) |
+
+- **Single client** (the default): nothing to do; the ERP keeps connecting as the owner (the policies do not limit
+  the owner). Using `powererp_app` there works too.
+- **New server**: set `ERP_APP_DB_PASSWORD` and `ERP_DATABASE_URL` in `.env` before the first `docker compose up -d`.
+- **Existing volume** (the init script runs only on an empty one): update first (the migration creates
+  `powererp_app` without login and gives it its rights), then give it a password and switch:
+
+```bash
+docker compose exec db psql -U powererp -d powererp -c "ALTER ROLE powererp_app LOGIN PASSWORD 'a-long-random-value'"
+# .env: ERP_DATABASE_URL=postgresql://powererp_app:a-long-random-value@db:5432/powererp
+docker compose up -d
+```
+
+- `powererp_app` has no owner rights: SELECT / INSERT / UPDATE / DELETE on the tables (new tables of later
+  migrations too), never TRUNCATE, nothing on `alembic_version`, no UPDATE / DELETE on `audit_log` and
+  `policy_acceptances`. With `ERP_TENANCY=saas` and a connection that bypasses the policies (the owner, a superuser),
+  the log says so at start-up.
+- A managed PostgreSQL whose administrator cannot create roles: create `powererp_app` (LOGIN, NOSUPERUSER,
+  NOBYPASSRLS) first; the migration then gives it its rights.
+- **Restore** on a new server: the dump carries the grants to `powererp_app`, so create the role first (an empty
+  volume with `ERP_APP_DB_PASSWORD` does it), then `pg_restore` as above. Backups always run as the owner.
 
 ## Several clients on one server
 

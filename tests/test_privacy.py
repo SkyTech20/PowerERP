@@ -203,7 +203,7 @@ def test_the_policy_is_checked_and_kept(admin):
         ({"iRetentionMonths": "0"}, "out_of_range"),
     ):
         r = admin.put(f"{URL}/policy", json={**p, **bad})
-        assert (r.status_code, r.get_json()["error"]) == (400, code)
+        assert (r.status_code, r.get_json()["error"]) == (422, code)
     admin.put(f"{URL}/policy", json={"iRetentionMonths": "24"})
 
 
@@ -366,3 +366,33 @@ def test_search_and_files_stay_in_the_account(request, tenants, admin, admin_b, 
     # the retention list: only A's persons
     due = admin.get(f"{URL}/retention").get_json()["items"]
     assert MARK_B not in json.dumps(due)
+
+
+def test_the_policy_is_per_account_in_saas(request, tenants, admin, admin_b):
+    """SaaS: each account keeps its own person in charge and retention rule (one setting per account); a new
+    account starts from the defaults, never from another account's policy. Single tenancy keeps "privacy.policy"."""
+    from sqlalchemy import delete
+    from test_tenancy import enter
+
+    from powererp import database
+    from powererp.models import Setting
+
+    enter("saas", request)
+    try:
+        r = admin.put(f"{URL}/policy", json={"cOfficerName": "Officer A", "iRetentionMonths": "36"})
+        assert r.status_code == 200, r.get_json()
+        b = admin_b.get(f"{URL}/policy").get_json()
+        assert (b["cOfficerName"], b["iRetentionMonths"]) == ("", 24)
+        assert (
+            admin_b.put(f"{URL}/policy", json={"cOfficerName": "Officer B", "iRetentionMonths": "12"}).status_code
+            == 200
+        )
+        a = admin.get(f"{URL}/policy").get_json()
+        assert (a["cOfficerName"], a["iRetentionMonths"]) == ("Officer A", 36)
+        assert admin_b.get(f"{URL}/retention").get_json()["months"] == 12
+        with database.session_scope() as s:
+            keys = set(s.scalars(Setting.__table__.select().with_only_columns(Setting.key)))
+        assert {f"privacy.policy.{tenants.a.account_id}", f"privacy.policy.{tenants.b.account_id}"} <= keys
+    finally:
+        with database.session_scope() as s:
+            s.execute(delete(Setting).where(Setting.key.like("privacy.policy.%")))

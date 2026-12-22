@@ -26,16 +26,27 @@ from sqlalchemy.engine import RowMapping
 from . import database
 from .core import tenant
 from .core.errors import AppError
-from .models.master import SPECS, column_name
+from .models.master import CI_SUFFIX, SPECS, column_name
 
 # where=: the columns ({field: Column}) -> the conditions, e.g. lambda c: [c["cStatus"] == "open"]
 Where = Callable[..., Iterable[Any]]
 
 
+def ci(col: Any) -> ColumnElement[Any]:
+    """The lower-case value of a text column, to filter or join on ignoring case: its generated <col>_ci column when
+    the table has one (the key and lookup columns of the tables under row-level security, docs/decisions/0038 §2:
+    an index condition there, where lower(<col>) is only a filter after the policy), else lower(<col>).
+        q.where(ci(t.c.supplier_code) == code.lower())"""
+    table = getattr(col, "table", None)
+    name = getattr(col, "name", None)
+    if table is not None and name and (name + CI_SUFFIX) in table.c:
+        return table.c[name + CI_SUFFIX]
+    return func.lower(col)
+
+
 def ci_eq(col: Any, value: Any) -> ColumnElement[bool]:
-    """col equals value ignoring case: the one filter of the case-insensitive keys (docs/decisions/0038 §2: under
-    row-level security it moves to the generated <col>_ci columns, here only)."""
-    return func.lower(col) == str(value or "").lower()
+    """col equals value ignoring case: the one filter of the case-insensitive keys (on <col>_ci, ci())."""
+    return ci(col) == str(value or "").lower()
 
 
 def _to_db(kind: str | tuple, value: Any, field: str | None = None) -> Any:
@@ -152,9 +163,7 @@ class Store:
         if not codes:
             return {}
         ref = SPECS[table].table
-        q = select(func.lower(ref.c.code), ref.c.branch_id).where(
-            *tenant.scope(ref), func.lower(ref.c.code).in_(sorted(codes))
-        )
+        q = select(ci(ref.c.code), ref.c.branch_id).where(*tenant.scope(ref), ci(ref.c.code).in_(sorted(codes)))
         return {code: bid for code, bid in database.current().execute(q).all()}
 
     def _owner_of(self, row: Mapping[str, Any], owner: dict[str, Any], branches: Mapping[str, int]) -> dict[str, Any]:

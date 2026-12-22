@@ -291,7 +291,7 @@ def _day(value: Any) -> date | None:
 
 
 def _filter_day(value: Any, field: str) -> date | None:
-    """A date filter of the report: values.filter_day (exactly YYYY-MM-DD, else 400 invalid_date) as a date."""
+    """A date filter of the report: values.filter_day (exactly YYYY-MM-DD, else 422 invalid_date) as a date."""
     day = filter_day(value, field)
     return date.fromisoformat(day) if day else None
 
@@ -477,7 +477,7 @@ class CostAdjustmentService:
     @staticmethod
     def report(date_from: str = "", date_to: str = "", supplier: str = "") -> Row:
         """The purchase price variance of a period (invoice dates, inclusive) and / or a supplier: the pieces with a
-        difference (total_diff <> 0: absorbed by the stock, variance, or both), and their totals (variance, absorbed by the stock, difference). A date that is not YYYY-MM-DD: 400
+        difference (total_diff <> 0: absorbed by the stock, variance, or both), and their totals (variance, absorbed by the stock, difference). A date that is not YYYY-MM-DD: 422
         invalid_date (field from / to)."""
         start, end = _filter_day(date_from, "from"), _filter_day(date_to, "to")
         rows = repo.ppv_report(start, end, text(supplier))  # every piece with a difference

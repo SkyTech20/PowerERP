@@ -106,7 +106,7 @@ def test_actions_and_secrets(app, admin):
     assert created["event"] == "create" and created["details"]["sent"]["password"] == "***"
     c = app.test_client()
     c.post("/api/auth/login", json={"username": u["username"], "password": "Secret-123"})
-    assert c.post("/api/auth/password", json={"current": "bad", "password": "Secret-456"}).status_code == 400
+    assert c.post("/api/auth/password", json={"current": "bad", "password": "Secret-456"}).status_code == 422
     assert c.post("/api/auth/password", json={"current": "Secret-123", "password": "Secret-456"}).status_code == 200
     mine = [e["event"] for e in _events(admin, user=u["username"])]
     assert mine[:2] == ["password_changed", "password_failed"]
@@ -146,7 +146,7 @@ def test_filters_and_export(admin):
     assert ws["D2"].value == "login_ok" and ws["B2"].value == "admin"
 
 
-@pytest.mark.parametrize("value, kept", [("x" * 400, "x" * 300 + "..."), (list(range(60))[:3], [0, 1, 2])])
+@pytest.mark.parametrize("value, kept", [("x" * 422, "x" * 300 + "..."), (list(range(60))[:3], [0, 1, 2])])
 def test_mask_cuts_long_values(value, kept):
     from powererp.modules.audit.service import mask
 

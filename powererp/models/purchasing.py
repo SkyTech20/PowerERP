@@ -31,7 +31,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 
 from ..database import Base
-from .master import branch_columns
+from .master import branch_columns, ci_column
 
 _TYPES = {"s": Text, "d": Numeric, "date": Date, "b": Boolean, "ts": DateTime}
 
@@ -244,13 +244,16 @@ ap_invoices = Table(
     Column("invoice_no", Integer, nullable=False),
     *_cols(INV_DOC),
     Column("extra", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    # generated lower() of the supplier and its number: the duplicate check under row-level security (0038 §2)
+    ci_column("supplier_code"),
+    ci_column("invoice_number"),
     *branch_columns("ap_invoices"),
     Index("uq_ap_invoices_no", "company_id", "invoice_no", unique=True),
     Index(  # unique since 0036: SkyAI retries never create the same supplier invoice twice
         "ix_ap_invoices_supplier_number",
         "company_id",
-        text("lower(supplier_code)"),
-        text("lower(invoice_number)"),
+        "supplier_code_ci",
+        "invoice_number_ci",
         unique=True,
         # an invoice without a supplier or a number (NULL / "") is not a duplicate of another one
         postgresql_where=text("supplier_code IS NOT NULL AND invoice_number IS NOT NULL AND invoice_number <> ''"),
@@ -303,5 +306,6 @@ purchase_price_variances = Table(
     Index("uq_ppv_piece", "invoice_id", "invoice_line", "reception_no", "reception_line", unique=True),
     Index("ix_ppv_reception", "company_id", "reception_no", "reception_line"),
     Index("ix_ppv_period", "company_id", "invoice_date"),
-    Index("ix_ppv_supplier", "company_id", text("lower(supplier_code)"), "invoice_date"),
+    ci_column("supplier_code"),  # generated lower(supplier_code): row-level security, docs/decisions/0038 §2
+    Index("ix_ppv_supplier", "company_id", "supplier_code_ci", "invoice_date"),
 )

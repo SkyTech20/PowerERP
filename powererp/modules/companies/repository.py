@@ -15,6 +15,7 @@ from typing import Any, cast
 from sqlalchemy import Table, delete, exists, func, insert, select, update
 
 from powererp import database
+from powererp.core import tenant
 from powererp.database import Base
 from powererp.models import Account, Branch, Company, CompanyMailSettings
 
@@ -136,14 +137,17 @@ class CompanyRepository:
 
     def branch_in_use(self, company_id: int, branch_id: int) -> bool:
         """A row of any table with a branch_id names the branch (documents, warehouses, movements, keys...; a new
-        table with a branch_id is covered without a change here). The sub-user lists go with the branch."""
+        table with a branch_id is covered without a change here). The sub-user lists go with the branch. Read as the
+        branch's company (tenant.use): the documents are under row-level security, and the branch may be of another
+        company of the account than the one of the request."""
         s = database.current()
-        for table in _branch_tables():
-            cond = [table.c.branch_id == branch_id]
-            if "company_id" in table.c:  # the index of the composite FK, and the company of the branch only
-                cond.append(table.c.company_id == company_id)
-            if s.execute(select(exists().where(*cond))).scalar():
-                return True
+        with tenant.use(company_id):
+            for table in _branch_tables():
+                cond = [table.c.branch_id == branch_id]
+                if "company_id" in table.c:  # the index of the composite FK, and the company of the branch only
+                    cond.append(table.c.company_id == company_id)
+                if s.execute(select(exists().where(*cond))).scalar():
+                    return True
         return False
 
     def doc_prefix(self, branch_id: int) -> str:

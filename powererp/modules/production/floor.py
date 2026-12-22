@@ -616,5 +616,5 @@ class ShopFloorService:
         if problems:
             p = problems[0]
             detail = f"{p['cComponent']} {p['detail']}".strip()
-            status = 409 if p["code"] in ("insufficient_stock", "nothing_to_issue") else 400
+            status = 409 if p["code"] in ("insufficient_stock", "nothing_to_issue") else 422
             raise AppError(p["code"], "materials", status, detail=detail or None)

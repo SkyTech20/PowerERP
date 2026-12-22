@@ -9,7 +9,7 @@ Readers for the other parts of the ERP (no Flask, no rule):
     policy_notice_days()   notice before a new version of a legal policy takes effect (30)
     turnstile_site_key()   the Turnstile site key of the public pages ("" = no captcha)
     mail_daily_cap()       business mails a day per company through the platform sender (2,000)
-    mail_sender()          the platform sender with its secrets decrypted (core/mail.py), {} when not configured
+    mail_stored()          the platform sender as stored (secrets encrypted); core/mail.py PlatformMail sends with it
 
 Stored as text: the numbers and the site key one key each ("platform.<name>"); the sender as one JSON document
 ("platform.mail") whose secrets are encrypted (core/secretbox.py), never returned by the API.
@@ -21,8 +21,6 @@ import json
 from typing import Any
 
 from powererp import settings
-
-from . import secretbox
 
 PREFIX = "platform."
 # setting -> default (the numbers of the screen)
@@ -95,18 +93,6 @@ def mail_stored() -> dict[str, Any]:
     out: dict[str, Any] = {k: stored.get(k, v) for k, v in MAIL_FIELDS.items()}
     for enc in MAIL_SECRETS.values():
         out[enc] = str(stored.get(enc) or "")
-    return out
-
-
-def mail_sender() -> dict[str, Any]:
-    """The platform sender ready to send (secrets decrypted: secret_access_key, password); {} when no provider is
-    set. SecretsUnavailable when a stored secret cannot be read (ERP_SECRETS_KEY missing or changed)."""
-    stored = mail_stored()
-    if not stored["provider"]:
-        return {}
-    out = {k: v for k, v in stored.items() if k not in MAIL_SECRETS.values()}
-    for plain, enc in MAIL_SECRETS.items():
-        out[plain] = secretbox.decrypt(stored[enc]) if stored[enc] else ""
     return out
 
 

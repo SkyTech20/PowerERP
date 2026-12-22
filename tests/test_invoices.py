@@ -94,11 +94,11 @@ def _drop_po(cpo):
 
 def test_an_unknown_po_is_refused(client):
     r = client.post("/api/invoices", json=_inv(cNoCommAch="999999"))
-    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, "unknown_ref", "cNoCommAch")
+    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (422, "unknown_ref", "cNoCommAch")
     assert not [i for i in client.get("/api/invoices?q=T-1").get_json()["items"] if i["cNoFacture"] == "T-1"]
     inv = client.post("/api/invoices", json=_inv()).get_json()
     r = client.put(f"/api/invoices/{inv['id']}", json=_inv(cNoCommAch="999999"))
-    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, "unknown_ref", "cNoCommAch")
+    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (422, "unknown_ref", "cNoCommAch")
     assert not client.get(f"/api/invoices/{inv['id']}").get_json().get("cNoCommAch")  # nothing saved
 
 
@@ -107,14 +107,14 @@ def test_a_po_of_another_supplier_is_refused(client):
     r = client.post("/api/invoices", json=_inv(cNoFourn="PAPCEN", cNoCommAch="500101"))
     body = r.get_json()
     assert (r.status_code, body["error"], body["field"], body["detail"]) == (
-        400,
+        422,
         "supplier_mismatch",
         "cNoFourn",
         "TECBUR",
     )
     inv = client.post("/api/invoices", json=_inv(cNoCommAch="500101")).get_json()
     r = client.put(f"/api/invoices/{inv['id']}", json=_inv(cNoFourn="PAPCEN", cNoCommAch="500101"))
-    assert (r.status_code, r.get_json()["error"]) == (400, "supplier_mismatch")
+    assert (r.status_code, r.get_json()["error"]) == (422, "supplier_mismatch")
 
 
 def test_the_po_of_the_supplier_or_no_po_is_accepted(client):
@@ -133,7 +133,7 @@ def test_an_invoice_whose_po_is_gone_is_still_saved_while_its_po_and_supplier_st
     assert r.status_code == 200 and r.get_json()["dSousTotal"] == "30.00"
     # changing its supplier checks the PO again
     r = client.put(f"/api/invoices/{inv['id']}", json=_inv(cNoFourn="PAPCEN", cNoCommAch="990701"))
-    assert (r.status_code, r.get_json()["error"]) == (400, "unknown_ref")
+    assert (r.status_code, r.get_json()["error"]) == (422, "unknown_ref")
 
 
 def test_an_invoice_whose_po_is_gone_is_still_posted_and_paid(client):

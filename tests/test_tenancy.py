@@ -194,6 +194,22 @@ ROUTES = {
     ),
     "/api/platform/settings": R(body={}),
     "/api/platform/settings/mail-test": R(body={"to": "x@example.com"}),
+    # ---- legal policies (decision 0038 §4b): platform texts (no tenant data); an acceptance is the caller's own
+    "/api/legal/terms": R(),
+    "/api/legal/privacy": R(),
+    "/api/legal/pending": R(),
+    "/api/legal/accept": R(body={"policy": "terms", "version": 1, "locale": "fr"}),
+    "/api/platform/policies": R(),
+    "/api/platform/policies/<any(terms, privacy):policy>/versions": R({"policy": Lit("terms")}, body={}),
+    "/api/platform/policies/<any(terms, privacy):policy>/versions/<int:version>": R(
+        {"policy": Lit("terms"), "version": Lit(1)}, body={}
+    ),
+    "/api/platform/policies/<any(terms, privacy):policy>/versions/<int:version>/preview": R(
+        {"policy": Lit("terms"), "version": Lit(1)}, body={"locale": "fr"}
+    ),
+    "/api/platform/policies/<any(terms, privacy):policy>/versions/<int:version>/publish": R(
+        {"policy": Lit("terms"), "version": Lit(1)}, body={}
+    ),
     "/api/roles": R(body={"cCode": "R1", "cDescFR": "x", "cDescEN": "x"}),
     "/api/roles/<code>": R({"code": Attr("USER", ONLY)}, body={"cDescFR": "x"}),
     "/api/roles/<code>/history": R({"code": Attr("USER", ONLY)}),
@@ -236,7 +252,7 @@ ROUTES = {
     "/api/uom-conversions/<path:key>": R({"key": Row("uom_conversions", "from_uom", "to_uom")}),
     "/api/uom-conversions/factor": R(
         query={"from": Row("uom_conversions", "from_uom"), "to": Row("uom_conversions", "to_uom")},
-        b_get=(200, 400, 404),
+        b_get=(200, 422, 404),
     ),
     "/api/uom-conversions/standard": R(),
     "/api/products": R(body={"cCode": ONLY}),
@@ -251,7 +267,7 @@ ROUTES = {
     "/api/price-lists/<path:key>": R({"key": Row("price_lists", "code")}),
     "/api/pricing": R(
         query={"customer": Row("customers", "code"), "product": Row("products", "code"), "qty": 1},
-        b_get=(200, 400, 404),
+        b_get=(200, 422, 404),
     ),
     "/api/gl-accounts": R(body={"cCode": ONLY}),
     "/api/gl-accounts/<code>": R({"code": Row("gl_accounts", "code")}),
@@ -276,7 +292,7 @@ ROUTES = {
     "/api/stock-movements": R(body={"cType": "adjust", "cProduct": ONLY}),
     "/api/stock-movements/<int:no>": R({"no": Row("stock_movements", "no", missing=ONLY_NO)}),
     "/api/stock-movements/check-destination": R(
-        query={"warehouse": Row("warehouses", "code"), "location": "A"}, b_get=(200, 400, 404)
+        query={"warehouse": Row("warehouses", "code"), "location": "A"}, b_get=(200, 422, 404)
     ),
     "/api/stock-counts": R(body={"cWarehouse": ONLY}),
     "/api/stock-counts/<int:no>": R({"no": Row("stock_counts", "no", missing=ONLY_NO)}),
@@ -285,7 +301,7 @@ ROUTES = {
     "/api/inventory/stock": R(query={"size": 500}),
     "/api/inventory/stock/card": R(
         query={"product": Row("stock_params", "product"), "warehouse": Row("stock_params", "warehouse")},
-        b_get=(200, 400, 404),
+        b_get=(200, 422, 404),
     ),
     "/api/inventory/valuation": R(query={"size": 500}),
     "/api/inventory/replenishment": R(),
@@ -312,7 +328,7 @@ ROUTES = {
     "/api/receptions/calc": R(),
     "/api/invoices": R(query={"size": 500}),
     "/api/invoices/<int:inv_id>": R({"inv_id": Id("ap_invoices")}),
-    "/api/invoices/billable": R(query={"reception": Row("receptions", "reception_no")}, b_get=(200, 400, 404)),
+    "/api/invoices/billable": R(query={"reception": Row("receptions", "reception_no")}, b_get=(200, 422, 404)),
     "/api/invoices/calc": R(),
     "/api/invoices/price-variances": R(),
     "/api/invoices/price-variances/export": R(),
@@ -354,7 +370,7 @@ ROUTES = {
     "/api/setup-matrices/<scope>/<code>/grid": R(
         {"scope": Lit("work_center"), "code": Row("setup_matrices", "scope_code")}
     ),
-    "/api/setup-changeover": R(query={"workCenter": Row("setup_matrices", "scope_code")}, b_get=(200, 400, 404)),
+    "/api/setup-changeover": R(query={"workCenter": Row("setup_matrices", "scope_code")}, b_get=(200, 422, 404)),
     "/api/product-mfg": R(body={"cProduct": ONLY}),
     "/api/product-mfg/<path:key>": R({"key": Row("product_mfg", "product")}),
     "/api/recipes": R(body={"cProduct": ONLY}),
@@ -383,10 +399,10 @@ ROUTES = {
     "/api/production-orders/<int:no>/steps": R({"no": Row("production_orders", "no", missing=ONLY_NO)}),
     "/api/production-orders/<int:no>/steps/record": R({"no": Row("production_orders", "no", missing=ONLY_NO)}),
     "/api/traceability": R(
-        query={"product": Row("lot_status", "product"), "lot": Row("lot_status", "lot")}, b_get=(200, 400, 404)
+        query={"product": Row("lot_status", "product"), "lot": Row("lot_status", "lot")}, b_get=(200, 422, 404)
     ),
     "/api/traceability/export": R(
-        query={"product": Row("lot_status", "product"), "lot": Row("lot_status", "lot")}, b_get=(200, 400, 404)
+        query={"product": Row("lot_status", "product"), "lot": Row("lot_status", "lot")}, b_get=(200, 422, 404)
     ),
     # ---- reports
     "/api/kpi/scor": R(query={"from": "2026-01-01", "to": "2026-12-31"}),
@@ -947,7 +963,7 @@ def test_another_accounts_companies_branches_and_mail_are_not_found_in_saas(requ
         assert c.get(f"/api/branches?companyId={b_company}").get_json()["items"] == []
         assert b_branch not in {b["id"] for b in c.get("/api/branches?size=500").get_json()["items"]}
         r = c.post("/api/branches", json=_branch("ZZ", b_company))
-        assert (r.status_code, r.get_json()) == (400, {"error": "unknown_ref", "field": "companyId"}), name
+        assert (r.status_code, r.get_json()) == (422, {"error": "unknown_ref", "field": "companyId"}), name
     # the ids of B in a user's companies, the context of the session, the place of an Agent Key
     r = admin.post(
         "/api/users",
@@ -960,11 +976,11 @@ def test_another_accounts_companies_branches_and_mail_are_not_found_in_saas(requ
             "companies": [{"companyId": b_company, "branchIds": [b_branch]}],
         },
     )
-    assert (r.status_code, r.get_json()) == (400, {"error": "unknown_ref", "field": "companies"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "unknown_ref", "field": "companies"})
     r = admin.post("/api/auth/context", json={"companyId": b_company})
     assert (r.status_code, r.get_json()) == (403, {"error": "context_forbidden"})
     r = admin.post("/api/admin/agent-keys", json={"name": "robot-b", "companyId": b_company})
-    assert (r.status_code, r.get_json()) == (400, {"error": "unknown_ref", "field": "companyId"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "unknown_ref", "field": "companyId"})
     after = company_fingerprint(b_company, tenants.b.account_id)
     assert not sorted(t for t in before if before[t] != after[t])
     # B's administrator sees its own and none of A's
@@ -1107,7 +1123,7 @@ def test_another_accounts_plan_request_and_subscription_are_never_touched(reques
     enter("saas", request)
     before = company_fingerprint(tenants.b.company_id, tenants.b.account_id)
     r = admin.post("/api/account/plan/request", json={"planCode": "NOPE", "priceId": 1})
-    assert r.status_code in (400, 404, 409), r.get_json()
+    assert r.status_code in (422, 404, 409), r.get_json()
     after = company_fingerprint(tenants.b.company_id, tenants.b.account_id)
     assert not sorted(t for t in before if before[t] != after[t])
 
@@ -1149,7 +1165,7 @@ def test_an_acceptance_keeps_its_user_and_its_policy_version(tenants):
     from powererp.models import PolicyAcceptance, PolicyVersion, User
 
     with database.session_scope() as s:
-        v = PolicyVersion(policy="terms", version=1, locale="fr", content="<p>x</p>", status="published")
+        v = PolicyVersion(policy="terms", version=90, locale="fr", content="<p>x</p>", status="published")
         s.add(v)
         s.flush()
         s.add(
@@ -1157,13 +1173,13 @@ def test_an_acceptance_keeps_its_user_and_its_policy_version(tenants):
                 user_id=tenants.admin_b_id,
                 account_id=tenants.b.account_id,
                 policy="terms",
-                version=1,
+                version=90,
                 locale="fr",
                 source="app",
             )
         )
     for stmt in (
-        delete(PolicyVersion).where(PolicyVersion.policy == "terms", PolicyVersion.version == 1),
+        delete(PolicyVersion).where(PolicyVersion.policy == "terms", PolicyVersion.version == 90),
         delete(User).where(User.id == tenants.admin_b_id),
     ):
         with pytest.raises(IntegrityError):

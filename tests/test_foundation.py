@@ -266,6 +266,32 @@ def test_too_large_answers_xml_on_the_powerware_services():
     assert r.status_code == 413 and r.get_json() == {"error": "too_large"}
 
 
+def test_a_refused_value_is_422_an_unreadable_body_400_and_the_powerware_services_keep_400():
+    """Decision 0042: an AppError is 422 by default, 400 for BAD_REQUEST_CODES; its own status wins; under /cgi-bin/
+    (SkyAI contract) a 422 is still answered 400. The body keeps the format of decision 0033."""
+    assert AppError("required", "cCode").status == 422
+    assert AppError("invalid_body").status == 400 and AppError("mail_failed").status == 400
+    assert AppError("duplicate", "cCode", status=409).status == 409
+    assert AppError("invalid_body", status=422).status == 422
+    mini = Flask("mini-422")
+    register_error_handlers(mini)
+
+    @mini.route("/cgi-bin/service.p", methods=["POST"])
+    @mini.route("/api/thing", methods=["POST"])
+    def refuse():
+        code = request.args.get("code", "required")
+        raise AppError(code, "cCode" if code == "required" else None, status=409 if code == "duplicate" else None)
+
+    c = mini.test_client()
+    r = c.post("/api/thing")
+    assert (r.status_code, r.get_json()) == (422, {"error": "required", "field": "cCode"})
+    assert c.post("/api/thing?code=invalid_body").status_code == 400
+    assert c.post("/api/thing?code=duplicate").status_code == 409
+    r = c.post("/cgi-bin/service.p")
+    assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "cCode"})
+    assert c.post("/cgi-bin/service.p?code=duplicate").status_code == 409
+
+
 # ---------------------------------------------------------------- start-up
 
 
@@ -346,7 +372,7 @@ def test_a_setting_written_by_a_failed_request_is_not_kept(app, admin, monkeypat
 
     monkeypatch.setattr(lifecycle, "seed", failing_seed)
     r = admin.post("/api/reset", json={"scenario": other})
-    assert r.status_code == 400 and r.get_json()["error"] == "seed_failed"
+    assert r.status_code == 422 and r.get_json()["error"] == "seed_failed"
     after = (db.get_setting("demo_scenario"), db.get_setting("dataset"), lifecycle.scenario, lifecycle.snapshot())
     assert after == before
 

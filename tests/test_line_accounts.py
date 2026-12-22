@@ -75,7 +75,7 @@ def test_purchase_order_lines_take_the_product_accounts(client):
     assert _acc(po["lines"][0]) == ("1310", "200", "310", "PRJ-2")
     # the PO typed on the screen is checked like the other purchase lines
     r = new_po(client, "990902", lines=[_po_line("ACC-S", cGL="0000")])
-    assert (r.status_code, r.get_json()) == (400, {"error": "unknown_gl", "field": "lines", "detail": "1: 0000"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "unknown_gl", "field": "lines", "detail": "1: 0000"})
 
 
 def test_reception_lines_take_the_po_line_then_the_product(client):
@@ -272,11 +272,11 @@ def test_sales_lines_are_checked_on_save_not_in_the_preview(client):
     _sellable(client)
     bad = [{"cProduct": "TUBE-T8", "dQty": "1", "cGL": "0000"}]
     r = _sale(client, bad)
-    assert (r.status_code, r.get_json()) == (400, {"error": "unknown_gl", "field": "lines", "detail": "1: 0000"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "unknown_gl", "field": "lines", "detail": "1: 0000"})
     r = _sale(client, [{"cProduct": "TUBE-T8", "dQty": "1", "cProject": "NOPE"}])
-    assert (r.status_code, r.get_json()["error"], r.get_json()["detail"]) == (400, "unknown_project", "1: NOPE")
+    assert (r.status_code, r.get_json()["error"], r.get_json()["detail"]) == (422, "unknown_project", "1: NOPE")
     r = _sale(client, [{"cProduct": "TUBE-T8", "dQty": "1", "cCC1": "999"}])
-    assert (r.status_code, r.get_json()["error"]) == (400, "unknown_cc")
+    assert (r.status_code, r.get_json()["error"]) == (422, "unknown_cc")
     # the preview calculates the prices while the user is typing: no refusal there
     r = client.post("/api/sales-invoices/calc", json={"cCustomer": "HOTEL-LAURIER", "lines": bad})
     assert r.status_code == 200 and r.get_json()["lines"][0]["cGL"] == "0000"

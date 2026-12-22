@@ -79,7 +79,7 @@ def test_name_and_expiry_are_checked(admin):
     r = admin.post(URL, json={"name": "DUP"})
     assert (r.status_code, r.get_json()) == (409, {"error": "duplicate", "field": "name"})
     r = admin.post(URL, json={"name": "old", "expiresAt": "2020-01-01"})
-    assert (r.status_code, r.get_json()) == (400, {"error": "invalid_date", "field": "expiresAt"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "invalid_date", "field": "expiresAt"})
     assert admin.post(URL, json={"name": "bad", "expiresAt": "soon"}).get_json()["error"] == "invalid_date"
     k = make_key(admin, "dated", expiresAt="2099-12-31")
     assert k["expiresOn"] == "2099-12-31" and k["status"] == "active"
@@ -253,11 +253,11 @@ def test_every_call_is_logged_without_body_and_with_secrets_redacted(app, admin)
     c = agent(app, k["key"])
     assert c.get("/api/suppliers?q=lum&token=S3cr3t-T0ken&password=hunter2&page=1").status_code == 200
     r = c.post("/api/suppliers", json={"cCode": "", "cName": "Body-Marker-123"})
-    assert r.status_code == 400  # a failed write
+    assert r.status_code == 422  # a failed write
     rows = activity(k["id"])
     assert [(a["method"], a["path"], a["status"]) for a in rows] == [
         ("GET", "/api/suppliers", 200),
-        ("POST", "/api/suppliers", 400),
+        ("POST", "/api/suppliers", 422),
     ]
     assert rows[0]["query"] == "q=lum&token=***&password=***&page=1"
     assert all(a["ip"] == "127.0.0.1" and a["duration_ms"] >= 0 for a in rows)
@@ -266,7 +266,7 @@ def test_every_call_is_logged_without_body_and_with_secrets_redacted(app, admin)
     # the activity route: paged, filters, newest first
     page = admin.get(f"{URL}/{k['id']}/activity").get_json()
     assert page["total"] == 2 and page["key"]["name"] == "logged"
-    assert [a["status"] for a in page["items"]] == [400, 200]
+    assert [a["status"] for a in page["items"]] == [422, 200]
     assert admin.get(f"{URL}/{k['id']}/activity?status=4xx").get_json()["total"] == 1
     assert admin.get(f"{URL}/{k['id']}/activity?method=get").get_json()["total"] == 1
     assert admin.get(f"{URL}/{k['id']}/activity?path=SUPPL").get_json()["total"] == 2
@@ -478,17 +478,17 @@ def test_a_stored_reserved_name_does_not_block_an_edit(admin):
     r = admin.put(f"/api/users/{u['id']}", json={"username": "agent", "name": "Renamed"})
     assert r.status_code == 200 and r.get_json()["name"] == "Renamed"
     r = admin.put(f"/api/users/{u['id']}", json={"username": "system", "name": "Renamed"})
-    assert (r.status_code, r.get_json()["field"]) == (400, "username")
+    assert (r.status_code, r.get_json()["field"]) == (422, "username")
 
 
 # ---------------------------------------------------------------- B1 / B2: the names the ERP writes itself
 def test_reserved_user_names_are_refused(admin):
     for name in ("agent", "API", "system", "agent:robot", "Agent:Bob"):
         r = admin.post("/api/users", json={"username": name, "name": "x", "role": "USER", "password": "Secret-123"})
-        assert (r.status_code, r.get_json()) == (400, {"error": "invalid_value", "field": "username"}), name
+        assert (r.status_code, r.get_json()) == (422, {"error": "invalid_value", "field": "username"}), name
     me = admin.get("/api/auth/me").get_json()
     r = admin.put(f"/api/users/{me['id']}", json={"username": "agent:me"})
-    assert (r.status_code, r.get_json()["field"]) == (400, "username")
+    assert (r.status_code, r.get_json()["field"]) == (422, "username")
     assert (
         admin.post(
             "/api/users", json={"username": "agentsmith", "name": "x", "role": "USER", "password": "Secret-123"}

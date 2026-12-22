@@ -90,8 +90,8 @@ def test_one_reception_brings_only_its_lines(client, po):
     res = _billable(client, reception="990512")
     assert res["cNoCommAch"] == PO and _left(res) == [("990512", "MON-27Q", "1", "252")]
     r = client.get("/api/invoices/billable?po=500301&reception=990512")
-    assert (r.status_code, r.get_json()["error"]) == (400, "reception_po")
-    assert client.get("/api/invoices/billable").status_code == 400
+    assert (r.status_code, r.get_json()["error"]) == (422, "reception_po")
+    assert client.get("/api/invoices/billable").status_code == 422
 
 
 def test_a_partly_invoiced_reception_gives_what_is_left(client, po):
@@ -119,10 +119,10 @@ def test_the_reception_lookup_lists_what_is_left_to_invoice(client, po):
 @pytest.mark.parametrize(
     ("over", "line", "status", "code"),
     [
-        ({}, _ln("MON-27Q", "1", "250", "990599"), 400, "unknown_reception"),
+        ({}, _ln("MON-27Q", "1", "250", "990599"), 422, "unknown_reception"),
         # without a PO: a PO of another supplier is refused before the receptions (decision 0027)
-        ({"cNoFourn": "TECBUR", "cNoCommAch": ""}, _ln("MON-27Q", "1", "250", "990511"), 400, "reception_supplier"),
-        ({"cNoCommAch": "500301"}, _ln("MON-27Q", "1", "250", "990511"), 400, "reception_po"),
+        ({"cNoFourn": "TECBUR", "cNoCommAch": ""}, _ln("MON-27Q", "1", "250", "990511"), 422, "reception_supplier"),
+        ({"cNoCommAch": "500301"}, _ln("MON-27Q", "1", "250", "990511"), 422, "reception_po"),
     ],
 )
 def test_a_wrong_reception_is_refused(client, po, over, line, status, code):

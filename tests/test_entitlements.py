@@ -223,7 +223,7 @@ def test_a_plan_opens_its_modules_in_write(saas, admin, operator_client):
     assert admin.get("/api/products").status_code == 200
     assert admin.get("/api/stock-counts").status_code == 200
     assert admin.get("/api/purchase-orders").get_json() == {"error": "module_locked", "field": "pur"}
-    assert admin.post("/api/products", json={}).status_code == 400  # in write: the rules of the form answer
+    assert admin.post("/api/products", json={}).status_code == 422  # in write: the rules of the form answer
 
 
 def test_a_suspended_subscription_is_read_only(saas, admin, operator_client, app):

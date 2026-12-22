@@ -8,12 +8,13 @@ from __future__ import annotations
 import math
 import os
 import re
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
 from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import clock
 from .errors import AppError
 
 TRUE_VALUES = (True, "true", "True", 1, "1", "on", "yes")
@@ -148,8 +149,8 @@ def business_tz() -> ZoneInfo:
 
 
 def _clock() -> datetime:
-    """The real instant (UTC). The only place the business helpers read the clock: tests freeze it here."""
-    return datetime.now(UTC)
+    """The instant (UTC) of the ERP's clock (core/clock.py: the tests freeze it there, or patch this function)."""
+    return clock.utcnow()
 
 
 def now_local() -> datetime:
@@ -159,7 +160,7 @@ def now_local() -> datetime:
 
 def filter_day(value: Any, field: str) -> str:
     """A date filter of a report or a card (?from=, ?to=): "" when empty, else exactly YYYY-MM-DD (anything else,
-    trailing text included: 400 invalid_date on `field`)."""
+    trailing text included: 422 invalid_date on `field`)."""
     raw = text(value)
     if not raw:
         return ""

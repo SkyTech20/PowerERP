@@ -3,7 +3,7 @@ Stripe), My plan, and the platform settings (docs/decisions/0038 sections 3, 5 a
 
 Rules:
 - a plan unlocks modules (core/modules.py MODULES) and gives limits (LIMITS, -1 = unlimited); a plan with neither
-  gives nothing (400 required/modules); a public, active plan needs an active price;
+  gives nothing (422 required/modules); a public, active plan needs an active price;
 - a price is never changed once written in its amount, interval or currency: a change is a new row and the old one
   is deactivated; a price left out of the list is deactivated, never deleted (subscriptions keep their price);
 - a subscription keeps a snapshot of what was bought (plan code and names, modules, limits, interval, amount): a
@@ -22,8 +22,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from powererp.core import entitlements, platform_settings, secretbox
+from powererp.core import entitlements, platform_settings
 from powererp.core.errors import AppError, NotFound
+from powererp.core.mail import HOST, REGION, encrypt_secret
 from powererp.core.modules import LIMITS, MODULE_BY_KEY, MODULE_KEYS, MODULE_REQUIRES, MODULES, missing_requirement
 from powererp.core.values import business_tz, text
 from powererp.models.billing import CURRENCIES, INTERVAL_UNITS
@@ -59,7 +60,7 @@ def add_interval(start: datetime, unit: str, count: int) -> datetime:
 
 
 def parse_instant(value: Any, field: str, tz: ZoneInfo | None = None) -> datetime:
-    """A day "YYYY-MM-DD" (its midnight in the business time zone) or an ISO 8601 instant: 400 invalid_date/field."""
+    """A day "YYYY-MM-DD" (its midnight in the business time zone) or an ISO 8601 instant: 422 invalid_date/field."""
     raw = text(value)
     try:
         if len(raw) == 10:
@@ -731,7 +732,8 @@ class AccountService:
 class PlatformSettingsService:
     """Platform > Settings (GET|PUT /api/platform/settings): read-only and purge days, grace days, policy notice
     days, the Turnstile site key, the platform mail sender and the daily mail cap. The secrets of the sender are
-    encrypted (ERP_SECRETS_KEY) and never returned."""
+    encrypted (ERP_SECRETS_KEY: 503 secrets_unavailable without it) and never returned. The one path that checks and
+    writes these settings (core/mail.py only reads the sender, to send)."""
 
     NUMBER_FIELDS = {
         "readonlyDays": ("readonly_days", 1, 3650),
@@ -773,10 +775,7 @@ class PlatformSettingsService:
         value = text(sent)
         if value == "":
             return ""
-        try:
-            return secretbox.encrypt(value)
-        except secretbox.SecretsUnavailable:
-            raise AppError("secrets_unavailable", field, status=503) from None
+        return encrypt_secret(value, field)  # 503 secrets_unavailable/<field> without ERP_SECRETS_KEY
 
     def _mail(self, m: Any) -> Row:
         if not isinstance(m, dict):
@@ -807,11 +806,15 @@ class PlatformSettingsService:
             for api, col in (("region", "region"), ("accessKeyId", "access_key_id")):
                 if not out[col]:
                     raise AppError("required", f"mail.{api}")
+            if not REGION.fullmatch(out["region"]):  # the SES host is built from it
+                raise AppError("invalid_value", "mail.region")
             if not out["secret_access_key_enc"]:
                 raise AppError("required", "mail.secretAccessKey")
         else:
             if not out["host"]:
                 raise AppError("required", "mail.host")
+            if not HOST.fullmatch(out["host"]):
+                raise AppError("invalid_value", "mail.host")
             if out["port"] in (None, ""):
                 raise AppError("required", "mail.port")
             out["port"] = _int(out["port"], "mail.port", 1, 65535)

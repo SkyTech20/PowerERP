@@ -4,7 +4,7 @@ enumeration and session revocation; docs/decisions/0038: accounts and sub-users.
 
 Password check (login and second signature, one private method AuthService._verify):
 - an unknown, inactive, deleted or locked user (or a user of a closed account) is checked against a dummy hash (the
-  same time as a real check), and answers like a wrong password (401 bad_login, 400 bad_signature): the answer does
+  same time as a real check), and answers like a wrong password (401 bad_login, 422 bad_signature): the answer does
   not tell whether the user exists;
 - a wrong password adds 1 to failed_logins in one UPDATE (two requests at once both count); at ERP_LOCKOUT_ATTEMPTS
   the account is locked for ERP_LOCKOUT_MINUTES. Only the right password of a locked account learns that it is
@@ -38,7 +38,7 @@ import logging
 import os
 import secrets
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -47,7 +47,7 @@ from sqlalchemy.orm import Session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from powererp import config, database, settings
-from powererp.core import tenant
+from powererp.core import clock, tenant
 from powererp.core.errors import AppError, NotFound
 from powererp.core.mail import MailService, not_configured, valid_email
 from powererp.core.security import reserved_username
@@ -139,7 +139,7 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _now() -> datetime:
-    return datetime.now(UTC).replace(microsecond=0)
+    return clock.utcnow().replace(microsecond=0)
 
 
 def token_hash(raw: str) -> str:
@@ -430,7 +430,7 @@ class UserRepository:
 
     @staticmethod
     def check_companies(s: Session, account_id: int, companies: list[tuple[int, list[int]]]) -> None:
-        """Every company is the account's and every branch belongs to the company it is listed under: else 400
+        """Every company is the account's and every branch belongs to the company it is listed under: else 422
         unknown_ref/companies (another account's company, another company's branch)."""
         ids = [cid for cid, _ in companies]
         found = set(s.scalars(select(Company.id).where(Company.account_id == account_id, Company.id.in_(ids))))
@@ -679,7 +679,7 @@ class UserService:
 
     def create(self, p: Row, by_agent: bool = False) -> Row:
         """A new user. By an Agent Key: without a password (NO_PASSWORD) until a human administrator sets one. In
-        SaaS: invited (no `password`: 400 invalid_value/password; an e-mail is required), it chooses its password
+        SaaS: invited (no `password`: 422 invalid_value/password; an e-mail is required), it chooses its password
         through the link of the invitation (7 days)."""
         self._no_password_by_agent(p, by_agent)
         saas = config.is_saas()
@@ -808,12 +808,15 @@ class UserService:
             s.expire(u)
         return public(self.get(user_id))
 
-    def resend_invite(self, user_id: int) -> None:
+    def resend_invite(self, user_id: int) -> Row:
         """POST /api/users/<id>/invite: the invitation sent again to a user whose e-mail is not verified yet (the old
         link lost or expired). The open invitation links are spent and a new one (INVITE_DAYS) is mailed after the
-        commit. 404 another account's (or a deleted) user; 400 required/email (no address); 409 inactive (switched
-        off: it could not accept); 409 already_verified (it signs in: a forgotten password is a reset); 503
-        mail_not_configured before anything is written."""
+        commit. 404 another account's (or a deleted) user; 422 required/email (no address); 409 inactive (switched
+        off: it could not accept); 409 already_verified (it signs in: a forgotten password is a reset); single
+        tenancy: 409 password_set for a user who already has a usable password (it signs in with its user name: the
+        administrator sets a new password in the form; only a user without one, e.g. made by an Agent Key, is
+        invited); 503 mail_not_configured before anything is written. Returns the user (the route audits
+        invite_sent)."""
         existing = self.get(user_id)
         if not existing["email"]:
             raise AuthError("required", "email")
@@ -821,6 +824,8 @@ class UserService:
             raise AuthError("inactive", status=409)
         if existing["email_verified_at"]:
             raise AuthError("already_verified", "email", 409)
+        if not config.is_saas() and existing["has_password"]:
+            raise AuthError("password_set", status=409)
         digest, out = self._invitation(existing)  # 503 mail_not_configured before any write
         s = self._s()
         now = _now()
@@ -828,6 +833,7 @@ class UserService:
         self.repo.add_token(s, user_id, "invite", digest, now + timedelta(days=INVITE_DAYS))
         assert self.mailer is not None
         self.mailer.send(out)
+        return public(existing)
 
     def unlock(self, user_id: int) -> Row:
         """Lets a locked user log in again at once (and forgets the failed logins)."""
@@ -875,7 +881,9 @@ class AuthService:
         links: Callable[[], str] | None = None,
         optional: Callable[[str], Any] | None = None,
     ):
-        """audit(event, username, **details): keeps a security event (the audit trail).
+        """audit(event, username, account_id=None, **details): keeps a security event (the audit trail); account_id:
+        the user's account when the event has no caller yet (a login, a reset, an invitation accepted), so the event
+        is the account's (the person's file, export and anonymization, docs/decisions/0038 §3).
         failures(ip, since): the failed logins / signatures from that address since then (the throttle).
         client_ip(): the caller's address ("" when unknown: no throttle).
         mailer / links(): the password-reset mails and the public address of their links.
@@ -920,10 +928,12 @@ class AuthService:
         now = _now()
         with database.session_scope() as s:
             u = self._find(s, username, account_id)
+            if u is not None:
+                # the event is the user's (its name, its account: the person's file, export and anonymization find it)
+                info.update(username=u.username, account_id=u.account_id)
             if u is None or not u.active:
                 check_password_hash(self._dummy_hash, password)
                 return ("unknown_user" if u is None else "inactive"), info
-            info["username"] = u.username
             if usable_hash(u.password_hash):
                 good = check_password_hash(u.password_hash, password)
             else:  # no password (NO_PASSWORD): the same work as a real check, and never a match
@@ -953,29 +963,33 @@ class AuthService:
         only for the right password of a locked account; 429 too_many_attempts when the caller's address made too
         many failed attempts (see the top of the file)."""
         outcome, info = self._verify(username, password, login=True)
-        name = info["username"]
+        name, acc = info["username"], info.get("account_id")
         if outcome == "ok":
-            self.audit("login_ok", name)
+            self.audit("login_ok", name, account_id=acc)
             return int(info["id"])
         if outcome == "throttled":
-            self.audit("login_failed", name, reason="throttled")
+            self.audit("login_failed", name, account_id=acc, reason="throttled")
             raise AuthError("too_many_attempts", status=429)
         if outcome == "locked":
-            self.audit("login_locked", name, minutes=info["minutes"])
+            self.audit("login_locked", name, account_id=acc, minutes=info["minutes"])
             raise AuthError("locked", status=423, detail=str(info["minutes"]))
         if outcome == "now_locked":
-            self.audit("login_failed", name, reason="bad_password")
-            self.audit("locked", name, minutes=info["minutes"], attempts=info["attempts"])
+            self.audit("login_failed", name, account_id=acc, reason="bad_password")
+            self.audit("locked", name, account_id=acc, minutes=info["minutes"], attempts=info["attempts"])
         else:
             reason = "locked" if outcome == "locked_bad" else outcome
             self.audit(
-                "login_failed", name, reason=reason, **({"attempt": info["attempt"]} if "attempt" in info else {})
+                "login_failed",
+                name,
+                account_id=acc,
+                reason=reason,
+                **({"attempt": info["attempt"]} if "attempt" in info else {}),
             )
         raise AuthError("bad_login", status=401)
 
     def signer(self, username: str, password: str) -> Row:
         """A second signature (shop floor records): another user of the same account, checked with their own
-        password (failures counted and locked like a login). Returns {username, role, is_admin}; 400 bad_signature
+        password (failures counted and locked like a login). Returns {username, role, is_admin}; 422 bad_signature
         (field cSecondPassword) when the user is unknown, inactive, locked or the password is wrong (not 401: the
         operator stays logged in); 429 too_many_attempts when the address made too many failed attempts."""
         if not text(username):
@@ -1036,7 +1050,7 @@ class AuthService:
         return version
 
     def set_lang(self, user: Row, lang: str) -> None:
-        """Keep the language the user picked: en or fr (anything else: 400 invalid_choice/lang)."""
+        """Keep the language the user picked: en or fr (anything else: 422 invalid_choice/lang)."""
         if lang not in LANGS:
             raise AuthError("invalid_choice", "lang")
         u = database.current().get(User, user["id"])
@@ -1044,7 +1058,7 @@ class AuthService:
             u.lang = lang
 
     def set_marketing_consent(self, user: Row, consent: Any) -> None:
-        """CASL (0038 section 4b): the user's consent to marketing e-mails, true or false (null = none). 400
+        """CASL (0038 section 4b): the user's consent to marketing e-mails, true or false (null = none). 422
         invalid_value/consent for anything but a boolean."""
         if not isinstance(consent, bool):
             raise AuthError("invalid_value", "consent")
@@ -1067,7 +1081,7 @@ class AuthService:
 
     def request_reset(self, email: str, captcha: Any = None) -> None:
         """POST /api/auth/password-reset: a link (24 h, single use) to the user of this e-mail, after the commit. The
-        same answer whether the e-mail is known or not; at most RESETS_PER_HOUR links an hour per user. 400
+        same answer whether the e-mail is known or not; at most RESETS_PER_HOUR links an hour per user. 422
         required/email, invalid_value/email, captcha_failed; 503 mail_not_configured (before anything is written)."""
         email = text(email).strip()
         if not email:
@@ -1087,7 +1101,7 @@ class AuthService:
             return
         now = _now()
         if self.repo.count_tokens(s, u.id, "reset", now - timedelta(hours=1)) >= RESETS_PER_HOUR:
-            self.audit("password_reset_asked", u.username, known=True, sent=False)
+            self.audit("password_reset_asked", u.username, account_id=u.account_id, known=True, sent=False)
             return
         raw, digest = new_token()
         out = self.mailer.prepare(
@@ -1100,10 +1114,10 @@ class AuthService:
         )
         self.repo.add_token(s, u.id, "reset", digest, now + timedelta(hours=RESET_HOURS))
         self.mailer.send(out)
-        self.audit("password_reset_asked", u.username, known=True, sent=True)
+        self.audit("password_reset_asked", u.username, account_id=u.account_id, known=True, sent=True)
 
     def _token_user(self, s: Session, token: Any, purpose: str) -> tuple[UserToken, User]:
-        """The token (locked) and its user: 400 invalid_token for an unknown, used or expired token or a user that
+        """The token (locked) and its user: 422 invalid_token for an unknown, used or expired token or a user that
         cannot sign in any more (one answer for all)."""
         raw = text(token)
         tok = self.repo.take_token(s, token_hash(raw), purpose, _now()) if raw else None
@@ -1116,7 +1130,7 @@ class AuthService:
 
     def confirm_reset(self, token: Any, password: str) -> None:
         """POST /api/auth/password-reset/confirm: the new password; every session of the user ends, the lock and the
-        other reset links go. 400 invalid_token, password_short, password_weak."""
+        other reset links go. 422 invalid_token, password_short, password_weak."""
         s = database.current()
         tok, u = self._token_user(s, token, "reset")
         check_password(password or "", username=u.username)
@@ -1127,7 +1141,7 @@ class AuthService:
         tok.used_at = now
         s.flush()
         self.repo.end_sessions(s, u.id)
-        self.audit("password_reset", u.username)
+        self.audit("password_reset", u.username, account_id=u.account_id)
 
     def accept_invite(
         self,
@@ -1140,7 +1154,7 @@ class AuthService:
     ) -> tuple[int, int]:
         """POST /api/auth/invite/accept: the invited user chooses its password, which verifies its e-mail; the
         policies are accepted (SaaS, through the legal module) and the CASL box kept. Returns (user id, session
-        number) to sign in. 400 invalid_token, password_short, password_weak, policy_acceptance_required/accepted
+        number) to sign in. 422 invalid_token, password_short, password_weak, policy_acceptance_required/accepted
         (detail: the missing versions); 409 duplicate/email (another account verified this e-mail meanwhile)."""
         s = database.current()
         tok, u = self._token_user(s, token, "invite")
@@ -1149,7 +1163,7 @@ class AuthService:
         if legal is not None:
             missing = legal.missing(accepted)
             if missing:
-                raise DetailError("policy_acceptance_required", "accepted", 400, missing)
+                raise DetailError("policy_acceptance_required", "accepted", 422, missing)
         if self.repo.email_taken(s, u.email, except_id=u.id):
             raise AuthError("duplicate", "email", 409)
         now = _now()
@@ -1165,7 +1179,7 @@ class AuthService:
         if legal is not None:
             legal.record(u.id, u.account_id, accepted, locale or u.lang, "invite", self.client_ip(), user_agent)
         version = self.repo.end_sessions(s, u.id)
-        self.audit("invite_accepted", u.username)
+        self.audit("invite_accepted", u.username, account_id=u.account_id)
         return int(u.id), version
 
     # ---------------------------------------------------------------- start-up

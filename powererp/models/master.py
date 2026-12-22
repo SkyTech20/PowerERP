@@ -5,7 +5,9 @@ API field (cDescFR) and the column (desc_fr) cannot drift apart. Kinds: s -> TEX
 d -> NUMERIC (unconstrained: keeps the scale that was typed, "12.50" stays 12.50; empty = NULL),
 i -> INTEGER, b -> BOOLEAN, date -> DATE, (choices) -> VARCHAR with a CHECK.
 Documents with lines (tax rate history, tax group taxes, product suppliers) get a child table <name>_lines.
-Every table has id (primary key) and company_id; codes are unique per company, ignoring case.
+Every table has id (primary key) and company_id; codes are unique per company, ignoring case: each text key column
+has a generated column <col>_ci = lower(<col>) and the unique index is on those (docs/decisions/0038 §2: under
+row-level security a lower(<col>) condition can no longer be an index condition, a plain column can; ci_column()).
 The documents and the stock tables (TableSpec branch=True) also have branch_id (docs/decisions/0038, migration 0045):
 the branch of the company they belong to, a composite foreign key (company_id, branch_id) -> branches (company_id, id),
 so the database refuses a branch of another company.
@@ -19,6 +21,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
@@ -29,7 +32,6 @@ from sqlalchemy import (
     String,
     Table,
     Text,
-    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -85,10 +87,19 @@ def _column(api_name, kind, table):
     return Column(col, Text, nullable=False, server_default="")
 
 
+CI_SUFFIX = "_ci"
+
+
+def ci_column(col: str) -> Column:
+    """<col>_ci text GENERATED ALWAYS AS (lower(<col>)) STORED: the case-insensitive key / lookup column of a table
+    under row-level security (filter and index on it, never on lower(<col>); powererp.store.ci())."""
+    return Column(col + CI_SUFFIX, Text, Computed(f"lower({col})", persisted=True))
+
+
 def _key_expr(api_name, kind):
-    """Text keys are unique ignoring case; other keys (numbers) as they are."""
+    """Text keys are unique ignoring case (on their generated <col>_ci); other keys (numbers) as they are."""
     col = column_name(api_name)
-    return f"lower({col})" if kind == "s" else col
+    return col + CI_SUFFIX if kind == "s" else col
 
 
 @dataclass
@@ -133,21 +144,19 @@ def branch_columns(table: str) -> list:
 def _build(spec):
     cols = [_column(f, k, spec.name) for f, k in spec.fields.items()]
     checks = [c.info.pop("check") for c in cols if "check" in c.info]
-    key_expr = ", ".join(_key_expr(k, spec.fields[k]) for k in spec.keys)
+    ci_cols = [ci_column(column_name(k)) for k in spec.keys if spec.fields[k] == "s"]
+    # the table comment keeps describing the key as lower(<col>) (what <col>_ci holds), as the migrations wrote it
+    key_expr = ", ".join(f"lower({column_name(k)})" if spec.fields[k] == "s" else column_name(k) for k in spec.keys)
     spec.table = Table(
         spec.name,
         Base.metadata,
         Column("id", BigInteger, primary_key=True, autoincrement=True),
         Column("company_id", BigInteger, ForeignKey("companies.id"), nullable=False, index=True),
         *cols,
+        *ci_cols,
         *checks,
         *(branch_columns(spec.name) if spec.branch else ()),
-        Index(
-            f"uq_{spec.name}_key",
-            text("company_id"),
-            *[text(_key_expr(k, spec.fields[k])) for k in spec.keys],
-            unique=True,
-        ),
+        Index(f"uq_{spec.name}_key", "company_id", *[_key_expr(k, spec.fields[k]) for k in spec.keys], unique=True),
         comment=f"business key: {key_expr}",
     )
     for key, schema in spec.child_schemas().items():

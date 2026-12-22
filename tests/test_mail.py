@@ -174,29 +174,35 @@ def test_a_failure_is_logged_without_the_password(service, smtp, monkeypatch):
 
 
 def test_platform_secrets_are_encrypted_and_never_returned(app, monkeypatch):
-    get, put = settings.get_setting, settings.set_setting
+    """Platform > Settings writes the sender through the one path (billing PlatformSettingsService); core/mail.py
+    sends with what it wrote. Without ERP_SECRETS_KEY: 503 secrets_unavailable (field: the secret), nothing written."""
+    service = container_of(app).get("platform_settings")
     monkeypatch.delenv("ERP_SECRETS_KEY", raising=False)
     body = {
         "provider": "smtp",
         "host": "smtp.example.test",
         "port": 587,
+        "security": "starttls",
         "password": "s3cret-pw",
         "fromAddress": "no-reply@x.test",
     }
+    before = settings.get_setting(mail.PLATFORM_KEY)
     with pytest.raises(AppError) as e:
-        mail.save_platform(get, put, body)
-    assert (e.value.code, e.value.field, e.value.detail) == ("mail_not_configured", "mail.password", "ERP_SECRETS_KEY")
+        service.save({"mail": body})
+    assert (e.value.code, e.value.field, e.value.status) == ("secrets_unavailable", "mail.password", 503)
+    assert settings.get_setting(mail.PLATFORM_KEY) == before
     monkeypatch.setenv("ERP_SECRETS_KEY", SECRETS_KEY)
-    view = mail.save_platform(get, put, body, cap=500)
+    view, changed = service.save({"mail": body, "mailDailyCap": 500})
     assert view["mail"]["hasPassword"] is True and "password" not in view["mail"] and view["mailDailyCap"] == 500
+    assert "mail.hasPassword" in changed and "s3cret-pw" not in str(changed)
     with database.session_scope() as s:
         stored = s.get(Setting, mail.PLATFORM_KEY).value
     assert "s3cret-pw" not in stored
     assert mail.PlatformMail.from_json(stored).transport().password == "s3cret-pw"
-    view = mail.save_platform(get, put, {"fromName": "Plateforme"})  # a secret not sent is kept
+    view, changed = service.save({"mail": {"fromName": "Plateforme"}})  # a secret not sent is kept
     assert view["mail"]["hasPassword"] is True and view["mail"]["fromName"] == "Plateforme"
-    assert mail.changed_fields({"mail": {"fromName": "PowerERP"}}, view) != []
-    view = mail.save_platform(get, put, {"password": ""})  # "" clears it
+    assert changed == ["mail.fromName"]
+    view, _changed = service.save({"mail": {"password": ""}})  # "" clears it
     assert view["mail"]["hasPassword"] is False
     monkeypatch.setenv("ERP_SECRETS_KEY", "another-key-entirely-0123456789")  # the key changed: unreadable
     assert mail.decrypt_secret(mail.encrypt_secret("x")) == "x"
@@ -291,13 +297,13 @@ def test_the_platform_mail_test_route_sends_through_the_platform_sender(operator
     r = operator.post("/api/platform/settings/mail-test", json={"to": "ops@example.com"})
     assert (r.status_code, r.get_json()["error"]) == (400, "mail_failed")
     r = operator.post("/api/platform/settings/mail-test", json={"to": "nobody"})
-    assert (r.status_code, r.get_json()) == (400, {"error": "invalid_value", "field": "to"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "invalid_value", "field": "to"})
 
 
 def test_the_platform_mail_test_route_without_a_sender(operator, monkeypatch):
     monkeypatch.delenv("ERP_MAIL_FILE_DIR", raising=False)
     r = operator.post("/api/platform/settings/mail-test", json={})
-    assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "to"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "required", "field": "to"})
     r = operator.post("/api/platform/settings/mail-test", json={"to": "ops@example.com"})
     assert (r.status_code, r.get_json()["error"]) == (503, "mail_not_configured")
     assert log_rows() == []

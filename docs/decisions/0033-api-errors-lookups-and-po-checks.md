@@ -1,6 +1,6 @@
 # 0033 - API error format, lookups by screen, purchase order checks
 
-- **Status:** Accepted
+- **Status:** Superseded in part by 0042 (validation errors are 422)
 - **Date:** 2026-12-21
 - **Decided by:** user (client request "all APIs fully functional"; lookups restricted by screen), orchestrator,
   powererp-developer (API audit fixes)

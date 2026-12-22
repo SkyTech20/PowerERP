@@ -20,7 +20,7 @@ from powererp import database
 from powererp.core.tenant import company_id
 from powererp.core.values import text
 from powererp.models.master import SPECS
-from powererp.store import store
+from powererp.store import ci, store
 
 Row = dict[str, Any]
 Key = tuple[str, str]  # (product, lot), upper case
@@ -47,7 +47,7 @@ class TraceData:
             pairs = set(part)
 
             def where(c: dict[str, Any], lots: list[str] = lots) -> list[Any]:
-                return [c["cLot"] != "", func.lower(c["cLot"]).in_(lots)]  # ix_stock_movements_lot (0035)
+                return [c["cLot"] != "", ci(c["cLot"]).in_(lots)]  # ix_stock_movements_lot (lot_ci, 0050)
 
             out += [m for m in moves.all(where=where) if (m["cProduct"].lower(), m["cLot"].lower()) in pairs]
         return out
@@ -70,7 +70,7 @@ class TraceData:
         t = SPECS["stock_movements"].table
         q = (
             select(t.c.lot, func.min(t.c.expiry))
-            .where(t.c.company_id == company_id(), func.lower(t.c.product) == text(product).lower(), t.c.lot != "")
+            .where(t.c.company_id == company_id(), ci(t.c.product) == text(product).lower(), t.c.lot != "")
             .group_by(t.c.lot)
         )
         seen: dict[str, Row] = {}

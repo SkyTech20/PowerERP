@@ -1,6 +1,9 @@
 """One error type for the whole ERP and one handler that turns it into the API's JSON error.
 
 Body: {"error": code, "field": field (optional), "detail": detail (optional)} with the HTTP status of the error.
+An AppError is 422 by default (the request was read, a value or a rule refuses it; decision 0042); 400 is kept for a
+request that cannot be read (BAD_REQUEST_CODES). Under /cgi-bin/ (the PowerWARE services, SkyAI contract) a 422 is
+still answered 400, as before.
 A database error raised by a statement is 409 {"error": "conflict"} when another transaction caused it (see
 is_conflict), else 500 {"error": "server_error"}; the request's session is then rolled back (status >= 400).
 Any other HTTP error under /api is {"error": <its name in snake case>} ("method_not_allowed" for 405), and an
@@ -36,10 +39,17 @@ def is_conflict(exc: BaseException) -> bool:
     return getattr(orig, "sqlstate", None) in CONFLICT_STATES
 
 
-class AppError(Exception):
-    """A business or validation error shown to the user: `code` is translated by the screens (err.<code>)."""
+# The codes that stay 400 Bad Request (decision 0042): the request cannot be read (not a JSON object, a part of the
+# wrong shape) or the outside mail server refused the message (not a value of the request). Every other AppError
+# without its own status is 422.
+BAD_REQUEST_CODES = frozenset({"invalid_body", "mail_failed"})
 
-    status = 400
+
+class AppError(Exception):
+    """A business or validation error shown to the user: `code` is translated by the screens (err.<code>).
+    Status: the one given, else the class's (NotFound 404), else 422 (400 for BAD_REQUEST_CODES)."""
+
+    status = 422
 
     def __init__(self, code: str, field: str | None = None, status: int | None = None, detail: str | None = None):
         super().__init__(code)
@@ -48,6 +58,8 @@ class AppError(Exception):
         self.detail = detail
         if status is not None:
             self.status = status
+        elif code in BAD_REQUEST_CODES and type(self).status == 422:
+            self.status = 400
 
     def to_dict(self) -> dict:
         body = {"error": self.code}
@@ -94,7 +106,9 @@ def _api_path() -> bool:
 def register_error_handlers(app: Flask) -> None:
     @app.errorhandler(AppError)
     def _app_error(err: AppError):
-        return jsonify(err.to_dict()), err.status
+        # The PowerWARE services (/cgi-bin/, read by SkyAI) keep their 400 for a refused value (decision 0042)
+        status = 400 if err.status == 422 and request.path.startswith("/cgi-bin/") else err.status
+        return jsonify(err.to_dict()), status
 
     @app.errorhandler(404)
     def _not_found(_err):

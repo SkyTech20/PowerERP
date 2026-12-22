@@ -67,13 +67,13 @@ def test_units_and_minimum_price(client):
     p = price(client, "MAPLE-FOODS", "CLAV-SF")
     assert (p["dNetPrice"], p["lBelowMinPrice"]) == ("55.20", True)
     r = client.get("/api/pricing?customer=MAPLE-FOODS&product=CLAV-SF&uom=KG")
-    assert r.status_code == 400 and r.get_json()["error"] == "no_conversion"
+    assert r.status_code == 422 and r.get_json()["error"] == "no_conversion"
 
 
 def test_pricing_errors(client):
     def err(query):
         r = client.get("/api/pricing?" + query)
-        assert r.status_code == 400, r.get_json()
+        assert r.status_code == 422, r.get_json()
         return r.get_json()["error"], r.get_json()["field"]
 
     assert err("product=") == ("required", "product")
@@ -86,7 +86,7 @@ def test_pricing_errors(client):
 def test_price_list_rules(client):
     def err(**body):
         r = client.post("/api/price-lists", json={"cCode": "new", "cDescFR": "Nouvelle", **body})
-        assert r.status_code == 400, r.get_json()
+        assert r.status_code == 422, r.get_json()
         return r.get_json()["error"], r.get_json()["field"]
 
     assert err(cDescFR="") == ("required", "cDescFR")

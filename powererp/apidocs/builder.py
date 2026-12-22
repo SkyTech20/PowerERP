@@ -321,7 +321,7 @@ def _error_value(code: str, fld: str = "") -> dict[str, str]:
 
 
 def parse_error(spec: str) -> tuple[int, str, str]:
-    """ "409 duplicate/cCode" -> (409, "duplicate", "cCode"); "required" -> (400, "required", "")."""
+    """ "409 duplicate/cCode" -> (409, "duplicate", "cCode"); "required" -> (422, "required", "")."""
     head, _, rest = spec.partition(" ")
     if not rest:
         head, rest = "", head

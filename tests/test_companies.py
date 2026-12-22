@@ -107,7 +107,7 @@ def test_a_new_company_comes_with_its_main_branch(admin):
 )
 def test_a_company_is_checked(admin, change, error):
     r = admin.post("/api/companies", json={**NEW, **change})
-    assert r.status_code == 400 and (r.get_json()["error"], r.get_json()["field"]) == error
+    assert r.status_code == 422 and (r.get_json()["error"], r.get_json()["field"]) == error
 
 
 def test_the_code_is_unique_in_the_account_ignoring_case(admin):
@@ -252,7 +252,7 @@ def test_the_passwords_are_kept_encrypted_and_never_returned(admin, mail):
 def test_a_password_without_a_secrets_key_is_refused(admin, app, monkeypatch):
     monkeypatch.setattr(container_of(app).get("mail_settings"), "cipher", lambda: None)
     r = admin.put(f"/api/companies/{_main(admin)}/mail", json={"smtpPassword": "x"})
-    assert r.status_code == 503 and r.get_json()["error"] == "mail_not_configured"
+    assert r.status_code == 503 and r.get_json() == {"error": "secrets_unavailable", "field": "smtpPassword"}
 
 
 @pytest.mark.parametrize(
@@ -268,7 +268,7 @@ def test_a_password_without_a_secrets_key_is_refused(admin, app, monkeypatch):
 )
 def test_the_mail_settings_are_checked(admin, body, error):
     r = admin.put(f"/api/companies/{_main(admin)}/mail", json=body)
-    assert r.status_code == 400 and (r.get_json()["error"], r.get_json()["field"]) == error
+    assert r.status_code == 422 and (r.get_json()["error"], r.get_json()["field"]) == error
 
 
 def test_the_test_mail_goes_through_the_company_server(admin, mail, monkeypatch):
@@ -277,7 +277,7 @@ def test_the_test_mail_goes_through_the_company_server(admin, mail, monkeypatch)
     body = {"useOwn": True, "smtpHost": "smtp.example.com", "smtpUsername": "u", "smtpPassword": "pw-123"}
     assert admin.put(f"/api/companies/{cid}/mail", json=body).status_code == 200
     r = admin.post(f"/api/companies/{cid}/mail/test", json={"to": "a@example.com"})
-    assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "fromAddress"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "required", "field": "fromAddress"})
     assert admin.put(f"/api/companies/{cid}/mail", json={"fromAddress": "ventes@client.example"}).status_code == 200
     sent = []
     monkeypatch.setattr(mail, "send_test", lambda company_id, to, lang: sent.append((company_id, to)) or {"ok": True})
@@ -295,7 +295,7 @@ def test_the_test_mail_goes_through_the_company_server(admin, mail, monkeypatch)
         "detail": "535 5.7.8 Authentication failed",
     }
     r = admin.post(f"/api/companies/{cid}/mail/test", json={"to": "nobody"})
-    assert r.status_code == 400 and r.get_json()["field"] == "to"
+    assert r.status_code == 422 and r.get_json()["field"] == "to"
 
 
 def test_the_mail_settings_are_per_company(admin, mail):

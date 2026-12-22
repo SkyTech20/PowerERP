@@ -30,8 +30,9 @@ The tenant (0038 section 2): once the caller is known the guard resolves the com
 (tenant.resolve_request: the X-Company / X-Branch headers checked against what the caller may use, 403
 context_forbidden / no_branch); the account routes (this blueprint, permissions.ACCOUNT_ENDPOINTS) answer without a
 branch. In SaaS it also checks the caller's account (closed: 401; suspended or closing: every write but the account
-routes 403 account_suspended) and, for a person, the legal gate (the container's "legal" service: 403
-policy_acceptance_required with the versions to accept, except this blueprint and /api/legal/*).
+routes 403 account_suspended). For a person, in both modes, the legal gate (the container's "legal" service: 403
+policy_acceptance_required with the versions to accept, except this blueprint and /api/legal/*; nothing published:
+no gate, so a single-client server is gated only once its operator publishes a policy).
 
 CSRF: a POST / PUT / PATCH / DELETE authenticated by the session cookie needs the header
 X-Requested-With: PowerERP (static/js/core.js api() sends it), or an Origin / Referer of this host; else 403 "csrf".
@@ -293,6 +294,7 @@ def _context():
     account_route = _account_route()
     tenant.resolve_request(require_branch=not account_route)
     if not config.is_saas():
+        _legal_gate()  # single mode too, once a policy is published (nothing published: no gate)
         entitlements.gate()  # single mode: only the operator's platform routes are gated
         return None
     user = g.get("_erp_user")
@@ -305,13 +307,30 @@ def _context():
         return jsonify({"error": "unauthorized"}), 401
     if status in SUSPENDED and request.method in WRITES and not account_route:
         return jsonify({"error": "account_suspended"}), 403
-    if user and request.blueprint not in ("auth", "legal"):
-        legal = _optional("legal")
-        pending = legal.pending(int(user["id"])) if legal is not None else []
-        if pending:
-            raise DetailError("policy_acceptance_required", status=403, info=pending)
+    _legal_gate()
     entitlements.gate()  # the plans of the account (decision 0038 §5): 403 module_locked / module_read_only
     return None
+
+
+def _legal_gate() -> None:
+    """The legal gate (decision 0038 §4b): a person (a session; a key has no person) whose accepted version of a
+    required policy is older than the one in effect gets 403 policy_acceptance_required (detail: [{policy,
+    version}]) on every route but /api/auth/* (sign-in, me, sign-out, context, password, invite...), /api/health
+    and the legal blueprint. The rest of the auth blueprint (users, roles, permissions) is gated like any route.
+    No version in effect: no gate."""
+    user = g.get("_erp_user")
+    if not user or request.blueprint == "legal" or _legal_open_path(request.path):
+        return
+    legal = _optional("legal")
+    pending = legal.pending(int(user["id"])) if legal is not None else []
+    if pending:
+        detail = [{"policy": p["policy"], "version": p["version"]} for p in pending]
+        raise DetailError("policy_acceptance_required", status=403, info=detail)
+
+
+def _legal_open_path(path: str) -> bool:
+    """The paths a person who has not accepted the policies in effect can still reach (besides /api/legal/*)."""
+    return path == "/api/health" or path.startswith(("/api/auth/", "/api/legal/"))
 
 
 def _optional(name: str) -> Any:
@@ -530,7 +549,8 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
 
     @bp.route("/api/users/<int:user_id>/invite", methods=["POST"])
     def user_invite(user_id):
-        users.resend_invite(user_id)
+        row = users.resend_invite(user_id)
+        auth.audit("invite_sent", row["username"], by=current_username())
         return jsonify({"status": "invitation_sent"}), 202
 
     @bp.route("/api/permissions")
@@ -603,9 +623,16 @@ def register(app: Flask, c: Container) -> None:
 
     trail = c.get("audit")
 
-    def security(event: str, username: str, **details) -> None:
+    def security(event: str, username: str, account_id: int | None = None, **details) -> None:
         trail.record(
-            "security", event, username, method=request.method, path=request.path, ip=client_ip(), details=details
+            "security",
+            event,
+            username,
+            method=request.method,
+            path=request.path,
+            ip=client_ip(),
+            details=details,
+            account_id=account_id,
         )
 
     def failures(ip: str, since) -> int:

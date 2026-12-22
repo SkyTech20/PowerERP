@@ -302,6 +302,7 @@ class AuditEvent(Base):
         Index("ix_audit_log_at", "at"),
         Index("ix_audit_log_user_at", "account_id", "username", "at"),
         Index("ix_audit_log_account_at", "account_id", "at"),
+        Index("ix_audit_log_correlation", "correlation_id", postgresql_where=text("correlation_id <> ''")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -318,6 +319,11 @@ class AuditEvent(Base):
     status: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     ip: Mapped[str] = mapped_column(String(64), default="", server_default="")
     details: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # the X-Request-Id of the request (or the job's id): ties the row to the other rows and events of the same work
+    correlation_id: Mapped[str] = mapped_column(String(128), default="", server_default="")
+    # the record before and after a change, when the writer gives them (masked like details); null: not given
+    before: Mapped[dict | None] = mapped_column(JSONB)
+    after: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class AgentKey(Base):
@@ -599,3 +605,58 @@ class LegacyDataset(Base):
     name: Mapped[str] = mapped_column(String(100), primary_key=True)
     data: Mapped[list | dict] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IdempotencyKey(Base):
+    """An `Idempotency-Key` of a POST action (docs/decisions/0042, core/idempotency.py): the first call claims it
+    (in_progress, in a transaction of its own), its success answer is kept with the business change (done) and the
+    same key with the same request answers it again. request_hash: SHA-256 of the method, path, query and body.
+    Purged 48 hours after created_at."""
+
+    __tablename__ = "idempotency_keys"
+    __table_args__ = (
+        UniqueConstraint("company_id", "key", name="uq_idempotency_keys_company_key"),
+        Index("ix_idempotency_keys_created", "created_at"),
+        CheckConstraint("status IN ('in_progress', 'done')", name="ck_idempotency_keys_status"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    company_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("companies.id", name="fk_idempotency_keys_company", ondelete="CASCADE")
+    )
+    key: Mapped[str] = mapped_column(String(255))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(12), default="in_progress", server_default="in_progress")
+    response_status: Mapped[int | None] = mapped_column(Integer)
+    response: Mapped[dict | list | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OutboxEvent(Base):
+    """An event of the outbox (docs/decisions/0042, core/outbox.py): written in the transaction of the business change
+    it announces, sent afterwards by the dispatcher job to the handler of its type (at least once). pending: waiting
+    (next_attempt_at: not before); published: handled; failed: max attempts reached (the failed list; retry() puts it
+    back). correlation_id: the X-Request-Id of the request that wrote it."""
+
+    __tablename__ = "outbox_events"
+    __table_args__ = (
+        Index("ix_outbox_events_company", "company_id", "status", "id"),
+        Index("ix_outbox_events_due", "next_attempt_at", "id", postgresql_where=text("status = 'pending'")),
+        Index("ix_outbox_events_published", "published_at", postgresql_where=text("status = 'published'")),
+        CheckConstraint("status IN ('pending', 'published', 'failed')", name="ck_outbox_events_status"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    company_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("companies.id", name="fk_outbox_events_company", ondelete="CASCADE")
+    )
+    type: Mapped[str] = mapped_column(String(80))
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    correlation_id: Mapped[str] = mapped_column(String(128), default="", server_default="")
+    status: Mapped[str] = mapped_column(String(10), default="pending", server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_error: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

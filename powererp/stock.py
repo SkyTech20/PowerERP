@@ -1,5 +1,8 @@
 """Stock balances: read, update with each movement, rebuild from the ledger.
 
+The key of a balance ignores case: the unique index uq_stock_balances_key is on the generated <col>_ci columns
+(lower(<col>), docs/decisions/0038 §2, row-level security), so the upsert names them as its conflict target.
+
 Concurrency: lock_product() takes a transaction-level advisory lock on the product before a movement is checked
 against the stock, so two requests moving the same product run one after the other and the second sees the
 stock left by the first (no negative stock from two simultaneous issues). The lock is released at commit.
@@ -19,7 +22,7 @@ _UPSERT = text(
     """
 INSERT INTO stock_balances (company_id, product, warehouse, location, lot, serial, qty, reserved, expiry)
 VALUES (:cid, :product, :warehouse, :location, :lot, :serial, :dq, :dr, :expiry)
-ON CONFLICT (company_id, lower(product), lower(warehouse), lower(location), lower(lot), lower(serial))
+ON CONFLICT (company_id, product_ci, warehouse_ci, location_ci, lot_ci, serial_ci)
 DO UPDATE SET qty = stock_balances.qty + EXCLUDED.qty,
               reserved = stock_balances.reserved + EXCLUDED.reserved,
               expiry = COALESCE(EXCLUDED.expiry, stock_balances.expiry)

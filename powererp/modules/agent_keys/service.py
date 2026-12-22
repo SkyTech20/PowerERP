@@ -32,6 +32,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Protocol
 from urllib.parse import parse_qsl, urlencode
 
+from powererp.core import clock
 from powererp.core.errors import AppError, NotFound
 from powererp.core.values import business_tz, filter_day, text
 from powererp.modules.auth.service import limit_reached
@@ -72,7 +73,7 @@ Row = dict[str, Any]
 
 
 def _now() -> datetime:
-    return datetime.now(UTC)
+    return clock.utcnow()
 
 
 def _env_int(name: str, default: int) -> int:
@@ -178,7 +179,7 @@ def activity_view(row: Mapping[str, Any]) -> Row:
 
 
 def _id(payload: Mapping[str, Any], field: str) -> int | None:
-    """An id of the payload (a positive integer), None when not sent; 400 invalid_value otherwise."""
+    """An id of the payload (a positive integer), None when not sent; 422 invalid_value otherwise."""
     value = payload.get(field)
     if value in (None, ""):
         return None
@@ -265,7 +266,7 @@ class AgentKeyService:
 
     def create(self, payload: Mapping[str, Any], by: str) -> Row:
         """A new key {name, expiresAt?: YYYY-MM-DD the last day it works, scope?: admin | services, companyId?,
-        branchId?}: the key itself is in the answer only. 400 invalid_choice/scope, unknown_ref/companyId|branchId
+        branchId?}: the key itself is in the answer only. 422 invalid_choice/scope, unknown_ref/companyId|branchId
         (not of the account / of that company); 409 duplicate/name, limit_reached/max_agent_keys."""
         name = text(payload.get("name"))
         if not name:
@@ -315,7 +316,7 @@ class AgentKeyService:
         return {**out, "key": key}
 
     def _expiry(self, value: Any) -> datetime | None:
-        """The end of that day (business time zone); empty: never. A day before today: 400 invalid_date."""
+        """The end of that day (business time zone); empty: never. A day before today: 422 invalid_date."""
         day = filter_day(value, "expiresAt")
         if not day:
             return None

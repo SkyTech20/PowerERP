@@ -5,6 +5,7 @@ alembic==1.14.0
 markdown-it-py==3.0.0
 openpyxl==3.1.5
 cryptography==44.0.0  # Fernet: the mail passwords and secrets at rest, key ERP_SECRETS_KEY (docs/decisions/0038)
+nh3==0.3.8  # the HTML allowlist of the legal policies (powererp/core/legal_html.py, docs/decisions/0038 section 4b)
 defusedxml==0.7.1  # the dsInput XML SkyAI sends (apInvoice*.p): no entities, no external references
 Pillow==11.3.0  # the company logo (resized to a PNG; openpyxl needs it to put images in a spreadsheet)
 tzdata==2026.6  # the time zones (ERP_TIMEZONE, docs/decisions/0019): Windows and slim images have none

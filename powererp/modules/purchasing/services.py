@@ -109,8 +109,8 @@ def _po_line_values(ln: Row) -> tuple[str, Decimal, Decimal]:
 
 
 def check_po_values(p: Row, cpo: str | None = None, saved: Iterable[Row] = ()) -> None:
-    """The values of a PO payload of the API (create / update): its number (when given) is a PO_NUMBER (400
-    invalid_value/cPO) and the lines a save keeps have no negative quantity or unit cost (400 negative/lines,
+    """The values of a PO payload of the API (create / update): its number (when given) is a PO_NUMBER (422
+    invalid_value/cPO) and the lines a save keeps have no negative quantity or unit cost (422 negative/lines,
     detail "line <n>: <field>", n counted on the lines sent). `saved`: the lines of the PO before an update; a line
     sent unchanged (same product, quantity and unit cost) is not checked, so a PO saved before the rule (e.g. by
     apCreatePO.p) still saves. The web services (apCreatePO.p) and the replenishment call save() and are not
@@ -205,7 +205,7 @@ class PurchaseOrderService:
         self.find_supplier: Callable[[str], Row | None] | None = None
 
     def _check_supplier(self, code: Any) -> None:
-        """The supplier of a PO saved through the API exists (400 unknown_ref/cSupplierCode)."""
+        """The supplier of a PO saved through the API exists (422 unknown_ref/cSupplierCode)."""
         if self.find_supplier is not None and self.find_supplier(text(code)) is None:
             raise AppError("unknown_ref", "cSupplierCode")
 
@@ -218,7 +218,7 @@ class PurchaseOrderService:
         return {**p, "lines": lines}
 
     def _checked(self, p: Row) -> Row:
-        """with_accounts, then the accounts of the lines checked (the screens: unknown or inactive -> 400). A line a
+        """with_accounts, then the accounts of the lines checked (the screens: unknown or inactive -> 422). A line a
         save drops is not checked, and the others keep their number in the error detail."""
         p = self.with_accounts(p)
         if self.check_lines:
@@ -1171,7 +1171,7 @@ class InvoiceService:
 
     @staticmethod
     def _status(p: Row, current: str | None) -> str:
-        """The status asked for: one of INVOICE_STATUSES (400 invalid_choice), reachable from `current` (409)."""
+        """The status asked for: one of INVOICE_STATUSES (422 invalid_choice), reachable from `current` (409)."""
         status = text(p.get("cStatut")) or current or "Draft"
         if status not in INVOICE_STATUSES:
             raise AppError("invalid_choice", "cStatut")
@@ -1212,7 +1212,7 @@ class InvoiceService:
 
     @staticmethod
     def check_po(inv: Row) -> None:
-        """The PO an invoice names (cNoCommAch) exists (400 unknown_ref) and is of the invoice's supplier (400
+        """The PO an invoice names (cNoCommAch) exists (422 unknown_ref) and is of the invoice's supplier (422
         supplier_mismatch, detail: the PO's supplier), ignoring case (decision 0027). An invoice without a PO is
         allowed (decision 0024). Called once BillingService.lock_for locked the PO (decision 0008 order)."""
         cpo = text(inv.get("cNoCommAch"))
@@ -1227,8 +1227,8 @@ class InvoiceService:
     # ------------------------------------------------------------------ receptions and match (decision 0024)
 
     def check_receptions(self, inv: Row, exclude: int | None) -> None:
-        """The receptions named on the lines of an ERP invoice: each exists (400 unknown_reception), is of the
-        invoice's supplier (400 reception_supplier) and of its PO when it has one (400 reception_po), and the other
+        """The receptions named on the lines of an ERP invoice: each exists (422 unknown_reception), is of the
+        invoice's supplier (422 reception_supplier) and of its PO when it has one (422 reception_po), and the other
         invoices (all but `exclude`) do not already bill all it received of the line's product (409
         reception_invoiced). The detail names the line and the reception ("line 2: 700101")."""
         lines = inv.get("lines") or []
@@ -1461,7 +1461,7 @@ class InvoiceService:
     def add(self, inv: Row) -> Row:
         """Number, compute, save and bill an invoice built by a service (e.g. sent by SkyAI): no reception check
         and no match refusal (the web services' contract is unchanged), but its PO must exist and be of its supplier
-        (400 unknown_ref / supplier_mismatch, decision 0027). The empty accounts of the lines are filled
+        (422 unknown_ref / supplier_mismatch, decision 0027). The empty accounts of the lines are filled
         (decision 0026); the ones sent are kept."""
         self.fill_lines(inv.get("lines") or [], text(inv.get("cNoCommAch")))
         compute_invoice(inv, self.supplier_name)

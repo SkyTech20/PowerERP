@@ -31,7 +31,7 @@ from sqlalchemy import func, select
 
 from powererp import config, database
 
-from . import permissions, platform_settings, tenant
+from . import clock, permissions, platform_settings, tenant
 from .errors import AppError
 from .modules import LIMITS, MODULE_KEYS, UNLIMITED, combine_limits
 
@@ -145,7 +145,7 @@ def compute(
 
 
 def now() -> datetime:
-    return datetime.now(UTC)
+    return clock.utcnow()
 
 
 def _reader() -> Any:

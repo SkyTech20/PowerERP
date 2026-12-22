@@ -1,5 +1,6 @@
-"""Unit tests of powererp/core/mail.py that need no database: templates, the platform sender form, the daily cap on a
-memory log, the SES request (SigV4), the after-commit queue of a request."""
+"""Unit tests of powererp/core/mail.py that need no database: templates, the daily cap on a memory log, the SES request
+(SigV4), the after-commit queue of a request. The platform sender form is checked by billing PlatformSettingsService
+(tests/unit/test_billing_platform_settings.py)."""
 
 import io
 import json
@@ -85,44 +86,6 @@ def test_render_fills_the_values_and_falls_back_to_french():
     assert subject == "Reset your PowerERP password"
     assert "Hello Rita," in body and "https://x.test/#reset=abc" in body and "24 hours" in body
     assert mail.render("reset", "de", {})[0] == "Réinitialisation de votre mot de passe PowerERP"
-
-
-# ---------------------------------------------------------------- the platform sender form
-def test_the_platform_form_rules(monkeypatch):
-    empty = mail.PlatformMail()
-    ok = {"provider": "smtp", "host": "smtp.example.test", "port": 587, "fromAddress": "a@x.test"}
-    assert mail.platform_from_payload(ok, empty).configured
-    for change, code, field in (
-        ({"provider": "pigeon"}, "invalid_choice", "mail.provider"),
-        ({"host": ""}, "required", "mail.host"),
-        ({"host": "bad host/x"}, "invalid_value", "mail.host"),
-        ({"port": "x"}, "invalid_value", "mail.port"),
-        ({"port": 70000}, "invalid_value", "mail.port"),
-        ({"port": ""}, "required", "mail.port"),
-        ({"security": "none"}, "invalid_choice", "mail.security"),
-        ({"fromAddress": ""}, "required", "mail.fromAddress"),
-        ({"fromAddress": "nope"}, "invalid_value", "mail.fromAddress"),
-        ({"provider": "ses", "region": "ca-central-1"}, "required", "mail.accessKeyId"),
-        ({"provider": "ses", "region": "x.evil.example/", "accessKeyId": "AKIA"}, "invalid_value", "mail.region"),
-    ):
-        with pytest.raises(AppError) as e:
-            mail.platform_from_payload({**ok, **change}, empty)
-        assert (e.value.code, e.value.field) == (code, field), change
-    with pytest.raises(AppError) as e:  # SES needs its secret
-        mail.platform_from_payload({**ok, "provider": "ses", "accessKeyId": "AKIA"}, empty)
-    assert (e.value.code, e.value.field) == ("required", "mail.secretAccessKey")
-    off = mail.platform_from_payload({"provider": ""}, empty)
-    assert not off.configured and off.view()["provider"] == ""
-    assert "secret" not in json.dumps(off.view()).lower().replace("hassecret", "")
-
-
-def test_cap_values(monkeypatch):
-    get = {mail.CAP_KEY: "x"}.get
-    assert mail.platform_view(lambda k, d=None: get(k, d))["mailDailyCap"] == mail.DEFAULT_CAP
-    for bad in ("x", -1, True):
-        with pytest.raises(AppError) as e:
-            mail.save_platform(lambda k, d=None: d, lambda k, v: None, None, cap=bad)
-        assert (e.value.code, e.value.field) == ("invalid_value", "mailDailyCap")
 
 
 # ---------------------------------------------------------------- the cap on a memory log

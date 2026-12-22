@@ -34,9 +34,9 @@ def _unbilled_pos(client):
 
 def test_a_reception_needs_an_existing_po_of_its_supplier(client):
     r = new_reception(client, no="990601", po="NOPE")
-    assert r.status_code == 400 and r.get_json()["field"] == "NoBonCommande"
+    assert r.status_code == 422 and r.get_json()["field"] == "NoBonCommande"
     r = new_reception(client, no="990602", CodeFournisseur="TECBUR")  # PO 500301 is PAPCEN's
-    assert (r.status_code, r.get_json()["error"], r.get_json()["detail"]) == (400, "supplier_mismatch", "PAPCEN")
+    assert (r.status_code, r.get_json()["error"], r.get_json()["detail"]) == (422, "supplier_mismatch", "PAPCEN")
     r = new_reception(client, no="990603", CodeFournisseur="", Fournisseur="")
     assert r.status_code == 201 and r.get_json()["CodeFournisseur"] == "PAPCEN"  # taken from the PO
 

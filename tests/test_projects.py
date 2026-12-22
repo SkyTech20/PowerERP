@@ -40,7 +40,7 @@ def test_projects_crud_and_lookup(client):
 def test_the_product_names_an_existing_project_and_a_project_in_use_is_not_deleted(client):
     _project(client, "PRJ-P")
     r = _product(client, "PRJ-PROD-1", cProject="NOPE")
-    assert (r.status_code, r.get_json()) == (400, {"error": "unknown_ref", "field": "cProject"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "unknown_ref", "field": "cProject"})
     r = _product(client, "PRJ-PROD-1", cProject="prj-p")
     assert r.status_code == 201 and r.get_json()["cProject"] == "PRJ-P"  # as the project writes it
     r = client.delete("/api/projects/PRJ-P")
@@ -61,7 +61,7 @@ def test_a_line_with_an_unknown_or_inactive_project_is_refused_on_the_screens(cl
     _project(client, "PRJ-X", lActive=False)
     lines = [{"cUnique": "1", "cProductDesc": "Service", "dQuantity": "1", "dUnitCost": "10", "cProject": "PRJ-X"}]
     r = new_po(client, "990802", lines=lines)
-    assert (r.status_code, r.get_json()) == (400, {"error": "unknown_project", "field": "lines", "detail": "1: PRJ-X"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "unknown_project", "field": "lines", "detail": "1: PRJ-X"})
 
 
 def test_the_projects_screen_has_its_own_permission():

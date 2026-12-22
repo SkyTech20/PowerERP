@@ -127,11 +127,11 @@ def test_type_filter_rejects_unknown_codes(maple):  # noqa: F811
     line = mo8(maple)
     for value in ("FOO", "IN,FOO"):
         r = card(maple, line, type=value)
-        assert r.status_code == 400, value
+        assert r.status_code == 422, value
         assert r.get_json() == {"error": "invalid_choice", "field": "type"}, value
     # the type is checked before the product: an unknown code wins over an unknown product
     r = maple.get("/api/inventory/stock/card?product=NOPE&warehouse=X&type=FOO")
-    assert (r.status_code, r.get_json()) == (400, {"error": "invalid_choice", "field": "type"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "invalid_choice", "field": "type"})
 
 
 def test_type_filter_echoes_each_code_once(maple):  # noqa: F811

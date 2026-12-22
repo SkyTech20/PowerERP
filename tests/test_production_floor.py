@@ -188,11 +188,11 @@ def test_an_issue_without_lines_takes_what_is_left_once(client, order):
     "path, body, status, error",
     [
         ("issue", {"lines": [{"iSeq": 10, "dQty": "500"}]}, 409, "insufficient_stock"),
-        ("issue", {"lines": [{"iSeq": 99, "dQty": "1"}]}, 400, "unknown_ref"),
-        ("issue", {"lines": [{"iSeq": 10, "dQty": "-1"}]}, 400, "positive"),
-        ("report", {"dQty": "0"}, 400, "positive"),
-        ("report", {}, 400, "required"),
-        ("issue", {"dDate": "2026-13-45"}, 400, "invalid_date"),
+        ("issue", {"lines": [{"iSeq": 99, "dQty": "1"}]}, 422, "unknown_ref"),
+        ("issue", {"lines": [{"iSeq": 10, "dQty": "-1"}]}, 422, "positive"),
+        ("report", {"dQty": "0"}, 422, "positive"),
+        ("report", {}, 422, "required"),
+        ("issue", {"dDate": "2026-13-45"}, 422, "invalid_date"),
     ],
 )
 def test_refused_and_nothing_moves(client, order, path, body, status, error):
@@ -227,15 +227,15 @@ def test_complete_needs_a_quantity_made(client, order):
 # ------------------------------------------------------------------ production review (0010, 0011, 0012)
 def test_a_posting_date_in_the_future_or_before_the_release_is_refused(client, order):
     r = client.post(f"{URL}/{order}/issue", json={"dDate": day(1)})
-    assert (r.status_code, r.get_json()["error"]) == (400, "future_date")
+    assert (r.status_code, r.get_json()["error"]) == (422, "future_date")
     r = client.post(f"{URL}/{order}/report", json={"dQty": "1", "dDate": day(-1)})  # released today
-    assert (r.status_code, r.get_json()["error"]) == (400, "before_release")
+    assert (r.status_code, r.get_json()["error"]) == (422, "before_release")
     assert _moves(client, order) == []
 
 
 def test_an_order_below_the_minimum_batch_is_refused(client):
     r = client.post(URL, json={"cProduct": "PAIN-BL-675", "dQty": "10"})
-    assert (r.status_code, r.get_json()["error"]) == (400, "below_min_batch")
+    assert (r.status_code, r.get_json()["error"]) == (422, "below_min_batch")
 
 
 def test_a_report_without_the_lot_controlled_materials_warns_or_is_refused(client, admin, order):
@@ -353,13 +353,13 @@ def test_an_evening_post_uses_the_business_day_not_the_utc_one(client, monkeypat
     assert r.get_json()["outputs"][0]["dExpiry"] == (date.today() + timedelta(days=7)).isoformat()
     tomorrow = (date.today() + timedelta(days=1)).isoformat()  # the UTC date
     r = client.post(f"{URL}/{o['iNo']}/report", json={"dQty": "10", "dDate": tomorrow})
-    assert (r.status_code, r.get_json()["error"]) == (400, "future_date")
+    assert (r.status_code, r.get_json()["error"]) == (422, "future_date")
 
 
 def test_a_typed_expiry_stays_within_the_shelf_life(client, order):
     for exp, err in ((day(-1), "expiry_before_day"), (day(8), "expiry_after_shelf_life")):  # shelf life: 7 days
         r = client.post(f"{URL}/{order}/report", json={"dQty": "10", "dExpiry": exp})
-        assert (r.status_code, r.get_json()["error"]) == (400, err)
+        assert (r.status_code, r.get_json()["error"]) == (422, err)
     r = client.post(f"{URL}/{order}/report", json={"dQty": "10", "dExpiry": day(5)})
     assert r.status_code == 200 and r.get_json()["outputs"][0]["dExpiry"] == day(5)
 
@@ -451,7 +451,7 @@ def test_the_warehouse_of_the_recipe_line_comes_first(client, admin):
     bad = [{**m, "cWarehouse": "NOWH"} for m in lines]
     draft = client.post("/api/recipes/PAIN-BL-675/A/copy", json={}).get_json()["cRevision"]
     r = client.put(f"/api/recipes/PAIN-BL-675/{draft}", json={"materials": bad})
-    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, "unknown_ref", "materials")
+    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (422, "unknown_ref", "materials")
 
 
 def test_a_material_with_no_default_warehouse_comes_from_the_orders(client):
@@ -530,7 +530,7 @@ def test_no_location_in_a_warehouse_with_locations_is_required(client):
     assert o["reportLocation"] == {"cLocation": "", "cSource": "", "lRequired": True}
     # what it announces: the report left on "Automatic" is refused on cLocation
     r = client.post(f"{URL}/{o['iNo']}/report", json={"dQty": "1", "dDate": day()})
-    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, "required", "cLocation")
+    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (422, "required", "cLocation")
 
 
 def test_a_warehouse_without_locations_needs_none(client):

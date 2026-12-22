@@ -11,14 +11,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select
 
 from powererp import database
+from powererp.core import clock, tenant
 from powererp.core import permissions as P
-from powererp.core import tenant
 from powererp.core.errors import AppError
 from powererp.core.values import text
 from powererp.models import Role, RoleHistory, RolePermission, User
@@ -184,7 +183,7 @@ class RoleService:
         s.add(
             RoleHistory(
                 account_id=tenant.account_id(),
-                at=datetime.now().astimezone(),
+                at=clock.utcnow(),
                 role_code=code,
                 username=self.username(),
                 change=change,
@@ -321,7 +320,7 @@ def create_account_roles(s: Any, account_id: int, by: str = "system", user_permi
         s.add(
             RoleHistory(
                 account_id=account_id,
-                at=datetime.now().astimezone(),
+                at=clock.utcnow(),
                 role_code=code,
                 username=by,
                 change="created",

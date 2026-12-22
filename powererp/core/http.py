@@ -19,7 +19,7 @@ def json_payload() -> dict[str, Any]:
 
 
 def require(payload: dict[str, Any], *fields: str) -> None:
-    """400 required/<field> for the first empty field."""
+    """422 required/<field> for the first empty field."""
     for f in fields:
         if not text(payload.get(f)):
             raise AppError("required", f)

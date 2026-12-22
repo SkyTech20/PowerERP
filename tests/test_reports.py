@@ -44,7 +44,7 @@ def test_the_indicators_of_the_demo(client):
 )
 def test_a_wrong_period_is_refused(client, query, code):
     r = client.get(f"{URL}?{query}")
-    assert r.status_code == 400 and r.get_json()["error"] == code
+    assert r.status_code == 422 and r.get_json()["error"] == code
 
 
 def test_a_production_order_feeds_the_indicators(client):

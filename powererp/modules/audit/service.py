@@ -3,8 +3,9 @@
 Two kinds of events, kept in the table audit_log, each in its own transaction (an event is kept even when the
 request fails, and is never changed afterwards):
 - security: login_ok, login_failed, locked (the account is locked after too many failed logins), login_locked
-  (a login refused while locked), unlocked (by the administrator), logout, password_changed, password_failed,
-  signature_ok / signature_failed (the second signature of a shop floor step, checked with the password),
+  (a login refused while locked), unlocked (by the administrator), invite_sent (an invitation sent again), logout,
+  password_changed, password_failed, signature_ok / signature_failed (the second signature of a shop floor step,
+  checked with the password),
   access_denied (a call refused by the role); and the reads of sensitive data: backup_downloaded, audit_exported,
   privacy_viewed / privacy_exported (a person's file, Law 25);
 - change: every call that changes data (POST / PUT / PATCH / DELETE answered with a success), with the screen of the
@@ -17,8 +18,9 @@ The failed logins / signatures of the log are also what the login throttle count
 
 Per account (docs/decisions/0038 §2, §3): every row keeps the account and the company it was done in (account_id,
 company_id), taken from the caller (the `context` given by the routes: the session's user or the Agent Key, and the
-tenant of the request or of the job), or given by the caller of record(). A refused login of an unknown user (and an
-event before any account exists) has neither. The log is read for one account only (the caller's: page, filters,
+tenant of the request or of the job), or given by the caller of record(): the events of a known user without a caller
+yet (login_ok, login_failed, locked, login_locked, a reset, an invitation accepted) are given the user's account by the
+auth module, in SaaS too. A refused login of an unknown user (and an event before any account exists) has neither. The log is read for one account only (the caller's: page, filters,
 export); in single tenancy the rows without an account (the refused logins of the deployment's only account) are
 read with it, as before; in SaaS they are the platform's, never an account's.
 """
@@ -35,7 +37,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, Select, Text, cast, false, func, or_, select
 
 from powererp import config, database
-from powererp.core import permissions
+from powererp.core import correlation, permissions
 from powererp.core.security import reserved_username
 from powererp.core.spreadsheet import row as sheet_row
 from powererp.core.values import text
@@ -51,6 +53,7 @@ SECURITY_EVENTS = (
     "locked",
     "login_locked",
     "unlocked",
+    "invite_sent",
     "logout",
     "password_changed",
     "password_failed",
@@ -94,6 +97,7 @@ NOT_CHANGES = {
     "auth.set_lang",
     "auth.change_password",
     "auth.user_unlock",
+    "auth.user_invite",  # its own security event (invite_sent)
     "privacy.privacy_action",
     "agent_keys.agent_keys_collection",  # created / revoked: their own security events (agent_key_created...)
     "agent_keys.agent_key_revoke",
@@ -102,6 +106,12 @@ NOT_CHANGES = {
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _kept(value: dict) -> dict:
+    """A dict fit for a JSONB column of the log: masked (see mask), every value JSON (dates, decimals as text)."""
+    kept: dict = json.loads(json.dumps(mask(value), default=str))
+    return kept
 
 
 def _secret(key: Any) -> bool:
@@ -210,10 +220,15 @@ class AuditService:
         own_transaction: bool = True,
         account_id: int | None = None,
         company_id: int | None = None,
+        correlation_id: str | None = None,
+        before: dict | None = None,
+        after: dict | None = None,
     ) -> None:
         """Keep one event, in its own transaction (kept even when the request fails); own_transaction=False writes
         it in the request's transaction (kept only with the change it describes, e.g. an anonymization).
-        account_id / company_id: given by the caller, else those of the context (see the top)."""
+        account_id / company_id: given by the caller, else those of the context (see the top). correlation_id: the
+        request's X-Request-Id (or the job's id, core/correlation.py) unless given. before / after: the record before
+        and after the change, when the caller has them (masked like details)."""
         if account_id is None:
             account_id, found = self._owner(kind, username)
             company_id = company_id if company_id is not None else found
@@ -229,7 +244,10 @@ class AuditService:
             record=record[:200],
             status=status,
             ip=ip[:64],
-            details=json.loads(json.dumps(mask(details or {}), default=str)),
+            details=_kept(details or {}),
+            correlation_id=(correlation.current() if correlation_id is None else correlation_id)[:128],
+            before=None if before is None else _kept(before),
+            after=None if after is None else _kept(after),
         )
         if not own_transaction:
             database.current().add(event_row)

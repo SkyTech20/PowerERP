@@ -23,7 +23,7 @@ def test_crud(client, url, code, count):
     assert r.status_code == 201 and r.get_json()["cCode"] == "NEW-1"  # codes in capitals
     assert client.post(f"/api/{url}", json={"cCode": "new-1", "cDescFR": "x"}).status_code == 409
     r = client.post(f"/api/{url}", json={"cCode": "X"})
-    assert r.status_code == 400 and r.get_json()["field"] == "cDescFR"
+    assert r.status_code == 422 and r.get_json()["field"] == "cDescFR"
     r = client.put(f"/api/{url}/NEW-1", json={"cDescFR": "Renommé", "lActive": False})
     assert r.get_json()["cDescFR"] == "Renommé" and r.get_json()["lActive"] is False
     assert client.delete(f"/api/{url}/NEW-1").status_code == 200
@@ -34,7 +34,7 @@ def test_downtime_reason_groups(client):
     r = client.post("/api/downtime-reasons", json={"cCode": "LUNCH", "cDescFR": "Dîner", "cGroup": "planned"})
     assert r.get_json()["lAffectsOEE"] is False  # a planned stop is not lost time
     r = client.post("/api/downtime-reasons", json={"cCode": "Z", "cDescFR": "z", "cGroup": "coffee"})
-    assert r.status_code == 400 and r.get_json() == {"error": "invalid_choice", "field": "cGroup"}
+    assert r.status_code == 422 and r.get_json() == {"error": "invalid_choice", "field": "cGroup"}
     planned = client.get("/api/downtime-reasons?f_cGroup=planned").get_json()["items"]
     assert {r["cCode"] for r in planned} == {"BREAK", "LUNCH", "PM"}
 
@@ -106,7 +106,7 @@ def test_calendar_list_and_crud(client):
     assert r.status_code == 201 and r.get_json()["lines"][0]["cEnd"] == "06:00"
     bad = {**body, "cCode": "X", "lines": body["lines"] + [{"iWeekday": 6, "cStart": "05:00", "cEnd": "08:00"}]}
     r = client.post("/api/calendars", json=bad)
-    assert r.status_code == 400 and r.get_json()["error"] == "shift_overlap"
+    assert r.status_code == 422 and r.get_json()["error"] == "shift_overlap"
     r = client.get("/api/calendars/NUIT/availability?from=2026-11-27&to=2026-11-27").get_json()
     assert r["iMinutes"] == 450
     client.post("/api/calendar-exceptions", json={"cCalendar": "NUIT", "dDate": "2026-11-27", "cDescFR": "Fermé"})
@@ -137,7 +137,7 @@ def test_calendar_exceptions_api(client):
     assert [e["dDate"] for e in r["items"]] == ["2026-12-25"]
     assert client.get("/api/calendars/MET-1X5/availability?from=2026-12-31&to=2026-12-31").get_json()["iMinutes"] == 240
     r = client.get("/api/calendars/MET-1X5/availability?from=nope")
-    assert r.status_code == 400 and r.get_json()["field"] == "from"
+    assert r.status_code == 422 and r.get_json()["field"] == "from"
     assert client.get("/api/calendars/NOPE/availability").status_code == 404
     assert any(x["code"] == "PAP-24-7" for x in client.get("/api/lookups/calendars").get_json())
 
@@ -171,7 +171,7 @@ def test_work_center_crud_and_calendar_in_use(client):
     r = client.post("/api/work-centers", json=body)
     assert r.status_code == 201 and (r.get_json()["cCode"], r.get_json()["cOutLocation"]) == ("MET-LASER", "EXP-01")
     r = client.post("/api/work-centers", json={**body, "cCode": "X", "cCalendar": "NOPE"})
-    assert r.status_code == 400 and r.get_json() == {"error": "unknown_ref", "field": "cCalendar"}
+    assert r.status_code == 422 and r.get_json() == {"error": "unknown_ref", "field": "cCalendar"}
     # a calendar used by a work center cannot be deleted
     assert client.delete("/api/calendars/MET-1X5").status_code == 409
     assert client.delete("/api/work-centers/MET-LASER").status_code == 200
@@ -186,7 +186,7 @@ def test_subcontract_work_center(client):
     )
     assert r.status_code == 201 and r.get_json()["lFinite"] is False
     r = client.get("/api/work-centers/TRT/availability")
-    assert r.status_code == 400 and r.get_json()["error"] == "no_calendar"
+    assert r.status_code == 422 and r.get_json()["error"] == "no_calendar"
 
 
 # ------------------------------------------------------------------ P4: resources
@@ -230,7 +230,7 @@ def test_resource_crud_and_references(client):
     assert [c["cCapability"] for c in r.get_json()["capabilities"]] == ["WELD", "PAINT"]
     assert client.get("/api/resources/CNC3").get_json()["subresources"][0]["cCode"] == "MANDRIN"  # left as it was
     r = client.post("/api/resources", json={**body, "cCode": "X", "cWorkCenter": "NOPE"})
-    assert r.status_code == 400 and r.get_json() == {"error": "unknown_ref", "field": "cWorkCenter"}
+    assert r.status_code == 422 and r.get_json() == {"error": "unknown_ref", "field": "cWorkCenter"}
     # what the resources use cannot be deleted
     assert client.delete("/api/work-centers/MET-CNC").status_code == 409
     assert client.delete("/api/capabilities/CNC").status_code == 409
@@ -262,7 +262,7 @@ def test_operation_time(client):
     assert r["dRunMin"] == round(650 / 0.85, 2)
     r = client.get("/api/operations/BAK-CUISS/time?qty=600&lot=200").get_json()
     assert r["dRunMin"] == 75  # 3 batches of 25 min
-    assert client.get("/api/operations/MET-USIN/time?qty=abc").status_code == 400
+    assert client.get("/api/operations/MET-USIN/time?qty=abc").status_code == 422
     assert client.get("/api/operations/MET-USIN/time?resource=NOPE").status_code == 404
 
 
@@ -272,7 +272,7 @@ def test_operation_crud_and_references(client):
     )
     assert r.status_code == 201 and r.get_json()["cCapability"] == "CNC"
     r = client.post("/api/operations", json={"cCode": "X", "cDescFR": "x"})
-    assert r.status_code == 400 and r.get_json()["error"] == "work_center_or_capability"
+    assert r.status_code == 422 and r.get_json()["error"] == "work_center_or_capability"
     assert client.delete("/api/work-centers/MET-PEINT").status_code == 409  # MET-PEINT runs there
     assert client.delete("/api/operations/MET-EBAV").status_code == 200
     assert any(x["code"] == "MET-USIN" for x in client.get("/api/lookups/operations").get_json())
@@ -336,7 +336,7 @@ def test_demo_items_join_the_item_master(client):
 
 def test_product_mfg_crud_and_rules(client):
     r = client.post("/api/product-mfg", json={"cProduct": "LAP-14I7", "cMakeBuy": "buy", "cTraceLevel": "lot"})
-    assert r.status_code == 400 and r.get_json() == {"error": "lot_control_required", "field": "cTraceLevel"}
+    assert r.status_code == 422 and r.get_json() == {"error": "lot_control_required", "field": "cTraceLevel"}
     r = client.post("/api/product-mfg", json={"cProduct": "lap-14i7", "cMakeBuy": "buy", "cTraceLevel": "none"})
     assert r.status_code == 201 and r.get_json()["cProduct"] == "LAP-14I7"
     assert client.post("/api/product-mfg", json={"cProduct": "LAP-14I7", "cTraceLevel": "none"}).status_code == 409
@@ -398,7 +398,7 @@ def test_recipe_crud_and_rules(client):
     assert (row["operations"][0]["cWorkCenter"], row["operations"][0]["dRunValue"]) == ("MET-CNC", "6.5")
     assert client.post("/api/recipes", json=body).status_code == 409
     r = client.post("/api/recipes", json={**body, "cRevision": "C", "cProduct": "LAP-14I7"})
-    assert r.status_code == 400 and r.get_json() == {"error": "not_made", "field": "cProduct"}
+    assert r.status_code == 422 and r.get_json() == {"error": "not_made", "field": "cProduct"}
     r = client.put("/api/recipes/SUPP-ALU-01/B", json={"cStatus": "approved", "cNotes": "ok"})
     assert r.get_json()["cStatus"] == "draft"  # the status is not edited (approval flow, P10)
     # what a recipe uses cannot be deleted
@@ -427,7 +427,7 @@ def test_step_value_check(client):
     r = client.post(url, json={"iOpSeq": 40, "iStep": 20, "value": "89"}).get_json()
     assert r == {"ok": False, "reason": "below_min", "action": "hold_lot"}  # core temperature: hold the lot
     assert client.post(url, json={"iOpSeq": 20, "iStep": 40, "value": "25,5"}).get_json()["ok"] is True
-    assert client.post(url, json={"iOpSeq": 20, "iStep": 99, "value": "1"}).status_code == 400
+    assert client.post(url, json={"iOpSeq": 20, "iStep": 99, "value": "1"}).status_code == 422
 
 
 def test_steps_are_saved_with_the_recipe(client):
@@ -441,7 +441,7 @@ def test_steps_are_saved_with_the_recipe(client):
         {"iOpSeq": 20, "iStep": 40, "cKind": "measure", "cTitleFR": "X", "cParam": "X", "dMin": "5", "dMax": "1"}
     ]
     r = client.put("/api/recipes/SUPP-ALU-01/B", json={"steps": bad})
-    assert r.status_code == 400 and r.get_json()["error"] == "max_below_min"
+    assert r.status_code == 422 and r.get_json()["error"] == "max_below_min"
 
 
 # ------------------------------------------------------------------ P10: versions and approval of the recipes
@@ -464,7 +464,7 @@ def test_approval_flow(client, admin):
     frozen = client.put(f"{url}/B", json={"cNotes": "x"})  # in review: frozen (409, as a delete of it)
     assert (frozen.status_code, frozen.get_json()) == (409, {"error": "recipe_locked", "field": "cStatus"})
     r = client.post(f"{url}/B/reject", json={})
-    assert r.status_code == 400 and r.get_json()["field"] == "cComment"  # say what to fix
+    assert r.status_code == 422 and r.get_json()["field"] == "cComment"  # say what to fix
     r = client.post(f"{url}/B/reject", json={"cComment": "Trop peu de sel pour la levée"}).get_json()
     assert r["cStatus"] == "draft" and r["history"][-1]["cComment"].startswith("Trop peu")
     assert client.put(f"{url}/B", json={"cNotes": "corrigé"}).status_code == 200  # a draft is edited
@@ -535,7 +535,7 @@ def test_calendar_exception_put_delete_and_unknown_key(client, login):
         assert (r.status_code, r.get_json()) == (404, {"error": "not_found"}), url
     assert client.put("/api/calendar-exceptions/nope/nope", json=body).status_code == 404
     bad = client.post("/api/calendar-exceptions", json={**body, "dDate": "nope"})  # a new one: still 400
-    assert (bad.status_code, bad.get_json()) == (400, {"error": "invalid_date", "field": "dDate"})
+    assert (bad.status_code, bad.get_json()) == (422, {"error": "invalid_date", "field": "dDate"})
     viewer = login(["prod.calendars:view"])
     assert viewer.delete("/api/calendar-exceptions/MET-1X5/2026-12-30").status_code == 403
     assert client.delete("/api/calendar-exceptions/MET-1X5/2026-12-30").status_code == 200
@@ -580,7 +580,7 @@ def test_step_check_needs_the_view_of_the_recipes(login):
     ok = login(["prod.recipes:view"]).post(url, json={"iOpSeq": 20, "iStep": 40, "value": "25"})
     assert ok.status_code == 200 and ok.get_json()["ok"] is True
     unknown = login(["prod.recipes:view"]).post(url, json={"iOpSeq": 20, "iStep": 99, "value": "1"})
-    assert (unknown.status_code, unknown.get_json()) == (400, {"error": "unknown_ref", "field": "iStep"})
+    assert (unknown.status_code, unknown.get_json()) == (422, {"error": "unknown_ref", "field": "iStep"})
     assert login(["prod.orders:view"]).post(url, json={"iOpSeq": 20, "iStep": 40, "value": "25"}).status_code == 403
 
 

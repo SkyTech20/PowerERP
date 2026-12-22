@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-21). Supersedes in part 0005 (`ERP_API_KEY` is single-tenant only), 0019 (time zone
   per company / branch) and 0034 (Agent Keys belong to an account). Amended 2026-12-22 (§2: the single-tenancy
-  fallback and the resolution details of T3)
+  fallback and the resolution details of T3). Superseded in part by 0040 (sections 4, 5 and part of 7)
 - **Date:** 2026-12-21
 - **Decided by:** user (client: Mohamed, "sign up online, pay the module, start using it"; branches; plans registered
   in the app; a limit on branches; Stripe later; answers of 2026-12-21: sub-users per company, no free module,
@@ -478,8 +478,8 @@ field: 400 `invalid_value/password`). 400 `required/companies` (sub-user with no
 or branch of another account, or a branch of another company); 409 `limit_reached/max_users`.
 `POST /api/users/<id>/invite` -> 202 `{"status": "invitation_sent"}`: the invitation sent again to an active user
 whose e-mail is not verified (the open invite links are spent, a new 7-day link is mailed after the commit). 400
-`required/email`; 404 `not_found` (another account's user); 409 `inactive`, `already_verified/email`; 503
-`mail_not_configured`.
+`required/email`; 404 `not_found` (another account's user); 409 `inactive`, `already_verified/email`, `password_set`
+(single mode: the user already has a password); 503 `mail_not_configured`.
 
 **Companies, branches, mail** (module `master`)
 - `GET /api/companies` / `GET|PUT /api/companies/<id>` / `POST /api/companies`
@@ -702,13 +702,29 @@ client's decisions are unchanged, the API of §7 is unchanged):
   cap counts business mails through the platform sender per company per UTC day; `mail_log` keeps no address and is
   purged after 90 days. An error `detail` may be an object or a list (`limit_reached`, `policy_acceptance_required`).
   Re-sending an invitation: `POST /api/users/<id>/invite` (`auth.user_invite`), for an active user whose e-mail is not
-  verified (old links spent, new 7-day link; 409 `already_verified`, 404 other account, 503 without a sender). The
+  verified (old links spent, new 7-day link; 409 `already_verified`, 409 `password_set` in single mode, 404 other
+  account, 503 without a sender). The
   plan-request notice goes to the users with `platform_role='operator'`, each in their language. One Fernet helper,
   `core/secretbox.py`, encrypts every secret (company and platform mail).
 - **Audit and privacy (fix round):** audit rows take account and company from the caller, else from the tenant; reads
-  are per account (single mode also shows rows with no account); privacy queries are scoped per account. Open: SaaS
-  login rows are written with `account_id` NULL (the person's file misses them); `privacy.policy` is a global setting
-  shared by every account; under RLS (T8) anonymization updates `audit_log`, so it needs the owner connection.
+  are per account (single mode also shows rows with no account); privacy queries are scoped per account. The events of
+  a known user recorded before its session exists (`login_ok`, `login_failed`, `locked`, `login_locked`, password
+  reset, `invite_accepted`) carry the user's `account_id`, given by the auth module (SaaS too), so the person's file,
+  export and anonymization include them; a refused login of an unknown name stays without an account (the
+  platform's). The privacy policy (officer, hosting, `iRetentionMonths`) is per account in SaaS: settings key
+  `privacy.policy.<account_id>` (no schema change, no migration 0049), a new account starts from the defaults;
+  single mode keeps `privacy.policy`. **For T7:** the account export should include it and the purge delete the key.
+  Open: under RLS (T8) anonymization updates `audit_log`, so it needs the owner connection.
+- **Missing `ERP_SECRETS_KEY` (wave 2 leftovers):** one code, 503 `secrets_unavailable` with `field` = the secret
+  (`mail.password`, `mail.secretAccessKey`, `smtpPassword`, `imapPassword`), for the platform settings and the company
+  mail settings alike (`core/mail.encrypt_secret` raises it); `mail_not_configured` only means "no sender". The
+  platform settings are checked and written by one path, billing `PlatformSettingsService` (it gained the region and
+  host checks); the duplicate helpers of `core/mail.py` (`platform_from_payload`, `save_platform`, `platform_view`,
+  `changed_fields`, `PlatformMail.view`) and `core/platform_settings.mail_sender()` are gone; `core/mail.py` only
+  reads the sender to send.
+- **Resend invitation, single mode:** only for a user without a usable password (e.g. made by an Agent Key): 409
+  `password_set` otherwise (the screen hides the button: `isSaas() || hasPassword === false`). Every resend is kept
+  as the security event `invite_sent` (`details.by` = the administrator; the route is not also a change row).
 - **Plans (T6):** platform settings are `settings` rows `platform.<name>`, the sender as JSON in `platform.mail` with
   `*_enc` fields; secrets are encrypted with Fernet (`ERP_SECRETS_KEY`, package `cryptography`). A plan must give
   modules or limits; its code cannot be changed by PUT; without `periodEnd` an activation ends at start + the
@@ -719,6 +735,45 @@ client's decisions are unchanged, the API of §7 is unchanged):
   removed). The plan part of `GET /api/auth/me` is the `me_parts` entry billing registers. The module gate
   (`entitlements.gate()`) runs once, at the end of the auth guard's `_context()`, after the tenant, the account
   status and the legal gate, for sessions and Agent Keys alike.
+- **Row-level security (T8, migration 0050; the text above says 0048, the numbers moved):** `down_revision` 0047 in
+  its worktree; chained last at integration, after 0048 (`idempotency_keys`) and 0049 (`outbox_events`): their tables
+  go under RLS with one line each in `RLS_TABLES` of 0050 (a table created after 0050 repeats `enable_rls()` in its
+  own migration). The migration creates `powererp_app` NOLOGIN when missing (a server without CREATEROLE gets a
+  notice and no grants: create the role, migrate again); the deployment gives it LOGIN and a password
+  (`docker/initdb-app-role.sql`, `docker/README.md`). Policy `tenant_company` FOR ALL on PUBLIC, ENABLE not FORCE (the
+  owner is not limited). `tests/test_rls.py` fails on a NOT NULL `company_id` table neither under RLS nor in the
+  exclusion list.
+  - **Context:** a SQLAlchemy `after_begin` listener on the session factory runs `set_config('app.company_id')` and
+    `('app.account_id')` (transaction-local) from `tenant.known()` (the `use()` of the context, else the request's
+    resolved tenant, else in single mode the cached first company; never a query); `database.apply_context()` sets it
+    at once in the open transaction when the tenant changes (`resolve_request`, `switch`, `use()` in and out, the
+    single default when first found). Nothing known: nothing set, no row.
+  - **Single mode (decision):** the context is set too, with the same rules (the single company when nobody chose
+    one). A single-client deployment connects as the owner by default, which the policies do not limit: no change of
+    behaviour; it may connect as `powererp_app` and works the same (tested). Cost: one `SELECT set_config` per
+    transaction.
+  - **Owner:** `database.owner_engine` (`ERP_OWNER_DATABASE_URL`; the same engine when unset; must name the same
+    server and database, else ValueError at start) runs `upgrade()`, the start-up lock, the start-up loads
+    (`database.as_owner()` around `_build`), the backups (`pg_dump` and its lock). `database.owner_session()` is the
+    owner's work inside a request: the **whole privacy service** (search, file, export, anonymize, due, retention),
+    since it reads every company of the account and the anonymization updates `audit_log` (decision: owner
+    connection, not a grant). With a separate owner it is its own transaction, committed at the end of the call (an
+    anonymization is not undone by a later error of the same request); without one it is the request's, as before.
+    **The purge (T7) must run in `database.owner_session()`** (or a unit of work on `owner_engine`) and filter by
+    account itself. With `ERP_TENANCY=saas` and an application connection that bypasses RLS, a start-up warning.
+  - **Generated columns:** `<col>_ci` on every text key of a TableSpec (`master.ci_column()`, `uq_<table>_key` on
+    them), `stock_balances` (5 columns, the upsert's conflict target), `stock_movements.product_ci` / `lot_ci`,
+    `ap_invoices.supplier_code_ci` / `invoice_number_ci`, `purchase_price_variances.supplier_code_ci`; same index
+    names. `store.ci(col)` gives the `_ci` column when the table has one, else `lower(col)`: `Store` keys,
+    `_branches_of`, and the lookups of inventory (ledger, masters), production, purchasing and sales repositories
+    use it. A new case-insensitive filter on a business table uses `ci()`. `tests/conftest.py` `DemoSnapshot` copies
+    every column but the generated ones.
+  - **EXPLAIN test:** on the small demo tables the planner may pick the single-column `ix_<table>_company_id` and
+    filter `code_ci` (a cost tie, not the leakproof issue); the test fills a company with 5,000 products and checks
+    `uq_products_key` with both columns in the `Index Cond` (and `stock_balances` on `product_ci`). Dropping the
+    redundant `company_id` indexes (noted by T1) remains for a later migration.
+  - **Reads of another company of the account:** a branch delete checks its uses inside `tenant.use(<the branch's
+    company>)`; `core.mail.company_mail(<id>)` reads the company's mail settings inside `tenant.use(<id>)`.
 
 ## Rejected alternatives
 - **A database (or schema) per account**: strongest isolation, but N migrations per release, a pool per tenant,

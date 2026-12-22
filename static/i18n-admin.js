@@ -32,6 +32,7 @@
     "au.ev.locked": "Account locked",
     "au.ev.login_locked": "Refused: locked",
     "au.ev.unlocked": "Unlocked",
+    "au.ev.invite_sent": "Invitation sent again",
     "au.ev.logout": "Signed out",
     "au.ev.password_changed": "Password changed",
     "au.ev.password_failed": "Password change refused",
@@ -378,6 +379,7 @@
     "usr.resendInviteConfirm": "Send a new invitation to this user's e-mail address? The links sent before will stop working.",
     "usr.inviteSent": "A new invitation was sent.",
     "err.already_verified": "This user's e-mail is already verified: they can sign in (a forgotten password is reset from the sign-in page).",
+    "err.password_set": "This user already has a password: they sign in with their user name. Set a new password in the form instead of sending an invitation.",
   });
   Object.assign(I.fr, {
     "menu.admin.backups": "Sauvegardes",
@@ -411,6 +413,7 @@
     "au.ev.locked": "Compte bloqué",
     "au.ev.login_locked": "Refusé : bloqué",
     "au.ev.unlocked": "Débloqué",
+    "au.ev.invite_sent": "Invitation renvoyée",
     "au.ev.logout": "Déconnexion",
     "au.ev.password_changed": "Mot de passe changé",
     "au.ev.password_failed": "Changement de mot de passe refusé",
@@ -757,5 +760,6 @@
     "usr.resendInviteConfirm": "Envoyer une nouvelle invitation à l'adresse courriel de cet utilisateur ? Les liens envoyés avant ne fonctionneront plus.",
     "usr.inviteSent": "Une nouvelle invitation a été envoyée.",
     "err.already_verified": "L'adresse courriel de cet utilisateur est déjà vérifiée : il peut se connecter (un mot de passe oublié se réinitialise depuis la page de connexion).",
+    "err.password_set": "Cet utilisateur a déjà un mot de passe : il se connecte avec son nom d'utilisateur. Définissez un nouveau mot de passe dans le formulaire au lieu d'envoyer une invitation.",
   });
 })(window.ERP_I18N);

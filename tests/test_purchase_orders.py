@@ -104,12 +104,12 @@ def test_existing_demo_po_is_unchanged(client):
 def test_po_refuses_an_unknown_supplier_and_negative_lines(client):
     # S1 of the API audit: these were saved (201 / 200)
     r = new_po(client, cSupplierCode="NOPE")
-    assert (r.status_code, r.get_json()) == (400, {"error": "unknown_ref", "field": "cSupplierCode"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "unknown_ref", "field": "cSupplierCode"})
     line = {"cUnique": "1", "cProductcode": "ITEM-1", "dQuantity": "2", "dUnitCost": "10"}
     for field, value in (("dQuantity", "-5"), ("dUnitCost", "-10")):
         r = new_po(client, lines=[{"cProductDesc": ""}, {**line, field: value}])  # an empty line is not counted
         assert (r.status_code, r.get_json()) == (
-            400,
+            422,
             {"error": "negative", "field": "lines", "detail": f"line 2: {field}"},
         ), field
     assert client.get("/api/purchase-orders/990001").status_code == 404  # nothing saved
@@ -117,7 +117,7 @@ def test_po_refuses_an_unknown_supplier_and_negative_lines(client):
 
     po = client.get("/api/purchase-orders/990001").get_json()
     r = client.put("/api/purchase-orders/990001", json={**po, "cSupplierCode": "NOPE2"})
-    assert (r.status_code, r.get_json()) == (400, {"error": "unknown_ref", "field": "cSupplierCode"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "unknown_ref", "field": "cSupplierCode"})
     r = client.put("/api/purchase-orders/990001", json={**po, "lines": [{**line, "dQuantity": "-1"}]})
     assert r.get_json() == {"error": "negative", "field": "lines", "detail": "line 1: dQuantity"}
     r = client.put("/api/purchase-orders/990001", json={**po, "cSupplierCode": "papcen"})  # another supplier, any case
@@ -128,7 +128,7 @@ def test_po_number_must_stay_reachable(client):
     # a "/" or a ".." made a PO that GET / DELETE /api/purchase-orders/<cPO> could no longer reach
     for cpo in ("../x", "A/B", "..", ".5", "PO 1", "x" * 31, "PO..1"):
         r = new_po(client, cpo=cpo)
-        assert (r.status_code, r.get_json()) == (400, {"error": "invalid_value", "field": "cPO"}), cpo
+        assert (r.status_code, r.get_json()) == (422, {"error": "invalid_value", "field": "cPO"}), cpo
     for cpo in ("990010", "PO-2026_01", "A.1"):
         assert new_po(client, cpo=cpo).status_code == 201, cpo
         assert client.get(f"/api/purchase-orders/{cpo}").status_code == 200, cpo

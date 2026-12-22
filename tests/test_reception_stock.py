@@ -94,7 +94,7 @@ def test_problems_block_the_posting(client):
         (3, "blocked_location", "cLocation"),
     ]
     r = client.post("/api/receptions/990201/post")
-    assert r.status_code == 400 and r.get_json()["error"] == "unknown_ref"
+    assert r.status_code == 422 and r.get_json()["error"] == "unknown_ref"
     assert client.get("/api/receptions/990201").get_json()["lStockPosted"] is False
 
 
@@ -123,7 +123,7 @@ def test_a_reception_in_another_currency_needs_its_rate(client):
     assert res["ok"] is False and [p["code"] for p in res["problems"]] == ["exchange_rate_required"]
     assert res["problems"][0]["field"] == "dTauxChange" and res["problems"][0]["detail"] == "USD"
     r = client.post("/api/receptions/990201/post")
-    assert r.status_code == 400 and r.get_json()["error"] == "exchange_rate_required"
+    assert r.status_code == 422 and r.get_json()["error"] == "exchange_rate_required"
     body = {**client.get("/api/receptions/990201").get_json(), "dTauxChange": "1.5"}
     assert client.put("/api/receptions/990201", json=body).get_json()["dTauxChange"] == "1.5"
     res = client.post("/api/receptions/990201/check").get_json()

@@ -156,15 +156,23 @@ def _migrate_template(con):
     con.execute(text(f'ALTER DATABASE "{TEMPLATE_NAME}" IS_TEMPLATE true'))
 
 
+OBJECT_IN_USE = "55006"  # SQLSTATE of "source database is being accessed by other users" (any server language)
+
+
+def _sqlstate(exc):
+    return getattr(getattr(exc, "orig", exc), "sqlstate", None)
+
+
 def _clone_template(con):
-    """CREATE DATABASE <this process's> TEMPLATE <the run's>. PostgreSQL refuses it while a session is connected to
-    the template (the migrating worker's connection may take a moment to close): a few tries."""
+    """CREATE DATABASE <this process's> TEMPLATE <the run's>. PostgreSQL refuses it (SQLSTATE 55006 object_in_use)
+    while a session is connected to the template (the migrating worker's connection may take a moment to close): a
+    few tries. The code, never the message: the server may answer in another language."""
     for attempt in range(20):
         try:
             con.execute(text(f'CREATE DATABASE "{TEST_DATABASE_NAME}" TEMPLATE "{TEMPLATE_NAME}"'))
             return
         except Exception as exc:
-            if "is being accessed by other users" not in str(exc) or attempt == 19:
+            if _sqlstate(exc) != OBJECT_IN_USE or attempt == 19:
                 raise
             time.sleep(0.25)
 
@@ -212,6 +220,7 @@ os.environ.update(
     }
 )
 os.environ.pop("ERP_COOKIE_SECURE", None)
+os.environ.pop("ERP_OWNER_DATABASE_URL", None)  # the owner is the test database's own user (0038 §2)
 os.environ["ERP_SCENARIO"] = "manufacturing"  # the tests start with the manufacturing demo (maple is the default)
 
 
@@ -369,7 +378,11 @@ class DemoSnapshot:
         self.serials = [t.name for t in meta.sorted_tables if "id" in t.c and t.c.id.autoincrement is not False]
         # DELETE, not TRUNCATE: the tables are small and TRUNCATE rewrites the files of every table (10x slower)
         empty = "; ".join(f"DELETE FROM public.{n}" for n in reversed(self.tables))
-        copies = "; ".join(f"INSERT INTO public.{n} SELECT * FROM {schema}.{n}" for n in self.tables)
+        # every column but the generated ones (<col>_ci, migration 0050): PostgreSQL computes them again
+        written = {t.name: ", ".join(f'"{c.name}"' for c in t.c if c.computed is None) for t in meta.sorted_tables}
+        copies = "; ".join(
+            f"INSERT INTO public.{n} ({written[n]}) SELECT {written[n]} FROM {schema}.{n}" for n in self.tables
+        )
         sequences = ", ".join(
             f"setval(pg_get_serial_sequence('public.{n}', 'id'), "
             f"COALESCE((SELECT max(id) FROM public.{n}), 0) + 1, false)"
@@ -404,6 +417,43 @@ def demo_snapshot(app):
 def _fresh_data(demo_snapshot):
     demo_snapshot.restore()
     yield
+
+
+class FrozenClock:
+    """The ERP's clock in a test (powererp/core/clock.py): frozen from the start, moved by the test.
+    clock.set(datetime(2026, 12, 1, 14, 0, tzinfo=UTC)), clock.set("2026-12-01T09:00:00-05:00"),
+    clock.advance(days=30), clock.now() (aware, UTC), clock.today() (the business day of the tenant)."""
+
+    def __init__(self, module):
+        self._clock = module
+
+    def set(self, at):
+        from datetime import datetime
+
+        return self._clock.freeze(datetime.fromisoformat(at) if isinstance(at, str) else at)
+
+    def advance(self, **delta):
+        from datetime import timedelta
+
+        return self._clock.advance(timedelta(**delta))
+
+    def now(self):
+        return self._clock.utcnow()
+
+    def today(self):
+        return self._clock.today()
+
+
+@pytest.fixture
+def clock():
+    """Freeze the ERP's clock at the real instant for the test (set / advance it), back to the real one after."""
+    from powererp.core import clock as module
+
+    module.freeze(module.utcnow())
+    try:
+        yield FrozenClock(module)
+    finally:
+        module.reset()
 
 
 def new_po(client, cpo="990001", **over):
@@ -846,7 +896,11 @@ def agent_b(app, tenants):
 UNSCOPED_TABLES = frozenset(
     {"branches", "user_companies", "user_branches", "agent_keys", "audit_log", "mail_log", "account_exports"}
 )
-UNSCOPED_CALLERS: dict[str, str] = {}
+UNSCOPED_CALLERS: dict[str, str] = {
+    "powererp/core/outbox.py:_next_due": "the outbox dispatcher: a platform job over every company (decision 0042)",
+    "powererp/core/outbox.py:purge": "the purge of the published events: a platform job (decision 0042)",
+    "powererp/core/idempotency.py:purge": "the 48-hour purge of the idempotency keys: a platform job (decision 0042)",
+}
 
 
 def _base_table(from_obj):

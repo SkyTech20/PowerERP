@@ -24,8 +24,16 @@ the first filter: "Jo Smith" does not find the events of "Jo Smithson"). docs/de
 
 Per account (docs/decisions/0038 §3): every read and change is limited to the caller's account (_owned): its users,
 the rows of its companies (a child table through its parent), its audit rows (in single tenancy also those without
-an account, the refused logins, as the audit screen reads them). The policy texts' authors (policy_versions) are the
+an account, the refused logins, as the audit screen reads them). The policy (person in charge, hosting, retention) is
+the account's own: one setting per account in SaaS (policy_key), the one "privacy.policy" in single tenancy. The policy texts' authors (policy_versions) are the
 platform's operators: only the platform's own account sees them.
+
+As the owner of the tables (docs/decisions/0038 §2, row-level security): search, file, export, anonymize, due and
+apply_retention run in database.owner_session(). The person's data is in every company of the account (the
+application role sees one company at a time) and the anonymization updates audit_log (the application role may
+not). The account filter above is then the only limit, so every statement keeps it. With ERP_OWNER_DATABASE_URL
+that work is its own transaction, committed at the end of the call; without it (a single-client deployment that
+connects as the owner) it is the request's, as before.
 """
 
 from __future__ import annotations
@@ -35,13 +43,13 @@ import json
 import secrets
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from functools import cache
-from typing import Any
+from functools import cache, wraps
+from typing import Any, TypeVar
 
 from sqlalchemy import text as sql
 
 from powererp import config, database
-from powererp.core import tenant
+from powererp.core import clock, tenant
 from powererp.core.errors import AppError, NotFound
 from powererp.core.security import RESERVED_USERNAMES, reserved_username
 from powererp.core.spreadsheet import row as sheet_row
@@ -149,6 +157,20 @@ def _owner_sql(table: str) -> str:
     raise ValueError(f"{table}: no account_id, company_id or parent_id to limit it to an account")
 
 
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def _as_owner(fn: F) -> F:
+    """Run the method in database.owner_session() (see the top)."""
+
+    @wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        with database.owner_session():
+            return fn(*args, **kwargs)
+
+    return run  # type: ignore[return-value]
+
+
 def _iso(v: Any) -> str | None:
     if v is None:
         return None
@@ -187,7 +209,7 @@ class PrivacyService:
         self,
         get_setting: Callable[[str, Any], Any],
         set_setting: Callable[[str, str], None],
-        today: Callable[[], date] = date.today,
+        today: Callable[[], date] = clock.today,
     ):
         self._get, self._set, self._today = get_setting, set_setting, today
 
@@ -201,9 +223,16 @@ class PrivacyService:
         return {**params, "acc": tenant.account_id(), "single": not config.is_saas()}
 
     # ---------------------------------------------------------------- policy
+    @staticmethod
+    def policy_key() -> str:
+        """The setting that keeps the caller's account's policy: "privacy.policy" in single tenancy (as before), one
+        key per account in SaaS ("privacy.policy.<account id>"; a new account starts from the defaults, never from
+        another account's officer)."""
+        return f"{POLICY_KEY}.{tenant.account_id()}" if config.is_saas() else POLICY_KEY
+
     def policy(self) -> Row:
         try:
-            saved = json.loads(self._get(POLICY_KEY, "") or "{}")
+            saved = json.loads(self._get(self.policy_key(), "") or "{}")
         except ValueError:
             saved = {}
         out: Row = {f: text(saved.get(f)) for f in POLICY_FIELDS if f != "iRetentionMonths"}
@@ -225,10 +254,11 @@ class PrivacyService:
         if not 1 <= months <= 600:
             raise AppError("out_of_range", "iRetentionMonths")
         out["iRetentionMonths"] = months
-        self._set(POLICY_KEY, json.dumps(out, ensure_ascii=False))
+        self._set(self.policy_key(), json.dumps(out, ensure_ascii=False))
         return out
 
     # ---------------------------------------------------------------- search
+    @_as_owner
     def search(self, q: str) -> list[Row]:
         """The persons whose name, user name, e-mail or phone contains q (2 characters at least)."""
         q = text(q)
@@ -473,6 +503,7 @@ class PrivacyService:
         found = {text(identity.get(k)).lower() for k in ("name", "email", "phone")} | {username.lower()}
         return {v for v in found if len(v) >= 3}
 
+    @_as_owner
     def file(self, kind: str, ref: str) -> Row:
         """The person's file: what is kept on the person, where the user name is written, and the audit events."""
         if kind not in KINDS:
@@ -575,13 +606,14 @@ class PrivacyService:
         return None
 
     # ---------------------------------------------------------------- export
+    @_as_owner
     def export(self, kind: str, ref: str, fmt: str = "json", lang: str = "en") -> tuple[bytes, str, str]:
         """The person's file (Law 25 s. 27: a structured, commonly used format): JSON or a spreadsheet."""
         f = self.file(kind, ref)
         identity, username = self._identity(kind, ref)
         events = self._events(username, self._values(identity, username), MAX_EVENTS)
         data = {
-            "exported": datetime.now(UTC).isoformat(timespec="seconds"),
+            "exported": clock.utcnow().isoformat(timespec="seconds"),
             "person": f["identity"],
             "kind": kind,
             "documents": f["documents"],
@@ -631,6 +663,7 @@ class PrivacyService:
         return buf.getvalue()
 
     # ---------------------------------------------------------------- anonymize
+    @_as_owner
     def anonymize(self, kind: str, ref: str, me: str = "") -> Row:
         if kind not in KINDS:
             raise NotFound()
@@ -738,6 +771,7 @@ class PrivacyService:
         return n
 
     # ---------------------------------------------------------------- retention
+    @_as_owner
     def due(self) -> Row:
         """The persons kept longer than the retention rule: inactive users without activity for N months, and the
         contacts of inactive customers without an invoice for N months."""
@@ -807,6 +841,7 @@ class PrivacyService:
             )
         return {"months": months, "before": limit.isoformat(), "items": out}
 
+    @_as_owner
     def apply_retention(self, me: str = "") -> Row:
         """Anonymize every person the retention rule lists."""
         items = self.due()["items"]

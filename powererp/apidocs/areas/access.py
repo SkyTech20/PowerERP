@@ -62,9 +62,9 @@ def areas() -> list[Area]:
                     request={"companyId": 31, "branchId": 45, "remember": True},
                     response=ME_EXAMPLE,
                     errors=(
-                        "400 required/companyId",
-                        "400 invalid_value/companyId",
-                        "400 invalid_value/branchId",
+                        "422 required/companyId",
+                        "422 invalid_value/companyId",
+                        "422 invalid_value/branchId",
                         "403 context_forbidden",
                         "403 no_branch",
                         "409 inactive/branchId",
@@ -79,7 +79,7 @@ def areas() -> list[Area]:
                     request={"consent": True},
                     status=204,
                     response_description="Saved (no body).",
-                    errors=("400 invalid_value/consent",),
+                    errors=("422 invalid_value/consent",),
                 ),
                 Op(
                     "POST /api/auth/password-reset",
@@ -94,9 +94,9 @@ def areas() -> list[Area]:
                     response={"status": "reset_sent"},
                     response_description="Accepted: a link is sent when the e-mail is known.",
                     errors=(
-                        "400 required/email",
-                        "400 invalid_value/email",
-                        "400 captcha_failed",
+                        "422 required/email",
+                        "422 invalid_value/email",
+                        "422 captcha_failed",
                         "503 mail_not_configured",
                     ),
                 ),
@@ -110,9 +110,9 @@ def areas() -> list[Area]:
                     status=204,
                     response_description="Saved (no body).",
                     errors=(
-                        "400 invalid_token/token",
-                        "400 password_short/password",
-                        "400 password_weak/password",
+                        "422 invalid_token/token",
+                        "422 password_short/password",
+                        "422 password_weak/password",
                     ),
                 ),
                 Op(
@@ -148,10 +148,10 @@ def areas() -> list[Area]:
                     status=204,
                     response_description="Accepted and signed in (no body).",
                     errors=(
-                        "400 invalid_token/token",
-                        "400 password_short/password",
-                        "400 password_weak/password",
-                        "400 policy_acceptance_required/accepted",
+                        "422 invalid_token/token",
+                        "422 password_short/password",
+                        "422 password_weak/password",
+                        "422 policy_acceptance_required/accepted",
                         "409 duplicate/email",
                     ),
                 ),
@@ -161,15 +161,18 @@ def areas() -> list[Area]:
                     "Account administrator. E-mails a new invitation link (7 days) to a user of the account whose "
                     "e-mail is not verified yet (the first link was lost or expired); the links sent before stop "
                     "working. The mail goes out once the request is committed. A user whose e-mail is verified "
-                    "already signs in: a forgotten password is a password reset.",
+                    "already signs in: a forgotten password is a password reset. In a single-client deployment only a "
+                    "user without a password is invited (409 `password_set` otherwise). Kept in the audit log "
+                    "(`invite_sent`).",
                     status=202,
                     response={"status": "invitation_sent"},
                     response_description="Accepted: the invitation is sent.",
                     errors=(
-                        "400 required/email",
+                        "422 required/email",
                         "404 not_found",
                         "409 inactive",
                         "409 already_verified/email",
+                        "409 password_set",
                         "503 mail_not_configured",
                     ),
                 ),

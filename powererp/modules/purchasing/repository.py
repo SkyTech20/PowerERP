@@ -29,7 +29,7 @@ from powererp.core import tenant
 from powererp.core.tenant import company_id
 from powererp.models import DocSequence
 from powererp.models import purchasing as m
-from powererp.store import lock_row
+from powererp.store import ci, lock_row
 
 # ------------------------------------------------------------------ value conversion
 
@@ -477,8 +477,8 @@ def inv_duplicate(supplier, number, exclude_no=None):
     t = m.ap_invoices
     q = select(t.c.id).where(
         t.c.company_id == company_id(),
-        func.lower(t.c.supplier_code) == str(supplier).lower(),
-        func.lower(t.c.invoice_number) == str(number).lower(),
+        ci(t.c.supplier_code) == str(supplier).lower(),
+        ci(t.c.invoice_number) == str(number).lower(),
     )
     if exclude_no is not None:
         q = q.where(t.c.invoice_no != int(exclude_no))
@@ -629,7 +629,7 @@ def supplier_used(code) -> bool:
     return (
         _exists(po, or_(func.lower(po.c.supplier_code) == c, func.lower(po.c.unb_supplier_code) == c))
         or _exists(r, or_(func.lower(r.c.supplier_code) == c, func.lower(r.c.unb_supplier_code) == c))
-        or _exists(i, func.lower(i.c.supplier_code) == c)
+        or _exists(i, ci(i.c.supplier_code) == c)
     )
 
 
@@ -858,6 +858,6 @@ def ppv_report(date_from=None, date_to=None, supplier="") -> list:
     if date_to:
         q = q.where(t.c.invoice_date <= date_to)
     if supplier:
-        q = q.where(func.lower(t.c.supplier_code) == str(supplier).lower())
+        q = q.where(ci(t.c.supplier_code) == str(supplier).lower())
     q = q.order_by(t.c.invoice_date, t.c.invoice_no, t.c.invoice_line, t.c.reception_no, t.c.reception_line, t.c.id)
     return _ppv_rows(q)

@@ -55,7 +55,7 @@ def test_generate_refusals(client):
     url = f"/api/warehouses/{code}/generate-locations?preview=1"
     assert client.post(url, json={}).get_json()["field"] == "cAisleFrom"
     r = client.post(url, json={"cAisleFrom": "A", "cAisleTo": "C", "cRackFrom": "5", "cRackTo": "1"})
-    assert r.status_code == 400 and r.get_json() == {**r.get_json(), "error": "bad_range", "field": "cRackFrom"}
+    assert r.status_code == 422 and r.get_json() == {**r.get_json(), "error": "bad_range", "field": "cRackFrom"}
     big = {"cAisleFrom": "1", "cAisleTo": "50", "cRackFrom": "1", "cRackTo": "50"}
     assert client.post(url, json=big).get_json()["error"] == "too_many_locations"
     assert client.post(url, json={"cAisleFrom": "A", "cType": "x"}).get_json()["error"] == "invalid_choice"

@@ -114,7 +114,7 @@ def test_create_read_and_list_a_plan(operator):
 )
 def test_plan_validation(operator, over, error, field):
     r = operator.post(PLANS, json=plan_body(**over))
-    assert r.status_code == 400 and (r.get_json()["error"], r.get_json()["field"]) == (error, field)
+    assert r.status_code == 422 and (r.get_json()["error"], r.get_json()["field"]) == (error, field)
 
 
 def test_an_add_on_plan_gives_limits_without_modules(operator):
@@ -189,9 +189,9 @@ def test_activation_refusals(operator):
     plan = new_plan(operator)
     assert operator.post("/api/platform/accounts/999999/subscriptions", json={"planCode": "CRM"}).status_code == 404
     r = subscribe(operator, plan, priceId=999999)
-    assert r.status_code == 400 and r.get_json() == {"error": "unknown_ref", "field": "priceId"}
+    assert r.status_code == 422 and r.get_json() == {"error": "unknown_ref", "field": "priceId"}
     r = subscribe(operator, plan, periodEnd="2020-01-01")
-    assert r.status_code == 400 and r.get_json()["field"] == "periodEnd"
+    assert r.status_code == 422 and r.get_json()["field"] == "periodEnd"
     ap = new_plan(operator, code="AP", modules=("master", "ap"))
     r = subscribe(operator, ap)
     assert r.status_code == 409 and r.get_json()["detail"] == {"module": "ap", "requires": "pur"}
@@ -302,7 +302,7 @@ def test_request_a_plan(operator):
     detail = operator.get(f"/api/platform/accounts/{account_id()}").get_json()
     assert detail["requests"][0]["planCode"] == "PROD" and detail["requests"][0]["amount"] == "490.00"
     r = operator.post("/api/account/plan/request", json={"planCode": "PROD", "priceId": 999999})
-    assert r.status_code == 400 and r.get_json() == {"error": "unknown_ref", "field": "priceId"}
+    assert r.status_code == 422 and r.get_json() == {"error": "unknown_ref", "field": "priceId"}
     assert operator.post("/api/account/plan/request", json={"planCode": "NOPE", "priceId": 1}).status_code == 404
     subscribe(operator, plan)
     r = operator.post("/api/account/plan/request", json={"planCode": "PROD", "priceId": plan["prices"][0]["id"]})
@@ -331,7 +331,7 @@ def test_platform_settings_defaults_and_save(operator):
     assert operator.get("/api/platform/settings").get_json()["purgeDays"] == 365  # not sent: kept
     for field, value in (("purgeDays", 0), ("billingGraceDays", 4000), ("mailDailyCap", -1), ("readonlyDays", "x")):
         r = operator.put("/api/platform/settings", json={field: value})
-        assert r.status_code == 400 and r.get_json() == {"error": "invalid_value", "field": field}, field
+        assert r.status_code == 422 and r.get_json() == {"error": "invalid_value", "field": field}, field
 
 
 def test_platform_mail_sender(operator, monkeypatch):
@@ -354,7 +354,7 @@ def test_platform_mail_sender(operator, monkeypatch):
         ({"fromAddress": "nobody"}, "invalid_value", "mail.fromAddress"),
     ):
         r = operator.put("/api/platform/settings", json={"mail": {**smtp, **over}})
-        assert r.status_code == 400 and r.get_json() == {"error": error, "field": field}, over
+        assert r.status_code == 422 and r.get_json() == {"error": error, "field": field}, over
     ses = {"provider": "ses", "region": "ca-central-1", "accessKeyId": "AKIAEXAMPLE", "fromAddress": "a@example.com"}
     r = operator.put("/api/platform/settings", json={"mail": ses})
     assert r.get_json() == {"error": "required", "field": "mail.secretAccessKey"}
@@ -374,11 +374,15 @@ def test_platform_mail_secret_is_encrypted_and_never_answered(operator, monkeypa
     r = operator.put("/api/platform/settings", json={"mail": {**ses, "secretAccessKey": "s3cr3t-value"}})
     assert r.status_code == 200 and r.get_json()["mail"]["hasSecret"] is True
     assert "s3cr3t-value" not in r.get_data(as_text=True)
-    from powererp.core import platform_settings
+    from powererp import settings
+    from powererp.core import mail, platform_settings
 
     with database.unit_of_work():
-        assert "s3cr3t-value" not in str(platform_settings.mail_stored())
-        assert platform_settings.mail_sender()["secret_access_key"] == "s3cr3t-value"
+        stored = platform_settings.mail_stored()
+        assert "s3cr3t-value" not in str(stored)
+        # the sender of core/mail.py reads what Platform > Settings wrote
+        sender = mail.PlatformMail.from_json(settings.get_setting(mail.PLATFORM_KEY))
+        assert sender.configured and mail.decrypt_secret(sender.secret_access_key_enc) == "s3cr3t-value"
     # not sent: kept; "": cleared
     assert operator.put("/api/platform/settings", json={"mail": ses}).get_json()["mail"]["hasSecret"] is True
     r = operator.put("/api/platform/settings", json={"mail": {**ses, "secretAccessKey": ""}})

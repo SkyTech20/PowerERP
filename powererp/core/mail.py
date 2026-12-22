@@ -12,7 +12,8 @@ Two senders:
 
 Secrets (the SES secret, the SMTP passwords) are encrypted with Fernet and the key ERP_SECRETS_KEY (never in the
 database) through core/secretbox.py, the one Fernet helper of the ERP. They are never returned (the views say hasSecret / hasPassword) and
-never logged. Without ERP_SECRETS_KEY a secret cannot be saved: 503 mail_not_configured (detail ERP_SECRETS_KEY).
+never logged. Without ERP_SECRETS_KEY a secret cannot be saved: 503 secrets_unavailable (field: the secret), the one
+code of the ERP for a missing key (the platform settings and the company mail settings answer it too).
 
 Nothing configured: prepare() raises 503 `mail_not_configured` before anything is written, so a route that asks for a
 mail answers it; a job catches it, logs the code and goes on. Development and tests: ERP_MAIL_FILE_DIR writes one
@@ -55,7 +56,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .. import config, database
-from . import secretbox
+from . import clock, secretbox
 from .errors import AppError
 
 logger = logging.getLogger(__name__)
@@ -65,8 +66,6 @@ CAP_KEY = "platform.mail_daily_cap"  # settings: business mails a day per compan
 DEFAULT_CAP = 2000
 DEFAULT_REGION = "ca-central-1"
 DEFAULT_FROM_NAME = "PowerERP"
-PROVIDERS = ("ses", "smtp")
-SECURITIES = ("starttls", "ssl")
 LANGS = ("fr", "en")
 LOG_DAYS = 90
 TIMEOUT = 15  # seconds, SMTP and SES
@@ -92,8 +91,8 @@ UNIT_NAMES = {
 }
 TEMPLATES = Path(__file__).resolve().parents[1] / "templates" / "mail"
 EMAIL = re.compile(r"[^@\s<>,;\"]+@[^@\s<>,;\"]+\.[^@\s<>,;\"]+")
-REGION = re.compile(r"[a-z]{2}(-[a-z]+)+-\d")
-HOST = re.compile(r"[A-Za-z0-9.-]{1,253}")
+REGION = re.compile(r"[a-z]{2}(-[a-z]+)+-\d")  # an AWS region (the SES host is built from it)
+HOST = re.compile(r"[A-Za-z0-9.-]{1,253}")  # a server name (the platform SMTP host)
 Row = dict[str, Any]
 
 
@@ -112,15 +111,19 @@ def secrets_ready() -> bool:
     return secretbox.available()
 
 
+def secrets_unavailable(field: str | None = None) -> AppError:
+    """503 secrets_unavailable: a secret cannot be stored (no ERP_SECRETS_KEY, or no encryption package)."""
+    return AppError("secrets_unavailable", field, status=503)
+
+
 def encrypt_secret(value: str, field: str | None = None) -> str:
-    """The secret encrypted for the database ("" stays ""). 503 mail_not_configured (detail ERP_SECRETS_KEY) when
-    there is no key."""
+    """The secret encrypted for the database ("" stays ""). 503 secrets_unavailable (field) when there is no key."""
     if not value:
         return ""
     try:
         return secretbox.encrypt(value)
     except secretbox.SecretsUnavailable:
-        raise not_configured(field, "ERP_SECRETS_KEY") from None
+        raise secrets_unavailable(field) from None
 
 
 def decrypt_secret(token: str) -> str:
@@ -302,7 +305,8 @@ def file_dir() -> Path | None:
 @dataclass(frozen=True)
 class PlatformMail:
     """The platform sender as stored in `settings` under PLATFORM_KEY: the field names are those of
-    core/platform_settings.py (MAIL_FIELDS, MAIL_SECRETS), which Platform > Settings writes."""
+    core/platform_settings.py (MAIL_FIELDS, MAIL_SECRETS). Platform > Settings reads, checks and writes it through
+    the one path, modules/billing PlatformSettingsService; here it is only read, to send."""
 
     provider: str = ""  # ses, smtp; "" = not configured
     region: str = DEFAULT_REGION
@@ -342,99 +346,12 @@ class PlatformMail:
             return bool(self.host and self.port)
         return False
 
-    def view(self) -> Row:
-        """What GET /api/platform/settings shows under "mail": never a secret."""
-        return {
-            "provider": self.provider,
-            "region": self.region,
-            "accessKeyId": self.access_key_id,
-            "hasSecret": bool(self.secret_access_key_enc),
-            "host": self.host,
-            "port": self.port,
-            "security": self.security,
-            "username": self.username,
-            "hasPassword": bool(self.password_enc),
-            "fromAddress": self.from_address,
-            "fromName": self.from_name,
-        }
-
     def transport(self) -> Transport:
         if self.provider == "ses":
             return SesTransport(self.region, self.access_key_id, decrypt_secret(self.secret_access_key_enc))
         return SmtpTransport(
             self.host, int(self.port or 0), self.security, self.username, decrypt_secret(self.password_enc)
         )
-
-
-def _secret_change(p: Mapping[str, Any], key: str, kept: str, field_name: str) -> str:
-    """A secret of a form: not sent = kept, "" = cleared, a value = encrypted."""
-    if key not in p or p[key] is None:
-        return kept
-    value = str(p[key])
-    return encrypt_secret(value, field_name) if value else ""
-
-
-def platform_from_payload(p: Mapping[str, Any], existing: PlatformMail) -> PlatformMail:
-    """The platform sender from the "mail" object of PUT /api/platform/settings (field names mail.<x> in the
-    errors). A field not sent keeps its value; a secret not sent is kept, "" clears it."""
-    if not isinstance(p, Mapping):
-        raise AppError("invalid_body", "mail")
-
-    def pick(key: str, current: Any) -> Any:
-        return p[key] if key in p and p[key] is not None else current
-
-    provider = str(pick("provider", existing.provider)).strip().lower()
-    if provider and provider not in PROVIDERS:
-        raise AppError("invalid_choice", "mail.provider")
-    port_raw = pick("port", existing.port)
-    port: int | None
-    if port_raw in (None, ""):
-        port = None
-    else:
-        try:
-            port = int(port_raw)
-        except (TypeError, ValueError):
-            raise AppError("invalid_value", "mail.port") from None
-        if not 0 < port < 65536:
-            raise AppError("invalid_value", "mail.port")
-    out = PlatformMail(
-        provider=provider,
-        region=str(pick("region", existing.region) or DEFAULT_REGION).strip(),
-        access_key_id=str(pick("accessKeyId", existing.access_key_id)).strip(),
-        secret_access_key_enc=_secret_change(
-            p, "secretAccessKey", existing.secret_access_key_enc, "mail.secretAccessKey"
-        ),
-        host=str(pick("host", existing.host)).strip(),
-        port=port,
-        security=str(pick("security", existing.security) or "starttls").strip().lower(),
-        username=str(pick("username", existing.username)).strip(),
-        password_enc=_secret_change(p, "password", existing.password_enc, "mail.password"),
-        from_address=str(pick("fromAddress", existing.from_address)).strip(),
-        from_name=str(pick("fromName", existing.from_name)).strip() or DEFAULT_FROM_NAME,
-    )
-    if not provider:
-        return out  # no platform sender: the mails answer 503 mail_not_configured
-    if provider == "ses":
-        if not REGION.fullmatch(out.region):
-            raise AppError("invalid_value", "mail.region")
-        if not out.access_key_id:
-            raise AppError("required", "mail.accessKeyId")
-        if not out.secret_access_key_enc:
-            raise AppError("required", "mail.secretAccessKey")
-    else:
-        if not out.host:
-            raise AppError("required", "mail.host")
-        if not HOST.fullmatch(out.host):
-            raise AppError("invalid_value", "mail.host")
-        if out.port is None:
-            raise AppError("required", "mail.port")
-        if out.security not in SECURITIES:
-            raise AppError("invalid_choice", "mail.security")
-    if not out.from_address:
-        raise AppError("required", "mail.fromAddress")
-    if not valid_email(out.from_address):
-        raise AppError("invalid_value", "mail.fromAddress")
-    return out
 
 
 # ---------------------------------------------------------------- a company's own server
@@ -519,16 +436,20 @@ def _reader() -> Iterator[Any]:
 
 
 def company_mail(company_id: int) -> CompanyMail | None:
-    """The company's name and mail settings (company_mail_settings), None when the company does not exist."""
+    """The company's name and mail settings (company_mail_settings), None when the company does not exist. The
+    settings are read as that company (tenant.use): they are under row-level security (docs/decisions/0038 §2) and
+    the company may be another one of the account than the request's."""
     from sqlalchemy import select
 
+    from powererp.core import tenant
     from powererp.models import Company, CompanyMailSettings
 
     with _reader() as s:
         name = s.scalar(select(Company.name).where(Company.id == company_id))
         if name is None:
             return None
-        m = s.get(CompanyMailSettings, company_id)
+        with tenant.use(company_id):
+            m = s.get(CompanyMailSettings, company_id)
     if m is None:
         return CompanyMail(company_id, name)
     return CompanyMail(
@@ -603,7 +524,7 @@ class MailService:
         get_setting: Callable[..., Any],
         log: MailLog | None = None,
         companies: Callable[[int], CompanyMail | None] = company_mail,
-        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        now: Callable[[], datetime] = clock.utcnow,
         defer: Callable[[Outgoing], None] | None = None,
         operators: Callable[[], list[tuple[str, str]]] = operator_addresses,
         accounts: Callable[[int], str] = account_name,
@@ -747,7 +668,7 @@ class MailService:
     ) -> Row:
         """A test mail, sent now: with company_id through that company's own server (503 mail_not_configured when
         it has none: the test is of its server, never the platform sender), else through the platform sender (POST
-        /api/platform/settings/mail-test). 400 invalid_value/to, 503 mail_not_configured, 400 mail_failed."""
+        /api/platform/settings/mail-test). 422 invalid_value/to, 503 mail_not_configured, 400 mail_failed."""
         if company_id is not None:
             company = self.companies(company_id)
             if company is None or not company.own_server:
@@ -802,51 +723,6 @@ class MailService:
         return self.log.purge(self.now() - timedelta(days=LOG_DAYS))
 
 
-# ---------------------------------------------------------------- the platform settings (for the operator's API)
-
-
-def platform_view(get_setting: Callable[..., Any]) -> Row:
-    """The "mail" object of GET /api/platform/settings (never a secret) and the cap."""
-    return {"mail": PlatformMail.from_json(get_setting(PLATFORM_KEY)).view(), "mailDailyCap": _cap(get_setting)}
-
-
-def _cap(get_setting: Callable[..., Any]) -> int:
-    try:
-        return max(0, int(get_setting(CAP_KEY, DEFAULT_CAP)))
-    except (TypeError, ValueError):
-        return DEFAULT_CAP
-
-
-def save_platform(
-    get_setting: Callable[..., Any], set_setting: Callable[..., Any], mail: Mapping[str, Any] | None, cap: Any = None
-) -> Row:
-    """Saves the "mail" object and / or mailDailyCap of PUT /api/platform/settings (None: left as is). 400
-    invalid_value / invalid_choice / required on mail.<field>, invalid_value/mailDailyCap; 503 mail_not_configured
-    (detail ERP_SECRETS_KEY) for a secret without the key. Returns platform_view(). The caller audits the change
-    (never a secret in the details: changed_fields() names them)."""
-    if mail is not None:
-        conf = platform_from_payload(mail, PlatformMail.from_json(get_setting(PLATFORM_KEY)))
-        set_setting(PLATFORM_KEY, conf.to_json())
-    if cap is not None:
-        try:
-            value = int(cap)
-        except (TypeError, ValueError):
-            raise AppError("invalid_value", "mailDailyCap") from None
-        if value < 0 or isinstance(cap, bool):
-            raise AppError("invalid_value", "mailDailyCap")
-        set_setting(CAP_KEY, str(value))
-    return platform_view(get_setting)
-
-
-def changed_fields(before: Row, after: Row) -> list[str]:
-    """The fields of two platform_view() that differ: what an audit event may name (the views hold no secret)."""
-    a, b = before.get("mail", {}), after.get("mail", {})
-    out = [f"mail.{k}" for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
-    if before.get("mailDailyCap") != after.get("mailDailyCap"):
-        out.append("mailDailyCap")
-    return out
-
-
 # ---------------------------------------------------------------- Flask: send after the commit
 
 
@@ -887,17 +763,14 @@ __all__ = [
     "PlatformMail",
     "SesTransport",
     "SmtpTransport",
-    "changed_fields",
     "company_mail",
     "decrypt_secret",
     "encrypt_secret",
     "init_app",
     "operator_addresses",
-    "platform_from_payload",
-    "platform_view",
     "render",
-    "save_platform",
     "secrets_ready",
+    "secrets_unavailable",
     "sigv4_headers",
     "valid_email",
 ]

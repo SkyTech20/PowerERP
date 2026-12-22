@@ -17,7 +17,7 @@ from powererp.core.pagination import paginate
 from powererp.core.tenant import company_id
 from powererp.core.values import text
 from powererp.modules.common.memory import MemoryRepository
-from powererp.store import Store
+from powererp.store import Store, ci
 
 Row = dict[str, Any]
 NUMERIC = r"^-?[0-9]+(\.[0-9]+)?$"
@@ -83,14 +83,14 @@ class InvoiceRepository(Store):
 
     # ---------------------------------------------------------- references
     def uses(self, field: str, code: str) -> bool:
-        return bool(self.exists(lambda c: [func.lower(c[field]) == text(code).lower()]))
+        return bool(self.exists(lambda c: [ci(c[field]) == text(code).lower()]))
 
     def uses_product(self, code: str) -> bool:
         lt, cols, _schema = self.children["lines"]
         q = (
             select(lt.c.id)
             .join(self.t, self.t.c.id == lt.c.parent_id)
-            .where(self.t.c.company_id == company_id(), func.lower(cols["cProduct"]) == text(code).lower())
+            .where(self.t.c.company_id == company_id(), ci(cols["cProduct"]) == text(code).lower())
             .limit(1)
         )
         return database.current().execute(q).first() is not None

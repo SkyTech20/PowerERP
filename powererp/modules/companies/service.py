@@ -24,9 +24,10 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Protocol
 
+from powererp.core import clock
 from powererp.core.errors import AppError, NotFound
 from powererp.core.pagination import paginate
 from powererp.core.values import boolean, text
@@ -482,7 +483,7 @@ class MailSettingsService(_Base):
         within: Callable[[int], AbstractContextManager[Any]],
         cipher: Callable[[], Cipher | None],
         send_test: SendTest,
-        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        now: Callable[[], datetime] = clock.utcnow,
     ) -> None:
         super().__init__(repo, account, lambda _a, _k: None, lambda: None)
         self.within = within  # tenant.use(<company>): the company's own rows (row-level security, 0038 section 2)
@@ -506,10 +507,10 @@ class MailSettingsService(_Base):
         with self.within(cid):
             return self._out(self._stored(cid))
 
-    def _cipher(self) -> Cipher:
+    def _cipher(self, field: str) -> Cipher:
         c = self.cipher()
         if c is None:  # no ERP_SECRETS_KEY: a password is never kept in clear
-            raise AppError("mail_not_configured", status=503, detail="ERP_SECRETS_KEY")
+            raise AppError("secrets_unavailable", field, status=503)
         return c
 
     def _values(self, payload: Mapping[str, Any], current: Mapping[str, Any]) -> Row:
@@ -541,7 +542,7 @@ class MailSettingsService(_Base):
             if api not in payload or payload.get(api) is None:
                 continue  # not sent: kept
             pw = str(payload.get(api))
-            out[col] = self._cipher().encrypt(pw) if pw else ""
+            out[col] = self._cipher(api).encrypt(pw) if pw else ""
         return out
 
     def save(self, company_id: Any, payload: Mapping[str, Any], by: str) -> Row:
@@ -555,7 +556,7 @@ class MailSettingsService(_Base):
     def test(self, company_id: Any, payload: Mapping[str, Any], lang: str | None = None) -> Row:
         """Send a test message with the company's own server: {"ok": true}, or 400 mail_failed (the server's
         answer). Without its own server (useOwn, smtpHost) 503 mail_not_configured: the platform sender then sends
-        the company's mails (powererp/core/mail.py); without a from address 400 required/fromAddress."""
+        the company's mails (powererp/core/mail.py); without a from address 422 required/fromAddress."""
         to = _required(payload, "to")
         if not EMAIL.fullmatch(to):
             raise AppError("invalid_value", "to")

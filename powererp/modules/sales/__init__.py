@@ -28,6 +28,7 @@ from flask import Blueprint, Flask, Response, jsonify, render_template, request
 from powererp.container import Container
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import json_payload
+from powererp.core.idempotency import idempotent
 from powererp.core.security import current_username
 from powererp.modules.common.crud import register_crud_routes
 from powererp.modules.common.registry import label_lookup
@@ -173,6 +174,7 @@ def _register_invoices(
         return jsonify(invoices.preview(json_payload(), no))
 
     @bp.route("/api/sales-invoices/<int:no>/credit", methods=["POST"])
+    @idempotent  # a retry with the same Idempotency-Key answers the same draft (decision 0042)
     def sales_invoice_credit(no):
         return jsonify(invoices.credit_from(no)), 201
 

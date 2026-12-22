@@ -6,14 +6,13 @@ import copy
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from sqlalchemy import func
-
 from powererp import schemas as S
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import require
 from powererp.core.values import number, quantity, text
 from powererp.modules.common.crud import CrudService
 from powererp.modules.common.forms import Row
+from powererp.store import ci
 
 
 def must_exist(finder, row: Row, field: str, required: bool = False) -> Row | None:
@@ -82,7 +81,7 @@ class LocationService(CrudService):
         wh = text(warehouse).lower()
         exists = getattr(self.repo, "exists", None)
         if callable(exists):
-            return bool(exists(lambda c: [func.lower(c["cWarehouse"]) == wh]))
+            return bool(exists(lambda c: [ci(c["cWarehouse"]) == wh]))
         return any(loc["cWarehouse"].lower() == wh for loc in self.repo.all(lines=False))
 
     def validate(self, row: Row, is_new: bool) -> None:
@@ -392,7 +391,7 @@ class ProductService(CrudService):
         wanted = {text(c).lower() for c in codes if text(c)}
         if not wanted:
             return {}
-        rows = self.repo.all(lines=False, where=lambda c: [func.lower(c["cCode"]).in_(sorted(wanted))])
+        rows = self.repo.all(lines=False, where=lambda c: [ci(c["cCode"]).in_(sorted(wanted))])
         return {
             r["cCode"].upper(): text(r.get("cPurchaseTaxGroup")) for r in rows if text(r["cCode"]).lower() in wanted
         }
@@ -403,7 +402,7 @@ class ProductService(CrudService):
         wanted = {text(c).lower() for c in codes if text(c)}
         if not wanted:
             return set()
-        rows = self.repo.all(lines=False, where=lambda c: [func.lower(c["cCode"]).in_(sorted(wanted))])
+        rows = self.repo.all(lines=False, where=lambda c: [ci(c["cCode"]).in_(sorted(wanted))])
         return {r["cCode"] for r in rows if text(r["cCode"]).lower() in wanted and r.get("lStocked")}
 
     def uses(self, fields: tuple[str, ...], code: str) -> bool:

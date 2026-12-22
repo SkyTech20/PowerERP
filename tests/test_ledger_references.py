@@ -59,4 +59,4 @@ def test_a_category_cannot_be_its_own_ancestor(client):
     assert client.post("/api/categories", json=body).status_code == 201
     a = client.get("/api/categories/CYC-A").get_json()
     r = client.put("/api/categories/CYC-A", json={**a, "cParent": "CYC-C"})
-    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, "category_cycle", "cParent")
+    assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (422, "category_cycle", "cParent")

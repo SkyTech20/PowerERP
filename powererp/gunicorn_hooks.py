@@ -22,9 +22,7 @@ def migrate(log: Any = None) -> None:
     url = database.init(None, migrate=True)
     if log is not None:
         log.info("PowerERP: database migrated (%s)", config.masked(url))
-    engine, database.engine = database.engine, None
-    if engine is not None:
-        engine.dispose()
+    database.dispose()  # both engines (the application's and the owner's)
 
 
 def claim_scheduler(lock_path: str) -> IO[str] | None:

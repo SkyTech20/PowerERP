@@ -1,6 +1,6 @@
 # 0039 - CRM module (leads, pipeline, activities, e-mail) and sales quotations / orders
 
-- **Status:** Accepted (2026-12-21)
+- **Status:** Accepted (2026-12-21); Superseded in part by 0041 (quotes / orders, section 3; parts of sections 1, 5, 6)
 - **Date:** 2026-12-21
 - **Decided by:** user (client request: a complete CRM, comparable to Odoo CRM Community, sold as the paid module
   "crm" of the online SaaS), database-optimizer (design draft)

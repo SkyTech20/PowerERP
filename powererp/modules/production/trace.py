@@ -215,7 +215,7 @@ class TraceService:
 
     # ---------------------------------------------------------- trace
     def trace(self, product: str, lot: str) -> Row:
-        """Where a lot came from and where it went. The product and the lot are required (400 required), an
+        """Where a lot came from and where it went. The product and the lot are required (422 required), an
         unknown lot is 404 unknown_lot."""
         if not text(product):
             raise AppError("required", "cProduct")

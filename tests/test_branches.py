@@ -79,7 +79,7 @@ def test_a_new_branch_answers_the_contract(admin):
 )
 def test_a_branch_is_checked(admin, change, error):
     r = admin.post("/api/branches", json={**NEW, **change})
-    assert r.status_code == 400 and (r.get_json()["error"], r.get_json()["field"]) == error
+    assert r.status_code == 422 and (r.get_json()["error"], r.get_json()["field"]) == error
 
 
 def test_the_code_is_unique_in_the_company(admin):
@@ -104,7 +104,7 @@ def test_the_main_branch_stays_active_and_main(admin):
     assert r.status_code == 200 and r.get_json()["isMain"] is True
     assert admin.get(f"/api/branches/{main['id']}").get_json()["isMain"] is False
     r = admin.put(f"/api/branches/{main['id']}", json={"companyId": 999999})
-    assert r.status_code == 400 and r.get_json()["field"] == "companyId"
+    assert r.status_code == 422 and r.get_json()["field"] == "companyId"
 
 
 def test_an_edit_keeps_what_is_not_sent(admin):

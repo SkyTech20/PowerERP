@@ -19,6 +19,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import apidocs, database, settings
 from .container import Container
+from .core import correlation, idempotency, jobs, outbox
 from .core.errors import register_error_handlers
 from .integrations import powerware
 from .modules import (
@@ -31,6 +32,7 @@ from .modules import (
     companies,
     inventory,
     ledger,
+    legal,
     manual,
     privacy,
     production,
@@ -81,9 +83,11 @@ def create_app(database_url: str | None = None, dataset: str | None = None) -> F
     register_error_handlers(app)
 
     c.register("database_url", settings.init(database_url))  # migrations, under the start-up lock
-    # secret key, first administrator and seed: one process at a time (gunicorn workers, two containers)
-    with database.startup_lock():
+    # secret key, first administrator and seed: one process at a time (gunicorn workers, two containers), as the
+    # owner of the tables (ERP_OWNER_DATABASE_URL, docs/decisions/0038 §2)
+    with database.startup_lock(), database.as_owner():
         _build(app, c, dataset)
+    c.get("jobs").start()  # the outbox and the purges (BACKUP_SCHEDULER=0: not in this process)
     return app
 
 
@@ -119,6 +123,8 @@ def routes_app(dataset: str | None = None) -> Flask:
 
 def _register_all(app: Flask, c: Container, demo_of: Callable[[], DemoData]) -> DemoData:
     """The modules, their services and routes, in their order (create_app and routes_app)."""
+    correlation.init_app(app)  # X-Request-Id: first, so every hook and audit row of the request has it
+    _register_foundations(c)
     audit.register(app, c)  # the audit trail (its hook runs after the commit of each request)
     auth.register(app, c)  # login, users, access control
     demo = demo_of()
@@ -129,10 +135,22 @@ def _register_all(app: Flask, c: Container, demo_of: Callable[[], DemoData]) -> 
     privacy.register(app, c)  # Administration > Personal data (Quebec Law 25)
     agent_keys.register(app, c)  # Administration > API keys (Agent Keys; its activity hook runs after the commit)
     billing.register(app, c)  # plans, subscriptions, My plan, platform settings (decision 0038)
+    legal.register(app, c)  # terms of service and privacy policy, their acceptances and the gate (0038 §4b)
     manual.register(app, c)  # the help: manual of the screens (help/)
     apidocs.register(app, c)  # the API documentation, #/api-docs (OpenAPI, Postman; decision 0036)
+    idempotency.init_app(app)  # before the commit hook: its after_request runs after the commit (decision 0042)
     database.init_app(app)  # one transaction per request
     return demo
+
+
+def _register_foundations(c: Container) -> None:
+    """The shared services of decision 0042: the outbox (its handlers, the dispatcher) and the periodic jobs."""
+    handlers = c.register("outbox_handlers", outbox.OutboxHandlers())
+    dispatcher = c.register("outbox", outbox.OutboxDispatcher(handlers))
+    runner = c.register("jobs", jobs.JobRunner())
+    runner.add("outbox.dispatch", dispatcher.run_once, every=15)
+    runner.add("outbox.purge", dispatcher.purge, every=3600)
+    runner.add("idempotency.purge", idempotency.purge, every=3600)
 
 
 def seeded_scenario() -> str:

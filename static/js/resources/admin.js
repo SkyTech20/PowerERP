@@ -14,7 +14,7 @@ export const TIMEZONES = [
 const provinceOptions = PROVINCES.map((p) => [p, "prov." + p]);
 const tzOptions = (blank) => [["", blank], ...TIMEZONES.map((z) => [z, z])];
 
-// The formats of the legal numbers (the server checks them again: 400 invalid_value/<field>)
+// The formats of the legal numbers (the server checks them again: 422 invalid_value/<field>)
 export const FORMATS = {
   bn: /^\d{9}$/, // business number
   gstNumber: /^\d{9}RT\d{4}$/, // GST / HST account: BN + RT + 4 digits
@@ -158,10 +158,12 @@ if (U) {
   U.defaults = () => Object.assign(baseDefaults(), hasContext()
     ? { allCompanies: false, companies: currentCompany() ? [{ companyId: currentCompany().id, branchIds: [] }] : [] } : {});
   // the invitation sent again to a user who has not verified the e-mail yet (link lost or expired): a new 7-day link,
-  // the old ones stop working (POST /api/users/<id>/invite -> 202; the form keeps its record)
+  // the old ones stop working (POST /api/users/<id>/invite -> 202; the form keeps its record). Single deployment: only
+  // for a user without a password (409 password_set otherwise: the administrator sets the password in the form)
   U.actions = [
     ...(U.actions || []),
-    { id: "invite", l: "usr.resendInvite", show: (m, isNew) => !isNew && m.active && !!m.email && m.emailVerified === false,
+    { id: "invite", l: "usr.resendInvite",
+      show: (m, isNew) => !isNew && m.active && !!m.email && m.emailVerified === false && (isSaas() || m.hasPassword === false),
       confirm: "usr.resendInviteConfirm", done: "usr.inviteSent",
       run: async (m, ctx) => { await api(ctx.path + "/invite", { method: "POST", body: {} }); } },
   ];

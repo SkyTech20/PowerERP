@@ -685,7 +685,7 @@ class SalesInvoiceService:
 
     def post(self, no: int) -> Row:
         """Check everything, then take the stock out and give the invoice its number (see the module's docstring).
-        The first problem is the error (400 / 409); nothing has moved then.
+        The first problem is the error (422 / 409); nothing has moved then.
 
         Lock order (docs/decisions/0003, 0018): the draft, then (a credit note) the invoice it credits, then the
         products of its lines (stock.lock_products, sorted), then the stock is read; the status and the quantities
