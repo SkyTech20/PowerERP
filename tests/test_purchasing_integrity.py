@@ -34,9 +34,9 @@ def _unbilled_pos(client):
 
 def test_a_reception_needs_an_existing_po_of_its_supplier(client):
     r = new_reception(client, no="990601", po="NOPE")
-    assert r.status_code == 400 and r.get_json()["field"] == "NoBonCommande"
+    assert r.status_code == 422 and r.get_json()["field"] == "NoBonCommande"
     r = new_reception(client, no="990602", CodeFournisseur="TECBUR")  # PO 500301 is PAPCEN's
-    assert (r.status_code, r.get_json()["error"], r.get_json()["detail"]) == (400, "supplier_mismatch", "PAPCEN")
+    assert (r.status_code, r.get_json()["error"], r.get_json()["detail"]) == (422, "supplier_mismatch", "PAPCEN")
     r = new_reception(client, no="990603", CodeFournisseur="", Fournisseur="")
     assert r.status_code == 201 and r.get_json()["CodeFournisseur"] == "PAPCEN"  # taken from the PO
 
@@ -214,7 +214,7 @@ def test_a_reception_and_the_delete_of_its_po_at_once_never_both_succeed(app, cl
     }
     res = _together(app, client, ("post", "/api/receptions", body), ("delete", "/api/purchase-orders/990903", None))
     codes = sorted(r[0] for r in res)
-    assert codes in ([201, 409], [200, 400]), res
+    assert codes in ([201, 409], [200, 422]), res
     po = client.get("/api/purchase-orders/990903").status_code
     rec = client.get("/api/receptions/990904").status_code
     assert (po, rec) in ((200, 200), (404, 404))

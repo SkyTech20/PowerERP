@@ -252,7 +252,7 @@ class ReceptionStockService:
     # ---------------------------------------------------------- post
     def post(self, no: str) -> Row:
         """Lock, check, then put the reception into the stock (see the module's docstring). The first problem is
-        the error (400 / 409), and then nothing has moved."""
+        the error (422 / 409), and then nothing has moved."""
         rec = self.receptions.not_posted(no, lock=True)  # locked: a second post waits here, then gets 409 posted
         result = self.check(no, rec)
         if result["problems"]:

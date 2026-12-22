@@ -3,8 +3,9 @@
 Two kinds of events, kept in the table audit_log, each in its own transaction (an event is kept even when the
 request fails, and is never changed afterwards):
 - security: login_ok, login_failed, locked (the account is locked after too many failed logins), login_locked
-  (a login refused while locked), unlocked (by the administrator), logout, password_changed, password_failed,
-  signature_ok / signature_failed (the second signature of a shop floor step, checked with the password),
+  (a login refused while locked), unlocked (by the administrator), invite_sent (an invitation sent again), logout,
+  password_changed, password_failed, signature_ok / signature_failed (the second signature of a shop floor step,
+  checked with the password),
   access_denied (a call refused by the role); and the reads of sensitive data: backup_downloaded, audit_exported,
   privacy_viewed / privacy_exported (a person's file, Law 25);
 - change: every call that changes data (POST / PUT / PATCH / DELETE answered with a success), with the screen of the
@@ -14,6 +15,14 @@ request fails, and is never changed afterwards):
 The administrator reads it in Administration > Audit log (filters by date, user, kind, event, screen, text) and
 exports it to a spreadsheet (texts that a spreadsheet would run as a formula are written as text: core.spreadsheet).
 The failed logins / signatures of the log are also what the login throttle counts per address (count_since).
+
+Per account (docs/decisions/0038 §2, §3): every row keeps the account and the company it was done in (account_id,
+company_id), taken from the caller (the `context` given by the routes: the session's user or the Agent Key, and the
+tenant of the request or of the job), or given by the caller of record(): the events of a known user without a caller
+yet (login_ok, login_failed, locked, login_locked, a reset, an invitation accepted) are given the user's account by the
+auth module, in SaaS too. A refused login of an unknown user (and an event before any account exists) has neither. The log is read for one account only (the caller's: page, filters,
+export); in single tenancy the rows without an account (the refused logins of the deployment's only account) are
+read with it, as before; in SaaS they are the platform's, never an account's.
 """
 
 from __future__ import annotations
@@ -21,19 +30,22 @@ from __future__ import annotations
 import io
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Select, Text, cast, func, or_, select
+from sqlalchemy import ColumnElement, Select, Text, cast, false, func, or_, select
 
-from powererp import database
-from powererp.core import permissions
+from powererp import config, database
+from powererp.core import correlation, permissions
+from powererp.core.security import reserved_username
 from powererp.core.spreadsheet import row as sheet_row
 from powererp.core.values import text
 from powererp.models import AuditEvent
 
 Row = dict[str, Any]
+Context = Callable[[], tuple[int | None, int | None]]  # (account_id, company_id) of the work being done
+LoginAccount = Callable[[str], int | None]  # the account of a login name (single tenancy), None when unknown
 KINDS = ("security", "change")
 SECURITY_EVENTS = (
     "login_ok",
@@ -41,6 +53,7 @@ SECURITY_EVENTS = (
     "locked",
     "login_locked",
     "unlocked",
+    "invite_sent",
     "logout",
     "password_changed",
     "password_failed",
@@ -84,6 +97,7 @@ NOT_CHANGES = {
     "auth.set_lang",
     "auth.change_password",
     "auth.user_unlock",
+    "auth.user_invite",  # its own security event (invite_sent)
     "privacy.privacy_action",
     "agent_keys.agent_keys_collection",  # created / revoked: their own security events (agent_key_created...)
     "agent_keys.agent_key_revoke",
@@ -92,6 +106,12 @@ NOT_CHANGES = {
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _kept(value: dict) -> dict:
+    """A dict fit for a JSONB column of the log: masked (see mask), every value JSON (dates, decimals as text)."""
+    kept: dict = json.loads(json.dumps(mask(value), default=str))
+    return kept
 
 
 def _secret(key: Any) -> bool:
@@ -158,7 +178,32 @@ def record_of(args: dict, answer: Any) -> str:
     return ""
 
 
+def owned(account_id: int | None) -> ColumnElement[bool]:
+    """The rows of this account: in single tenancy also those without an account (refused logins); in SaaS only the
+    account's. No account: no row."""
+    if account_id is None:
+        return false()
+    mine = AuditEvent.account_id == account_id
+    return mine if config.is_saas() else or_(mine, AuditEvent.account_id.is_(None))
+
+
+def _none() -> tuple[int | None, int | None]:
+    return None, None
+
+
 class AuditService:
+    def __init__(self, context: Context = _none, login_account: LoginAccount | None = None) -> None:
+        """context(): the (account, company) of the caller / job when record() is not given them; login_account(name):
+        the account of a security event without a caller (a login is recorded before its session exists)."""
+        self._context, self._login_account = context, login_account
+
+    def _owner(self, kind: str, username: str) -> tuple[int | None, int | None]:
+        account, company = self._context()
+        if account is None and kind == "security" and username and not reserved_username(username):
+            if self._login_account is not None and not config.is_saas():
+                account = self._login_account(username)
+        return account, company
+
     def record(
         self,
         kind: str,
@@ -173,10 +218,23 @@ class AuditService:
         ip: str = "",
         details: dict | None = None,
         own_transaction: bool = True,
+        account_id: int | None = None,
+        company_id: int | None = None,
+        correlation_id: str | None = None,
+        before: dict | None = None,
+        after: dict | None = None,
     ) -> None:
         """Keep one event, in its own transaction (kept even when the request fails); own_transaction=False writes
-        it in the request's transaction (kept only with the change it describes, e.g. an anonymization)."""
+        it in the request's transaction (kept only with the change it describes, e.g. an anonymization).
+        account_id / company_id: given by the caller, else those of the context (see the top). correlation_id: the
+        request's X-Request-Id (or the job's id, core/correlation.py) unless given. before / after: the record before
+        and after the change, when the caller has them (masked like details)."""
+        if account_id is None:
+            account_id, found = self._owner(kind, username)
+            company_id = company_id if company_id is not None else found
         event_row = AuditEvent(
+            account_id=account_id,
+            company_id=company_id,
             username=username[:80],
             kind=kind,
             event=event[:40],
@@ -186,7 +244,10 @@ class AuditService:
             record=record[:200],
             status=status,
             ip=ip[:64],
-            details=json.loads(json.dumps(mask(details or {}), default=str)),
+            details=_kept(details or {}),
+            correlation_id=(correlation.current() if correlation_id is None else correlation_id)[:128],
+            before=None if before is None else _kept(before),
+            after=None if after is None else _kept(after),
         )
         if not own_transaction:
             database.current().add(event_row)
@@ -213,8 +274,8 @@ class AuditService:
 
     # ---------------------------------------------------------------- reading
     @staticmethod
-    def _query(f: dict) -> Select:
-        q = select(AuditEvent)
+    def _query(f: dict, account_id: int | None) -> Select:
+        q = select(AuditEvent).where(owned(account_id))
         start, end = _day(f.get("from")), _day(f.get("to"))
         if start:
             q = q.where(AuditEvent.at >= datetime.combine(start, datetime.min.time(), UTC))
@@ -241,14 +302,15 @@ class AuditService:
             )
         return q
 
-    def page(self, f: dict) -> Row:
-        """The events (newest first) matching the filters, one page (size 50 by default, 500 at most)."""
+    def page(self, f: dict, account_id: int | None) -> Row:
+        """The events of the account (newest first) matching the filters, one page (size 50 by default, 500 at
+        most)."""
         try:
             size = max(1, min(int(f.get("size") or 50), 500))
             page = max(1, int(f.get("page") or 1))
         except ValueError:
             size, page = 50, 1
-        q = self._query(f)
+        q = self._query(f, account_id)
         with database.session_scope() as s:
             total = s.scalar(select(func.count()).select_from(q.subquery())) or 0
             rows = s.scalars(
@@ -257,17 +319,18 @@ class AuditService:
             items = [view(e) for e in rows]
         return {"total": total, "page": page, "size": size, "items": items}
 
-    def filters(self) -> Row:
-        """The user names and the events found in the log, by kind (the lists of the screen's filters)."""
+    def filters(self, account_id: int | None) -> Row:
+        """The user names and the events found in the account's log, by kind (the lists of the screen's filters)."""
+        mine = owned(account_id)
         with database.session_scope() as s:
-            users = sorted(s.scalars(select(AuditEvent.username).distinct()), key=str.lower)
-            found = s.execute(select(AuditEvent.kind, AuditEvent.event).distinct()).all()
+            users = sorted(s.scalars(select(AuditEvent.username).where(mine).distinct()), key=str.lower)
+            found = s.execute(select(AuditEvent.kind, AuditEvent.event).where(mine).distinct()).all()
         events = {k: sorted({e for kind, e in found if kind == k}) for k in KINDS}
         events["security"] = [e for e in SECURITY_EVENTS if e in events["security"]]
         return {"users": users, "events": events}
 
-    def export(self, f: dict, lang: str = "en") -> bytes:
-        """The events matching the filters as a spreadsheet (.xlsx), newest first, 50 000 at most."""
+    def export(self, f: dict, account_id: int | None, lang: str = "en") -> bytes:
+        """The account's events matching the filters as a spreadsheet (.xlsx), newest first, 50 000 at most."""
         from openpyxl import Workbook
         from openpyxl.styles import Font
 
@@ -307,7 +370,7 @@ class AuditService:
         ws.append(head)
         for cell in ws[1]:
             cell.font = Font(bold=True)
-        q = self._query(f).order_by(AuditEvent.at.desc(), AuditEvent.id.desc()).limit(50000)
+        q = self._query(f, account_id).order_by(AuditEvent.at.desc(), AuditEvent.id.desc()).limit(50000)
         with database.session_scope() as s:
             for e in s.scalars(q):
                 ws.append(

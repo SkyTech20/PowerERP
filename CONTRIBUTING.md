@@ -41,10 +41,18 @@ api (Flask routes)  ->  service (business rules)  ->  repository (database)  -> 
   the same migration, before `drop_column`), and its `downgrade()` converts it back when it can. "The demo data is
   seeded again" is never a reason: a real database keeps its data (docs/decisions/0006, 0015). The CI runs
   `alembic check` (models and migrations agree) and an upgrade / downgrade round trip.
+- **API paths and versions** (docs/decisions/0041 §11): a new route is written under `/api/v1/...` only; every
+  existing `/api/...` route also answers under `/api/v1/...` through one WSGI alias (`powererp/core/api_version.py`),
+  so its guard, permissions and audit are the same. A versioned document has `iVersion` (1 at creation, + 1 per
+  change): the service checks the version sent (`If-Match` or body `iVersion`) on the row read locked with
+  `powererp.core.versioning` (`expected`, `check`, `bump`; 409 `stale_version`), and the route answers it with
+  `core.http.versioned()` (the `ETag`).
+- Sales amounts go through `powererp/modules/sales/calc.py`: discount before tax, line amounts and each tax of each line
+  rounded half up to the currency's decimals (`currencies.iDecimals`), totals summed from the rounded lines.
 - Type hints on public functions and methods.
 - No real client data in the repository or in an image: fictitious data only in `data/demo`, `data/maple` and the
   shared `data/*.json` that are tracked (docs/decisions/0015).
-- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest -n auto`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs` (the CI runs the same).
+- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest -n auto`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs tests/js/saas.test.mjs tests/js/platform.test.mjs tests/js/crm.test.mjs tests/js/capabilities.test.mjs tests/js/onboarding.test.mjs tests/js/trial.test.mjs` (the CI runs the same).
 - Tests: the API tests in `tests/` are the contract (screens, SkyAI); add unit tests in `tests/unit/` for every service.
 - Test databases (docs/decisions/0037): `-n auto` (pytest-xdist) runs the suite on every CPU; plain `python -m pytest`
   works too. Every run, and every worker of a run, gets its own database on the `TEST_DATABASE_URL` server, named

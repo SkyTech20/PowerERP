@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <script>
+    /* The root of the app as this page's <base>: the page answers at /signup, /signup/verify, /invite,
+       /reset-password, /legal/terms, /legal/privacy and assets/signup.html (behind a prefix too, e.g. /erp/), and
+       every link, asset and api/ call is relative to the root. The same rule as rootOf() in assets/js/signup.js. */
+    (function () {
+      var p = location.pathname;
+      var m = /^(.*?\/)(assets\/signup\.html|signup\.html|signup\/verify|signup|verify|invite|reset-password|legal\/terms|legal\/privacy)\/?$/.exec(p);
+      var b = document.createElement("base");
+      b.href = m ? m[1] : p.replace(/[^\/]*$/, "");
+      document.head.appendChild(b);
+    })();
+  </script>
+  <meta name="theme-color" content="#FFFFFF">
+  <script>
+    /* The theme before the page paints (as index.html) */
+    (function () {
+      var root = document.documentElement, theme = null;
+      try { theme = localStorage.getItem("powererp.theme"); } catch (e) { /* none */ }
+      if (theme !== "light" && theme !== "dark") {
+        theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      root.setAttribute("data-theme", theme);
+      document.querySelector('meta[name="theme-color"]').setAttribute("content", theme === "dark" ? "#11161C" : "#FFFFFF");
+    })();
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Power ERP</title>
+  <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/brand/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="assets/brand/apple-touch-icon.png">
+  <link rel="preload" href="assets/brand/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body class="logged-out public-page">
+  <div class="login-screen pub-screen">
+    <section class="login-aside">
+      <img class="login-logo" src="assets/brand/logo-on-dark.svg" alt="Power ERP" width="174" height="44">
+      <img class="login-watermark" src="assets/brand/icon.svg" alt="" aria-hidden="true">
+      <div class="login-pitch">
+        <h2 data-i18n="auth.headline"></h2>
+        <p data-i18n="auth.pitch"></p>
+      </div>
+      <div class="login-powered"><span class="accent-dot" aria-hidden="true"></span><span data-i18n="auth.poweredBy"></span></div>
+    </section>
+    <section class="login-main">
+      <div class="login-top">
+        <a href="./"><img class="login-mark" src="assets/brand/icon.svg" alt="Power ERP" width="36" height="36"></a>
+        <div class="lang-switch login-lang" role="group" aria-label="Langue / Language">
+          <button type="button" data-lang="fr">FR</button>
+          <button type="button" data-lang="en">EN</button>
+        </div>
+      </div>
+      <main id="pub" class="pub-main" aria-live="polite"></main>
+      <p class="login-foot pub-foot"><a href="legal/terms" data-i18n="legal.terms"></a> · <a href="legal/privacy" data-i18n="legal.privacy"></a> · © 2026 SkyTNT</p>
+    </section>
+  </div>
+
+  <div class="toast-host" id="toasts"></div>
+
+  <script src="assets/i18n.js"></script>
+  <script src="assets/i18n-platform.js"></script>
+  <script type="module" src="assets/js/signup.js"></script>
+</body>
+</html>

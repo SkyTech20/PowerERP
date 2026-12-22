@@ -60,6 +60,9 @@ class Sequences:
         self.last[kind] = max(self.last.get(kind, start - 1) + 1, minimum)
         return self.last[kind]
 
+    def prefix(self, branch_id=None):
+        return ""  # the branch has no doc_prefix
+
 
 class Customers:
     def __init__(self) -> None:

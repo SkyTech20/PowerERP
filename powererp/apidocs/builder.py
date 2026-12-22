@@ -321,12 +321,17 @@ def _error_value(code: str, fld: str = "") -> dict[str, str]:
 
 
 def parse_error(spec: str) -> tuple[int, str, str]:
-    """ "409 duplicate/cCode" -> (409, "duplicate", "cCode"); "required" -> (400, "required", "")."""
+    """ "409 duplicate/cCode" -> (409, "duplicate", "cCode"); "required" -> (422, "required", "")."""
     head, _, rest = spec.partition(" ")
     if not rest:
         head, rest = "", head
     code, _, fld = rest.partition("/")
     return (int(head) if head else status_of(code)), code, fld
+
+
+# The reason phrases that changed between Python versions (3.13 renamed 422 after RFC 9110): fixed here so the
+# generated docs are the same whatever interpreter exports them.
+_PHRASES = {413: "Content Too Large", 414: "URI Too Long", 416: "Range Not Satisfiable", 422: "Unprocessable Content"}
 
 
 def _error_response(status: int, items: list[tuple[str, str]], description: str = "") -> dict[str, Any]:
@@ -337,7 +342,7 @@ def _error_response(status: int, items: list[tuple[str, str]], description: str 
             "summary": ERRORS.get(code, (status, code))[1].split(". ")[0].rstrip("."),
             "value": _error_value(code, fld),
         }
-    desc = description or HTTPStatus(status).phrase + "."
+    desc = description or _PHRASES.get(status, HTTPStatus(status).phrase) + "."
     return {
         "description": desc,
         "content": {JSON: {"schema": {"$ref": "#/components/schemas/Error"}, "examples": examples}},

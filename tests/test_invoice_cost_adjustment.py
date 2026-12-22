@@ -304,7 +304,7 @@ def test_a_line_without_a_reception_number_is_not_adjusted(client):
 def test_a_value_adjustment_is_not_typed_by_hand(client):
     body = {"cType": "VAL", "cProduct": "CLAV-SF", "dQty": "1", "cWarehouse": "ENT-01", "cLocation": "A-01-02-A"}
     r = client.post("/api/stock-movements", json=body)
-    assert (r.status_code, r.get_json()) == (400, {"error": "invalid_choice", "field": "cType"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "invalid_choice", "field": "cType"})
 
 
 # ------------------------------------------------------------------ the report
@@ -341,8 +341,8 @@ def test_the_report_lists_the_variances_with_their_totals_and_filters(client):
     for bad in ("from=2026-13-01", "from=2026-11-01x", "to=2026-11-1", "to=tomorrow"):
         r = client.get(f"/api/invoices/price-variances?{bad}")
         field = bad.split("=")[0]
-        assert (r.status_code, r.get_json()) == (400, {"error": "invalid_date", "field": field}), bad
-        assert client.get(f"/api/invoices/price-variances/export?{bad}").status_code == 400
+        assert (r.status_code, r.get_json()) == (422, {"error": "invalid_date", "field": field}), bad
+        assert client.get(f"/api/invoices/price-variances/export?{bad}").status_code == 422
 
 
 def test_the_export_is_a_csv_with_its_rows(client):

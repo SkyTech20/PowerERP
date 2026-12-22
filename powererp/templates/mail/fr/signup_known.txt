@@ -1,0 +1,12 @@
+Subject: Vous avez déjà un compte $product
+
+Bonjour,
+
+Une inscription à $product a été demandée avec cette adresse courriel, mais un compte l'utilise déjà.
+
+Pour vous connecter : $link
+Mot de passe oublié ? Utilisez « Mot de passe oublié » sur la page de connexion.
+
+Si vous n'avez rien demandé, ignorez ce courriel.
+
+$product

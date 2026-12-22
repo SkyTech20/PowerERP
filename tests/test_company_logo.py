@@ -67,7 +67,7 @@ def test_upload_show_and_remove(app, admin):
     # saving the profile keeps the logo, even when the payload tries to change it
     assert admin.put("/api/admin/company", json={"cName": "Usine", "cLogo": "x"}).get_json()["lHasLogo"] is True
     bad = admin.put("/api/admin/company/logo", json={"cLogo": "data:text/plain;base64,aGVsbG8="})
-    assert bad.status_code == 400 and bad.get_json()["error"] == "logo_invalid"
+    assert bad.status_code == 422 and bad.get_json()["error"] == "logo_invalid"
     assert admin.get("/api/company/logo").status_code == 200  # a refused upload keeps the logo
     assert admin.delete("/api/admin/company/logo").get_json()["lHasLogo"] is False
     assert admin.get("/api/company/logo").status_code == 404

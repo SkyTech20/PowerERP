@@ -112,15 +112,17 @@ class TaxCalculator:
         self.codes = codes
         self.groups = groups
 
-    def calc(self, group_code: str, base_amount: Any, on: str | None = None, strict: bool = False) -> Row | None:
+    def rates(self, group_code: str, on: str | None = None, strict: bool = False) -> Row | None:
+        """The taxes a group charges at a date, in their order: {"cTaxGroup", "cTreatment", "dDate", "rates":
+        [{"tax" (the tax code's row), "cTaxCode", "cKind", "dRate" (Decimal), "lCompound"}], "warnings"?}; no rate for
+        a group that is not taxable. None: no such group. A missing rate: see the class (strict / warnings). The
+        sales documents round the tax of each line with these (powererp/modules/sales/calc.py, decision 0041)."""
         group = self.groups.find(group_code)
         if group is None:
             return None
         on = on or today()
-        base_amount = round_half_up(base_amount, 2)
         out: list[Row] = []
         warnings: list[str] = []
-        total = Decimal(0)
         if group.get("cTreatment") == "taxable":
             for ln in sorted(group.get("lines", []), key=lambda ln: ln["iSeq"]):
                 tax = self.codes.find(ln["cTaxCode"])
@@ -131,31 +133,54 @@ class TaxCalculator:
                         raise AppError("no_tax_rate", "lines", detail=missing)
                     warnings.append(missing)
                     continue
-                base = base_amount + (total if ln.get("lCompound") else Decimal(0))
-                value = round_half_up(base * to_decimal(rate) / 100, 2)
-                total += value
-                recoverable = to_decimal(tax.get("dRecoverablePct")) if text(tax.get("dRecoverablePct")) else 100
                 out.append(
                     {
+                        "tax": tax,
                         "cTaxCode": tax["cCode"],
                         "cKind": tax.get("cKind", ""),
-                        "dRate": quantity(rate),
-                        "dBase": amount(base),
-                        "dTax": amount(value),
-                        "cGLCollected": tax.get("cGLCollected", ""),
-                        "cGLRecoverable": tax.get("cGLRecoverable", ""),
-                        "dRecoverable": amount(value * to_decimal(recoverable) / 100),
+                        "dRate": to_decimal(rate),
+                        "lCompound": bool(ln.get("lCompound")),
                     }
                 )
+        result: Row = {"cTaxGroup": group["cCode"], "cTreatment": group.get("cTreatment"), "dDate": on, "rates": out}
+        if warnings:
+            result["warnings"] = warnings
+        return result
+
+    def calc(self, group_code: str, base_amount: Any, on: str | None = None, strict: bool = False) -> Row | None:
+        found = self.rates(group_code, on, strict)
+        if found is None:
+            return None
+        base_amount = round_half_up(base_amount, 2)
+        out: list[Row] = []
+        total = Decimal(0)
+        for r in found["rates"]:
+            tax = r["tax"]
+            base = base_amount + (total if r["lCompound"] else Decimal(0))
+            value = round_half_up(base * r["dRate"] / 100, 2)
+            total += value
+            recoverable = to_decimal(tax.get("dRecoverablePct")) if text(tax.get("dRecoverablePct")) else 100
+            out.append(
+                {
+                    "cTaxCode": tax["cCode"],
+                    "cKind": tax.get("cKind", ""),
+                    "dRate": quantity(r["dRate"]),
+                    "dBase": amount(base),
+                    "dTax": amount(value),
+                    "cGLCollected": tax.get("cGLCollected", ""),
+                    "cGLRecoverable": tax.get("cGLRecoverable", ""),
+                    "dRecoverable": amount(value * to_decimal(recoverable) / 100),
+                }
+            )
         result: Row = {
-            "cTaxGroup": group["cCode"],
-            "cTreatment": group.get("cTreatment"),
-            "dDate": on,
+            "cTaxGroup": found["cTaxGroup"],
+            "cTreatment": found["cTreatment"],
+            "dDate": found["dDate"],
             "dAmount": amount(base_amount),
             "taxes": out,
             "dTotalTax": amount(total),
             "dTotal": amount(base_amount + total),
         }
-        if warnings:
-            result["warnings"] = warnings
+        if found.get("warnings"):
+            result["warnings"] = found["warnings"]
         return result

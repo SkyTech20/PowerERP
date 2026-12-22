@@ -195,7 +195,15 @@ PRODUCT = {
     "cFreightClass": "s",
     "lHazardous": "b",
     "cNotes": "s",
+    # variants (decision 0041 §3): a template is not sold, stocked or priced itself; a variant names its template
+    "lTemplate": "b",
+    "cTemplate": "s",
 }
+# a variant's values (products_variant_values): one per attribute of the template
+PRODUCT_VARIANT_VALUE = {"cAttribute": "s", "cValue": "s"}
+# the attributes of the variants (Size, Colour) and their values (item_attributes, item_attributes_values)
+ITEM_ATTRIBUTE = {"cCode": "s", "cDescFR": "s", "cDescEN": "s"}
+ITEM_ATTRIBUTE_VALUE = {"cCode": "s", "cDescFR": "s", "cDescEN": "s", "iSeq": "i"}
 PRODUCT_SUPPLIER = {
     "cSupplierCode": "s",
     "cSupplierItem": "s",
@@ -648,7 +656,13 @@ COMPANY_PROFILE = {  # one row (cCode MAIN): the header of the invoices; the GST
     # supplier invoices: the unit price may differ from the PO's by this percent before the invoice can no longer be
     # Posted (3-way match, decision 0024); empty = 2
     "dMatchTolerancePct": "d",
+    # the automatic customer codes (docs/decisions/0039 2.6): prefix + number on iCustomerDigits digits ("C-00001")
+    "cCustomerPrefix": "s",
+    "iCustomerDigits": "i",
 }
+CUSTOMER_PREFIX, CUSTOMER_DIGITS = "C-", 5  # when not set
+# ---- customers v2 (docs/decisions/0041 section 2.2)
+CUSTOMER_STATUS = ("active", "prospect", "on_hold", "archived")  # lActive is false only when archived
 CUSTOMER = {
     "cCode": "s",
     "cName": "s",
@@ -671,6 +685,22 @@ CUSTOMER = {
     "cWarehouse": "s",  # warehouse its orders are shipped from
     "cNotes": "s",
     "lActive": "b",
+    # v2 (docs/decisions/0041 section 2.2)
+    "cStatus": CUSTOMER_STATUS,
+    "cCurrency": "s",  # ISO 4217, the currency of its documents; the company's when empty
+    "cExternalId": "s",  # import key, unique per company (ignoring case) when not empty
+    "cSalesperson": "s",  # user name: the record scope "own" (docs/decisions/0039 section 5)
+    "cTeam": "s",
+    "cCustomerType": "s",  # free code (audiences)
+    "dCreditLimit": "d",
+    "lCreditHold": "b",
+    "cCreditHoldReason": "s",
+}
+CUSTOMER_EXTRA = {  # stored, read only in the API
+    "cEmailNorm": "s",  # lower-case e-mail: duplicate detection
+    "cNameNorm": "s",  # name without accents, punctuation and legal suffixes: duplicate detection
+    "cMergedInto": "s",  # code of the master after a merge (empty = none)
+    "iVersion": "i",  # stale check: a PUT that sends another iVersion is 409 stale_version
 }
 CUSTOMER_ADDRESS = {  # ship-to addresses
     "cCode": "s",
@@ -686,7 +716,17 @@ CUSTOMER_ADDRESS = {  # ship-to addresses
     "cTaxGroup": "s",  # taxes of the place of delivery (empty = the customer's)
     "lDefault": "b",
 }
-CUSTOMER_CONTACT = {"cName": "s", "cTitle": "s", "cPhone": "s", "cEmail": "s", "lInvoices": "b"}
+CUSTOMER_CONTACT = {
+    "cUid": "s",  # stable id of the contact (UUID, kept on save): what documents and activities name (cContactUid)
+    "cName": "s",
+    "cTitle": "s",
+    "cPhone": "s",
+    "cMobile": "s",
+    "cEmail": "s",
+    "lBilling": "b",  # receives the invoices (API alias lInvoices, kept for one release)
+    "lPurchasing": "b",  # the buyer
+    "lPrimary": "b",  # the main contact (one per customer)
+}
 # ---------------------------------------------------------------- sales (V2): price lists and discounts
 PRICE_LIST = {
     "cCode": "s",
@@ -737,6 +777,11 @@ SALES_INVOICE_EXTRA = {
     "cPostedBy": "s",
     "dCost": "d",  # cost of the goods sold (the value of the stock movements)
     "snapshot": "json",  # posted: what was printed of the customer, the company and the taxes (decision 0017)
+    # decision 0041 §7: the currency (the customer's when created, else the company's; a credit note: its invoice's),
+    # the due date (from the payment term, stored when posted) and the version of the stale check (§11)
+    "cCurrency": "s",
+    "dDueDate": "date",
+    "iVersion": "i",
 }
 SALES_INVOICE_LINE = {
     "cProduct": "s",
@@ -757,6 +802,17 @@ SALES_INVOICE_LINE = {
     "cCC1": "s",
     "cCC2": "s",
     "cProject": "s",
+}
+# decision 0041 §7: the money masters of the sales documents (powererp/modules/sales/money.py)
+CURRENCY = {"cCode": "s", "cDescFR": "s", "cDescEN": "s", "iDecimals": "i", "lActive": "b"}
+PAYMENT_TERM_BASES = ("invoice_date", "end_of_month")
+PAYMENT_TERM = {
+    "cCode": "s",
+    "cDescFR": "s",
+    "cDescEN": "s",
+    "iDays": "i",
+    "cBasis": PAYMENT_TERM_BASES,
+    "lActive": "b",
 }
 SALES_INVOICE_TAX = {"cTaxGroup": "s", "cTaxCode": "s", "cKind": "s", "dRate": "d", "dBase": "d", "dTax": "d"}
 SALES_INVOICE_ALLOC = {  # V4: what went out of the stock for each line (lots first expiring first), in stock units
@@ -808,13 +864,127 @@ NONCONFORMANCE_EXTRA = {
     "cClosedBy": "s",
 }
 NC_HISTORY = {"dAt": "ts", "cUser": "s", "cAction": "s", "cComment": "s"}
+# ---------------------------------------------------------------- CRM (decisions 0039 §2, 0041 §2; wave V2)
+# The masters (TableSpec, powererp/models/crm.py) and the lead / opportunity (plain Core table crm_leads: its branch
+# is nullable, 0039 §1). The generic records (messages, activities) are in powererp/models/records.py.
+CRM_TEAM = {
+    "cCode": "s",
+    "cDescFR": "s",
+    "cDescEN": "s",
+    "cLeader": "s",  # a user name
+    "iSeq": "i",
+    "lUseLeads": "b",  # its channels create leads to qualify (default), else opportunities in the first stage
+    "cAlias": "s",  # the team part of its incoming address (0039 §2.3, mail task)
+    "lAssignEnabled": "b",  # the assignment rules run for it (0039 §2.7, task T5)
+    "dMonthlyTarget": "d",
+    "lActive": "b",
+}
+CRM_TEAM_MEMBER = {"cUser": "s", "iCapacity": "i", "lPaused": "b", "lActive": "b"}
+CRM_STAGE = {  # cTeam empty: a stage of every team
+    "cCode": "s",
+    "cDescFR": "s",
+    "cDescEN": "s",
+    "cTeam": "s",
+    "iSeq": "i",
+    "lWon": "b",
+    "lFold": "b",
+    "cRequirements": "s",
+    "dDefaultProbability": "d",
+    "lActive": "b",
+}
+CRM_TAG = {"cCode": "s", "cDescFR": "s", "cDescEN": "s", "iColor": "i", "lActive": "b"}
+CRM_REASON = {"cCode": "s", "cDescFR": "s", "cDescEN": "s", "lActive": "b"}  # lost reasons and the UTM lists
+ACTIVITY_CATEGORIES = ("todo", "call", "meeting", "email", "deadline", "upload")
+ACTIVITY_DELAY_FROM = ("today", "previous_deadline")
+ACTIVITY_TYPE = {
+    "cCode": "s",
+    "cDescFR": "s",
+    "cDescEN": "s",
+    "cCategory": ACTIVITY_CATEGORIES,
+    "iDelayDays": "i",  # the default deadline: today (or the previous deadline) + this many days
+    "cDelayFrom": ACTIVITY_DELAY_FROM,
+    "cNextType": "s",  # the activity planned when one of this type is done (a chain)
+    "cDefaultUser": "s",
+    "cIcon": "s",
+    "lActive": "b",
+}
+LEAD_TYPES = ("lead", "opportunity")
+LEAD_STATUSES = ("open", "won", "lost")
+LEAD_PRIORITIES = ("0", "1", "2", "3")
+LEAD_CONSENTS = ("none", "implied", "express")  # CASL
+RECURRING_PLANS = ("", "monthly", "yearly")
+LEAD = {  # what a client sends (the rest: LEAD_EXTRA, set by the service)
+    "cType": LEAD_TYPES,
+    "cName": "s",
+    "cTeam": "s",
+    "cStage": "s",
+    "cSalesperson": "s",
+    "cPriority": LEAD_PRIORITIES,
+    "iColor": "i",
+    "cCustomer": "s",
+    "cContactUid": "s",
+    "cPartnerName": "s",
+    "cContactName": "s",
+    "cTitle": "s",
+    "cEmail": "s",
+    "cPhone": "s",
+    "cMobile": "s",
+    "cWebsite": "s",
+    "cAddress1": "s",
+    "cAddress2": "s",
+    "cCity": "s",
+    "cProvince": "s",
+    "cZipCode": "s",
+    "cCountry": "s",
+    "cLang": "s",
+    "cFunction": "s",
+    "cConsent": LEAD_CONSENTS,
+    "dConsentDate": "date",
+    "lOptOut": "b",
+    "dExpectedRevenue": "d",
+    "cCurrency": "s",
+    "dRecurringRevenue": "d",
+    "cRecurringPlan": RECURRING_PLANS,
+    "dProbability": "d",
+    "cSource": "s",
+    "cMedium": "s",
+    "cCampaign": "s",
+    "cReferredBy": "s",
+    "dExpectedClose": "date",
+    "cNotes": "s",
+}
+LEAD_EXTRA = {
+    "iNo": "i",
+    "cStatus": LEAD_STATUSES,
+    "lActive": "b",
+    "dAutoProbability": "d",
+    "lProbabilityManual": "b",
+    "dCreated": "ts",
+    "cCreatedBy": "s",
+    "dConverted": "ts",
+    "dAssigned": "ts",
+    "dStageChanged": "ts",
+    "dLastActivity": "ts",
+    "dClosed": "ts",
+    "cClosedBy": "s",
+    "cLostReason": "s",
+    "cCloseNote": "s",
+    "cEmailNorm": "s",
+    "cPhoneNorm": "s",
+    "iMergedInto": "i",
+    "iWonOrder": "i",  # the order that won it (0 = none, or won by hand): counted once (0041 §2.5)
+}
+LEAD_TAG = {"cTag": "s"}
 
 DEFAULTS: dict[str, dict[str, Any]] = {
     "tax_codes": {"cKind": "other", "dRecoverablePct": "100", "lActive": True},
     "tax_groups": {"cTreatment": "taxable", "lActive": True},
+    "currencies": {"iDecimals": 2, "lActive": True},
+    "payment_terms": {"cBasis": "invoice_date", "lActive": True},
     "uom": {"cType": "count", "lActive": True},
     "uom_conversions": {"lActive": True},
     "categories": {"lActive": True},
+    "item_attributes": {},
     "products": {
         "cStatus": "active",
         "cStockType": "physical",
@@ -857,6 +1027,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "cCountry": "CA",
         "cCurrency": "CAD",
         "dMatchTolerancePct": DEFAULT_MATCH_TOLERANCE_PCT,
+        "cCustomerPrefix": CUSTOMER_PREFIX,
+        "iCustomerDigits": CUSTOMER_DIGITS,
     },
     "gl_accounts": {"cType": "expense", "lActive": True},
     "cost_centers": {"lActive": True},

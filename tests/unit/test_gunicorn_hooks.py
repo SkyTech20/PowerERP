@@ -32,15 +32,17 @@ def test_the_master_migrates_then_keeps_no_connection(monkeypatch) -> None:
 
     def init(url=None, migrate=True):
         calls.append((url, migrate))
-        database.engine = engine  # what database.init() leaves behind
+        database.engine = database.owner_engine = engine  # what database.init() leaves behind (no owner URL)
         return "postgresql+psycopg://erp:secret@db:5432/powererp"
 
     monkeypatch.setattr(database, "engine", database.engine)  # restored after the test
+    monkeypatch.setattr(database, "owner_engine", database.owner_engine)
     monkeypatch.setattr(database, "init", init)
     log = Log()
     gunicorn_hooks.migrate(log)
     assert calls == [(None, True)]  # DATABASE_URL, with the migrations (under the start-up lock)
     assert engine.disposed and database.engine is None  # nothing shared with the forked workers
+    assert database.owner_engine is None
     assert log.lines and "secret" not in log.lines[0]
 
 

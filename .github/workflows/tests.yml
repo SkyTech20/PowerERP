@@ -47,11 +47,12 @@ jobs:
 
       # the screen definitions (static/js/resources) and the shared front-end helpers, checked without a browser
       - name: Run front-end checks
-        run: node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs
+        run: node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs tests/js/saas.test.mjs tests/js/platform.test.mjs tests/js/crm.test.mjs tests/js/capabilities.test.mjs tests/js/onboarding.test.mjs tests/js/trial.test.mjs
 
   pytest:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # the suite takes about 9-10 min on a 4-CPU runner since the SaaS waves; a margin over that
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16-alpine
@@ -69,8 +70,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # A throwaway database: no flush to disk on each commit. The three settings are reloadable, so the service
-      # container (which takes no command-line options) is tuned with ALTER SYSTEM + pg_reload_conf().
+      # A throwaway database: no flush to disk on each commit. The service container takes no command-line options,
+      # so it is tuned with ALTER SYSTEM; max_locks_per_transaction (a margin for the workers' snapshots: one lock
+      # per table and index in a transaction, docs/decisions/0037) needs a restart, so the container is restarted.
       - name: Tune PostgreSQL for a throwaway database
         env:
           PGPASSWORD: powererp
@@ -79,9 +81,11 @@ jobs:
             -c "ALTER SYSTEM SET fsync = off" \
             -c "ALTER SYSTEM SET synchronous_commit = off" \
             -c "ALTER SYSTEM SET full_page_writes = off" \
-            -c "SELECT pg_reload_conf()"
+            -c "ALTER SYSTEM SET max_locks_per_transaction = 256"
+          docker restart ${{ job.services.postgres.id }}
+          for i in $(seq 1 30); do pg_isready -h localhost -U powererp -d powererp_test && break; sleep 1; done
           psql -h localhost -U powererp -d postgres -At \
-            -c "SELECT name || '=' || setting FROM pg_settings WHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes')"
+            -c "SELECT name || '=' || setting FROM pg_settings WHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes', 'max_locks_per_transaction')"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -120,7 +124,8 @@ jobs:
           alembic upgrade heads
           alembic check
 
-      # tests/conftest.py gives each xdist worker a database of its own (powererp_test_r<run>_gw0, ...), migrates it
-      # and starts the ERP with the demo dataset; pytest-cov combines the coverage of the workers.
+      # tests/conftest.py migrates one template per run (powererp_test_r<run>_tpl), gives each xdist worker a copy of
+      # its own (powererp_test_r<run>_gw0, ...) and starts the ERP with the demo dataset; pytest-cov combines the
+      # coverage of the workers.
       - name: Run tests
         run: python -m pytest -q -n auto --cov=powererp --cov-report=term

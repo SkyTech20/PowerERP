@@ -38,11 +38,19 @@ English ou Français : la langue des écrans quand cet utilisateur se connecte. 
 
 Décoché : l'utilisateur ne peut plus se connecter. Le dernier administrateur actif capable de se connecter (avec un mot de passe) ne peut pas être rendu inactif.
 
+### Toutes les entreprises et tous les établissements {#admin.users.allCompanies}
+
+Affiché quand le compte a des entreprises et des établissements (Administration > [Entreprises](#admin.companies)). Coché : l'utilisateur travaille dans toutes les entreprises et tous les établissements du compte; les administrateurs les ont toujours tous. Décoché : l'utilisateur est un **sous-utilisateur**, qui travaille seulement là où l'indique la section *Entreprises et établissements*.
+
+## Entreprises et établissements {#admin.users.companies}
+
+Où un sous-utilisateur travaille. Cochez au moins une entreprise (sinon *Ce champ est obligatoire*); dans une entreprise cochée, cochez les établissements où il travaille, ou aucun pour tous les établissements de cette entreprise. L'utilisateur ne voit jamais les autres entreprises et établissements : ni dans le sélecteur de la barre du haut, ni dans aucune liste. Chaque utilisateur compte dans la limite d'utilisateurs des forfaits (voir [Mon forfait](#account.plan)).
+
 ## Mot de passe {#admin.users.passwordSection}
 
 ### Nouveau mot de passe {#admin.users.password}
 
-Au moins 10 caractères, ni le nom d'utilisateur ni un seul caractère répété. Obligatoire pour un nouvel utilisateur. En modification, laissez vide pour garder le mot de passe actuel. Chaque utilisateur peut aussi changer son propre mot de passe dans **Mon compte**.
+Au moins 10 caractères, ni le nom d'utilisateur ni un seul caractère répété. Obligatoire pour un nouvel utilisateur. Sur le service en ligne, un nouvel utilisateur est plutôt **invité** : le champ n'est pas affiché, l'utilisateur reçoit un courriel à l'adresse du formulaire (alors obligatoire) et y choisit son mot de passe. En modification, laissez vide pour garder le mot de passe actuel. Chaque utilisateur peut aussi changer son propre mot de passe dans **Mon compte**.
 
 Un utilisateur créé par une [clé d'API](#admin.agentKeys) n'a **pas de mot de passe** (badge *Sans mot de passe* dans la liste, un avis dans le formulaire) : personne ne peut se connecter avec ce nom tant qu'un administrateur n'a pas défini un mot de passe ici. Une clé d'API ne peut jamais définir ni changer un mot de passe.
 

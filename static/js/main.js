@@ -4,11 +4,14 @@ import "./resources/inventory.js";
 import "./resources/production.js";
 import "./resources/quality.js";
 import "./resources/sales.js";
+import "./resources/crm.js";
+import "./resources/admin.js"; // after erp.js: it completes the users form
 import { $$, api } from "./core.js";
 import { bindHelpUi } from "./helpui.js";
 import { paintIcons } from "./icons.js";
 import { enterApp, setLang, setLangPicked, showLogin } from "./login.js";
 import { applyStaticI18n, bindShell } from "./menu.js";
+import "./policygate.js"; // the "accept the new version" page on 403 policy_acceptance_required (decision 0038 §4b)
 import { route } from "./router.js";
 import { user } from "./state.js";
 import { bindTheme } from "./theme.js";
@@ -24,4 +27,6 @@ bindShell();
 window.addEventListener("hashchange", () => { if (user) route(); });
 applyStaticI18n();
 bindHelpUi();
-api("auth/me", { noAuthRedirect: true }).then(enterApp).catch(showLogin);
+// a company / branch of this tab the user may no longer use (403 context_forbidden): api() forgot it, ask again
+const me = () => api("auth/me", { noAuthRedirect: true });
+me().catch((e) => (e.code === "context_forbidden" ? me() : Promise.reject(e))).then(enterApp).catch(showLogin);

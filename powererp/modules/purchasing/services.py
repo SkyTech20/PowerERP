@@ -109,8 +109,8 @@ def _po_line_values(ln: Row) -> tuple[str, Decimal, Decimal]:
 
 
 def check_po_values(p: Row, cpo: str | None = None, saved: Iterable[Row] = ()) -> None:
-    """The values of a PO payload of the API (create / update): its number (when given) is a PO_NUMBER (400
-    invalid_value/cPO) and the lines a save keeps have no negative quantity or unit cost (400 negative/lines,
+    """The values of a PO payload of the API (create / update): its number (when given) is a PO_NUMBER (422
+    invalid_value/cPO) and the lines a save keeps have no negative quantity or unit cost (422 negative/lines,
     detail "line <n>: <field>", n counted on the lines sent). `saved`: the lines of the PO before an update; a line
     sent unchanged (same product, quantity and unit cost) is not checked, so a PO saved before the rule (e.g. by
     apCreatePO.p) still saves. The web services (apCreatePO.p) and the replenishment call save() and are not
@@ -136,11 +136,39 @@ def int_or_none(value: Any) -> int | None:
     return int(s) if s.isdigit() else None
 
 
+BRANCH_PREFIXED = r"(?:[A-Z0-9]{1,6}-)?"  # the doc_prefix of a branch in front of a number (branches.doc_prefix)
+
+
 class DocumentNumbering:
-    """Next number of each document type (doc_sequences, row locked until the end of the transaction)."""
+    """Next number of each document type (doc_sequences, row locked until the end of the transaction).
+
+    The series is the company's (one legal entity, one series: docs/decisions/0038 section 3). A branch may have a
+    doc_prefix, put in front of the numbers given as text in that branch ("MTL-" + "000123"): prefix() gives it,
+    number_of() reads the number of a document back whatever its branch prefix."""
+
+    def __init__(self, prefix: Callable[[int | None], str] | None = None) -> None:
+        self._prefix = prefix
 
     def next(self, doc_type: str, start: int = 1, minimum: int | None = None) -> int:
         return repo.next_number(doc_type, start=start, minimum=minimum)
+
+    def peek(self, doc_type: str, start: int = 1) -> int:
+        """The next number of a document type without taking it (a preview: someone may take it first)."""
+        return repo.peek_number(doc_type, start=start)
+
+    def prefix(self, branch_id: int | None = None) -> str:
+        """The text in front of the numbers: "MTL-" when the branch has the doc_prefix MTL. branch_id: the branch the
+        document belongs to (a sales invoice numbered when it is posted); None: the branch of the work being done (a
+        PO, numbered when it is created)."""
+        p = self._prefix(branch_id) if self._prefix is not None else ""
+        return f"{p}-" if p else ""
+
+    @staticmethod
+    def number_of(no: Any, lead: str = "") -> int | None:
+        """The number of a document number given as text: "123", "MTL-123" (a branch prefix), lead + "45" with
+        lead = "NC-" ("NC-45", "MTL-NC-45"); None for another text (typed by hand)."""
+        found = re.fullmatch(BRANCH_PREFIXED + re.escape(lead) + r"(\d+)", text(no))
+        return int(found.group(1)) if found else None
 
     def set_next(self, doc_type: str, value: int) -> None:
         repo.set_next_number(doc_type, value)
@@ -181,7 +209,7 @@ class PurchaseOrderService:
         self.find_supplier: Callable[[str], Row | None] | None = None
 
     def _check_supplier(self, code: Any) -> None:
-        """The supplier of a PO saved through the API exists (400 unknown_ref/cSupplierCode)."""
+        """The supplier of a PO saved through the API exists (422 unknown_ref/cSupplierCode)."""
         if self.find_supplier is not None and self.find_supplier(text(code)) is None:
             raise AppError("unknown_ref", "cSupplierCode")
 
@@ -194,7 +222,7 @@ class PurchaseOrderService:
         return {**p, "lines": lines}
 
     def _checked(self, p: Row) -> Row:
-        """with_accounts, then the accounts of the lines checked (the screens: unknown or inactive -> 400). A line a
+        """with_accounts, then the accounts of the lines checked (the screens: unknown or inactive -> 422). A line a
         save drops is not checked, and the others keep their number in the error detail."""
         p = self.with_accounts(p)
         if self.check_lines:
@@ -256,7 +284,9 @@ class PurchaseOrderService:
         return view
 
     def exists(self, cpo: str) -> bool:
-        return self.find(cpo) is not None
+        """A PO with that number in the company, also in a branch the caller cannot use (the number is unique in the
+        company: a new PO may not take it)."""
+        return repo.po_exists(cpo)
 
     def list(self) -> Rows:
         return [v for no, det, unb in repo.po_all() if (v := self.view(no, (det, unb))) is not None]
@@ -438,8 +468,10 @@ class PurchaseOrderService:
 
     def next_number(self, first: int) -> str:
         """Next PO number: from the "PO" sequence, never below `first` nor an existing (typed) number."""
-        nums = [int(no) for no, _d, _u in repo.po_all() if str(no).isdigit()]
-        return str(self.numbering.next("PO", start=first, minimum=max([first - 1, *nums]) + 1))
+        # every PO of the company, whatever its branch: the series is the company's (decision 0038 section 3)
+        nums = [n for no in repo.po_numbers() if (n := self.numbering.number_of(no)) is not None]
+        value = self.numbering.next("PO", start=first, minimum=max([first - 1, *nums]) + 1)
+        return self.numbering.prefix() + str(value)
 
     def last_price(self, supplier: str, product: str) -> float:
         """Unit cost of the product on the supplier's most recent PO (0 when never ordered)."""
@@ -716,7 +748,7 @@ class ReceptionService:
         no = text(payload["NoReception"])
         if not no.isdigit():
             raise AppError("numeric", "NoReception")
-        if self.find(no):
+        if repo.rec_exists(no):  # in the company, also in a branch the caller cannot use: the number is unique there
             raise AppError("duplicate", "NoReception", 409)
         self._check_po(payload)
         payload = self.with_accounts(payload)
@@ -1143,7 +1175,7 @@ class InvoiceService:
 
     @staticmethod
     def _status(p: Row, current: str | None) -> str:
-        """The status asked for: one of INVOICE_STATUSES (400 invalid_choice), reachable from `current` (409)."""
+        """The status asked for: one of INVOICE_STATUSES (422 invalid_choice), reachable from `current` (409)."""
         status = text(p.get("cStatut")) or current or "Draft"
         if status not in INVOICE_STATUSES:
             raise AppError("invalid_choice", "cStatut")
@@ -1184,7 +1216,7 @@ class InvoiceService:
 
     @staticmethod
     def check_po(inv: Row) -> None:
-        """The PO an invoice names (cNoCommAch) exists (400 unknown_ref) and is of the invoice's supplier (400
+        """The PO an invoice names (cNoCommAch) exists (422 unknown_ref) and is of the invoice's supplier (422
         supplier_mismatch, detail: the PO's supplier), ignoring case (decision 0027). An invoice without a PO is
         allowed (decision 0024). Called once BillingService.lock_for locked the PO (decision 0008 order)."""
         cpo = text(inv.get("cNoCommAch"))
@@ -1199,8 +1231,8 @@ class InvoiceService:
     # ------------------------------------------------------------------ receptions and match (decision 0024)
 
     def check_receptions(self, inv: Row, exclude: int | None) -> None:
-        """The receptions named on the lines of an ERP invoice: each exists (400 unknown_reception), is of the
-        invoice's supplier (400 reception_supplier) and of its PO when it has one (400 reception_po), and the other
+        """The receptions named on the lines of an ERP invoice: each exists (422 unknown_reception), is of the
+        invoice's supplier (422 reception_supplier) and of its PO when it has one (422 reception_po), and the other
         invoices (all but `exclude`) do not already bill all it received of the line's product (409
         reception_invoiced). The detail names the line and the reception ("line 2: 700101")."""
         lines = inv.get("lines") or []
@@ -1433,7 +1465,7 @@ class InvoiceService:
     def add(self, inv: Row) -> Row:
         """Number, compute, save and bill an invoice built by a service (e.g. sent by SkyAI): no reception check
         and no match refusal (the web services' contract is unchanged), but its PO must exist and be of its supplier
-        (400 unknown_ref / supplier_mismatch, decision 0027). The empty accounts of the lines are filled
+        (422 unknown_ref / supplier_mismatch, decision 0027). The empty accounts of the lines are filled
         (decision 0026); the ones sent are kept."""
         self.fill_lines(inv.get("lines") or [], text(inv.get("cNoCommAch")))
         compute_invoice(inv, self.supplier_name)

@@ -15,10 +15,11 @@ from collections.abc import Iterable
 from typing import Any, Protocol
 
 from flask import g
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, or_
 
 from powererp import stock as balances_table
 from powererp.core.values import number, text
+from powererp.store import ci
 
 Row = dict[str, Any]
 Key = tuple[str, str, str, str, str]  # product, warehouse, location, lot, serial (upper case)
@@ -235,11 +236,11 @@ class DatabaseLedger:
 
     def of_product(self, product: str, lot: str | None = None, serial: str | None = None) -> list[Row]:
         def where(c: Any) -> list[Any]:
-            conds = [func.lower(c["cProduct"]) == text(product).lower()]
+            conds = [ci(c["cProduct"]) == text(product).lower()]
             if lot is not None:
-                conds.append(func.lower(c["cLot"]) == text(lot).lower())
+                conds.append(ci(c["cLot"]) == text(lot).lower())
             if serial is not None:
-                conds.append(func.lower(c["cSerial"]) == text(serial).lower())
+                conds.append(ci(c["cSerial"]) == text(serial).lower())
             return conds
 
         return self.repo.all(where=where)
@@ -248,7 +249,7 @@ class DatabaseLedger:
         codes = sorted({text(p).lower() for p in products if text(p)})
         if not codes:
             return []
-        return self.repo.all(where=lambda c: [func.lower(c["cProduct"]).in_(codes)])
+        return self.repo.all(where=lambda c: [ci(c["cProduct"]).in_(codes)])  # ix_stock_movements_product
 
     def of_document(self, doc_type: str, doc_no: str) -> list[Row]:
         return self.repo.all(where=lambda c: [c["cDocType"] == doc_type, c["cDocNo"] == text(doc_no)])
@@ -257,7 +258,7 @@ class DatabaseLedger:
         def where(c: Any) -> list[Any]:
             conds = [c["cLot"] != ""]
             if product is not None:
-                conds.append(func.lower(c["cProduct"]) == text(product).lower())
+                conds.append(ci(c["cProduct"]) == text(product).lower())
             return conds
 
         return self.repo.all(where=where)
@@ -266,14 +267,14 @@ class DatabaseLedger:
         def where(c: Any) -> list[Any]:
             conds = []
             if product:
-                conds.append(func.lower(c["cProduct"]) == product.lower())
+                conds.append(ci(c["cProduct"]) == product.lower())
             if warehouse:
                 wh = warehouse.lower()
-                here = [func.lower(c["cWarehouse"]) == wh]
-                there = [func.lower(c["cWhTo"]) == wh]
+                here = [ci(c["cWarehouse"]) == wh]
+                there = [ci(c["cWhTo"]) == wh]
                 if location is not None:
-                    here.append(func.lower(c["cLocation"]) == location.lower())
-                    there.append(func.lower(c["cLocTo"]) == location.lower())
+                    here.append(ci(c["cLocation"]) == location.lower())
+                    there.append(ci(c["cLocTo"]) == location.lower())
                 conds.append(or_(and_(*here), and_(*there)))
             return conds
 

@@ -2,7 +2,9 @@
 
 A Store reads and writes one table of powererp.models.master as the dicts the API has always returned
 (cCode, dPrice1 "1649.00", lActive True, "lines": [...]), so the routes keep their contract while the data
-lives in relational tables. Every call uses the session of the current request (powererp.database.current()).
+lives in relational tables. Every call uses the session of the current request (powererp.database.current()) and
+works on the tenant's company only (powererp.core.tenant, docs/decisions/0038): every read, update and delete is
+filtered by it (and by the caller's branches on a table with a branch_id), every insert is written with it.
 
 Check status, then write ("lock, then re-check status", CONTRIBUTING.md): a flow that reads a document, checks its
 status and then changes it (post, receive, close a count...) reads it with Store.get_for_update() (or lock_row()
@@ -13,41 +15,38 @@ and then sees the new status. update_if() is the other way: one UPDATE ... WHERE
 
 from __future__ import annotations
 
-import weakref
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import ColumnElement, Engine, Table, delete, func, insert, or_, select, update
+from sqlalchemy import ColumnElement, Table, delete, func, insert, or_, select, update
 from sqlalchemy.engine import RowMapping
 
 from . import database
+from .core import tenant
 from .core.errors import AppError
-from .models.master import SPECS, column_name
+from .models.master import CI_SUFFIX, SPECS, column_name
 
 # where=: the columns ({field: Column}) -> the conditions, e.g. lambda c: [c["cStatus"] == "open"]
 Where = Callable[..., Iterable[Any]]
 
-# company code -> id, per engine (database.init() opens a new one): two databases opened one after the other in a
-# process (tests, scripts) never share it
-_company_cache: weakref.WeakKeyDictionary[Engine, dict[str, int]] = weakref.WeakKeyDictionary()
+
+def ci(col: Any) -> ColumnElement[Any]:
+    """The lower-case value of a text column, to filter or join on ignoring case: its generated <col>_ci column when
+    the table has one (the key and lookup columns of the tables under row-level security, docs/decisions/0038 §2:
+    an index condition there, where lower(<col>) is only a filter after the policy), else lower(<col>).
+        q.where(ci(t.c.supplier_code) == code.lower())"""
+    table = getattr(col, "table", None)
+    name = getattr(col, "name", None)
+    if table is not None and name and (name + CI_SUFFIX) in table.c:
+        return table.c[name + CI_SUFFIX]
+    return func.lower(col)
 
 
-def company_id(code: str = "MAIN") -> int:
-    """Id of the company the ERP works on (one company for now: MAIN). Once known, it needs no session (scheduler
-    threads, scripts); the first call reads it in the current request / unit_of_work."""
-    engine = database.engine
-    assert engine is not None, "database.init() first"
-    cache = _company_cache.setdefault(engine, {})
-    if code not in cache:
-        from .models import Company
-
-        cid = database.current().scalar(select(Company.id).where(Company.code == code))
-        if cid is None:
-            raise RuntimeError(f"company {code} missing (migration 0001 creates MAIN)")
-        cache[code] = cid
-    return cache[code]
+def ci_eq(col: Any, value: Any) -> ColumnElement[bool]:
+    """col equals value ignoring case: the one filter of the case-insensitive keys (on <col>_ci, ci())."""
+    return ci(col) == str(value or "").lower()
 
 
 def _to_db(kind: str | tuple, value: Any, field: str | None = None) -> Any:
@@ -138,18 +137,53 @@ class Store:
 
     # ------------------------------------------------------------ queries
 
+    def _scope(self) -> list[ColumnElement[bool]]:
+        """The tenant's company, and the caller's branches when the table has a branch_id (docs/decisions/0038)."""
+        conds = tenant.scope(self.t)
+        if "branch_id" in self.t.c:
+            conds += tenant.branch_scope(self.t)
+        return conds
+
+    def _owner(self) -> dict[str, Any]:
+        """The scope columns of a new row: the tenant's company (and its branch when the table has a branch_id)."""
+        t = tenant.current()
+        owner: dict[str, Any] = {"company_id": t.company_id}
+        if "branch_id" in self.t.c:
+            owner["branch_id"] = t.branch_id
+        return owner
+
+    def _branches_of(self, rows: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+        """TableSpec.branch_from (a stock movement is in the branch of its warehouse): the branch of each record
+        named by these rows, by lower(code). Every branch of the company (a transfer between two branches is a
+        movement in each of their warehouses), not only the caller's."""
+        if self.spec.branch_from is None:
+            return {}
+        field, table = self.spec.branch_from
+        codes = {str(r.get(field) or "").lower() for r in rows} - {""}
+        if not codes:
+            return {}
+        ref = SPECS[table].table
+        q = select(ci(ref.c.code), ref.c.branch_id).where(*tenant.scope(ref), ci(ref.c.code).in_(sorted(codes)))
+        return {code: bid for code, bid in database.current().execute(q).all()}
+
+    def _owner_of(self, row: Mapping[str, Any], owner: dict[str, Any], branches: Mapping[str, int]) -> dict[str, Any]:
+        if self.spec.branch_from is None:
+            return owner
+        bid = branches.get(str(row.get(self.spec.branch_from[0]) or "").lower())
+        return owner if bid is None else {**owner, "branch_id": bid}
+
     def _where_key(self, key_values, ci):
         key_values = list(key_values)
         if len(key_values) != len(self.spec.keys):
             # a composite key with a missing part would match the rows of every value of that part
             raise TypeError(f"{self.t.name}: the key {self.spec.keys} needs {len(self.spec.keys)} values")
-        conds = [self.t.c.company_id == company_id()]
+        conds = self._scope()
         for f, v in zip(self.spec.keys, key_values, strict=True):
             c = self.cols[f]
             if self.fields[f] != "s":
                 conds.append(c == _to_db(self.fields[f], v, f))
             else:
-                conds.append(func.lower(c) == str(v or "").lower() if ci else c == str(v or ""))
+                conds.append(ci_eq(c, v) if ci else c == str(v or ""))
         return conds
 
     def _order(self):
@@ -169,7 +203,7 @@ class Store:
     def all(self, lines: bool = True, where: Where | None = None) -> list[dict[str, Any]]:
         """Every row of the company, in the table's default order."""
         s = database.current()
-        q = select(self.t).where(self.t.c.company_id == company_id()).order_by(*self._order())
+        q = select(self.t).where(*self._scope()).order_by(*self._order())
         if where is not None:
             q = q.where(*where(self.cols))
         result = s.execute(q).all()
@@ -223,19 +257,23 @@ class Store:
         ids = s.scalars(select(self.t.c.id).where(*self._where_key(key_values, ci)).limit(2)).all()
         if len(ids) > 1:
             raise ValueError(f"{self.t.name}: several rows match {list(key_values)} ignoring case; use ci=False")
-        res = s.execute(update(self.t).where(self.t.c.id.in_(ids), *conds).values(**values)) if ids else None
+        res = (
+            s.execute(update(self.t).where(*self._scope(), self.t.c.id.in_(ids), *conds).values(**values))
+            if ids
+            else None
+        )
         if res is None or res.rowcount != 1:
             raise AppError("conflict", next(iter(expected), None), status=409)
 
     def exists(self, where: Where) -> bool:
         """True when a row matches where(cols) -> list of conditions."""
         s = database.current()
-        q = select(self.t.c.id).where(self.t.c.company_id == company_id(), *where(self.cols)).limit(1)
+        q = select(self.t.c.id).where(*self._scope(), *where(self.cols)).limit(1)
         return s.execute(q).first() is not None
 
     def count(self, where: Where | None = None) -> int:
         s = database.current()
-        q = select(func.count()).select_from(self.t).where(self.t.c.company_id == company_id())
+        q = select(func.count()).select_from(self.t).where(*self._scope())
         if where is not None:
             q = q.where(*where(self.cols))
         return int(s.scalar(q) or 0)
@@ -262,8 +300,9 @@ class Store:
 
     def insert(self, row: dict[str, Any]) -> dict[str, Any]:
         s = database.current()
+        owner = self._owner_of(row, self._owner(), self._branches_of([row]))
         new_id = s.execute(
-            insert(self.t).values(company_id=company_id(), **self._values(row, full=True)).returning(self.t.c.id)
+            insert(self.t).values(**owner, **self._values(row, full=True)).returning(self.t.c.id)
         ).scalar()
         self._write_lines(s, new_id, row, replace=False)
         return row
@@ -275,7 +314,7 @@ class Store:
         rid = s.scalar(select(self.t.c.id).where(*self._where_key(keys, True)))
         if rid is None:
             raise KeyError(keys)
-        s.execute(update(self.t).where(self.t.c.id == rid).values(**self._values(row)))
+        s.execute(update(self.t).where(*self._scope(), self.t.c.id == rid).values(**self._values(row)))
         self._write_lines(s, rid, row)
         return row
 
@@ -285,11 +324,11 @@ class Store:
 
     def delete_where(self, where: Where) -> None:
         s = database.current()
-        s.execute(delete(self.t).where(self.t.c.company_id == company_id(), *where(self.cols)))
+        s.execute(delete(self.t).where(*self._scope(), *where(self.cols)))
 
     def clear(self) -> None:
         s = database.current()
-        s.execute(delete(self.t).where(self.t.c.company_id == company_id()))
+        s.execute(delete(self.t).where(*self._scope()))
 
     def replace_all(self, rows: Iterable[dict[str, Any]]) -> None:
         """Empty the table and load these rows (seed, reset, migration from the JSON datasets)."""
@@ -297,10 +336,11 @@ class Store:
         if not rows:
             return
         s = database.current()
-        cid = company_id()
+        owner = self._owner()
+        branches = self._branches_of(rows)
         # Multi-row INSERT ... VALUES statements (one round trip each; executemany is slow with psycopg's
         # pipeline mode on some networks), in chunks to keep the statements a reasonable size.
-        params = [{"company_id": cid, **self._values(r, full=True)} for r in rows]
+        params = [{**self._owner_of(r, owner, branches), **self._values(r, full=True)} for r in rows]
         key_cols = [self.cols[k] for k in self.spec.keys]
         ids = {}
         for chunk in range(0, len(params), 500):
@@ -348,7 +388,7 @@ def lock_row(table: Table, *where: ColumnElement[bool]) -> RowMapping | None:
     """SELECT ... FOR UPDATE of the row of `table` matching `where` (the tables of a repository.py), or None.
 
     The row stays locked until the end of the request's transaction: re-check the status on what this returns.
-        row = lock_row(m.Reception.__table__, m.Reception.company_id == company_id(), m.Reception.no == no)"""
+        row = lock_row(m.Reception.__table__, *tenant.scope(m.Reception.__table__), m.Reception.no == no)"""
     return database.current().execute(select(table).where(*where).with_for_update()).mappings().first()
 
 

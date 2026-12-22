@@ -1,0 +1,9 @@
+Subject: $account: read-only access to $modules
+
+Hello,
+
+The plan of $account that gave access to $modules has ended. You can still read and export your data of these modules until $until.
+
+To keep using them, pick a plan in My plan: $link
+
+$product

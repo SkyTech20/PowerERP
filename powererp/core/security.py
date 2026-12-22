@@ -5,7 +5,8 @@ screens (the guard lets it call every route but the administrator ones, so curre
 never an administrator (current_is_admin() is False).
 
 An Agent Key (docs/decisions/0034) is the administrator "agent:<name>": current_is_admin() and current_can() are True,
-and the documents, movements and audit log name it "agent:<name>".
+and the documents, movements and audit log name it "agent:<name>". A key of scope "services" (docs/decisions/0038:
+SkyAI in SaaS) has the rules of the API key: current_can() True, current_is_admin() False.
 """
 
 from __future__ import annotations
@@ -50,11 +51,13 @@ def current_role(outside_request: str = "", without_user: str = "") -> str:
 
 
 def current_is_admin(outside_request: bool = True) -> bool:
-    """Administrator rights: a logged-in administrator, an Agent Key, or the start-up. Never the API key."""
+    """Administrator rights: a logged-in administrator, an Agent Key of scope "admin", or the start-up. Never the API
+    key nor an Agent Key of scope "services" (the rules of the API key, docs/decisions/0038)."""
     from powererp.modules.auth import current_agent, current_user
 
-    if current_agent() is not None:
-        return True
+    agent = current_agent()
+    if agent is not None:
+        return agent.get("scope", "admin") != "services"
     try:
         user = current_user()
     except RuntimeError:  # outside a request (seed)

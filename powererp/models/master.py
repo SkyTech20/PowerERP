@@ -5,7 +5,12 @@ API field (cDescFR) and the column (desc_fr) cannot drift apart. Kinds: s -> TEX
 d -> NUMERIC (unconstrained: keeps the scale that was typed, "12.50" stays 12.50; empty = NULL),
 i -> INTEGER, b -> BOOLEAN, date -> DATE, (choices) -> VARCHAR with a CHECK.
 Documents with lines (tax rate history, tax group taxes, product suppliers) get a child table <name>_lines.
-Every table has id (primary key) and company_id; codes are unique per company, ignoring case.
+Every table has id (primary key) and company_id; codes are unique per company, ignoring case: each text key column
+has a generated column <col>_ci = lower(<col>) and the unique index is on those (docs/decisions/0038 §2: under
+row-level security a lower(<col>) condition can no longer be an index condition, a plain column can; ci_column()).
+The documents and the stock tables (TableSpec branch=True) also have branch_id (docs/decisions/0038, migration 0045):
+the branch of the company they belong to, a composite foreign key (company_id, branch_id) -> branches (company_id, id),
+so the database refuses a branch of another company.
 """
 
 import re
@@ -16,16 +21,17 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
     String,
     Table,
     Text,
-    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -42,7 +48,9 @@ _OVERRIDES = {
     "cGLRecoverable": "gl_recoverable",
     "cGroup": "reason_group",  # "group" is an SQL keyword
     "lDefault": "is_default",  # "default" too
+    "lPrimary": "is_primary",  # "primary" too
     "cClass": "item_class",  # "class" too
+    "lTemplate": "is_template",  # cTemplate is "template"
 }
 
 
@@ -81,10 +89,19 @@ def _column(api_name, kind, table):
     return Column(col, Text, nullable=False, server_default="")
 
 
+CI_SUFFIX = "_ci"
+
+
+def ci_column(col: str) -> Column:
+    """<col>_ci text GENERATED ALWAYS AS (lower(<col>)) STORED: the case-insensitive key / lookup column of a table
+    under row-level security (filter and index on it, never on lower(<col>); powererp.store.ci())."""
+    return Column(col + CI_SUFFIX, Text, Computed(f"lower({col})", persisted=True))
+
+
 def _key_expr(api_name, kind):
-    """Text keys are unique ignoring case; other keys (numbers) as they are."""
+    """Text keys are unique ignoring case (on their generated <col>_ci); other keys (numbers) as they are."""
     col = column_name(api_name)
-    return f"lower({col})" if kind == "s" else col
+    return col + CI_SUFFIX if kind == "s" else col
 
 
 @dataclass
@@ -97,6 +114,10 @@ class TableSpec:
     line_schema: dict | None = None  # the child list "lines" (table <name>_lines)
     children: dict = field(default_factory=dict)  # other child lists: key -> schema (table <name>_<key>)
     sparse: tuple = ()  # fields left out of a record while they are empty (NULL)
+    branch: bool = False  # a document or stock table: branch_id NOT NULL (docs/decisions/0038, migration 0045)
+    # the branch of a new row is that of a record it names (field, table), e.g. ("cWarehouse", "warehouses"): a stock
+    # movement is in the branch of its warehouse; None (or a record not found) = the branch of the work being done
+    branch_from: tuple[str, str] | None = None
     table: Table | None = None
     lines: Table | None = None
     child_tables: dict = field(default_factory=dict)  # key -> Table, "lines" included
@@ -110,23 +131,34 @@ class TableSpec:
         return {**({"lines": self.line_schema} if self.line_schema else {}), **self.children}
 
 
+def branch_columns(table: str) -> list:
+    """branch_id of a document or stock table: NOT NULL, (company_id, branch_id) -> branches (company_id, id), and an
+    index leading with it (the branch filter, the foreign key check of a branch delete)."""
+    return [
+        Column("branch_id", BigInteger, nullable=False),
+        ForeignKeyConstraint(
+            ["company_id", "branch_id"], ["branches.company_id", "branches.id"], name=f"fk_{table}_branch"
+        ),
+        Index(f"ix_{table}_branch", "branch_id"),
+    ]
+
+
 def _build(spec):
     cols = [_column(f, k, spec.name) for f, k in spec.fields.items()]
     checks = [c.info.pop("check") for c in cols if "check" in c.info]
-    key_expr = ", ".join(_key_expr(k, spec.fields[k]) for k in spec.keys)
+    ci_cols = [ci_column(column_name(k)) for k in spec.keys if spec.fields[k] == "s"]
+    # the table comment keeps describing the key as lower(<col>) (what <col>_ci holds), as the migrations wrote it
+    key_expr = ", ".join(f"lower({column_name(k)})" if spec.fields[k] == "s" else column_name(k) for k in spec.keys)
     spec.table = Table(
         spec.name,
         Base.metadata,
         Column("id", BigInteger, primary_key=True, autoincrement=True),
         Column("company_id", BigInteger, ForeignKey("companies.id"), nullable=False, index=True),
         *cols,
+        *ci_cols,
         *checks,
-        Index(
-            f"uq_{spec.name}_key",
-            text("company_id"),
-            *[text(_key_expr(k, spec.fields[k])) for k in spec.keys],
-            unique=True,
-        ),
+        *(branch_columns(spec.name) if spec.branch else ()),
+        Index(f"uq_{spec.name}_key", "company_id", *[_key_expr(k, spec.fields[k]) for k in spec.keys], unique=True),
         comment=f"business key: {key_expr}",
     )
     for key, schema in spec.child_schemas().items():
@@ -164,11 +196,14 @@ SPECS = {
             "products",
             S.PRODUCT,
             order=("cCode",),
-            extra={"dAvgCost": "d", "dLastCost": "d"},
+            # cCombinationKey: the sorted "attr=value" list of a variant (set by the service, decision 0041 §3)
+            extra={"dAvgCost": "d", "dLastCost": "d", "cCombinationKey": "s"},
             line_schema=S.PRODUCT_SUPPLIER,
-            children={"conversions": S.PRODUCT_UOM},
+            children={"conversions": S.PRODUCT_UOM, "variant_values": S.PRODUCT_VARIANT_VALUE},
         ),
-        TableSpec("warehouses", S.WAREHOUSE, order=("cCode",)),
+        # the attributes of the variants and their values (decision 0041 §3, migration 0055)
+        TableSpec("item_attributes", S.ITEM_ATTRIBUTE, order=("cCode",), children={"values": S.ITEM_ATTRIBUTE_VALUE}),
+        TableSpec("warehouses", S.WAREHOUSE, order=("cCode",), branch=True),
         TableSpec("locations", S.LOCATION, keys=("cWarehouse", "cCode"), order=("cWarehouse", "iPickSeq", "cCode")),
         # ---- stock (R3)
         TableSpec("stock_params", S.STOCK_PARAM, keys=("cProduct", "cWarehouse")),
@@ -179,6 +214,8 @@ SPECS = {
             keys=("iNo",),
             order=("iNo",),
             extra={"iNo": "i", "dValue": "d", "dAvgCostAfter": "d", "cUser": "s", "dCreated": "ts"},
+            branch=True,
+            branch_from=("cWarehouse", "warehouses"),  # copied from the warehouse at write (reports by branch)
         ),
         TableSpec(
             "stock_counts",
@@ -195,9 +232,30 @@ SPECS = {
             },
             line_schema={**S.COUNT_LINE, "cDescFR": "s", "dDiff": "d"},
             sparse=("dPosted", "dValueDiff", "movements"),
+            branch=True,
         ),
     )
 }
+
+
+# products (migration 0055, decision 0041 §3): a barcode is unique in its company, and so is a combination of values
+# of the variants of one template (plain columns: the service writes the template's code as it is written)
+_products = SPECS["products"].table
+Index(
+    "uq_products_upc",
+    _products.c.company_id,
+    _products.c.upc,
+    unique=True,
+    postgresql_where=_products.c.upc != "",
+)
+Index(
+    "uq_products_variant",
+    _products.c.company_id,
+    _products.c.template,
+    _products.c.combination_key,
+    unique=True,
+    postgresql_where=_products.c.template != "",
+)
 
 
 def register_specs(*specs: TableSpec) -> None:

@@ -287,4 +287,4 @@ def test_stock_card_duplicate_types(card_line):
 def test_stock_card_invalid_type(card_line):
     with pytest.raises(AppError) as e:
         card_line.statement("P1", "W1", "A-1", types=["OUT", "XX"])
-    assert (e.value.code, e.value.field, e.value.status) == ("invalid_choice", "type", 400)
+    assert (e.value.code, e.value.field, e.value.status) == ("invalid_choice", "type", 422)

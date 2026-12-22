@@ -25,7 +25,7 @@ def test_create_reception(client):
 
 def test_reception_number_must_be_numeric(client):
     r = new_reception(client, no="REC-1")
-    assert r.status_code == 400 and r.get_json() == {"error": "numeric", "field": "NoReception"}
+    assert r.status_code == 422 and r.get_json() == {"error": "numeric", "field": "NoReception"}
 
 
 def test_reception_required_fields_and_duplicate(client):

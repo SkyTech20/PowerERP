@@ -1,0 +1,12 @@
+Subject: Réinitialisation de votre mot de passe $product
+
+Bonjour $name,
+
+Une réinitialisation du mot de passe de votre compte $product a été demandée.
+
+Pour choisir un nouveau mot de passe, ouvrez ce lien (valide $hours heures, une seule fois) :
+$link
+
+Si vous n'avez rien demandé, ignorez ce courriel : votre mot de passe ne change pas.
+
+$product

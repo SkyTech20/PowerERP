@@ -170,7 +170,12 @@ def register(app: Flask, c: Container, seed: dict) -> None:
             return "CAD"
         return text(c.get("company_profile").get().get("cCurrency")).upper() or "CAD"
 
-    numbering = c.register("numbering", DocumentNumbering())
+    def doc_prefix(branch_id: int | None = None) -> str:
+        """The doc_prefix of that branch, else of the branch of the work being done (modules/companies registers
+        "branches")."""
+        return c.get("branches").doc_prefix(branch_id) if "branches" in c else ""
+
+    numbering = c.register("numbering", DocumentNumbering(doc_prefix))
     pos = c.register("purchase_orders", PurchaseOrderService(supplier_name, numbering, references))
     recs = c.register("receptions", ReceptionService(supplier_name, pos, company_currency))
     # The TPS / TVQ of a purchase (decision 0023): POs and receptions saved from the screens, POs of the

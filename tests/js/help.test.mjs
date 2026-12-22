@@ -13,7 +13,7 @@ const files = readdirSync(STATIC).filter((f) => /^i18n.*\.js$/.test(f)).sort((a,
 for (const f of files) vm.runInThisContext(readFileSync(join(STATIC, f), "utf-8"), { filename: f });
 globalThis.localStorage = { getItem: () => "en", setItem() {} };
 const H = await import(pathToFileURL(join(STATIC, "js", "screens", "help.js")).href);
-for (const f of ["erp.js", "inventory.js", "production.js", "quality.js", "sales.js"]) await import(pathToFileURL(join(STATIC, "js", "resources", f)).href);
+for (const f of ["erp.js", "inventory.js", "production.js", "quality.js", "sales.js", "crm.js"]) await import(pathToFileURL(join(STATIC, "js", "resources", f)).href);
 const { RES } = await import(pathToFileURL(join(STATIC, "js", "registry.js")).href);
 const { MENU } = await import(pathToFileURL(join(STATIC, "js", "menu.js")).href);
 const U = await import(pathToFileURL(join(STATIC, "js", "helpui.js")).href);

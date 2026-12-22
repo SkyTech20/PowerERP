@@ -3,7 +3,7 @@
 Settings (Administration > Backups, stored in the settings table as JSON under "backup"):
   enabled        run the scheduled backups
   intervalHours  hours between two backups (1 to 720)
-  path           folder of the backup files (created when missing). Refused (400 folder_not_allowed): a network
+  path           folder of the backup files (created when missing). Refused (422 folder_not_allowed): a network
                  path (\\\\server\\share, //server/share), and any folder inside the ERP's own folder except its
                  backups/ folder (the static/ folder is served to the browser: a backup there could be downloaded
                  without a login). docs/decisions/0014.
@@ -37,6 +37,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 from sqlalchemy import text
 
 from powererp import database
+from powererp.core import clock
 from powererp.core.errors import AppError
 
 logger = logging.getLogger(__name__)
@@ -51,15 +52,15 @@ SetSetting = Callable[..., None]
 
 
 class BackupError(AppError):
-    """409 while another backup runs, 500 when pg_dump fails, 400 for the settings."""
+    """409 while another backup runs, 500 when pg_dump fails, 422 for the settings."""
 
     def __init__(self, code: str, field: str | None = None, detail: str | None = None):
-        status = 409 if code == "backup_running" else 500 if code in ("backup_failed", "pg_dump_missing") else 400
+        status = 409 if code == "backup_running" else 500 if code in ("backup_failed", "pg_dump_missing") else 422
         super().__init__(code, field=field, status=status, detail=detail)
 
 
 def _now() -> datetime:
-    return datetime.now(UTC).replace(microsecond=0)
+    return clock.utcnow().replace(microsecond=0)
 
 
 def folder_allowed(path: str, root: Path = ROOT) -> bool:
@@ -223,9 +224,10 @@ class BackupService:
 
     @staticmethod
     def _libpq_target() -> tuple[str, str]:
-        """(URL without password, password) of the ERP database, for pg_dump."""
-        assert database.engine is not None
-        url = database.engine.url
+        """(URL without password, password) of the ERP database, for pg_dump: the owner's connection
+        (ERP_OWNER_DATABASE_URL; the application role sees one company at a time under row-level security)."""
+        assert database.owner_engine is not None
+        url = database.owner_engine.url
         parts = urlsplit(url.render_as_string(hide_password=False).replace("postgresql+psycopg://", "postgresql://"))
         password = unquote(parts.password or "")
         host = parts.hostname or ""
@@ -238,9 +240,9 @@ class BackupService:
         if not self._run_lock.acquire(blocking=False):
             raise BackupError("backup_running")
         try:
-            assert database.engine is not None
+            assert database.owner_engine is not None
             # autocommit: the advisory lock is held by the connection, with no transaction left open during pg_dump
-            with database.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as con:
+            with database.owner_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as con:
                 got = con.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": LOCK_KEY}).scalar()
                 if not got:
                     raise BackupError("backup_running")

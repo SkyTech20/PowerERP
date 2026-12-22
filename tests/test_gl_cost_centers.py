@@ -87,7 +87,7 @@ def test_purchase_lines_check_account_and_cost_center(client):
     client.post("/api/gl-accounts", json={"cCode": "5900", "cDesc": "Entretien", "lRequiresCC": True})
     line = {"cCodeProduit": "A", "dQuantite": "1", "dCoutUnitaire": "10", "cGL": "5900"}
     r = client.post("/api/invoices", json=_inv([line]))
-    assert r.status_code == 400 and r.get_json() == {"error": "cc_required", "field": "lines", "detail": "1: 5900"}
+    assert r.status_code == 422 and r.get_json() == {"error": "cc_required", "field": "lines", "detail": "1: 5900"}
     r = client.post("/api/invoices", json=_inv([{**line, "cCC1": "100", "cCC2": "999"}]))
     assert r.get_json()["error"] == "unknown_cc" and r.get_json()["detail"] == "1: 100-999"
     r = client.post("/api/invoices", json=_inv([{**line, "cGL": "0000"}]))
@@ -101,7 +101,7 @@ def test_purchase_lines_check_account_and_cost_center(client):
 
     rec = {"CodeArticle": "PAP-01", "QuantiteCommandee": "1", "QuantiteRecue": "1", "PrixUnitaire": "1", "cGL": "5900"}
     r = new_reception(client, no="990777", lines=[rec])
-    assert r.status_code == 400 and r.get_json()["error"] == "cc_required"
+    assert r.status_code == 422 and r.get_json()["error"] == "cc_required"
     assert new_reception(client, no="990777", lines=[{**rec, "cCC1": "200"}]).status_code == 201
     r = client.put(
         "/api/receptions/990777",

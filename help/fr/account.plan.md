@@ -1,0 +1,49 @@
+# Mon forfait {#account.plan}
+
+Les forfaits du compte sur le service en ligne : ce qu'ils ouvrent, leurs prix, les limites et vos données. Tous les utilisateurs peuvent consulter cette page; seul un administrateur du compte demande un forfait, exporte les données ou ferme le compte. Rien n'est gratuit : sans forfait actif, seules cette page et l'administration du compte (utilisateurs, rôles, clés d'API, journal d'audit) sont ouvertes.
+
+**Où :** **Mon forfait**, au bas du menu. Un module verrouillé dans le menu (cadenas, *Offert dans le forfait …*) ouvre cette page sur les forfaits qui l'ouvriraient.
+
+## Forfait de l'entreprise et essai gratuit {#account.plan.trial}
+
+Le forfait de l'entreprise courante : *Gratuit* ou l'*Essai* du forfait Opérations, avec la fin de l'essai, ses exécutions IA et les places utilisées. Au forfait Gratuit, un administrateur du compte peut démarrer un **essai gratuit de 30 jours du forfait Opérations**, une fois par entreprise et sans carte (10 places, 2 entrepôts, agents A1 à A6, 30 exécutions IA pour tout l'essai). Une bannière compte les jours et donne un conseil le 7e jour et un rappel les 23e et 28e jours (aussi envoyés par courriel). Sans forfait payant à la fin, l'entreprise revient au Gratuit : les données restent, les fonctions hors du Gratuit passent en lecture et exportation seulement, et les places au-delà de la limite du Gratuit sont suspendues.
+
+## Places {#account.plan.seats}
+
+Affiché quand des membres de l'entreprise ont une place suspendue. Un membre suspendu ne peut plus se connecter; ses données et son historique sont conservés, et il revient quand l'entreprise paie de nouveau. Le propriétaire du compte garde toujours sa place; tant qu'il n'a pas choisi, les membres connectés le plus récemment gardent les autres places.
+
+### Garde une place {#account.plan.keepUserIds}
+
+Cochez les membres qui gardent une place (au plus les places du forfait), puis **Enregistrer les places** : les autres sont suspendus et déconnectés.
+
+## Mes abonnements {#account.plan.subscriptions}
+
+Chaque forfait du compte avec son statut, son prix, sa période et les modules qu'il ouvre. *Actif* : les modules sont ouverts. *Paiement en retard* : encore ouverts pendant quelques jours de grâce. *Suspendu*, *Annulé*, *Expiré* : les modules du forfait sont en **lecture seule** pendant 365 jours (vous pouvez consulter et exporter les données, mais pas les modifier), puis verrouillés; les données restent jusqu'à la suppression du compte.
+
+## Ce que vos forfaits ouvrent {#account.plan.access}
+
+Les modules ouverts en écriture, ceux en lecture seule avec le jour où ils cessent d'être consultables, et les limites des forfaits : combien d'entreprises, d'établissements, d'utilisateurs et de clés d'API le compte utilise et peut avoir. Les limites s'additionnent d'un forfait à l'autre. Au-delà d'une limite (après la fin d'un forfait), ce qui existe continue de fonctionner; en créer un nouveau est refusé (*La limite de vos forfaits est atteinte*).
+
+## Forfaits offerts {#account.plan.available}
+
+Les forfaits que vous pouvez demander, avec les modules qu'ils ouvrent et leurs prix (avant TPS et TVQ). Les forfaits qui ouvrent le module que vous cherchiez sont affichés en premier et signalés.
+
+### Prix {#account.plan.priceId}
+
+La façon dont le forfait est facturé : par mois, par année ou une autre période (un prix annuel a souvent un rabais). Choisissez-en un, puis **Demander ce forfait** : la demande est envoyée, nous activons le forfait et le confirmons par courriel. Un forfait que le compte a déjà est marqué *Abonné*.
+
+## Exporter mes données {#account.plan.export}
+
+Un fichier zip avec toutes les tables d'une entreprise (Excel et JSON), préparé en arrière-plan et conservé 7 jours; la liste montre les exportations et leur bouton **Télécharger** une fois prêtes. Toujours offert, même sans forfait (Loi 25 : vos données vous appartiennent). Une exportation à la fois par compte.
+
+### Entreprise {#account.plan.exportCompany}
+
+L'entreprise dont les données sont exportées (chaque entreprise du compte a ses propres données).
+
+## Fermer le compte {#account.plan.close}
+
+Met fin à tous les forfaits et planifie la suppression de toutes les données du compte, toutes les entreprises comprises, après le délai prévu aux conditions d'utilisation. Exportez d'abord vos données : c'est irréversible. Une confirmation est envoyée par courriel.
+
+### Confirmation {#account.plan.confirm}
+
+Tapez le nom exact du compte pour confirmer.

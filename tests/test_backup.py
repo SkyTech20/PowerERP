@@ -165,7 +165,7 @@ def test_folders_that_cannot_hold_backups(admin, folder, path):
 
     where = path if path.startswith(("\\\\", "//")) else str(ROOT / path)
     r = admin.put("/api/admin/backup", json={"path": where})
-    assert (r.status_code, r.get_json()) == (400, {"error": "folder_not_allowed", "field": "path"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "folder_not_allowed", "field": "path"})
 
 
 def test_the_erp_backups_folder_is_allowed():
@@ -187,7 +187,7 @@ def test_a_saved_folder_now_refused_is_reported_and_not_retried(admin, folder, b
     refused = str(ROOT / "static" / "backups")
     db.set_setting("backup", json.dumps({"enabled": True, "intervalHours": 1, "path": refused, "keep": 3}))
     r = admin.post("/api/admin/backup/run")
-    assert (r.status_code, r.get_json()["error"]) == (400, "folder_not_allowed")
+    assert (r.status_code, r.get_json()["error"]) == (422, "folder_not_allowed")
     status = backup.get_status()
     assert status["lastErrorCode"] == "folder_not_allowed" and refused in status["lastError"]
     assert not backup.due()

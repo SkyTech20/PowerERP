@@ -8,7 +8,11 @@ kept, with its prefix (the first 8 characters after "perp_ak_") for the lists. A
   ERP_LOGIN_IP_MINUTES (decision 0014), its wrong keys get 429 too_many_attempts, and nothing more is written;
 - a valid key over its rate limit (ERP_AGENT_RATE_LIMIT requests per minute, fixed one-minute window kept on the
   key's row, so every process shares it): 429 rate_limited with the seconds to wait;
-- else the request acts as the administrator principal "agent:<name>".
+- else the request acts as the principal "agent:<name>": an administrator with scope "admin" (the default), a service
+  caller with the rules of ERP_API_KEY with scope "services" (docs/decisions/0038: SkyAI in SaaS).
+A key belongs to an account (docs/decisions/0038): its company (companyId, default the request's) and branch (branchId,
+null = the company's main one) are where it works by default; max_agent_keys (the account's limit, SaaS) caps the
+active keys: 409 limit_reached.
 Every request made with a key is kept in agent_key_activity (never a body; secret-looking query values redacted),
 ERP_AGENT_LOG_DAYS days (default 365), then purged.
 
@@ -28,8 +32,10 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Protocol
 from urllib.parse import parse_qsl, urlencode
 
+from powererp.core import clock
 from powererp.core.errors import AppError, NotFound
 from powererp.core.values import business_tz, filter_day, text
+from powererp.modules.auth.service import limit_reached
 
 KEY_PREFIX = "perp_ak_"
 SECRET_LEN = 43  # secrets.token_urlsafe(32): 43 characters
@@ -61,12 +67,13 @@ SECRET_WORDS = {"key", "auth", "sig", "otp", "pin", "hmac", "jwt"}
 # business code of the ERP feeds ("f_cCode", "SupplierCode", "TermCode", "postalCode") and is kept.
 CODE_WORD = "code"
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+SCOPES = ("admin", "services")
 FAILED_EVENT = "agent_key_failed"
 Row = dict[str, Any]
 
 
 def _now() -> datetime:
-    return datetime.now(UTC)
+    return clock.utcnow()
 
 
 def _env_int(name: str, default: int) -> int:
@@ -151,6 +158,9 @@ def view(row: Mapping[str, Any], now: datetime) -> Row:
         "lastUsedAt": _iso(row.get("last_used_at")),
         "lastUsedIp": row.get("last_used_ip"),
         "status": status_of(row, now),
+        "scope": row.get("scope") or "admin",
+        "companyId": row.get("company_id"),
+        "branchId": row.get("branch_id"),
     }
 
 
@@ -168,6 +178,16 @@ def activity_view(row: Mapping[str, Any]) -> Row:
     }
 
 
+def _id(payload: Mapping[str, Any], field: str) -> int | None:
+    """An id of the payload (a positive integer), None when not sent; 422 invalid_value otherwise."""
+    value = payload.get(field)
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise AppError("invalid_value", field)
+    return value
+
+
 def _page_args(args: Mapping[str, Any], default: int) -> tuple[int, int]:
     try:
         size = max(1, min(int(args.get("size") or default), 500))
@@ -180,6 +200,8 @@ def _page_args(args: Mapping[str, Any], default: int) -> tuple[int, int]:
 class Repository(Protocol):
     def exists(self, name: str) -> bool: ...
     def add(self, row: Row) -> Row: ...
+    def place_error(self, company_id: int | None, branch_id: int | None) -> str | None: ...
+    def count_active(self, now: datetime) -> int: ...
     def all(self) -> list[Row]: ...
     def get(self, key_id: int) -> Row | None: ...
     def get_for_update(self, key_id: int) -> Row | None: ...
@@ -200,6 +222,8 @@ class Admission:
     error: str = ""
     status: int = 200
     retry_after: int = 0
+    scope: str = "admin"  # admin, services (docs/decisions/0038)
+    account_id: int | None = None
 
 
 class AgentKeyService:
@@ -211,16 +235,19 @@ class AgentKeyService:
         failed: Callable[[str, str], None],
         throttle: Callable[[], tuple[int, int]],
         now: Callable[[], datetime] = _now,
+        limit: Callable[[], int | None] | None = None,
     ):
         """audit(event, record, details): a security event of the audit log, in the request's transaction;
         failures(ip, since): the failed attempts of an address (audit log); failed(ip, reason): keeps one;
-        throttle(): (attempts, minutes) of the login throttle (decision 0014)."""
+        throttle(): (attempts, minutes) of the login throttle (decision 0014); limit(): max_agent_keys of the
+        request's account (None = unlimited, single tenancy)."""
         self.repo = repo
         self.audit = audit
         self.failures = failures
         self.failed = failed
         self.throttle = throttle
         self.now = now
+        self.limit = limit or (lambda: None)
         self._recorded = 0  # calls recorded by this process: every PURGE_EVERY, the old activity is purged
 
     # ---------------------------------------------------------------- management (a logged-in administrator)
@@ -238,18 +265,35 @@ class AgentKeyService:
         return {"total": len(rows), "page": page, "size": size, "items": rows[start : start + size]}
 
     def create(self, payload: Mapping[str, Any], by: str) -> Row:
-        """A new key {name, expiresAt?: YYYY-MM-DD, the last day it works}: the key itself is in the answer only."""
+        """A new key {name, expiresAt?: YYYY-MM-DD the last day it works, scope?: admin | services, companyId?,
+        branchId?}: the key itself is in the answer only. 422 invalid_choice/scope, unknown_ref/companyId|branchId
+        (not of the account / of that company); 409 duplicate/name, limit_reached/max_agent_keys."""
         name = text(payload.get("name"))
         if not name:
             raise AppError("required", "name")
         if not NAME.fullmatch(name):
             raise AppError("invalid_value", "name")
+        scope = text(payload.get("scope")) or "admin"
+        if scope not in SCOPES:
+            raise AppError("invalid_choice", "scope")
+        company_id, branch_id = _id(payload, "companyId"), _id(payload, "branchId")
+        wrong = self.repo.place_error(company_id, branch_id) if company_id or branch_id else None
+        if wrong:
+            raise AppError("unknown_ref", wrong)
         if self.repo.exists(name):
             raise AppError("duplicate", "name", status=409)
         expires_at = self._expiry(payload.get("expiresAt"))
+        limit = self.limit()
+        if limit is not None and limit >= 0:
+            used = self.repo.count_active(self.now())
+            if used >= limit:
+                raise limit_reached("max_agent_keys", limit, used)
         key = new_key()
         row = self.repo.add(
             {
+                "scope": scope,
+                "company_id": company_id,
+                "branch_id": branch_id,
                 "name": name,
                 "prefix": prefix_of(key),
                 "key_hash": key_hash(key),
@@ -260,12 +304,19 @@ class AgentKeyService:
         )
         out = view(row, self.now())
         self.audit(
-            "agent_key_created", str(row["id"]), {"name": name, "prefix": row["prefix"], "expiresOn": out["expiresOn"]}
+            "agent_key_created",
+            str(row["id"]),
+            {
+                "name": name,
+                "prefix": row["prefix"],
+                "expiresOn": out["expiresOn"],
+                **({"scope": scope} if scope != "admin" else {}),
+            },
         )
         return {**out, "key": key}
 
     def _expiry(self, value: Any) -> datetime | None:
-        """The end of that day (business time zone); empty: never. A day before today: 400 invalid_date."""
+        """The end of that day (business time zone); empty: never. A day before today: 422 invalid_date."""
         day = filter_day(value, "expiresAt")
         if not day:
             return None
@@ -331,11 +382,14 @@ class AgentKeyService:
         window = now.replace(second=0, microsecond=0)
         count = self.repo.touch(key["id"], ip, now, window, LAST_USED_EVERY)
         agent = {"id": key["id"], "name": key["name"], "prefix": key["prefix"]}
+        scope, account_id = str(key.get("scope") or "admin"), key.get("account_id")
         limit = rate_limit()
         if limit and count > limit:
             wait = max(1, int((window + timedelta(minutes=1) - now).total_seconds() + 0.999))
-            return Admission(agent=agent, error="rate_limited", status=429, retry_after=wait)
-        return Admission(agent=agent)
+            return Admission(
+                agent=agent, error="rate_limited", status=429, retry_after=wait, scope=scope, account_id=account_id
+            )
+        return Admission(agent=agent, scope=scope, account_id=account_id)
 
     def find(self, token: str, now: datetime) -> Row | None:
         """The active key whose hash is the token's, else None (unknown, revoked or expired alike)."""

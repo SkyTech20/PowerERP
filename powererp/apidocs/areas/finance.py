@@ -98,11 +98,11 @@ INV_BODY = obj(
     ("cNoFourn", "cNoFacture", "dDateFacture"),
 )
 ACCOUNTING_ERRORS = (
-    "400 unknown_gl/lines",
-    "400 unknown_cc/lines",
-    "400 cc_required/lines",
-    "400 no_department/lines",
-    "400 unknown_project/lines",
+    "422 unknown_gl/lines",
+    "422 unknown_cc/lines",
+    "422 cc_required/lines",
+    "422 no_department/lines",
+    "422 unknown_project/lines",
 )
 
 
@@ -126,7 +126,7 @@ def areas() -> list[Area]:
             },
             ("cCode", "cDesc"),
         ),
-        create_errors=("400 required/cDesc", "409 duplicate/cCode"),
+        create_errors=("422 required/cDesc", "409 duplicate/cCode"),
     )
     cc = crud(
         "/api/cost-centers",
@@ -145,7 +145,7 @@ def areas() -> list[Area]:
             },
             ("cCC1", "cDesc"),
         ),
-        create_errors=("400 no_department/cCC1",),
+        create_errors=("422 no_department/cCC1",),
         delete_errors=("409 in_use", "409 has_sub_departments"),
     )
     dept = [
@@ -222,7 +222,7 @@ def areas() -> list[Area]:
                     "Calculate a purchase order",
                     "The totals and taxes of a PO being edited, without saving it.",
                     body=PO_BODY,
-                    errors=("400 unknown_ref/cSupplierCode", "400 negative/lines"),
+                    errors=("422 unknown_ref/cSupplierCode", "422 negative/lines"),
                 ),
                 Op(
                     "POST /api/purchase-orders",
@@ -231,10 +231,10 @@ def areas() -> list[Area]:
                     status=201,
                     body=PO_BODY,
                     errors=(
-                        "400 required/cSupplierCode",
-                        "400 unknown_ref/cSupplierCode",
-                        "400 invalid_value/cPO",
-                        "400 negative/lines",
+                        "422 required/cSupplierCode",
+                        "422 unknown_ref/cSupplierCode",
+                        "422 invalid_value/cPO",
+                        "422 negative/lines",
                         *ACCOUNTING_ERRORS,
                         "409 duplicate/cPO",
                     ),
@@ -252,8 +252,8 @@ def areas() -> list[Area]:
                     path_params={"cpo": "The PO number."},
                     body=PO_BODY,
                     errors=(
-                        "400 unknown_ref/cSupplierCode",
-                        "400 negative/lines",
+                        "422 unknown_ref/cSupplierCode",
+                        "422 negative/lines",
                         *ACCOUNTING_ERRORS,
                         "409 po_in_use/lines",
                         "409 po_in_use/cSupplierCode",
@@ -294,10 +294,10 @@ def areas() -> list[Area]:
                     status=201,
                     body=REC_BODY,
                     errors=(
-                        "400 unknown_ref/NoBonCommande",
-                        "400 supplier_mismatch/CodeFournisseur",
-                        "400 numeric/NoReception",
-                        "400 positive/dTauxChange",
+                        "422 unknown_ref/NoBonCommande",
+                        "422 supplier_mismatch/CodeFournisseur",
+                        "422 numeric/NoReception",
+                        "422 positive/dTauxChange",
                         "409 duplicate/NoReception",
                     ),
                 ),
@@ -313,7 +313,7 @@ def areas() -> list[Area]:
                     "Changes a reception that is not posted.",
                     path_params={"no": "The reception number."},
                     body=REC_BODY,
-                    errors=("400 unknown_ref/NoBonCommande", "400 supplier_mismatch/CodeFournisseur", "409 posted"),
+                    errors=("422 unknown_ref/NoBonCommande", "422 supplier_mismatch/CodeFournisseur", "409 posted"),
                 ),
                 Op(
                     "DELETE /api/receptions/<no>",
@@ -336,10 +336,10 @@ def areas() -> list[Area]:
                     "A posted reception cannot change.",
                     path_params={"no": "The reception number."},
                     errors=(
-                        "400 lot_required/cLot",
-                        "400 serial_required/cSerial",
-                        "400 unknown_ref",
-                        "400 blocked_location",
+                        "422 lot_required/cLot",
+                        "422 serial_required/cSerial",
+                        "422 unknown_ref",
+                        "422 blocked_location",
                         "409 posted",
                     ),
                 ),
@@ -370,10 +370,10 @@ def areas() -> list[Area]:
                         P("inv", "The id of the invoice being edited.", type="integer"),
                     ),
                     errors=(
-                        "400 required/cNoCommAch",
-                        "400 unknown_ref/cNoCommAch",
-                        "400 unknown_reception/iNoReception",
-                        "400 reception_po/iNoReception",
+                        "422 required/cNoCommAch",
+                        "422 unknown_ref/cNoCommAch",
+                        "422 unknown_reception/iNoReception",
+                        "422 reception_po/iNoReception",
                     ),
                 ),
                 Op(
@@ -390,13 +390,13 @@ def areas() -> list[Area]:
                     status=201,
                     body=INV_BODY,
                     errors=(
-                        "400 required/cNoFourn",
-                        "400 unknown_ref/cNoCommAch",
-                        "400 supplier_mismatch/cNoFourn",
-                        "400 unknown_reception/lines",
-                        "400 reception_supplier/lines",
-                        "400 reception_po/lines",
-                        "400 invalid_choice/cStatut",
+                        "422 required/cNoFourn",
+                        "422 unknown_ref/cNoCommAch",
+                        "422 supplier_mismatch/cNoFourn",
+                        "422 unknown_reception/lines",
+                        "422 reception_supplier/lines",
+                        "422 reception_po/lines",
+                        "422 invalid_choice/cStatut",
                         *ACCOUNTING_ERRORS,
                         "409 reception_invoiced/lines",
                         "409 match_failed/lines",
@@ -415,7 +415,7 @@ def areas() -> list[Area]:
                     "adjusted). A posted invoice cannot change.",
                     body=INV_BODY,
                     errors=(
-                        "400 invalid_choice/cStatut",
+                        "422 invalid_choice/cStatut",
                         *ACCOUNTING_ERRORS,
                         "409 invalid_transition/cStatut",
                         "409 match_failed/lines",
@@ -467,7 +467,7 @@ def areas() -> list[Area]:
                     "a tax code",
                     "tax codes",
                     description="A tax code and its rates (`lines`: a rate from a start date).",
-                    create_errors=("400 required/lines", "400 invalid_dates/lines"),
+                    create_errors=("422 required/lines", "422 invalid_dates/lines"),
                 ),
                 *crud(
                     "/api/tax-groups",
@@ -476,7 +476,7 @@ def areas() -> list[Area]:
                     "tax groups",
                     description="A tax group: its tax codes, in order (`lines`), and its treatment (taxable, "
                     "zero-rated, exempt).",
-                    create_errors=("400 unknown_ref/lines",),
+                    create_errors=("422 unknown_ref/lines",),
                 ),
                 Op(
                     "GET /api/tax-groups/<code>/calc",
@@ -487,7 +487,7 @@ def areas() -> list[Area]:
                         P("amount", "The amount before taxes.", type="number", required=True),
                         P("date", "The day of the rates.", type="date"),
                     ),
-                    errors=("400 no_tax_rate/lines",),
+                    errors=("422 no_tax_rate/lines",),
                 ),
             ],
             examples=taxes,

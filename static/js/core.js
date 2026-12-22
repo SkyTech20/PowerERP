@@ -130,24 +130,68 @@ export function money(v, cur) {
 export const round2 = (v) => roundHalfUp(v, 2);
 export const fmtInt = (v) => new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA").format(v || 0);
 
+// ------------------------------------------------------------------ Company / branch of this tab (decision 0038)
+// The company and branch the tab works in: sent with every call (X-Company / X-Branch) and kept in the tab's
+// sessionStorage, so two tabs can work in two branches. null: no header (single-tenant server, or before the first
+// /api/auth/me): the server picks the user's default branch.
+const CONTEXT_KEY = "erp.context";
+export let apiContext = null; // { companyId, branchId }
+try {
+  const c = JSON.parse(sessionStorage.getItem(CONTEXT_KEY) || "null");
+  if (c && c.companyId != null) apiContext = { companyId: c.companyId, branchId: c.branchId == null ? null : c.branchId };
+} catch (e) { /* storage unavailable or unreadable: no context */ }
+export function setApiContext(c) {
+  apiContext = c && c.companyId != null ? { companyId: c.companyId, branchId: c.branchId == null ? null : c.branchId } : null;
+  try {
+    if (apiContext) sessionStorage.setItem(CONTEXT_KEY, JSON.stringify(apiContext));
+    else sessionStorage.removeItem(CONTEXT_KEY);
+  } catch (e) { /* storage unavailable: kept in memory only */ }
+}
+// The headers of the context (none without one)
+export function contextHeaders(c = apiContext) {
+  const h = {};
+  if (c && c.companyId != null) h["X-Company"] = String(c.companyId);
+  if (c && c.companyId != null && c.branchId != null) h["X-Branch"] = String(c.branchId);
+  return h;
+}
+// An error's detail as text (a toast adds it in brackets): the limit of a plan { limit, used } as "used / limit", the
+// plans of an upgrade, the reason of a read-only mode
+export function detailText(code, detail) {
+  if (detail == null || typeof detail !== "object") return detail;
+  if (code === "limit_reached" && "limit" in detail) return `${detail.used} / ${detail.limit}`;
+  // the plan's monthly allowance (decision 0040 §6) and the plans that open a feature (§7)
+  if (code === "quota_exhausted" && "limit" in detail) return `${detail.used} / ${detail.limit}`;
+  if (code === "upgrade_required" && Array.isArray(detail.plans)) return detail.plans.join(", ");
+  if (code === "module_read_only" && detail.reason) return t("plan.reason." + detail.reason);
+  if (code === "module_requires" && detail.module) return `${detail.module} → ${detail.requires}`;
+  if (Array.isArray(detail)) return detail.map((d) => (d && typeof d === "object" ? Object.values(d).join(" ") : String(d))).join(", ");
+  return Object.values(detail).join(" ");
+}
+
 // ------------------------------------------------------------------ API
 export async function api(path, opts) {
   opts = opts || {};
+  const sent = apiContext;
   const res = await fetch(API + path, {
     method: opts.method || "GET",
     // X-Requested-With: the server refuses a change sent with the session cookie without it (CSRF)
-    headers: Object.assign({ "X-Requested-With": "PowerERP" }, opts.body ? { "Content-Type": "application/json" } : {}),
+    headers: Object.assign({ "X-Requested-With": "PowerERP" }, contextHeaders(sent), opts.body ? { "Content-Type": "application/json" } : {}),
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   let data = null;
   try { data = await res.json(); } catch (e) { /* empty body */ }
-  if (res.status === 401 && !opts.noAuthRedirect) onUnauthorized();
+  if (res.status === 401 && !opts.noAuthRedirect) { setApiContext(null); onUnauthorized(); }
   if (!res.ok) {
     const err = new Error((data && data.error) || "generic");
     err.code = (data && data.error) || "generic";
     err.field = data && data.field;
     err.status = res.status;
-    err.detail = data && data.detail;
+    err.info = data && data.detail; // as the server sent it (an object for limit_reached: { limit, used })
+    err.detail = detailText(err.code, err.info);
+    // the company / branch of this tab is no longer the user's (removed, deactivated): forget it, the app reloads
+    // the user's own context (no retry here: a change must never land in another company)
+    if (res.status === 403 && err.code === "context_forbidden" && sent) { setApiContext(null); onContextLost(err); }
+    if (res.status === 403 && err.code === "policy_acceptance_required") onPolicyRequired(err.info, err);
     throw err;
   }
   return data;
@@ -256,3 +300,10 @@ export function setLangValue(l) { lang = l; }
 // what api() does on a 401: login.js sets it to showLogin (a callback, so core.js imports no screen)
 export let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
+// what api() does on a 403 context_forbidden (the tab's company / branch was refused): context.js reloads the user
+export let onContextLost = () => {};
+export function setContextLostHandler(fn) { onContextLost = fn; }
+// what api() does on a 403 policy_acceptance_required (decision 0038 §4b): the blocking "accept the new version"
+// page sets it (fn(detail: [{ policy, version }], err)); nothing by default
+export let onPolicyRequired = () => {};
+export function setPolicyRequiredHandler(fn) { onPolicyRequired = fn; }

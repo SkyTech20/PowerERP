@@ -59,6 +59,7 @@
         <button type="button" class="tool-btn menu-toggle" id="menuToggle" data-i18n-aria="app.navOpen" aria-expanded="false" aria-controls="sideNav"><span data-icon="menu" data-size="22"></span></button>
         <a class="topbar-brand" href="#/"><img src="assets/brand/icon.svg" alt="Power ERP" width="30" height="30"></a>
         <div class="topbar-spacer"></div>
+        <div class="ctx-bar" id="ctxBar" hidden></div>
         <div class="lang-switch top-lang" role="group" data-i18n-aria="app.language">
           <button type="button" data-lang="en">EN</button>
           <button type="button" data-lang="fr">FR</button>
@@ -74,6 +75,7 @@
 
       <main class="content">
         <div class="demo-banner"><span class="accent-dot" aria-hidden="true"></span><span data-i18n="app.demoBanner"></span></div>
+        <div class="alert account-banner" id="accountBanner" role="status" hidden></div>
         <div id="view"></div>
       </main>
     </div>
@@ -122,6 +124,9 @@
   <script src="assets/i18n-sales.js"></script>
   <script src="assets/i18n-access.js"></script>
   <script src="assets/i18n-help.js"></script>
+  <script src="assets/i18n-platform.js"></script>
+  <script src="assets/i18n-onboarding.js"></script>
+  <script src="assets/i18n-crm.js"></script>
   <script type="module" src="assets/js/main.js"></script>
 </body>
 </html>

@@ -1,0 +1,12 @@
+Subject: Confirmez votre adresse courriel pour $product
+
+Bonjour $name,
+
+Merci de votre inscription à $product pour $company.
+
+Pour confirmer votre adresse courriel et créer votre compte, ouvrez ce lien (valide $hours heures) :
+$link
+
+Si vous ne vous êtes pas inscrit, ignorez ce courriel : aucun compte ne sera créé.
+
+$product

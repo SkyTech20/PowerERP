@@ -62,14 +62,17 @@ def test_every_import_points_to_an_existing_export():
 
 
 def _messages():
-    """The keys of the English and French texts, from every translation file."""
+    """The keys of the English and French texts, from every translation file (English or French block first)."""
     keys = {"en": set(), "fr": set()}
     for path in sorted(STATIC.glob("i18n*.js")):
         text = path.read_text(encoding="utf-8")
-        split = re.search(r"^\s*(?:Object\.assign\(I\.fr, \{|fr: \{)", text, re.M)
-        assert split, path.name
-        keys["en"] |= set(re.findall(r'^\s*"([\w.]+)":', text[: split.start()], re.M))
-        keys["fr"] |= set(re.findall(r'^\s*"([\w.]+)":', text[split.start() :], re.M))
+        fr = re.search(r"^\s*(?:Object\.assign\(I\.fr, \{|fr: \{)", text, re.M)
+        en = re.search(r"^\s*(?:Object\.assign\(I\.en, \{|en: \{)", text, re.M)
+        assert fr, path.name
+        first, second = ("fr", "en") if en and fr.start() < en.start() else ("en", "fr")
+        cut = (en if first == "fr" else fr).start()
+        keys[first] |= set(re.findall(r'^\s*"([\w.-]+)":', text[:cut], re.M))
+        keys[second] |= set(re.findall(r'^\s*"([\w.-]+)":', text[cut:], re.M))
     return keys
 
 

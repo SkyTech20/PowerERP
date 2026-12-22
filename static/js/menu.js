@@ -1,13 +1,32 @@
 /* PowerERP: The sidebar menu, the shell around it (collapse, phone drawer) and the static texts of the page. */
 import { $, $$, esc, lang, t, toast } from "./core.js";
 import { icon } from "./icons.js";
-import { MENU, activeMenuEntry, currentPath, usable } from "./routes.js";
-import { isAdmin } from "./state.js";
+import { renderContextBar } from "./context.js";
+import { MENU, activeMenuEntry, currentPath, itemState, lockTarget, planOf, planRoute, topShown } from "./routes.js";
+import { isAdmin, isPlatform, noPlan, plansFor, readOnlyModules, upgradePlansOf } from "./state.js";
 import { isNavCollapsed, setNavCollapsed } from "./theme.js";
 
 // The menu entries and the permission helpers live in routes.js (a leaf module: no import cycle); kept here too
 // for the modules and tests that import them from the menu.
 export { MENU, canOn, menuItemOf, usable } from "./routes.js";
+
+// A locked entry (no plan of the account opens its module): which public plans would ("Available in plan X")
+export function lockedText(mod) {
+  const names = plansFor(mod).map((p) => p.name || p.code).filter(Boolean);
+  return names.length ? t("plan.availableIn", { plans: names.join(", ") }) : t("plan.notInPlans");
+}
+// A menu entry the company's plan does not open (decision 0040): "Upgrade needed: Équipe", from the capabilities;
+// without them, the 0038 text of its module
+export function lockedTextOf(i) {
+  const names = upgradePlansOf(i.k).map((p) => p.name || p.code).filter(Boolean);
+  return names.length ? t("plan.upgradeNeeded", { plans: names.join(", ") }) : lockedText(planOf(i));
+}
+// A read-only entry (its plan ended): the badge, with until when it stays readable
+export function readOnlyBadge(mod) {
+  const until = (readOnlyModules()[mod] || {}).until;
+  const tipText = until ? t("plan.readOnlyUntil", { d: until }) : t("plan.readOnlyTip");
+  return `<span class="badge warn nav-badge" title="${esc(tipText)}">${esc(t("plan.readOnly"))}</span>`;
+}
 
 // ------------------------------------------------------------------ Menu
 // The open groups of the sidebar. Nothing is kept between page loads: a page opens with only the group of the screen
@@ -56,19 +75,31 @@ export function renderSidebar() {
   if (activeGroup) lastActiveGroup = activeGroup;
   const entry = (m) => {
     if (m.sep) return `<div class="nav-label">${esc(t("app.modules"))}</div>`;
-    if (m.route) return topLink(m, isActive(m.route));
-    const enabled = m.items.some(usable);
-    // a role sees only what it may open; the administrator also sees the modules still to come (locked)
-    if (!enabled && !isAdmin()) return "";
+    if (m.route) return topShown(m) ? topLink(m, isActive(m.route)) : "";
+    if (m.platform && !isPlatform()) return "";
+    const states = m.items.map(itemState);
+    const enabled = states.some((s) => s === "open" || s === "read");
+    const locked = states.some((s) => s === "locked");
+    // a role sees only what it may open (and what a plan would open); the administrator also sees the modules still
+    // to come (disabled), except when the account has no plan at all (only the account area is shown)
+    const showAll = isAdmin() && !noPlan();
+    if (!enabled && !locked && !showAll) return "";
     let hasActive = false;
-    const sub = m.items.filter((i) => isAdmin() || usable(i)).map((i) => {
-      if (usable(i)) {
+    const sub = m.items.map((i, n) => {
+      const st = states[n];
+      const k = typeof i === "object" ? i.k : i;
+      const name = `<span class="nav-text">${esc(t("menu." + k))}</span>`;
+      if (st === "open" || st === "read") {
         const on = isActive(i.route);
         hasActive = hasActive || on;
-        return `<a class="nav-link ${on ? "active" : ""}" href="#${i.route}"${on ? ' aria-current="page"' : ""}><span class="nav-text">${esc(t("menu." + i.k))}</span><span class="nav-dot" aria-hidden="true"></span></a>`;
+        return `<a class="nav-link ${on ? "active" : ""}" href="#${i.route}"${on ? ' aria-current="page"' : ""}>${name}${st === "read" ? readOnlyBadge(planOf(i)) : ""}<span class="nav-dot" aria-hidden="true"></span></a>`;
       }
-      const k = typeof i === "object" ? i.k : i;
-      return `<span class="nav-link disabled" aria-disabled="true" title="${esc(t("app.menuUnavailable"))}"><span class="nav-text">${esc(t("menu." + k))}</span><span class="lock">${icon("lock", 14)}</span></span>`;
+      if (st === "locked") {
+        const why = lockedTextOf(i);
+        return `<a class="nav-link locked" href="#${planRoute(lockTarget(i))}" title="${esc(why)}">${name}<span class="sr-only"> (${esc(why)})</span><span class="lock" aria-hidden="true">${icon("lock", 14)}</span></a>`;
+      }
+      if (st === "hidden" || !showAll) return "";
+      return `<span class="nav-link disabled" aria-disabled="true" title="${esc(t("app.menuUnavailable"))}">${name}<span class="lock">${icon("lock", 14)}</span></span>`;
     }).join("");
     const label = esc(t("menu." + m.k));
     return `<details class="nav-group ${enabled ? "" : "dimmed"}" data-group="${m.k}" ${openGroups.has(m.k) ? "open" : ""}>
@@ -95,6 +126,7 @@ export function renderSidebar() {
   });
   $$(".nav-link.disabled", nav).forEach((el) => el.addEventListener("click", () => toast(t("app.unavailable"))));
   $$("a.nav-link", nav).forEach((el) => el.addEventListener("click", closeNav));
+  renderContextBar();
 }
 
 // ------------------------------------------------------------------ Shell: collapse on desktop, drawer on a phone

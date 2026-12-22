@@ -97,7 +97,7 @@ def test_quality_in_the_stock(maple):
         if i["cStatus"] == "draft" and i["cCustomer"] == "LAURENTIAN-HOTELS"
     )
     r = maple.post(f"/api/sales-invoices/{draft['iNo']}/post")
-    assert (r.status_code, r.get_json()["error"]) == (400, "insufficient_released")
+    assert (r.status_code, r.get_json()["error"]) == (422, "insufficient_released")
     other = next(
         i
         for i in _items(maple, "/api/sales-invoices")

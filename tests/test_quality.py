@@ -90,7 +90,7 @@ def test_when_only_held_lots_are_left_the_sale_says_so(client, bread):
         assert _status(client, r["cLot"], "on_hold").status_code == 200
     no = _invoice(client, "5")
     r = client.post(f"/api/sales-invoices/{no}/post")
-    assert r.status_code == 400
+    assert r.status_code == 422
     assert r.get_json()["error"] == "insufficient_released"
 
 

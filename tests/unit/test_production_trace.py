@@ -116,7 +116,7 @@ def test_unknown_lot_and_lots_lookup():
         s.trace("A", "")
         raise AssertionError("no error")
     except AppError as e:
-        assert (e.code, e.field, e.status) == ("required", "cLot", 400)  # no lot: required, not an unknown lot
+        assert (e.code, e.field, e.status) == ("required", "cLot", 422)  # no lot: required, not an unknown lot
     try:
         s.trace("A", "NOPE")
         raise AssertionError("no error")

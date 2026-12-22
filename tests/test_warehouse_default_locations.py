@@ -10,11 +10,11 @@ def error(r):
 
 def test_the_warehouse_locations_must_be_of_their_type(client):
     r = client.put("/api/warehouses/ENT-01", json={"cReceivingLoc": "A-01-01-A"})
-    assert error(r) == (400, "wrong_location_type", "cReceivingLoc")
+    assert error(r) == (422, "wrong_location_type", "cReceivingLoc")
     r = client.put("/api/warehouses/ENT-01", json={"cShippingLoc": "REC-01"})
-    assert error(r) == (400, "wrong_location_type", "cShippingLoc")
+    assert error(r) == (422, "wrong_location_type", "cShippingLoc")
     r = client.put("/api/warehouses/ENT-01", json={"cReceivingLoc": "NOPE"})
-    assert error(r) == (400, "unknown_ref", "cReceivingLoc")
+    assert error(r) == (422, "unknown_ref", "cReceivingLoc")
     r = client.put("/api/warehouses/ENT-01", json={"cReceivingLoc": "rec-01", "cShippingLoc": "exp-01"})
     assert r.status_code == 200
     assert (r.get_json()["cReceivingLoc"], r.get_json()["cShippingLoc"]) == ("REC-01", "EXP-01")
@@ -25,11 +25,11 @@ def test_a_blocked_or_inactive_location_is_refused(client):
         body = {"cWarehouse": "ENT-01", "cCode": code, "cType": "receiving", "lBlocked": blocked, "lActive": active}
         assert client.post("/api/locations", json=body).status_code == 201
         r = client.put("/api/warehouses/ENT-01", json={"cReceivingLoc": code})
-        assert error(r) == (400, "blocked_location", "cReceivingLoc")
+        assert error(r) == (422, "blocked_location", "cReceivingLoc")
     body = {"cWarehouse": "ENT-01", "cCode": "EXP-02", "cType": "shipping", "lBlocked": True, "lActive": True}
     assert client.post("/api/locations", json=body).status_code == 201
     assert error(client.put("/api/warehouses/ENT-01", json={"cShippingLoc": "EXP-02"})) == (
-        400,
+        422,
         "blocked_location",
         "cShippingLoc",
     )
@@ -103,7 +103,7 @@ def test_old_data_a_wrong_location_can_still_be_edited(client):
     r = client.put("/api/locations/ENT-01/A-01-01-A", json={"cDescription": "Old dock"})
     assert r.status_code == 200 and r.get_json()["cDescription"] == "Old dock"
     r = client.put("/api/warehouses/ENT-01", json={"cNameEN": "Main"})
-    assert error(r) == (400, "wrong_location_type", "cReceivingLoc")
+    assert error(r) == (422, "wrong_location_type", "cReceivingLoc")
 
 
 def test_a_warehouse_is_deleted_with_its_locations(client):

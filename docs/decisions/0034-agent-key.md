@@ -1,6 +1,6 @@
 # 0034 - Agent Keys: named administrator API keys, managed by a logged-in administrator, every call logged
 
-- **Status:** Accepted. Supersedes in part 0005 (its rejected "second, administrator API key")
+- **Status:** Accepted. Supersedes in part 0005 (its rejected "second, administrator API key"). Superseded in part by 0038 (an Agent Key belongs to an account and a company)
 - **Date:** 2026-12-21
 - **Decided by:** user (client request "Agent Key" with full administrative access, securely managed, activity
   logged; one key per agent; destructive operations allowed and logged; on 2026-12-21, after the security review: a

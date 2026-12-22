@@ -79,7 +79,7 @@ def test_a_count_line_twice_is_refused(client):
     c = client.post("/api/stock-counts", json={"cWarehouse": "ENT-01", "cProductPrefix": "CLAV-SF"}).get_json()
     twice = [c["lines"][0], {**c["lines"][0], "cLocation": c["lines"][0]["cLocation"].lower()}]
     r = client.put(f"/api/stock-counts/{c['iNo']}", json={"lines": twice})
-    assert r.status_code == 400 and (r.get_json()["error"], r.get_json()["field"]) == ("duplicate", "lines")
+    assert r.status_code == 422 and (r.get_json()["error"], r.get_json()["field"]) == ("duplicate", "lines")
     neg = client.put(f"/api/stock-counts/{c['iNo']}", json={"lines": [{**c["lines"][0], "dQtyCounted": "-1"}]})
     assert neg.get_json()["error"] == "negative"
 
@@ -150,7 +150,7 @@ def test_a_manual_movement_is_always_man_and_not_before_the_last_count(client):
     client.put(f"/api/stock-counts/{c['iNo']}", json={"lines": lines})
     assert client.post(f"/api/stock-counts/{c['iNo']}/post").status_code == 200
     r = mv(client, dDate="2026-10-14")
-    assert r.status_code == 400 and r.get_json()["error"] == "before_count"
+    assert r.status_code == 422 and r.get_json()["error"] == "before_count"
     assert mv(client, dDate="2026-10-15").status_code == 201
     assert mv(client, cWarehouse="ENT-02", cLocation="", dDate="2026-10-01").status_code == 201  # not counted
 

@@ -2,6 +2,8 @@
 discounts, V3 invoices (draft), V4 posting (the stock goes out), V5 printing FR / EN, V6 credit notes.
 
 V1: /api/customers (ship-to addresses and contacts as child lists), lookups customers and customer_terms;
+    customers v2 (docs/decisions/0041 section 2.2): GET /api/v1/customers/duplicates?email=&name=&exclude= (the
+    possible duplicates, a warning), GET /api/v1/customers/next-code (the preview of the automatic code);
     GET /api/company (the header of the invoices, with the GST / QST numbers of the tax codes),
     PUT /api/admin/company (administrators).
     GET /api/company/logo (the logo as a PNG, 404 without one), PUT /api/admin/company/logo ({"cLogo": data URL};
@@ -14,6 +16,9 @@ V4: POST /api/sales-invoices/<no>/check (what posting would do: problems, stock 
 V5: GET /api/sales-invoices/<no>/print?lang=fr|en: the invoice to print (HTML), in its language by default.
 V6: credit notes: sales invoices of cType "credit"; POST /api/sales-invoices/<no>/credit makes one from a posted
     invoice (every line still creditable); then saved, checked, posted and printed like an invoice.
+Sales v2 W0 (decision 0041 §7, §11): /api/v1/currencies and /api/v1/payment-terms (money.py); the invoices round the
+    tax of each line (calc.py), carry cCurrency, dDueDate (set when posted) and iVersion: GET / PUT of a draft answer
+    its ETag, and PUT, DELETE and POST .../post take If-Match (or iVersion in the body): 409 stale_version.
 
 Sales never changes the stock directly: the invoices will post movements through the stock service of the
 container (c.get("stock").add(...) with cDocType "SO"), so every stock rule applies to them.
@@ -25,18 +30,25 @@ from datetime import date
 
 from flask import Blueprint, Flask, Response, jsonify, render_template, request
 
+from powererp import schemas as S
 from powererp.container import Container
+from powererp.core import tenant
 from powererp.core.errors import AppError, NotFound
-from powererp.core.http import json_payload
+from powererp.core.http import if_match, json_payload, versioned
+from powererp.core.idempotency import idempotent
+from powererp.core.record_scope import current_record_scope
 from powererp.core.security import current_username
+from powererp.core.values import text
 from powererp.modules.common.crud import register_crud_routes
 from powererp.modules.common.registry import label_lookup
-from powererp.store import store
+from powererp.store import ci, store
 
 from . import printing
 from .company import CompanyProfileService
 from .customers import CustomerService
+from .customers_repository import CustomerStore
 from .invoices import CREDIT_PREFIX, CREDIT_SEQUENCE, DRAFT_SEQUENCE, INVOICE_SEQUENCE, SalesInvoiceService
+from .money import CurrencyService, PaymentTermService, standard_currencies, standard_terms
 from .pricing import PriceListService, PriceResolver
 from .repository import InvoiceRepository
 
@@ -49,15 +61,43 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     products, categories, converter = c.get("products"), c.get("categories"), c.get("unit_converter")
     plist_refs = {"products": products.find, "categories": categories.find, "converter": converter}
     price_lists = c.register("price_lists", PriceListService(store("price_lists"), plist_refs, c.get("references")))
+
+    def company_profile_row() -> dict:
+        return c.get("company_profile").get()
+
+    def code_format() -> tuple[str, int]:
+        p = company_profile_row()
+        return (p.get("cCustomerPrefix") or S.CUSTOMER_PREFIX), int(p.get("iCustomerDigits") or S.CUSTOMER_DIGITS)
+
     refs = {
         "tax_groups": c.get("tax_groups").find,
         "warehouses": c.get("warehouses").find,
         "price_lists": price_lists.find,
+        # customers v2 (docs/decisions/0041 section 2.2); the CRM teams give the "team" scope when they exist
+        "record_scope": lambda: current_record_scope(c.get("crm_teams").teams_of if "crm_teams" in c else None),
+        "company_currency": lambda: company_profile_row().get("cCurrency") or "CAD",
+        "currency_in_use": lambda code: c.get("sales_invoices").repo.uses("cCustomer", code),
+        "numbering": c.get("numbering"),
+        "code_format": code_format,
     }
-    customers = c.register("customers", CustomerService(store("customers"), refs, c.get("references")))
+    customer_store = CustomerStore(refs["company_currency"])
+    if "usage" in c:  # the plan's limit of active contacts (decision 0040 §6; the seed's scratch app has no usage)
+        refs["contacts_limit"] = lambda adding: c.get("usage").check_limit(tenant.company_id(), "contacts", adding)
+        c.get("usage").register_counter("contacts", customer_store.active_contacts)
+    customers = c.register("customers", CustomerService(customer_store, refs, c.get("references")))
     price_lists.customers_of = customers.using_price_list
     pricing = c.register("pricing", PriceResolver(price_lists, customers, products, categories, converter))
     register_crud_routes(bp, "customers", "customers", customers, SEARCH)
+
+    @bp.route("/api/v1/customers/duplicates")
+    def customer_duplicates():
+        a = request.args
+        return jsonify(customers.duplicates(a.get("email", ""), a.get("name", ""), a.get("exclude", "")))
+
+    @bp.route("/api/v1/customers/next-code")
+    def customer_next_code():
+        return jsonify({"cCode": customers.next_code()})
+
     register_crud_routes(bp, "price-lists", "price_lists", price_lists, ("cCode", "cDescFR", "cDescEN"))
 
     @bp.route("/api/pricing")
@@ -75,6 +115,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         )
 
     company = c.register("company_profile", CompanyProfileService(store("company_profile"), c.get("tax_codes").list))
+    _register_money(bp, c, customers)
 
     @bp.route("/api/company")
     def company_profile():
@@ -103,7 +144,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     _register_invoices(bp, c, customers, pricing, seed.get("sales_invoices", []))
 
     lookups = c.get("lookups")
-    lookups.register("customers", label_lookup(customers, ("cName",), keep=lambda r: r.get("lActive")))
+    lookups.register("customers", customers.lookup)  # the caller's record scope
     lookups.register("customer_terms", customers.terms_lookup)
     lookups.register("customer_addresses", lambda args: customers.addresses_lookup(args.get("customer", "")))
     lookups.register(
@@ -116,6 +157,21 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     lifecycle.add(price_lists.repo, "price_lists", seed.get("price_lists", []))
     lifecycle.add(customers.repo, "customers", seed.get("customers", []))
     app.register_blueprint(bp)
+
+
+def _register_money(bp: Blueprint, c: Container, customers: CustomerService) -> None:
+    """The currencies and payment terms (decision 0041 §7): new routes, so under /api/v1 only (§11.1)."""
+    references = c.get("references")
+    currencies = c.register("currencies", CurrencyService(store("currencies"), references))
+    terms = c.register("payment_terms", PaymentTermService(store("payment_terms"), references))
+    register_crud_routes(bp, "v1/currencies", "currencies", currencies, ("cCode", "cDescFR", "cDescEN"))
+    register_crud_routes(bp, "v1/payment-terms", "payment_terms", terms, ("cCode", "cDescFR", "cDescEN"))
+    references.register(
+        "payment_term", lambda code: customers.repo.exists(lambda col: [ci(col["cTermCode"]) == text(code).lower()])
+    )
+    lifecycle = c.get("lifecycle")
+    lifecycle.add(currencies.repo, "currencies", standard_currencies(), clear_to=standard_currencies)
+    lifecycle.add(terms.repo, "payment_terms", standard_terms(), clear_to=standard_terms)
 
 
 INVOICE_SEARCH = ("iNo", "cInvoiceNo", "cOrigInvoice", "cCustomer", "cCustomerName", "cCustomerPO", "dDate")
@@ -141,6 +197,16 @@ def _register_invoices(
         # the accounting of the lines (docs/decisions/0026): the empty ones from the product, then checked
         "fill_accounts": c.get("line_accounts").fill if "line_accounts" in c else None,
         "check_lines": c.get("accounting_check").lines if "accounting_check" in c else None,
+        # the money of the documents (decision 0041 §7): decimals of a currency, the company's, the due dates
+        "currency_decimals": c.get("currencies").decimals,
+        "company_currency": lambda: c.get("company_profile").get().get("cCurrency") or "CAD",
+        "payment_terms": c.get("payment_terms"),
+        # the plan's meter of issued invoices (decision 0040 §6): one unit at the post, in its transaction
+        "usage": (
+            (lambda meter, request_id, **kw: c.get("usage").consume(tenant.company_id(), meter, request_id, **kw))
+            if "usage" in c
+            else None
+        ),
     }
     numbering = c.get("numbering")
     invoices = c.register(
@@ -150,6 +216,9 @@ def _register_invoices(
 
     # The stock card links a sales movement (its document number is the invoice / credit note number) to its invoice
     c.get("stock").document_ids["SO"] = invoices.repo.document_ids
+    references = c.get("references")
+    references.register("currency", lambda code: invoices.repo.uses("cCurrency", code))
+    references.register("payment_term", lambda code: invoices.repo.uses("cTermCode", code))
 
     @bp.route("/api/sales-invoices", methods=["GET", "POST"])
     def sales_invoices():
@@ -161,11 +230,11 @@ def _register_invoices(
     def sales_invoice(no):
         inv = invoices.get(no)
         if request.method == "GET":
-            return jsonify(inv)
+            return versioned(inv)
         if request.method == "DELETE":
-            invoices.delete(no)
+            invoices.delete(no, if_match())
             return jsonify({"ok": True})
-        return jsonify(invoices.update(no, json_payload()))
+        return versioned(invoices.update(no, json_payload(), if_match()))
 
     @bp.route("/api/sales-invoices/calc", methods=["POST"])
     @bp.route("/api/sales-invoices/<int:no>/calc", methods=["POST"])
@@ -173,6 +242,7 @@ def _register_invoices(
         return jsonify(invoices.preview(json_payload(), no))
 
     @bp.route("/api/sales-invoices/<int:no>/credit", methods=["POST"])
+    @idempotent  # a retry with the same Idempotency-Key answers the same draft (decision 0042)
     def sales_invoice_credit(no):
         return jsonify(invoices.credit_from(no)), 201
 
@@ -191,7 +261,7 @@ def _register_invoices(
 
     @bp.route("/api/sales-invoices/<int:no>/post", methods=["POST"])
     def sales_invoice_post(no):
-        return jsonify(invoices.post(no))
+        return versioned(invoices.post(no, if_match()))
 
     lifecycle = c.get("lifecycle")
     lifecycle.add(invoices.repo, "sales_invoices", demo)

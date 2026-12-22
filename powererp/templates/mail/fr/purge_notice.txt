@@ -1,0 +1,9 @@
+Subject: $account : vos données seront supprimées le $date
+
+Bonjour,
+
+Personne ne s'est connecté au compte $account depuis longtemps. Ses données seront supprimées définitivement le $date (dans $days jours).
+
+Pour les garder, il suffit de vous connecter avant cette date. Vous pouvez aussi exporter vos données (Mon forfait > Exporter) : $link
+
+$product

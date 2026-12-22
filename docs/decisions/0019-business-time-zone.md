@@ -1,6 +1,6 @@
 # 0019 - Business dates are in one configured time zone
 
-- **Status:** Accepted
+- **Status:** Accepted. Superseded in part by 0038 (the time zone is per company / branch in SaaS mode)
 - **Date:** 2026-11-29
 - **Decided by:** code review of production (orchestrator), powererp-developer
 

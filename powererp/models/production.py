@@ -78,6 +78,7 @@ register_specs(
         order=("iNo",),
         extra=S.PRODUCTION_ORDER_EXTRA,
         sparse=("dReleased", "dCompleted", "dClosed"),
+        branch=True,
         children={
             "materials": S.ORDER_MATERIAL,
             "operations": S.ORDER_OPERATION,

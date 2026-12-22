@@ -1,0 +1,9 @@
+Subject: $account : accès en lecture seule à $modules
+
+Bonjour,
+
+Le forfait de $account qui donnait accès à $modules a pris fin. Vous pouvez encore consulter et exporter vos données de ces modules jusqu'au $until.
+
+Pour continuer à les utiliser, choisissez un forfait dans Mon forfait : $link
+
+$product

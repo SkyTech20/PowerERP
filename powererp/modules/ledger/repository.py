@@ -10,9 +10,10 @@ from __future__ import annotations
 from sqlalchemy import Table, func, or_, select
 
 from powererp import database
+from powererp.core.tenant import company_id
 from powererp.models import purchasing as pm
 from powererp.models.master import SPECS
-from powererp.store import company_id, store
+from powererp.store import store
 
 PRODUCT_GL_FIELDS = ("cGLSales", "cGLPurchase", "cGLInventory", "cGLCOGS")
 

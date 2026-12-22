@@ -172,7 +172,7 @@ Numéro de téléphone de la personne.
 
 Courriel de la personne. Obligatoire quand *Factures* est coché.
 
-### Factures {#sales.customers.contacts.lInvoices}
+### Factures {#sales.customers.contacts.lBilling}
 
 Les personnes qui reçoivent les factures. À titre d'information tant que les factures ne sont pas envoyées par courriel.
 

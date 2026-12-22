@@ -1,0 +1,12 @@
+Subject: You already have a $product account
+
+Hello,
+
+A sign-up to $product was asked with this e-mail address, but an account already uses it.
+
+To sign in: $link
+Forgot your password? Use "Forgot password" on the sign-in page.
+
+If you did not ask for anything, ignore this e-mail.
+
+$product

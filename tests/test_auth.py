@@ -207,7 +207,7 @@ def test_language_of_the_user(admin, anon, client):
     # an unknown language was answered 200 and dropped (S5 of the API audit)
     for lang in ("de", "", None):
         r = admin.post("/api/auth/lang", json={"lang": lang})
-        assert (r.status_code, r.get_json()) == (400, {"error": "invalid_choice", "field": "lang"}), lang
+        assert (r.status_code, r.get_json()) == (422, {"error": "invalid_choice", "field": "lang"}), lang
     assert admin.get("/api/auth/me").get_json()["lang"] == "fr"
     assert admin.post("/api/auth/lang", json={"lang": "en"}).status_code == 200
     assert anon.post("/api/auth/lang", json={"lang": "fr"}).status_code == 401

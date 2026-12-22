@@ -8,6 +8,13 @@ writes them in that shape:
                   unb = {"NoReception", "COMPANY", "MontantRecu", "StatutFacturation", ...}  (or None)
   invoice         {"id", "cNoFourn", "cNoFacture", ..., "lines": [...], "lineCount"}
 Every call uses the session of the current request (powererp.database.current()).
+
+Scope (docs/decisions/0038): every document is the tenant's company's; it is written in the branch of the work being
+done (branch_id). The reads and writes of the documents a user works on (the lists, a document, its lock) are also
+limited to the caller's branches (_mine: no filter when the caller may use every branch, as Store does); what must see
+the whole company stays on the company only: the uniqueness checks (po_exists, rec_exists, po_numbers, and the row a
+put writes, found by its number in the company: a number is unique in the company, uq_*_key), the references that block
+a delete, the totals of the replenishment, the seed / reset.
 """
 
 from datetime import date, datetime
@@ -18,9 +25,11 @@ from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from powererp import database
+from powererp.core import tenant
+from powererp.core.tenant import company_id
 from powererp.models import DocSequence
 from powererp.models import purchasing as m
-from powererp.store import company_id, lock_row
+from powererp.store import ci, lock_row
 
 # ------------------------------------------------------------------ value conversion
 
@@ -95,6 +104,17 @@ def _session():
     return database.current()
 
 
+def _mine(t):
+    """The tenant's company and the caller's branches (none when it may use every branch of the company)."""
+    return [*tenant.scope(t), *tenant.branch_scope(t)]
+
+
+def _owner():
+    """The scope columns of a new document: the company and the branch of the work being done."""
+    t = tenant.current()
+    return {"company_id": t.company_id, "branch_id": t.branch_id}
+
+
 def _lines_of(s, table, parent_ids):
     out: dict[int, list] = {pid: [] for pid in parent_ids}
     if parent_ids:
@@ -119,11 +139,11 @@ def _bulk_insert(table, key_col, docs, line_table, line_map):
     if not docs:
         return
     s = _session()
-    cid = company_id()
+    owner = _owner()
     ids = {}
     for i in range(0, len(docs), 300):
         part = docs[i : i + 300]
-        q = insert(table).values([{"company_id": cid, key_col: str(k), **vals} for k, vals, _l in part])
+        q = insert(table).values([{**owner, key_col: str(k), **vals} for k, vals, _l in part])
         for r in s.execute(q.returning(table.c.id, table.c[key_col])):
             ids[r[1]] = r[0]
     cols = _all_cols(line_map)
@@ -161,11 +181,7 @@ def po_all():
     s = _session()
     t = m.purchase_orders
     # PowerWARE order: the POs with a detail first (in creation order), then the unbilled-only ones
-    rows = (
-        s.execute(select(t).where(t.c.company_id == company_id()).order_by(t.c.has_detail.desc(), t.c.id))
-        .mappings()
-        .all()
-    )
+    rows = s.execute(select(t).where(*_mine(t)).order_by(t.c.has_detail.desc(), t.c.id)).mappings().all()
     lines = _lines_of(s, m.purchase_order_lines, [r["id"] for r in rows])
     return [(r["po_no"], *_po_records(r, lines[r["id"]])) for r in rows]
 
@@ -174,10 +190,22 @@ def po_get(cpo):
     """(det, unb) of a purchase order; (None, None) when it does not exist."""
     s = _session()
     t = m.purchase_orders
-    r = s.execute(select(t).where(t.c.company_id == company_id(), t.c.po_no == str(cpo))).mappings().first()
+    r = s.execute(select(t).where(*_mine(t), t.c.po_no == str(cpo))).mappings().first()
     if r is None:
         return None, None
     return _po_records(r, _lines_of(s, m.purchase_order_lines, [r["id"]])[r["id"]])
+
+
+def po_exists(cpo) -> bool:
+    """A purchase order with that number in the company, whatever its branch (the number is the company's)."""
+    t = m.purchase_orders
+    return _exists(t, t.c.po_no == str(cpo))
+
+
+def po_numbers() -> list:
+    """The number of every purchase order of the company, whatever its branch (the series is the company's)."""
+    t = m.purchase_orders
+    return list(_session().scalars(select(t.c.po_no).where(t.c.company_id == company_id())))
 
 
 def _po_values(det, unb):
@@ -198,18 +226,19 @@ def po_put(cpo, det, unb):
     """Write a purchase order from its two PowerWARE records (both None = delete it)."""
     s = _session()
     t = m.purchase_orders
-    cid = company_id()
-    pid = s.scalar(select(t.c.id).where(t.c.company_id == cid, t.c.po_no == str(cpo)))
+    # by its number in the company: the number is unique there (the services check the caller may use the row)
+    mine = tenant.scope(t)
+    pid = s.scalar(select(t.c.id).where(*mine, t.c.po_no == str(cpo)))
     if det is None and unb is None:
         if pid is not None:
-            s.execute(delete(t).where(t.c.id == pid))
+            s.execute(delete(t).where(*mine, t.c.id == pid))
         return
     vals = _po_values(det, unb)
     vals["unbilled_order"] = _unbilled_order(s, t, "po_no", cpo, unb is not None)
     if pid is None:
-        pid = s.execute(insert(t).values(company_id=cid, po_no=str(cpo), **vals).returning(t.c.id)).scalar()
+        pid = s.execute(insert(t).values(**_owner(), po_no=str(cpo), **vals).returning(t.c.id)).scalar()
     else:
-        s.execute(update(t).where(t.c.id == pid).values(**vals))
+        s.execute(update(t).where(*mine, t.c.id == pid).values(**vals))
     _write_lines(s, m.purchase_order_lines, m.PO_LINE, pid, (det or {}).get("ttPOdetail"))
 
 
@@ -255,7 +284,7 @@ def _unbilled_rows(table, key_col):
     s = _session()
     q = (
         select(table.c[key_col])
-        .where(table.c.company_id == company_id(), table.c.unbilled.is_(True))
+        .where(*_mine(table), table.c.unbilled.is_(True))
         .order_by(table.c.unbilled_order, table.c.id)
     )
     return [r[0] for r in s.execute(q)]
@@ -294,11 +323,7 @@ def rec_all():
     """[(NoReception, det, unb)] of every reception, in creation order."""
     s = _session()
     t = m.receptions
-    rows = (
-        s.execute(select(t).where(t.c.company_id == company_id()).order_by(t.c.has_detail.desc(), t.c.id))
-        .mappings()
-        .all()
-    )
+    rows = s.execute(select(t).where(*_mine(t)).order_by(t.c.has_detail.desc(), t.c.id)).mappings().all()
     lines = _lines_of(s, m.reception_lines, [r["id"] for r in rows])
     return [(r["reception_no"], *_rec_records(r, lines[r["id"]])) for r in rows]
 
@@ -306,10 +331,16 @@ def rec_all():
 def rec_get(no):
     s = _session()
     t = m.receptions
-    r = s.execute(select(t).where(t.c.company_id == company_id(), t.c.reception_no == str(no))).mappings().first()
+    r = s.execute(select(t).where(*_mine(t), t.c.reception_no == str(no))).mappings().first()
     if r is None:
         return None, None
     return _rec_records(r, _lines_of(s, m.reception_lines, [r["id"]])[r["id"]])
+
+
+def rec_exists(no) -> bool:
+    """A reception with that number in the company, whatever its branch (the number is the company's)."""
+    t = m.receptions
+    return _exists(t, t.c.reception_no == str(no))
 
 
 def _rec_values(det, unb):
@@ -329,18 +360,19 @@ def rec_put(no, det, unb):
     """Write a reception from its two PowerWARE records (both None = delete it)."""
     s = _session()
     t = m.receptions
-    cid = company_id()
-    rid = s.scalar(select(t.c.id).where(t.c.company_id == cid, t.c.reception_no == str(no)))
+    # by its number in the company: the number is unique there (the services check the caller may use the row)
+    mine = tenant.scope(t)
+    rid = s.scalar(select(t.c.id).where(*mine, t.c.reception_no == str(no)))
     if det is None and unb is None:
         if rid is not None:
-            s.execute(delete(t).where(t.c.id == rid))
+            s.execute(delete(t).where(*mine, t.c.id == rid))
         return
     vals = _rec_values(det, unb)
     vals["unbilled_order"] = _unbilled_order(s, t, "reception_no", no, unb is not None)
     if rid is None:
-        rid = s.execute(insert(t).values(company_id=cid, reception_no=str(no), **vals).returning(t.c.id)).scalar()
+        rid = s.execute(insert(t).values(**_owner(), reception_no=str(no), **vals).returning(t.c.id)).scalar()
     else:
-        s.execute(update(t).where(t.c.id == rid).values(**vals))
+        s.execute(update(t).where(*mine, t.c.id == rid).values(**vals))
     _write_lines(s, m.reception_lines, m.REC_LINE, rid, (det or {}).get("Articles"))
 
 
@@ -426,7 +458,7 @@ def _inv_record(r, lines):
 def inv_all():
     s = _session()
     t = m.ap_invoices
-    rows = s.execute(select(t).where(t.c.company_id == company_id()).order_by(t.c.invoice_no)).mappings().all()
+    rows = s.execute(select(t).where(*_mine(t)).order_by(t.c.invoice_no)).mappings().all()
     lines = _lines_of(s, m.ap_invoice_lines, [r["id"] for r in rows])
     return [_inv_record(r, lines[r["id"]]) for r in rows]
 
@@ -434,7 +466,7 @@ def inv_all():
 def inv_get(no):
     s = _session()
     t = m.ap_invoices
-    r = s.execute(select(t).where(t.c.company_id == company_id(), t.c.invoice_no == int(no))).mappings().first()
+    r = s.execute(select(t).where(*_mine(t), t.c.invoice_no == int(no))).mappings().first()
     if r is None:
         return None
     return _inv_record(r, _lines_of(s, m.ap_invoice_lines, [r["id"]])[r["id"]])
@@ -445,8 +477,8 @@ def inv_duplicate(supplier, number, exclude_no=None):
     t = m.ap_invoices
     q = select(t.c.id).where(
         t.c.company_id == company_id(),
-        func.lower(t.c.supplier_code) == str(supplier).lower(),
-        func.lower(t.c.invoice_number) == str(number).lower(),
+        ci(t.c.supplier_code) == str(supplier).lower(),
+        ci(t.c.invoice_number) == str(number).lower(),
     )
     if exclude_no is not None:
         q = q.where(t.c.invoice_no != int(exclude_no))
@@ -469,6 +501,14 @@ def next_number(doc_type, start=1, minimum=None):
     return value
 
 
+def peek_number(doc_type: str, start: int = 1) -> int:
+    """The number next_number() would give now, without taking it (no lock: a preview)."""
+    value = _session().scalar(
+        select(DocSequence.next_value).where(DocSequence.company_id == company_id(), DocSequence.doc_type == doc_type)
+    )
+    return int(value) if value is not None else start
+
+
 def set_next_number(doc_type, value):
     s = _session()
     cid = company_id()
@@ -488,20 +528,21 @@ def inv_put(inv):
     """Insert or replace an invoice (by its "id", the ERP invoice number)."""
     s = _session()
     t = m.ap_invoices
-    cid = company_id()
     vals = _inv_values(inv)
-    rid = s.scalar(select(t.c.id).where(t.c.company_id == cid, t.c.invoice_no == int(inv["id"])))
+    # by its number in the company: the number is unique there (the services check the caller may use the row)
+    mine = tenant.scope(t)
+    rid = s.scalar(select(t.c.id).where(*mine, t.c.invoice_no == int(inv["id"])))
     if rid is None:
-        rid = s.execute(insert(t).values(company_id=cid, invoice_no=int(inv["id"]), **vals).returning(t.c.id)).scalar()
+        rid = s.execute(insert(t).values(**_owner(), invoice_no=int(inv["id"]), **vals).returning(t.c.id)).scalar()
     else:
-        s.execute(update(t).where(t.c.id == rid).values(**vals))
+        s.execute(update(t).where(*mine, t.c.id == rid).values(**vals))
     _write_lines(s, m.ap_invoice_lines, m.INV_LINE, rid, inv.get("lines"))
     return inv
 
 
 def inv_delete(no):
     t = m.ap_invoices
-    _session().execute(delete(t).where(t.c.company_id == company_id(), t.c.invoice_no == int(no)))
+    _session().execute(delete(t).where(*_mine(t), t.c.invoice_no == int(no)))
 
 
 def has_documents() -> bool:
@@ -516,7 +557,7 @@ def has_documents() -> bool:
 
 def inv_count(statuses=None):
     t = m.ap_invoices
-    q = select(func.count()).select_from(t).where(t.c.company_id == company_id())
+    q = select(func.count()).select_from(t).where(*_mine(t))
     if statuses:
         q = q.where(t.c.status.in_(list(statuses)))
     return _session().scalar(q)
@@ -527,12 +568,12 @@ def inv_replace_all(invoices):
     docs = [(str(int(i["id"])), _inv_values(i), i.get("lines")) for i in invoices]
     if docs:
         s = _session()
-        cid = company_id()
+        owner = _owner()
         t = m.ap_invoices
         ids = {}
         for i in range(0, len(docs), 300):
             part = docs[i : i + 300]
-            q = insert(t).values([{"company_id": cid, "invoice_no": int(k), **v} for k, v, _l in part])
+            q = insert(t).values([{**owner, "invoice_no": int(k), **v} for k, v, _l in part])
             for r in s.execute(q.returning(t.c.id, t.c.invoice_no)):
                 ids[str(r[1])] = r[0]
         cols = _all_cols(m.INV_LINE)
@@ -559,7 +600,7 @@ def inv_clear():
 
 def _lock(table, key_col, key):
     t = table
-    return lock_row(t, t.c.company_id == company_id(), t.c[key_col] == str(key))
+    return lock_row(t, *_mine(t), t.c[key_col] == str(key))
 
 
 def po_lock(cpo) -> bool:
@@ -575,7 +616,7 @@ def rec_lock(no) -> bool:
 def inv_lock(no) -> bool:
     """Lock the supplier invoice row until the end of the transaction; False when it does not exist."""
     t = m.ap_invoices
-    return lock_row(t, t.c.company_id == company_id(), t.c.invoice_no == int(no)) is not None
+    return lock_row(t, *_mine(t), t.c.invoice_no == int(no)) is not None
 
 
 def _exists(table, *where) -> bool:
@@ -596,7 +637,7 @@ def supplier_used(code) -> bool:
     return (
         _exists(po, or_(func.lower(po.c.supplier_code) == c, func.lower(po.c.unb_supplier_code) == c))
         or _exists(r, or_(func.lower(r.c.supplier_code) == c, func.lower(r.c.unb_supplier_code) == c))
-        or _exists(i, func.lower(i.c.supplier_code) == c)
+        or _exists(i, ci(i.c.supplier_code) == c)
     )
 
 
@@ -694,7 +735,7 @@ def reception_details(supplier="", po=""):
     the query (the receptions an invoice line may name)."""
     s = _session()
     t = m.receptions
-    q = select(t).where(t.c.company_id == company_id(), t.c.has_detail.is_(True))
+    q = select(t).where(*_mine(t), t.c.has_detail.is_(True))
     if supplier:
         q = q.where(func.lower(t.c.supplier_code) == str(supplier).lower())
     if po:
@@ -825,6 +866,6 @@ def ppv_report(date_from=None, date_to=None, supplier="") -> list:
     if date_to:
         q = q.where(t.c.invoice_date <= date_to)
     if supplier:
-        q = q.where(func.lower(t.c.supplier_code) == str(supplier).lower())
+        q = q.where(ci(t.c.supplier_code) == str(supplier).lower())
     q = q.order_by(t.c.invoice_date, t.c.invoice_no, t.c.invoice_line, t.c.reception_no, t.c.reception_line, t.c.id)
     return _ppv_rows(q)

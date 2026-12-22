@@ -36,6 +36,31 @@ class P:
     where: str = "query"
 
 
+# The header of the POST actions that take an Idempotency-Key (powererp/core/idempotency.py, decision 0042)
+IDEMPOTENCY_KEY = P(
+    "Idempotency-Key",
+    "A key of yours (1 to 255 printable characters, e.g. a UUID), new for each new request: a retry with the same key "
+    "and the same request answers the first answer again. Kept 48 hours.",
+    where="header",
+    example="5f0c7a52-2b1e-4c4b-9d6f-0e8a4f1d2c3b",
+)
+IDEMPOTENCY_ERRORS = (
+    "422 invalid_value/Idempotency-Key",
+    "409 idempotency_in_progress/Idempotency-Key",
+    "422 idempotency_mismatch/Idempotency-Key",
+)
+
+# The stale check of a versioned document (powererp/core/versioning.py, decision 0041 §11.2)
+IF_MATCH = P(
+    "If-Match",
+    'The version the change was made from: the `ETag` of the read (`"3"`), or `iVersion` in the body. Another '
+    "version is stored: 409 `stale_version` (read it again). Not sent: not checked.",
+    where="header",
+    example='"3"',
+)
+VERSION_ERRORS = ("422 invalid_value/If-Match", "422 invalid_value/iVersion", "409 stale_version/iVersion")
+
+
 @dataclass(frozen=True)
 class Resp:
     """A response of its own (a status other than the default ones, another media type)."""
@@ -159,7 +184,7 @@ def crud(
             f"Creates {one}. The fields not sent take their default value. Answers the record as saved.",
             status=201,
             body=body,
-            errors=("400 required", "409 duplicate", *create_errors),
+            errors=("422 required", "409 duplicate", *create_errors),
             crud="create",
         ),
         Op(

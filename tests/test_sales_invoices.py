@@ -68,7 +68,7 @@ def test_rules(client):
     def err(**over):
         body = {"cCustomer": "HOTEL-LAURIER", "lines": [{"cProduct": "TUBE-T8", "dQty": "1"}], **over}
         r = client.post("/api/sales-invoices", json=body)
-        assert r.status_code == 400, r.get_json()
+        assert r.status_code == 422, r.get_json()
         return r.get_json()["error"], r.get_json()["field"]
 
     assert err(cCustomer="") == ("required", "cCustomer")
@@ -98,7 +98,7 @@ def test_a_line_error_gives_the_line_number_of_the_screen(client):
     def error(lines, no=None):
         body = {"cCustomer": "HOTEL-LAURIER", "lines": lines}
         r = client.put(f"/api/sales-invoices/{no}", json=body) if no else client.post("/api/sales-invoices", json=body)
-        assert r.status_code == 400, r.get_json()
+        assert r.status_code == 422, r.get_json()
         return r.get_json()["error"], r.get_json()["detail"]
 
     bad_gl = {"cProduct": "TUBE-T8", "dQty": "1", "cGL": "0000"}

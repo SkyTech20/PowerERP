@@ -8,15 +8,36 @@ The texts of the operations are in English only (the labels of the screen are in
 from __future__ import annotations
 
 from ..model import Area
-from . import admin, finance, inventory, powerware, production, sales
+from . import (
+    access,
+    account,
+    admin,
+    billing,
+    companies,
+    crm,
+    finance,
+    inventory,
+    legal,
+    powerware,
+    production,
+    sales,
+    trial,
+)
 
 
 def areas() -> list[Area]:
     """Every tag of the document, in order (built each time: the Ops are filled from their examples)."""
     return [
         *admin.areas(),
+        *access.areas(),
+        *companies.areas(),
+        *billing.areas(),
+        *account.areas(),
+        *trial.areas(),
+        *legal.areas(),
         *finance.areas(),
         *sales.areas(),
+        *crm.areas(),
         *inventory.areas(),
         *production.areas(),
         *powerware.areas(),

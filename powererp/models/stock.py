@@ -5,10 +5,10 @@ so reading the stock no longer replays every movement. The texts keep the spelli
 the key ignores case, like everywhere else in the ERP.
 """
 
-from sqlalchemy import BigInteger, Column, Date, ForeignKey, Index, Numeric, Sequence, Table, Text, func, text
+from sqlalchemy import BigInteger, Column, Date, ForeignKey, Index, Numeric, Sequence, Table, Text
 
 from ..database import Base
-from .master import SPECS
+from .master import SPECS, ci_column
 
 stock_balances = Table(
     "stock_balances",
@@ -23,22 +23,27 @@ stock_balances = Table(
     Column("qty", Numeric, nullable=False, server_default="0"),
     Column("reserved", Numeric, nullable=False, server_default="0"),
     Column("expiry", Date, nullable=True),
+    # the key ignoring case, on generated lower() columns (row-level security, docs/decisions/0038 §2)
+    *(ci_column(c) for c in ("product", "warehouse", "location", "lot", "serial")),
     Index(
         "uq_stock_balances_key",
         "company_id",
-        text("lower(product)"),
-        text("lower(warehouse)"),
-        text("lower(location)"),
-        text("lower(lot)"),
-        text("lower(serial)"),
+        "product_ci",
+        "warehouse_ci",
+        "location_ci",
+        "lot_ci",
+        "serial_ci",
         unique=True,
     ),
 )
 
 # The ledger is read by product, by document and by lot (powererp.modules.inventory.ledger), never whole: migration 0035
 _movements = SPECS["stock_movements"].table
-Index("ix_stock_movements_product", _movements.c.company_id, func.lower(_movements.c.product))
+# by product and lot ignoring case: on generated <col>_ci columns (row-level security, docs/decisions/0038 §2)
+_movements.append_column(ci_column("product"))
+_movements.append_column(ci_column("lot"))
+Index("ix_stock_movements_product", _movements.c.company_id, _movements.c.product_ci)
 Index("ix_stock_movements_document", _movements.c.company_id, _movements.c.doc_type, _movements.c.doc_no)
-Index("ix_stock_movements_lot", _movements.c.company_id, func.lower(_movements.c.lot))
+Index("ix_stock_movements_lot", _movements.c.company_id, _movements.c.lot_ci)
 # The movement numbers (iNo): nextval of this sequence, no row lock (powererp.stock.next_movement_no)
 stock_movement_no_seq = Sequence("stock_movement_no_seq", metadata=Base.metadata)

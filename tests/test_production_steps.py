@@ -50,7 +50,7 @@ def test_the_board_lists_the_recipe_steps_and_a_draft_has_none(client, order):
 def test_a_value_within_its_limits_is_kept_with_who_and_the_limits(client, order):
     unknown = _record(client, order, (99, 10), "1")  # 400 unknown_ref, as POST /recipes/<p>/<r>/steps/check
     assert (unknown.status_code, unknown.get_json()["error"], unknown.get_json()["field"]) == (
-        400,
+        422,
         "unknown_ref",
         "iStep",
     )
@@ -68,7 +68,7 @@ def test_a_value_within_its_limits_is_kept_with_who_and_the_limits(client, order
 
 def test_a_deviation_needs_a_corrective_action_and_opens_the_conditional_step(client, order):
     r = _record(client, order, DOUGH, "22")
-    assert r.status_code == 400 and r.get_json()["error"] == "corrective_action"
+    assert r.status_code == 422 and r.get_json()["error"] == "corrective_action"
     assert _record(client, order, COLD).get_json()["error"] == "step_not_applicable"
     o = _record(client, order, DOUGH, "22", cComment="warm water added").get_json()
     rec = o["records"][-1]
@@ -91,7 +91,7 @@ def test_a_deviation_needs_a_corrective_action_and_opens_the_conditional_step(cl
 def test_a_second_signature_needs_another_user_and_their_password(client, admin, order):
     assert _record(client, order, CLEAN, "yes").get_json()["error"] == "required"
     r = _record(client, order, CLEAN, "yes", cSecondUser="admin", cSecondPassword="wrong")
-    assert r.status_code == 400 and (r.get_json()["error"], r.get_json()["field"]) == (
+    assert r.status_code == 422 and (r.get_json()["error"], r.get_json()["field"]) == (
         "bad_signature",
         "cSecondPassword",
     )
@@ -156,7 +156,7 @@ def test_a_step_with_a_required_role(client, admin):
     assert r.status_code == 201, r.get_json()
     sign = (20, 20)  # signature step, role "quality"
     r = _record(client, no, sign, cSecondUser="op1", cSecondPassword="Secret-123")
-    assert r.status_code == 400 and r.get_json()["error"] == "role_required" and r.get_json()["detail"] == "quality"
+    assert r.status_code == 422 and r.get_json()["error"] == "role_required" and r.get_json()["detail"] == "quality"
     assert _record(client, no, sign, **_sign()).status_code == 200  # an administrator may always
     # every 50 units: one record for each 50 made (at least one)
     board = client.get(f"{URL}/{no}/steps").get_json()

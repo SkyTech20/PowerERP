@@ -62,9 +62,12 @@ Every error of `/api` is JSON with an HTTP status of 4xx or 5xx:
   the list (`lines`, `materials`...).
 - `detail`: more information for some codes (a minimum length, a lot, a status).
 
-Statuses: 400 a value is wrong, 401 not authenticated, 403 not allowed, 404 not found, 405 wrong method (with the
-`Allow` header), 409 the state of the data does not allow it (posted, in use, duplicate, changed by another request),
-413 body too large, 423 account locked, 429 too many calls, 500 unexpected (the cause is only in the server log).
+Statuses: 400 the request cannot be read (`invalid_body`: not a JSON object, a part of the wrong shape; and
+`mail_failed`, the mail server refused the e-mail), 401 not authenticated, 403 not allowed, 404 not found, 405 wrong
+method (with the `Allow` header), 409 the state of the data does not allow it (posted, in use, duplicate, changed by
+another request), 413 body too large, 422 a value or a rule refuses the request (`required`, `invalid_value`,
+`unknown_ref`, `insufficient_stock`...; also an `Idempotency-Key` sent again with another request), 423 account locked,
+429 too many calls, 500 unexpected (the cause is only in the server log).
 The PowerWARE services keep their own error format (see *PowerWARE-compatible services*).
 
 {catalogue}
@@ -101,6 +104,28 @@ The code + label lists of the form fields are `GET /api/lookups/<kind>`.
 - **Account lockout:** `ERP_LOCKOUT_ATTEMPTS` wrong passwords in a row (5) lock the account for `ERP_LOCKOUT_MINUTES`
   (15): 423 `locked`.
 - **Body size:** `ERP_MAX_CONTENT_LENGTH` bytes (10 MB): 413 `too_large`.
+
+## Request ids and retries
+
+- **`X-Request-Id`:** every answer carries one. Send your own (1 to 128 letters, digits and `._:-`) to follow a call
+  through PowerERP: it is kept as is, else PowerERP makes one. The audit log keeps it with the change, and the work
+  the change starts later carries it too. Quote it when you ask for support.
+- **`Idempotency-Key`:** the actions that say so take this header. Send a new key (a UUID) with each new request; if
+  you do not know whether a call went through (a timeout, a lost answer), send it again with the same key and the same
+  body: you get the first answer again (header `Idempotent-Replayed: true`) and nothing is done twice. The same key with
+  another request: 422 `idempotency_mismatch`; while the first call still runs: 409 `idempotency_in_progress` (retry a
+  moment later). An error answer does not keep the key: the request can be sent again with it. Keys are kept 48 hours.
+
+## Versions and stale copies
+
+- **`/api/v1`:** every route of `/api` also answers under `/api/v1` (`/api/v1/suppliers` is `/api/suppliers`: the
+  same handler, rights and answers). New routes are written under `/api/v1` only (they say so in their path). The
+  `/api` paths keep working for the screens and the integrations; prefer `/api/v1` in new clients. The PowerWARE
+  services keep their paths.
+- **`If-Match`:** a versioned document (the sales invoices, and the Sales v2 documents) has `iVersion` and is read
+  with an `ETag` header (`"3"`). Send it back in `If-Match` (or `iVersion` in the body) with a change: if another
+  request changed the document since, the change is refused with 409 `stale_version` (`detail`: the current version)
+  and nothing is saved. Read it again and retry. Without the header the change is not checked (the `/api` routes).
 
 ## PowerWARE-compatible services
 

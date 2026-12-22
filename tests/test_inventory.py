@@ -53,7 +53,7 @@ def test_compound_tax(client):
 
 def test_tax_references_are_checked(client):
     r = client.post("/api/tax-groups", json={"cCode": "BAD", "cDescFR": "x", "lines": [{"cTaxCode": "NOPE"}]})
-    assert r.status_code == 400 and r.get_json()["error"] == "unknown_ref"
+    assert r.status_code == 422 and r.get_json()["error"] == "unknown_ref"
     assert client.delete("/api/tax-codes/TPS").status_code == 409  # used by groups
     assert client.delete("/api/tax-groups/QC").status_code == 409  # used by products
     r = client.post(
@@ -279,7 +279,7 @@ def test_count_posting_is_all_or_nothing(client):
         },
     ).get_json()  # blocked location
     r = client.post(f"/api/stock-counts/{c['iNo']}/post")
-    assert r.status_code == 400 and r.get_json()["error"] == "blocked_location"
+    assert r.status_code == 422 and r.get_json()["error"] == "blocked_location"
     assert stock(client, "CRAY-HB") == 40
 
 
@@ -337,7 +337,7 @@ def test_purchase_and_sales_units_need_a_conversion(client):
     check["conversions"] = [{"cUOM": "BTE", "dFactor": "12"}]
     assert client.post("/api/products/unit-check", json={**check, "cSalesUOM": "UN"}).get_json() == {"missing": []}
     r = client.put("/api/products/TUBE-T8", json={**prod, "cPurchaseUOM": "BTE"})
-    assert r.status_code == 400 and r.get_json()["error"] == "no_conversion" and r.get_json()["field"] == "cPurchaseUOM"
+    assert r.status_code == 422 and r.get_json()["error"] == "no_conversion" and r.get_json()["field"] == "cPurchaseUOM"
 
 
 def test_unit_conversions(client, admin):
@@ -350,7 +350,7 @@ def test_unit_conversions(client, admin):
     }
     assert (
         client.post("/api/uom-conversions", json={"cFromUOM": "G", "cToUOM": "KG", "dFactor": "0.001"}).status_code
-        == 400
+        == 422
     )
     assert client.delete("/api/uom/G").status_code == 409  # used by a conversion
     # the units of one product: its packaging, in stock units
@@ -432,12 +432,12 @@ def test_stock_card_needs_its_line_and_real_dates(client):
     # S5 of the API audit: no parameter was a 404, a bad date was ignored
     url = "/api/inventory/stock/card"
     r = client.get(url)
-    assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "product"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "required", "field": "product"})
     r = client.get(url + "?product=CLAV-SF")
-    assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "warehouse"})
+    assert (r.status_code, r.get_json()) == (422, {"error": "required", "field": "warehouse"})
     for param in ("from", "to"):
         for bad in ("bad", "2026-13-01", "2026-11-01x"):
             r = client.get(f"{url}?product=CLAV-SF&warehouse=ENT-01&{param}={bad}")
-            assert (r.status_code, r.get_json()) == (400, {"error": "invalid_date", "field": param}), bad
+            assert (r.status_code, r.get_json()) == (422, {"error": "invalid_date", "field": param}), bad
     assert client.get(url + "?product=NOPE&warehouse=ENT-01").status_code == 404
     assert client.get(url + "?product=CLAV-SF&warehouse=ENT-01&from=2026-01-01&to=2026-12-31").status_code == 200

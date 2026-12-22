@@ -35,6 +35,10 @@ DEFAULT_LANG = "en"
 
 # Screens of the administrator role only (not in permissions.SCREENS: their routes are ADMIN_ENDPOINTS)
 ADMIN_SCREENS = (
+    "account.plan",
+    "admin.companies",
+    "admin.branches",
+    "admin.mail",
     "admin.users",
     "admin.roles",
     "admin.audit",
@@ -42,6 +46,11 @@ ADMIN_SCREENS = (
     "admin.agentKeys",
     "admin.backups",
     "admin.settings",
+    # the platform operators' screens of the online service (decision 0038)
+    "platform.plans",
+    "platform.accounts",
+    "platform.policies",
+    "platform.settings",
 )
 # Administrator-only screens with no menu entry, opened by typing their address (the API documentation, #/api-docs,
 # decision 0036): their page opens from the screen's "?" but is neither in the table of contents nor in the search

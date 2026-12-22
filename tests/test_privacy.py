@@ -203,7 +203,7 @@ def test_the_policy_is_checked_and_kept(admin):
         ({"iRetentionMonths": "0"}, "out_of_range"),
     ):
         r = admin.put(f"{URL}/policy", json={**p, **bad})
-        assert (r.status_code, r.get_json()["error"]) == (400, code)
+        assert (r.status_code, r.get_json()["error"]) == (422, code)
     admin.put(f"{URL}/policy", json={"iRetentionMonths": "24"})
 
 
@@ -230,7 +230,7 @@ def test_every_column_with_a_user_name_is_known(app, admin):
             for t, c in s.execute(
                 text(
                     "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() "
-                    "AND (column_name IN ('user', 'username', 'second_user') OR column_name LIKE '%\\_by')"
+                    "AND (column_name IN ('user', 'username', 'second_user', 'by') OR column_name LIKE '%\\_by')"
                 )
             ).all()
         }
@@ -325,3 +325,74 @@ def test_the_events_of_a_file_are_bounded_and_newest_first(app, admin):
     assert len(every) >= 4 and two == every[:2]  # 3 logins + the creation by the administrator
     assert [(e["at"], e["id"]) for e in every] == sorted(((e["at"], e["id"]) for e in every), reverse=True)
     assert any(e["username"] == "admin" for e in every)  # the creation names the user: found by the value
+
+
+# ---------------------------------------------------------------- per account (docs/decisions/0038 §3)
+
+
+def _b_contact(tenants):
+    from sqlalchemy import text
+
+    from powererp import database
+
+    with database.engine.connect() as con:
+        return con.execute(
+            text(
+                "SELECT k.id, k.name FROM customers_contacts k JOIN customers c ON c.id = k.parent_id "
+                "WHERE c.company_id = :c AND k.name <> '' ORDER BY k.id LIMIT 1"
+            ),
+            {"c": tenants.b.company_id},
+        ).first()
+
+
+@pytest.mark.parametrize("mode", ["single", "saas"])
+def test_search_and_files_stay_in_the_account(request, tenants, admin, admin_b, mode):
+    """A's administrator never finds, opens nor anonymizes a person of account B (its users, the names written in
+    its documents, its customers' contacts, its warehouse managers); B finds its own."""
+    from conftest import MARK_B
+    from test_tenancy import enter
+
+    contact = _b_contact(tenants)
+    assert contact is not None and MARK_B in contact.name
+    enter(mode, request)
+    assert _find(admin, MARK_B) == [] and _find(admin, "bossb") == []
+    found = admin_b.get(f"{URL}/search?q={MARK_B}").get_json()["items"]
+    assert {"contact"} <= {p["kind"] for p in found}
+    assert [p for p in _find(admin_b, "bossb", "user")]
+    for kind, ref in (("contact", contact.id), ("former", "bossb"), ("user", tenants.admin_b_id)):
+        assert admin.get(f"{URL}/{kind}/{ref}").status_code == 404, (kind, ref)
+        assert admin.post(f"{URL}/{kind}/{ref}/anonymize").status_code == 404, (kind, ref)
+    assert _b_contact(tenants) == contact  # still there
+    # the retention list: only A's persons
+    due = admin.get(f"{URL}/retention").get_json()["items"]
+    assert MARK_B not in json.dumps(due)
+
+
+def test_the_policy_is_per_account_in_saas(request, tenants, admin, admin_b):
+    """SaaS: each account keeps its own person in charge and retention rule (one setting per account); a new
+    account starts from the defaults, never from another account's policy. Single tenancy keeps "privacy.policy"."""
+    from sqlalchemy import delete
+    from test_tenancy import enter
+
+    from powererp import database
+    from powererp.models import Setting
+
+    enter("saas", request)
+    try:
+        r = admin.put(f"{URL}/policy", json={"cOfficerName": "Officer A", "iRetentionMonths": "36"})
+        assert r.status_code == 200, r.get_json()
+        b = admin_b.get(f"{URL}/policy").get_json()
+        assert (b["cOfficerName"], b["iRetentionMonths"]) == ("", 24)
+        assert (
+            admin_b.put(f"{URL}/policy", json={"cOfficerName": "Officer B", "iRetentionMonths": "12"}).status_code
+            == 200
+        )
+        a = admin.get(f"{URL}/policy").get_json()
+        assert (a["cOfficerName"], a["iRetentionMonths"]) == ("Officer A", 36)
+        assert admin_b.get(f"{URL}/retention").get_json()["months"] == 12
+        with database.session_scope() as s:
+            keys = set(s.scalars(Setting.__table__.select().with_only_columns(Setting.key)))
+        assert {f"privacy.policy.{tenants.a.account_id}", f"privacy.policy.{tenants.b.account_id}"} <= keys
+    finally:
+        with database.session_scope() as s:
+            s.execute(delete(Setting).where(Setting.key.like("privacy.policy.%")))

@@ -57,9 +57,9 @@ def test_create_fills_defaults_cleans_and_validates(things):
 
 
 def test_create_errors(things):
-    assert error(things.create, {"cName": "x"}) == ("required", "cCode", 400)
+    assert error(things.create, {"cName": "x"}) == ("required", "cCode", 422)
     assert error(things.create, {"cCode": "a1", "cName": "x"}) == ("duplicate", "cCode", 409)
-    assert error(things.create, {"cCode": "C", "cName": ""}) == ("required", "cName", 400)
+    assert error(things.create, {"cCode": "C", "cName": ""}) == ("required", "cName", 422)
     assert error(things.create, {"cCode": "C", "cName": "x", "lines": [{"cItem": "I", "dQty": "abc"}]})[:2] == (
         "numeric",
         "dQty",

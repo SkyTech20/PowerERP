@@ -204,7 +204,7 @@ def test_password_policy(app, admin):
     name = "p" + uuid.uuid4().hex[:12]  # longer than the minimum: the user name itself is refused as "weak"
     for pw, code in (("short-1", "password_short"), (name.upper(), "password_weak"), ("x" * 12, "password_weak")):
         r = admin.post("/api/users", json={"username": name, "name": "T", "password": pw})
-        assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (400, code, "password"), pw
+        assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (422, code, "password"), pw
     u = _user(admin)
     c, _ = _login(app, u["username"])
     r = c.post("/api/auth/password", json={"current": PW, "password": u["username"]})

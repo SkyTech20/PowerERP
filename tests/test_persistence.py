@@ -80,7 +80,7 @@ def test_failed_change_is_not_saved(client):
 def test_failed_request_rolls_back_everything(client):
     """A product saved with a bad supplier line is refused: nothing of it is written."""
     r = client.post("/api/products", json={"cCode": "ROLLBK", "cDescFR": "x", "lines": [{"cSupplierCode": "NOPE"}]})
-    assert r.status_code == 400
+    assert r.status_code == 422
     assert _sql("SELECT count(*) FROM products WHERE code = 'ROLLBK'")[0][0] == 0
 
 

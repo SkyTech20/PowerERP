@@ -56,7 +56,7 @@ def test_list_and_calc(client):
 )
 def test_create_refused(client, over, error, field):
     r = _new(client, **over)
-    assert r.status_code == 400 and (r.get_json()["error"], r.get_json()["field"]) == (error, field)
+    assert r.status_code == 422 and (r.get_json()["error"], r.get_json()["field"]) == (error, field)
 
 
 def test_update_recalculates_and_only_a_draft_changes(client):

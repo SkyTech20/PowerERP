@@ -1,0 +1,9 @@
+Subject: $account: your data will be deleted on $date
+
+Hello,
+
+Nobody has signed in to the account $account for a long time. Its data will be deleted for good on $date (in $days days).
+
+To keep it, simply sign in before that date. You can also export your data (My plan > Export): $link
+
+$product

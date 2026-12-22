@@ -1,0 +1,10 @@
+Subject: Update: $product $policy_name
+
+Hello,
+
+A new version ($version) of the $product "$policy_name" takes effect on $effective.
+
+You can read it here: $link
+It will be shown to you at your next sign-in from that date.
+
+$product

@@ -25,8 +25,8 @@ def test_location_code_is_built_from_its_parts(inventory):
     locations = inventory["locations"]
     row = locations.create({"cWarehouse": "w1", "cZone": "b", "cAisle": "02", "cBin": "3"})
     assert (row["cWarehouse"], row["cCode"]) == ("W1", "B-02-3")
-    assert code_of(locations.create, {"cWarehouse": "W9", "cCode": "X"}) == ("unknown_ref", "cWarehouse", 400)
-    assert code_of(locations.create, {"cWarehouse": "W1"}) == ("required", "cCode", 400)
+    assert code_of(locations.create, {"cWarehouse": "W9", "cCode": "X"}) == ("unknown_ref", "cWarehouse", 422)
+    assert code_of(locations.create, {"cWarehouse": "W1"}) == ("required", "cCode", 422)
 
 
 def test_a_location_or_warehouse_with_stock_cannot_be_deleted(inventory):
@@ -51,12 +51,12 @@ def test_warehouse_receiving_location_must_exist(inventory):
 def test_warehouse_locations_must_be_of_their_type_active_and_not_blocked(inventory):
     locations, warehouses = inventory["locations"], inventory["warehouses"]
     # A-1, A-2: picking
-    assert code_of(warehouses.update, ["W1"], {"cReceivingLoc": "A-1"}) == ("wrong_location_type", "cReceivingLoc", 400)
-    assert code_of(warehouses.update, ["W1"], {"cShippingLoc": "A-2"}) == ("wrong_location_type", "cShippingLoc", 400)
+    assert code_of(warehouses.update, ["W1"], {"cReceivingLoc": "A-1"}) == ("wrong_location_type", "cReceivingLoc", 422)
+    assert code_of(warehouses.update, ["W1"], {"cShippingLoc": "A-2"}) == ("wrong_location_type", "cShippingLoc", 422)
     locations.update(["W1", "A-1"], {"cType": "receiving", "lBlocked": True})
     locations.update(["W1", "A-2"], {"cType": "shipping", "lActive": False})
-    assert code_of(warehouses.update, ["W1"], {"cReceivingLoc": "A-1"}) == ("blocked_location", "cReceivingLoc", 400)
-    assert code_of(warehouses.update, ["W1"], {"cShippingLoc": "A-2"}) == ("blocked_location", "cShippingLoc", 400)
+    assert code_of(warehouses.update, ["W1"], {"cReceivingLoc": "A-1"}) == ("blocked_location", "cReceivingLoc", 422)
+    assert code_of(warehouses.update, ["W1"], {"cShippingLoc": "A-2"}) == ("blocked_location", "cShippingLoc", 422)
     locations.update(["W1", "A-1"], {"lBlocked": False})
     locations.update(["W1", "A-2"], {"lActive": True})
     row = warehouses.update(["W1"], {"cReceivingLoc": "A-1", "cShippingLoc": "A-2"})
@@ -104,9 +104,9 @@ def test_product_references(products):
     assert "dPurchaseFactor" not in row and row["cSalesUOM"] == "UN" and row["lines"][0]["cSupplierCode"] == "LUM"
     assert row["lines"][0]["cCurrency"] == "CAD" and len(row["lines"]) == 1
     base = {"cCode": "P8", "cDescFR": "x", "cStockUOM": "EA"}
-    assert code_of(products.create, {**base, "cStockUOM": ""}) == ("required", "cStockUOM", 400)
-    assert code_of(products.create, {**base, "cCategory": "NOPE"}) == ("unknown_ref", "cCategory", 400)
-    assert code_of(products.create, {**base, "cSalesTaxGroup": "ON"}) == ("unknown_ref", "cSalesTaxGroup", 400)
+    assert code_of(products.create, {**base, "cStockUOM": ""}) == ("required", "cStockUOM", 422)
+    assert code_of(products.create, {**base, "cCategory": "NOPE"}) == ("unknown_ref", "cCategory", 422)
+    assert code_of(products.create, {**base, "cSalesTaxGroup": "ON"}) == ("unknown_ref", "cSalesTaxGroup", 422)
     assert code_of(products.create, {**base, "lines": [{"cSupplierCode": "ZZ"}]})[:2] == ("unknown_ref", "lines")
 
 
@@ -131,7 +131,7 @@ def test_stock_parameters(inventory):
     params = inventory["params"]
     row = params.create({"cProduct": "p1", "cWarehouse": "w1", "dMinQty": "5", "dMaxQty": "20"})
     assert (row["cProduct"], row["cWarehouse"]) == ("P1", "W1")
-    assert code_of(params.update, ["P1", "W1"], {"dMaxQty": "2"}) == ("max_below_min", "dMaxQty", 400)
+    assert code_of(params.update, ["P1", "W1"], {"dMaxQty": "2"}) == ("max_below_min", "dMaxQty", 422)
     assert code_of(params.update, ["P1", "W1"], {"cDefaultLocation": "Z-1"})[1] == "cDefaultLocation"
     assert code_of(params.create, {"cProduct": "NOPE", "cWarehouse": "W1"})[1] == "cProduct"
 
@@ -173,7 +173,7 @@ def test_posting_a_count_moves_only_the_differences(counts, inventory):
 
 def test_a_count_without_counted_quantity_cannot_be_posted(counts):
     sheet = counts.create({"cWarehouse": "W1"})
-    assert code_of(counts.post, sheet["iNo"]) == ("nothing_counted", "lines", 400)
+    assert code_of(counts.post, sheet["iNo"]) == ("nothing_counted", "lines", 422)
 
 
 def test_count_lines_must_name_known_products(counts):
@@ -214,7 +214,7 @@ def test_purchase_and_sales_units_must_convert_to_the_stock_unit(products):
     general = {"cFromUOM": "DZ", "cToUOM": "EA", "dFactor": "12", "cNotes": "", "lActive": True}
     products.refs["unit_factor"] = converter([general]).factor
     base = {"cCode": "P7", "cDescFR": "x", "cStockUOM": "EA", "cPurchaseUOM": "BX", "cSalesUOM": "EA"}
-    assert code_of(products.create, base) == ("no_conversion", "cPurchaseUOM", 400)
+    assert code_of(products.create, base) == ("no_conversion", "cPurchaseUOM", 422)
     assert code_of(products.create, {**base, "cPurchaseUOM": "EA", "cSalesUOM": "UN"})[:2] == (
         "no_conversion",
         "cSalesUOM",

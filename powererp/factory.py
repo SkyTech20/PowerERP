@@ -12,33 +12,45 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import apidocs, database, settings
+from . import apidocs, config, database, settings
 from .container import Container
+from .core import api_version, correlation, idempotency, jobs, outbox, tenant
 from .core.errors import register_error_handlers
 from .integrations import powerware
 from .modules import (
+    account,
     admin,
     agent_keys,
     audit,
     auth,
+    billing,
+    capabilities,
     catalog,
+    companies,
+    crm,
     inventory,
     ledger,
+    legal,
     manual,
     privacy,
     production,
     purchasing,
     quality,
+    records,
     reports,
     sales,
+    signup,
     suppliers,
     system,
     taxes,
+    trial,
+    usage,
 )
 from .modules.common.registry import ReferenceRegistry
 from .seed.demo import SCENARIOS, DemoData
@@ -72,6 +84,7 @@ def create_app(database_url: str | None = None, dataset: str | None = None) -> F
     # static_folder=None: no Flask /static/<path> route; the screens' files are served by /assets/ only (system)
     app = Flask("powererp", root_path=str(ROOT), static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = max_content_length()  # larger bodies: 413
+    api_version.init_app(app)  # /api/v1/<rest>: the route /api/<rest> unless written under /api/v1 (decision 0041)
     if trusted_proxies():
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxies())  # type: ignore[method-assign]
     c = Container()
@@ -79,10 +92,21 @@ def create_app(database_url: str | None = None, dataset: str | None = None) -> F
     register_error_handlers(app)
 
     c.register("database_url", settings.init(database_url))  # migrations, under the start-up lock
-    # secret key, first administrator and seed: one process at a time (gunicorn workers, two containers)
-    with database.startup_lock():
+    # secret key, first administrator and seed: one process at a time (gunicorn workers, two containers), as the
+    # owner of the tables (ERP_OWNER_DATABASE_URL, docs/decisions/0038 §2)
+    with database.startup_lock(), database.as_owner(), _startup_tenant():
         _build(app, c, dataset)
+    c.get("jobs").start()  # the outbox and the purges (BACKUP_SCHEDULER=0: not in this process)
     return app
+
+
+def _startup_tenant() -> AbstractContextManager[object]:
+    """The company the start-up works on: in SaaS mode there is no default tenant (core/tenant.py), so the start-up
+    seed, the demo data and the first administrator use the platform's own company (the first one), as a single-tenant
+    server uses its only one."""
+    if not config.is_saas():
+        return nullcontext()
+    return tenant.use(tenant.first_company_id())
 
 
 def _build(app: Flask, c: Container, dataset: str | None) -> None:
@@ -117,6 +141,9 @@ def routes_app(dataset: str | None = None) -> Flask:
 
 def _register_all(app: Flask, c: Container, demo_of: Callable[[], DemoData]) -> DemoData:
     """The modules, their services and routes, in their order (create_app and routes_app)."""
+    correlation.init_app(app)  # X-Request-Id: first, so every hook and audit row of the request has it
+    _register_foundations(c)
+    usage.register(app, c)  # the usage meters and count limits (decision 0040 §6): before the modules that count
     audit.register(app, c)  # the audit trail (its hook runs after the commit of each request)
     auth.register(app, c)  # login, users, access control
     demo = demo_of()
@@ -126,10 +153,27 @@ def _register_all(app: Flask, c: Container, demo_of: Callable[[], DemoData]) -> 
     admin.register(app, c)  # Administration > Backups (BackupService "backups")
     privacy.register(app, c)  # Administration > Personal data (Quebec Law 25)
     agent_keys.register(app, c)  # Administration > API keys (Agent Keys; its activity hook runs after the commit)
+    billing.register(app, c)  # plans, subscriptions, My plan, platform settings (decision 0038)
+    capabilities.register(app, c)  # the plan registry seed and GET /api/account/capabilities (decision 0040)
+    trial.register(app, c)  # the Business trial, the seats, the inactivity purge clock (decision 0040 §4, §5, §8)
+    legal.register(app, c)  # terms of service and privacy policy, their acceptances and the gate (0038 §4b)
+    signup.register(app, c)  # the sign-up and its public pages, the captcha (0038 §4, 0040 §10)
+    account.register(app, c)  # onboarding, account export and closing, the purge (0038 §5, 0040 §8 and §10)
     manual.register(app, c)  # the help: manual of the screens (help/)
     apidocs.register(app, c)  # the API documentation, #/api-docs (OpenAPI, Postman; decision 0036)
+    idempotency.init_app(app)  # before the commit hook: its after_request runs after the commit (decision 0042)
     database.init_app(app)  # one transaction per request
     return demo
+
+
+def _register_foundations(c: Container) -> None:
+    """The shared services of decision 0042: the outbox (its handlers, the dispatcher) and the periodic jobs."""
+    handlers = c.register("outbox_handlers", outbox.OutboxHandlers())
+    dispatcher = c.register("outbox", outbox.OutboxDispatcher(handlers))
+    runner = c.register("jobs", jobs.JobRunner())
+    runner.add("outbox.dispatch", dispatcher.run_once, every=15)
+    runner.add("outbox.purge", dispatcher.purge, every=3600)
+    runner.add("idempotency.purge", idempotency.purge, every=3600)
 
 
 def seeded_scenario() -> str:
@@ -143,6 +187,7 @@ def _register_modules(app: Flask, c: Container, demo: DemoData) -> None:
     c.register("demo", demo)
     system.register(app, c)  # lifecycle (seed / reset / clear), dashboard, lookups, the screens' files
     c.register("references", ReferenceRegistry())
+    companies.register(app, c)  # Administration > Companies, Branches, Mail (decision 0038; the branch number prefix)
     ledger.register(app, c, demo.lists)
     suppliers.register(app, c, demo.lists)
     taxes.register(app, c, demo.inventory)
@@ -153,6 +198,8 @@ def _register_modules(app: Flask, c: Container, demo: DemoData) -> None:
     production.register(app, c, demo.production)  # reference lists of the shop floor (M0)
     quality.register(app, c)  # lot status and nonconformances (step 5 of the SCOR / ISO plan)
     sales.register(app, c, demo.sales)  # customers and company profile (V1)
+    records.register(app, c)  # the chatter and the activities of any record (decision 0039 §2.1-2.2, wave V2)
+    crm.register(app, c)  # leads, opportunities, pipeline, CRM masters (decisions 0039 / 0041, wave V2)
     reports.register(app, c)  # the supply chain indicators (step 7 of the SCOR / ISO plan)
     c.get("lifecycle").use_seed(demo.story)  # the tables after the story of the scenario (data/maple/story.json)
 

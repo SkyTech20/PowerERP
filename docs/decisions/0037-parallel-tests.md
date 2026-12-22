@@ -43,6 +43,27 @@ runs at the same time (two agents, two worktrees) used that same database and br
   has 4 vCPUs (a private one would have 2). Each worker pays its own migrate + demo reset + snapshot at the start,
   so the gain is less than the number of workers: the real CI time must be read on the first runs after the merge.
 
+## Update (2026-12-22): one migration per run, into a template
+With every worker migrating its own database at the same time (`database.upgrade` runs the whole Alembic chain in one
+transaction: a lock per relation, about 480), `-n auto` on a 12-CPU machine ran the local PostgreSQL
+(`max_locks_per_transaction = 64`, `max_connections = 100`) out of shared memory during the setup. Now:
+- The first process of a run that needs a database creates `<base>_r<run id>_tpl` (marked with the same comment, so
+  a killed run's template is dropped as a leftover too) and migrates it, under a PostgreSQL advisory lock on its
+  name (`pg_advisory_lock(hashtext(name))` on the `postgres` database): the other workers wait, then find it ready
+  (`ALTER DATABASE ... IS_TEMPLATE true` is the "ready" flag; a template left half-built is migrated again, the
+  migration being one transaction). An advisory lock, not a file lock: no new dependency, and it also works for
+  two machines on one server.
+- Each process then copies it: `CREATE DATABASE <its name> TEMPLATE <template>` (retried while the migrating
+  connection closes), with `PYTEST_DB_SUFFIX` the fixed database is dropped and copied again. The app still runs
+  `upgrade heads` at start-up: nothing to do. The demo reset and the snapshot stay per worker.
+- The template is dropped by the xdist controller after every worker is down (each worker reports its name
+  through `workeroutput`; the controller's own run id is not the workers'), or by the only process without xdist.
+- Tests of the migrations themselves (downgrade / upgrade in `tests/test_projects.py`, the CI round trip on
+  `powererp_test`) are unchanged: they work on the worker's copy, or on the CI's base database.
+- Margin: `max_locks_per_transaction = 256` in the root `docker-compose.yml` (applied when the `db` container is
+  created again) and in CI (`ALTER SYSTEM` + a restart of the service container). Not needed with the template,
+  but each worker's demo snapshot also locks every table and index in one transaction.
+
 ## Rejected alternatives
 - **pytest-split matrix over several runners**: each runner pays its own setup (checkout, Python, pip, PostgreSQL,
   about 25 s) and the split needs a stored timing file to stay balanced; xdist on one runner uses its CPUs with no
@@ -53,6 +74,10 @@ runs at the same time (two agents, two worktrees) used that same database and br
 - **A fixed name per worktree (a hash of the folder)**: two runs in the same folder would still collide, and every
   worktree would leave databases behind.
 - **Keeping the old `powererp_test` database as the default**: that is what broke parallel agents.
+- **Building the template in the xdist controller (`pytest_sessionstart`)** (update of 2026-12-22): the controller
+  would touch the database even for a run of `tests/unit` only, and a run without xdist would need a second path.
+- **Raising `max_locks_per_transaction` alone** (update of 2026-12-22): it needs a server restart, the user's
+  local server is not ours to change, and twelve migrations at once still cost twelve times the setup.
 - **Tuning PostgreSQL with `command:` on the service**: GitHub Actions service containers do not accept a command.
 
 ## Consequences

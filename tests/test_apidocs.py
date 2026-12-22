@@ -18,6 +18,7 @@ from powererp.apidocs.builder import PW_GROUP, Route, access_of, build_openapi, 
 from powererp.apidocs.errors import ERRORS
 from powererp.container import container_of
 from powererp.core import permissions
+from powererp.core.errors import BAD_REQUEST_CODES
 from powererp.factory import routes_app
 from powererp.modules import auth
 
@@ -207,12 +208,20 @@ BACKUP_STATUS = {"backup_running": 409, "backup_failed": 500, "pg_dump_missing":
 # (package, code, status) raised where the check cannot place it on the package's own routes, and why. Each one must
 # still be documented on some operation (except the unreachable ones, marked None).
 CROSS_PACKAGE = {
-    ("powererp.modules.auth", "bad_signature", 400): "AuthService.signer: the second signature of a production record",
-    ("powererp.modules.ledger", "cc_required", 400): "AccountingCheck: the lines of the purchasing documents",
-    ("powererp.modules.ledger", "unknown_cc", 400): "AccountingCheck: the lines of the purchasing documents",
-    ("powererp.modules.ledger", "unknown_gl", 400): "AccountingCheck: the lines of the purchasing documents",
-    ("powererp.modules.ledger", "unknown_project", 400): "AccountingCheck: the lines of the purchasing documents",
-    ("powererp.modules.ledger", "invalid_choice", 400): None,  # LineAccounts.defaults: called by no route
+    ("powererp.modules.auth", "bad_signature", 422): "AuthService.signer: the second signature of a production record",
+    ("powererp.modules.ledger", "cc_required", 422): "AccountingCheck: the lines of the purchasing documents",
+    ("powererp.modules.ledger", "unknown_cc", 422): "AccountingCheck: the lines of the purchasing documents",
+    ("powererp.modules.ledger", "unknown_gl", 422): "AccountingCheck: the lines of the purchasing documents",
+    ("powererp.modules.ledger", "unknown_project", 422): "AccountingCheck: the lines of the purchasing documents",
+    ("powererp.modules.ledger", "invalid_choice", 422): None,  # LineAccounts.defaults: called by no route
+    # ProductService.for_new_line: the archive check of the lines of the quotes and orders (decision 0041 §3)
+    ("powererp.modules.inventory", "inactive", 422): "ProductService.for_new_line: new lines of the sales documents",
+    # the usage meters and count limits (decision 0040 §6): raised by the usage service inside the write of another
+    # module (the post of a sales invoice, the save of a customer, a new lead)
+    ("powererp.modules.usage", "quota_exhausted", 409): "UsageService.consume: the post of a sales invoice",
+    ("powererp.modules.usage", "limit_reached", 409): "UsageService.check_limit: customers' contacts, new leads",
+    ("powererp.modules.usage", "not_reserved", 409): None,  # UsageService.finalize: the Maestro runs (no route yet)
+    ("powererp.modules.usage", "invalid_value", 422): None,  # UsageService: a request id given by the code
 }
 
 
@@ -240,7 +249,8 @@ def _raised_pairs():
                 node.args[2] if len(node.args) > 2 else None
             )
             if status_arg is None:
-                status = BACKUP_STATUS.get(first.value, 400) if name == "BackupError" else 400
+                default = 400 if first.value in BAD_REQUEST_CODES else 422  # AppError's default (decision 0042)
+                status = BACKUP_STATUS.get(first.value, 422) if name == "BackupError" else default
             elif isinstance(status_arg, ast.Constant) and isinstance(status_arg.value, int):
                 status = status_arg.value
             else:

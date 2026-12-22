@@ -18,6 +18,7 @@ from powererp import database
 from powererp import settings as db
 from powererp import store as store_mod
 from powererp.container import container_of
+from powererp.core import tenant
 from powererp.core.errors import AppError, register_error_handlers
 from powererp.store import store
 
@@ -61,7 +62,7 @@ def test_lock_row_of_a_repository_table(app):
     po_no = _sql("SELECT po_no FROM purchase_orders ORDER BY id LIMIT 1")[0][0]
     t = m.purchase_orders
     with database.unit_of_work():
-        row = store_mod.lock_row(t, t.c.company_id == store_mod.company_id(), t.c.po_no == po_no)
+        row = store_mod.lock_row(t, t.c.company_id == tenant.company_id(), t.c.po_no == po_no)
         assert row is not None and row["po_no"] == po_no
         assert store_mod.lock_row(t, t.c.po_no == "NO-SUCH-PO") is None
 
@@ -127,22 +128,27 @@ def test_a_value_of_the_wrong_kind_is_invalid_value(client):
     assert err.value.field == "dPrice1"
 
 
-def test_company_cache_is_per_engine(app, monkeypatch):
+def test_single_tenant_default_is_per_engine(app, monkeypatch):
+    """The single-tenant default (first company, main branch) is cached per engine, needs no session once known
+    (scheduler threads, scripts), and is never shared between two databases opened one after the other."""
+    from dataclasses import replace
+
     with database.unit_of_work():
-        cid = store_mod.company_id()
-    assert store_mod._company_cache[database.engine]["MAIN"] == cid
+        t = tenant.current()
+    assert tenant._single[database.engine] == t and t.branch_id is not None
     other = create_engine(database.engine.url)
     try:
-        assert other not in store_mod._company_cache
-        store_mod._company_cache[other] = {"MAIN": cid + 1000}  # another database, another id
-        assert store_mod.company_id() == cid  # no session needed once known (scheduler threads, scripts)
+        assert other not in tenant._single
+        tenant._single[other] = replace(t, company_id=t.company_id + 1000)  # another database, another id
+        assert tenant.company_id() == t.company_id  # no session needed once known
         monkeypatch.setattr(database, "engine", other)
-        assert store_mod.company_id() == cid + 1000
+        assert tenant.company_id() == t.company_id + 1000
     finally:
         monkeypatch.undo()
-        store_mod._company_cache.pop(other, None)
+        tenant._single.pop(other, None)
         other.dispose()
-    assert store_mod.company_id() == cid
+    assert tenant.company_id() == t.company_id
+    assert not hasattr(store_mod, "company_id") and not hasattr(store_mod, "account_id")
 
 
 # ---------------------------------------------------------------- failed commits
@@ -260,6 +266,32 @@ def test_too_large_answers_xml_on_the_powerware_services():
     assert r.status_code == 413 and r.get_json() == {"error": "too_large"}
 
 
+def test_a_refused_value_is_422_an_unreadable_body_400_and_the_powerware_services_keep_400():
+    """Decision 0042: an AppError is 422 by default, 400 for BAD_REQUEST_CODES; its own status wins; under /cgi-bin/
+    (SkyAI contract) a 422 is still answered 400. The body keeps the format of decision 0033."""
+    assert AppError("required", "cCode").status == 422
+    assert AppError("invalid_body").status == 400 and AppError("mail_failed").status == 400
+    assert AppError("duplicate", "cCode", status=409).status == 409
+    assert AppError("invalid_body", status=422).status == 422
+    mini = Flask("mini-422")
+    register_error_handlers(mini)
+
+    @mini.route("/cgi-bin/service.p", methods=["POST"])
+    @mini.route("/api/thing", methods=["POST"])
+    def refuse():
+        code = request.args.get("code", "required")
+        raise AppError(code, "cCode" if code == "required" else None, status=409 if code == "duplicate" else None)
+
+    c = mini.test_client()
+    r = c.post("/api/thing")
+    assert (r.status_code, r.get_json()) == (422, {"error": "required", "field": "cCode"})
+    assert c.post("/api/thing?code=invalid_body").status_code == 400
+    assert c.post("/api/thing?code=duplicate").status_code == 409
+    r = c.post("/cgi-bin/service.p")
+    assert (r.status_code, r.get_json()) == (400, {"error": "required", "field": "cCode"})
+    assert c.post("/cgi-bin/service.p?code=duplicate").status_code == 409
+
+
 # ---------------------------------------------------------------- start-up
 
 
@@ -340,7 +372,7 @@ def test_a_setting_written_by_a_failed_request_is_not_kept(app, admin, monkeypat
 
     monkeypatch.setattr(lifecycle, "seed", failing_seed)
     r = admin.post("/api/reset", json={"scenario": other})
-    assert r.status_code == 400 and r.get_json()["error"] == "seed_failed"
+    assert r.status_code == 422 and r.get_json()["error"] == "seed_failed"
     after = (db.get_setting("demo_scenario"), db.get_setting("dataset"), lifecycle.scenario, lifecycle.snapshot())
     assert after == before
 

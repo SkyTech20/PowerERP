@@ -21,6 +21,19 @@ The documents (invoices, orders, lots) stay: only who did them is no longer a pe
 A person's file (and its export, Law 25 s. 27) has the audit events of the person: the ones the user did, and the
 ones whose record or one of whose values sent is exactly the person's name, e-mail or phone (a text search is only
 the first filter: "Jo Smith" does not find the events of "Jo Smithson"). docs/decisions/0014.
+
+Per account (docs/decisions/0038 §3): every read and change is limited to the caller's account (_owned): its users,
+the rows of its companies (a child table through its parent), its audit rows (in single tenancy also those without
+an account, the refused logins, as the audit screen reads them). The policy (person in charge, hosting, retention) is
+the account's own: one setting per account in SaaS (policy_key), the one "privacy.policy" in single tenancy. The policy texts' authors (policy_versions) are the
+platform's operators: only the platform's own account sees them.
+
+As the owner of the tables (docs/decisions/0038 §2, row-level security): search, file, export, anonymize, due and
+apply_retention run in database.owner_session(). The person's data is in every company of the account (the
+application role sees one company at a time) and the anonymization updates audit_log (the application role may
+not). The account filter above is then the only limit, so every statement keeps it. With ERP_OWNER_DATABASE_URL
+that work is its own transaction, committed at the end of the call; without it (a single-client deployment that
+connects as the owner) it is the request's, as before.
 """
 
 from __future__ import annotations
@@ -30,11 +43,13 @@ import json
 import secrets
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from functools import cache, wraps
+from typing import Any, TypeVar
 
 from sqlalchemy import text as sql
 
-from powererp import database
+from powererp import config, database
+from powererp.core import clock, tenant
 from powererp.core.errors import AppError, NotFound
 from powererp.core.security import RESERVED_USERNAMES, reserved_username
 from powererp.core.spreadsheet import row as sheet_row
@@ -55,14 +70,25 @@ RESERVED = RESERVED_USERNAMES  # plus every "agent:<name>": reserved_username()
 # table with such a column is added here).
 USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("audit_log", "username"),
+    ("account_exports", "requested_by"),
+    ("account_subscriptions", "created_by"),
     ("agent_keys", "created_by"),
     ("agent_keys", "revoked_by"),
+    ("company_mail_settings", "updated_by"),
+    # CRM (wave V2; the salesperson, the assignee and the authors of messages come with the CRM privacy task)
+    ("activities", "created_by"),
+    ("activities", "done_by"),
+    ("crm_leads", "created_by"),
+    ("crm_leads", "closed_by"),
+    ("crm_teams_members", "user"),
     ("role_history", "username"),
     ("lot_status", "user"),
     ("lot_status_history", "user"),
     ("nonconformances", "user"),
     ("nonconformances", "closed_by"),
     ("nonconformances_history", "user"),
+    ("policy_versions", "created_by"),
+    ("policy_versions", "published_by"),
     ("production_orders", "user"),
     ("production_orders", "released_by"),
     ("production_orders", "completed_by"),
@@ -82,12 +108,20 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("sales_invoices", "posted_by"),
     ("stock_counts", "user"),
     ("stock_movements", "user"),
+    ("subscription_events", "by"),
 )
 # The record each document table shows in the person's file (its number / code)
 DOC_KEYS = {
+    "account_exports": "id::text",
+    "account_subscriptions": "plan_code",
     "agent_keys": "name",
+    "company_mail_settings": "company_id::text",
+    "activities": "res_model || ' ' || res_id::text",
+    "crm_leads": "no::text",
+    "crm_teams_members": "(SELECT code FROM crm_teams WHERE crm_teams.id = crm_teams_members.parent_id)",
     "lot_status": "product || ' / ' || lot",
     "nonconformances": "no::text",
+    "policy_versions": "policy || ' ' || version::text || ' ' || locale",
     "production_orders": "no::text",
     "purchase_price_variances": "invoice_no::text || ' / ' || reception_no || '-' || reception_line::text",
     "receptions": "reception_no::text",
@@ -95,11 +129,55 @@ DOC_KEYS = {
     "sales_invoices": "COALESCE(NULLIF(invoice_no, ''), no::text)",
     "stock_counts": "no::text",
     "stock_movements": "no::text",
+    "subscription_events": "event",
 }
 
 
 def _q(name: str) -> str:
     return f'"{name}"'
+
+
+ACCOUNT_COMPANIES = "(SELECT id FROM companies WHERE account_id = :acc)"
+PLATFORM = "EXISTS (SELECT 1 FROM users WHERE account_id = :acc AND platform_role = 'operator')"
+
+
+@cache
+def _owner_sql(table: str) -> str:
+    """The SQL condition keeping the rows of `table` that belong to the account :acc, for columns written as
+    "<table>.<column>" (use the table's name, not an alias). From the table's columns: account_id, else company_id
+    (the account's companies), else parent_id (the parent's rows); policy_versions: the platform's account only.
+    ValueError for a table that has none of them (a new table in USER_COLUMNS must say how it is owned)."""
+    from powererp import models  # noqa: F401  (every table in the metadata)
+
+    t = database.Base.metadata.tables[table]
+    if "account_id" in t.c:
+        if table == "audit_log":
+            return f"({table}.account_id = :acc OR (:single AND {table}.account_id IS NULL))"
+        return f"{table}.account_id = :acc"
+    if "company_id" in t.c:
+        return f"{table}.company_id IN {ACCOUNT_COMPANIES}"
+    if "parent_id" in t.c:
+        parents = [fk.column.table.name for fk in t.c.parent_id.foreign_keys]
+        if len(parents) == 1:
+            parent = parents[0]
+            return f"{table}.parent_id IN (SELECT {parent}.id FROM {parent} WHERE {_owner_sql(parent)})"
+    if table == "policy_versions":
+        return PLATFORM
+    raise ValueError(f"{table}: no account_id, company_id or parent_id to limit it to an account")
+
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def _as_owner(fn: F) -> F:
+    """Run the method in database.owner_session() (see the top)."""
+
+    @wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        with database.owner_session():
+            return fn(*args, **kwargs)
+
+    return run  # type: ignore[return-value]
 
 
 def _iso(v: Any) -> str | None:
@@ -140,7 +218,7 @@ class PrivacyService:
         self,
         get_setting: Callable[[str, Any], Any],
         set_setting: Callable[[str, str], None],
-        today: Callable[[], date] = date.today,
+        today: Callable[[], date] = clock.today,
     ):
         self._get, self._set, self._today = get_setting, set_setting, today
 
@@ -148,10 +226,22 @@ class PrivacyService:
     def _s():
         return database.current()
 
+    @staticmethod
+    def _p(**params: Any) -> dict[str, Any]:
+        """The parameters of a statement with the caller's account (:acc, :single) added."""
+        return {**params, "acc": tenant.account_id(), "single": not config.is_saas()}
+
     # ---------------------------------------------------------------- policy
+    @staticmethod
+    def policy_key() -> str:
+        """The setting that keeps the caller's account's policy: "privacy.policy" in single tenancy (as before), one
+        key per account in SaaS ("privacy.policy.<account id>"; a new account starts from the defaults, never from
+        another account's officer)."""
+        return f"{POLICY_KEY}.{tenant.account_id()}" if config.is_saas() else POLICY_KEY
+
     def policy(self) -> Row:
         try:
-            saved = json.loads(self._get(POLICY_KEY, "") or "{}")
+            saved = json.loads(self._get(self.policy_key(), "") or "{}")
         except ValueError:
             saved = {}
         out: Row = {f: text(saved.get(f)) for f in POLICY_FIELDS if f != "iRetentionMonths"}
@@ -173,10 +263,11 @@ class PrivacyService:
         if not 1 <= months <= 600:
             raise AppError("out_of_range", "iRetentionMonths")
         out["iRetentionMonths"] = months
-        self._set(POLICY_KEY, json.dumps(out, ensure_ascii=False))
+        self._set(self.policy_key(), json.dumps(out, ensure_ascii=False))
         return out
 
     # ---------------------------------------------------------------- search
+    @_as_owner
     def search(self, q: str) -> list[Row]:
         """The persons whose name, user name, e-mail or phone contains q (2 characters at least)."""
         q = text(q)
@@ -187,10 +278,11 @@ class PrivacyService:
         out: list[Row] = []
         for r in s.execute(
             sql(
-                "SELECT id, username, name, email, active, last_login FROM users WHERE lower(username) LIKE :q "
-                "OR lower(name) LIKE :q OR lower(email) LIKE :q ORDER BY lower(name), id"
+                "SELECT id, username, name, email, active, last_login FROM users "
+                "WHERE account_id = :a AND deleted_at IS NULL AND (lower(username) LIKE :q "
+                "OR lower(name) LIKE :q OR lower(email) LIKE :q) ORDER BY lower(name), id"
             ),
-            like,
+            {**like, "a": tenant.account_id()},
         ).mappings():
             out.append(
                 self._person(
@@ -204,13 +296,22 @@ class PrivacyService:
                     anonymized=r["username"].startswith(ANON_PREFIX),
                 )
             )
-        known = {u.lower() for u in s.execute(sql("SELECT username FROM users")).scalars()}
+        known = {
+            u.lower()
+            for u in s.execute(
+                sql("SELECT username FROM users WHERE account_id = :a AND deleted_at IS NULL"),
+                {"a": tenant.account_id()},
+            ).scalars()
+        }
         former: set[str] = set()
         for table, col in USER_COLUMNS:
             former.update(
                 v
                 for v in s.execute(
-                    sql(f"SELECT DISTINCT {_q(col)} FROM {table} WHERE lower({_q(col)}) LIKE :q"), like
+                    sql(
+                        f"SELECT DISTINCT {_q(col)} FROM {table} WHERE lower({_q(col)}) LIKE :q AND {_owner_sql(table)}"
+                    ),
+                    self._p(**like),
                 ).scalars()
                 if v and v.lower() not in known and not reserved_username(v) and not v.startswith(ANON_PREFIX)
             )
@@ -218,10 +319,11 @@ class PrivacyService:
         for r in s.execute(
             sql(
                 "SELECT k.id, k.name, k.title, k.phone, k.email, c.code, c.name AS cname, c.active FROM customers_contacts k "
-                "JOIN customers c ON c.id = k.parent_id WHERE lower(k.name) LIKE :q OR lower(k.email) LIKE :q "
-                "OR lower(k.phone) LIKE :q ORDER BY lower(k.name), k.id"
+                f"JOIN customers c ON c.id = k.parent_id WHERE c.company_id IN {ACCOUNT_COMPANIES} AND "
+                "(lower(k.name) LIKE :q OR lower(k.email) LIKE :q OR lower(k.phone) LIKE :q OR lower(k.mobile) LIKE :q) "
+                "ORDER BY lower(k.name), k.id"
             ),
-            like,
+            self._p(**like),
         ).mappings():
             out.append(
                 self._person(
@@ -237,10 +339,10 @@ class PrivacyService:
         for r in s.execute(
             sql(
                 "SELECT a.id, a.contact, a.phone, a.code AS acode, c.code, c.name AS cname, c.active FROM customers_addresses a "
-                "JOIN customers c ON c.id = a.parent_id WHERE a.contact <> '' AND (lower(a.contact) LIKE :q "
-                "OR lower(a.phone) LIKE :q) ORDER BY lower(a.contact), a.id"
+                f"JOIN customers c ON c.id = a.parent_id WHERE c.company_id IN {ACCOUNT_COMPANIES} AND a.contact <> '' "
+                "AND (lower(a.contact) LIKE :q OR lower(a.phone) LIKE :q) ORDER BY lower(a.contact), a.id"
             ),
-            like,
+            self._p(**like),
         ).mappings():
             out.append(
                 self._person(
@@ -255,9 +357,10 @@ class PrivacyService:
         for r in s.execute(
             sql(
                 "SELECT id, code, manager, phone, email, active FROM warehouses WHERE manager <> '' AND "
-                "(lower(manager) LIKE :q OR lower(email) LIKE :q OR lower(phone) LIKE :q) ORDER BY lower(manager)"
+                f"{_owner_sql('warehouses')} AND "
+                "(lower(manager) LIKE :q OR lower(email) LIKE :q OR lower(phone) LIKE :q) ORDER BY lower(manager), id"
             ),
-            like,
+            self._p(**like),
         ).mappings():
             out.append(
                 self._person(
@@ -296,10 +399,11 @@ class PrivacyService:
             self._s()
             .execute(
                 sql(
-                    "SELECT id, username, name, email, role, lang, active, created_at, last_login FROM users "
-                    "WHERE id = :id"
+                    "SELECT id, username, name, email, (SELECT code FROM roles WHERE roles.id = users.role_id) AS role, "
+                    "lang, active, created_at, last_login, marketing_consent_at IS NOT NULL AS marketing_consent "
+                    "FROM users WHERE id = :id AND account_id = :a AND deleted_at IS NULL"
                 ),
-                {"id": uid},
+                {"id": uid, "a": tenant.account_id()},
             )
             .mappings()
             .first()
@@ -313,7 +417,7 @@ class PrivacyService:
             rid = int(ref)
         except ValueError:
             raise NotFound() from None
-        r = self._s().execute(sql(query), {"id": rid}).mappings().first()
+        r = self._s().execute(sql(query), self._p(id=rid)).mappings().first()
         if r is None:
             raise NotFound()
         return dict(r)
@@ -344,9 +448,9 @@ class PrivacyService:
             for (details,) in self._s().execute(
                 sql(
                     "SELECT details FROM audit_log WHERE screen = 'admin.users' "
-                    "AND lower(details->'sent'->>'username') = :u ORDER BY at"
+                    f"AND lower(details->'sent'->>'username') = :u AND {_owner_sql('audit_log')} ORDER BY at"
                 ),
-                {"u": name.lower()},
+                self._p(u=name.lower()),
             ):
                 sent = (details or {}).get("sent") or {}
                 found.update({k: text(sent.get(k)) for k in ("name", "email") if text(sent.get(k))})
@@ -354,8 +458,10 @@ class PrivacyService:
         if kind == "contact":
             r = self._one(
                 kind,
-                "SELECT k.name, k.title, k.phone, k.email, k.invoices, c.code AS customer, c.name AS customer_name "
-                "FROM customers_contacts k JOIN customers c ON c.id = k.parent_id WHERE k.id = :id",
+                "SELECT k.name, k.title, k.phone, k.mobile, k.email, k.billing AS invoices, c.code AS customer, "
+                "c.name AS customer_name "
+                "FROM customers_contacts k JOIN customers c ON c.id = k.parent_id WHERE k.id = :id "
+                f"AND c.company_id IN {ACCOUNT_COMPANIES}",
                 ref,
             )
             return r, ""
@@ -364,13 +470,17 @@ class PrivacyService:
                 kind,
                 "SELECT a.contact AS name, a.phone, a.code AS address, a.name AS address_name, a.address1, a.city, "
                 "c.code AS customer, c.name AS customer_name FROM customers_addresses a "
-                "JOIN customers c ON c.id = a.parent_id WHERE a.id = :id",
+                "JOIN customers c ON c.id = a.parent_id WHERE a.id = :id "
+                f"AND c.company_id IN {ACCOUNT_COMPANIES}",
                 ref,
             )
             return r, ""
         if kind == "warehouse":
             r = self._one(
-                kind, "SELECT manager AS name, phone, email, code AS warehouse FROM warehouses WHERE id = :id", ref
+                kind,
+                "SELECT manager AS name, phone, email, code AS warehouse FROM warehouses WHERE id = :id AND "
+                + _owner_sql("warehouses"),
+                ref,
             )
             return r, ""
         raise NotFound()
@@ -378,7 +488,12 @@ class PrivacyService:
     def _user_exists(self, username: str) -> bool:
         found = (
             self._s()
-            .execute(sql("SELECT 1 FROM users WHERE lower(username) = :u LIMIT 1"), {"u": username.lower()})
+            .execute(
+                sql(
+                    "SELECT 1 FROM users WHERE lower(username) = :u AND account_id = :a AND deleted_at IS NULL LIMIT 1"
+                ),
+                {"u": username.lower(), "a": tenant.account_id()},
+            )
             .first()
         )
         return found is not None
@@ -386,7 +501,10 @@ class PrivacyService:
     def _count(self, table: str, col: str, username: str) -> int:
         return int(
             self._s()
-            .execute(sql(f"SELECT count(*) FROM {table} WHERE lower({_q(col)}) = :u"), {"u": username.lower()})
+            .execute(
+                sql(f"SELECT count(*) FROM {table} WHERE lower({_q(col)}) = :u AND {_owner_sql(table)}"),
+                self._p(u=username.lower()),
+            )
             .scalar()
             or 0
         )
@@ -396,6 +514,7 @@ class PrivacyService:
         found = {text(identity.get(k)).lower() for k in ("name", "email", "phone")} | {username.lower()}
         return {v for v in found if len(v) >= 3}
 
+    @_as_owner
     def file(self, kind: str, ref: str) -> Row:
         """The person's file: what is kept on the person, where the user name is written, and the audit events."""
         if kind not in KINDS:
@@ -414,9 +533,10 @@ class PrivacyService:
                         list(
                             s.execute(
                                 sql(
-                                    f"SELECT DISTINCT {key} FROM {table} WHERE lower({_q(col)}) = :u ORDER BY 1 LIMIT 20"
+                                    f"SELECT DISTINCT {key} FROM {table} WHERE lower({_q(col)}) = :u "
+                                    f"AND {_owner_sql(table)} ORDER BY 1 LIMIT 20"
                                 ),
-                                {"u": username.lower()},
+                                self._p(u=username.lower()),
                             ).scalars()
                         )
                         if key
@@ -440,7 +560,10 @@ class PrivacyService:
         person's values, newest first, `limit` at most. Two bounded reads: the user's own events (always theirs:
         LIMIT in SQL), and the others narrowed by a LIKE, streamed from the database (yield_per) and each checked
         exactly (_names) until `limit` are found."""
-        cols = "id, at, username, kind, event, screen, method, path, record, status, ip, details FROM audit_log"
+        cols = (
+            "id, at, username, kind, event, screen, method, path, record, status, ip, details FROM audit_log "
+            f"WHERE {_owner_sql('audit_log')} AND"
+        )
         order = "ORDER BY at DESC, id DESC"
         s = self._s()
         own: list[Row] = []
@@ -448,13 +571,13 @@ class PrivacyService:
             own = [
                 dict(r)
                 for r in s.execute(
-                    sql(f"SELECT {cols} WHERE lower(username) = :u {order} LIMIT :n"),
-                    {"u": username.lower(), "n": int(limit)},
+                    sql(f"SELECT {cols} lower(username) = :u {order} LIMIT :n"),
+                    self._p(u=username.lower(), n=int(limit)),
                 ).mappings()
             ]
         named: list[Row] = []
         if values:
-            where, params = [], {}
+            where, params = [], self._p()
             for i, v in enumerate(sorted(values)):
                 where.append(f"lower(details::text) LIKE :v{i} OR lower(record) = :r{i}")
                 params[f"v{i}"], params[f"r{i}"] = _like(v), v
@@ -462,7 +585,7 @@ class PrivacyService:
             if username:
                 mine, params["u"] = "lower(username) <> :u AND ", username.lower()
             rows = s.execute(
-                sql(f"SELECT {cols} WHERE {mine}({' OR '.join(where)}) {order}").execution_options(yield_per=500),
+                sql(f"SELECT {cols} {mine}({' OR '.join(where)}) {order}").execution_options(yield_per=500),
                 params,
             )
             try:
@@ -494,13 +617,14 @@ class PrivacyService:
         return None
 
     # ---------------------------------------------------------------- export
+    @_as_owner
     def export(self, kind: str, ref: str, fmt: str = "json", lang: str = "en") -> tuple[bytes, str, str]:
         """The person's file (Law 25 s. 27: a structured, commonly used format): JSON or a spreadsheet."""
         f = self.file(kind, ref)
         identity, username = self._identity(kind, ref)
         events = self._events(username, self._values(identity, username), MAX_EVENTS)
         data = {
-            "exported": datetime.now(UTC).isoformat(timespec="seconds"),
+            "exported": clock.utcnow().isoformat(timespec="seconds"),
             "person": f["identity"],
             "kind": kind,
             "documents": f["documents"],
@@ -550,6 +674,7 @@ class PrivacyService:
         return buf.getvalue()
 
     # ---------------------------------------------------------------- anonymize
+    @_as_owner
     def anonymize(self, kind: str, ref: str, me: str = "") -> Row:
         if kind not in KINDS:
             raise NotFound()
@@ -569,11 +694,15 @@ class PrivacyService:
         changed = 0
         if username:
             for table, col in USER_COLUMNS:
-                params = {"u": username.lower(), "n": new_name}
+                params = self._p(u=username.lower(), n=new_name)
                 extra = ", ip = ''" if table == "audit_log" else ""
                 changed += (
                     s.execute(
-                        sql(f"UPDATE {table} SET {_q(col)} = :n{extra} WHERE lower({_q(col)}) = :u"), params
+                        sql(
+                            f"UPDATE {table} SET {_q(col)} = :n{extra} WHERE lower({_q(col)}) = :u "
+                            f"AND {_owner_sql(table)}"
+                        ),
+                        params,
                     ).rowcount
                     or 0
                 )
@@ -581,16 +710,38 @@ class PrivacyService:
             s.execute(
                 sql(
                     "UPDATE users SET username = :n, name = :name, email = '', active = false, password_hash = :pw, "
-                    "failed_logins = 0, locked_until = NULL, session_version = session_version + 1 WHERE id = :id"
+                    "failed_logins = 0, locked_until = NULL, session_version = session_version + 1, "
+                    "marketing_consent_at = NULL WHERE id = :id AND account_id = :a"
                 ),
-                {"n": new_name, "name": ANON_NAME, "pw": "!" + secrets.token_hex(16), "id": rid},
+                {
+                    "n": new_name,
+                    "name": ANON_NAME,
+                    "pw": "!" + secrets.token_hex(16),
+                    "id": rid,
+                    "a": tenant.account_id(),
+                },
             )
         elif kind == "contact":
-            s.execute(sql("DELETE FROM customers_contacts WHERE id = :id"), {"id": rid})
+            s.execute(
+                sql(f"DELETE FROM customers_contacts WHERE id = :id AND {_owner_sql('customers_contacts')}"),
+                self._p(id=rid),
+            )
         elif kind == "shipto":
-            s.execute(sql("UPDATE customers_addresses SET contact = '', phone = '' WHERE id = :id"), {"id": rid})
+            s.execute(
+                sql(
+                    "UPDATE customers_addresses SET contact = '', phone = '' WHERE id = :id "
+                    f"AND {_owner_sql('customers_addresses')}"
+                ),
+                self._p(id=rid),
+            )
         elif kind == "warehouse":
-            s.execute(sql("UPDATE warehouses SET manager = '', phone = '', email = '' WHERE id = :id"), {"id": rid})
+            s.execute(
+                sql(
+                    "UPDATE warehouses SET manager = '', phone = '', email = '' WHERE id = :id "
+                    f"AND {_owner_sql('warehouses')}"
+                ),
+                self._p(id=rid),
+            )
         changed += self._scrub_log(values, new_name)
         return {"ok": True, "kind": kind, "ref": str(ref), "name": new_name, "changed": changed}
 
@@ -599,32 +750,39 @@ class PrivacyService:
         if not values:
             return 0
         s = self._s()
+        mine = _owner_sql("audit_log")
         n = 0
         for v in values:  # the record of the change (e.g. the user created), the address called
             n += (
-                s.execute(sql("UPDATE audit_log SET record = :n WHERE lower(record) = :v"), {"n": new, "v": v}).rowcount
+                s.execute(
+                    sql(f"UPDATE audit_log SET record = :n WHERE lower(record) = :v AND {mine}"), self._p(n=new, v=v)
+                ).rowcount
                 or 0
             )
             n += (
                 s.execute(
-                    sql("UPDATE audit_log SET path = regexp_replace(path, :re, :n, 'gi') WHERE lower(path) LIKE :like"),
-                    {"re": "(?<![a-z0-9])" + _re(v) + "(?![a-z0-9])", "n": new, "like": _like(v)},
+                    sql(
+                        "UPDATE audit_log SET path = regexp_replace(path, :re, :n, 'gi') "
+                        f"WHERE lower(path) LIKE :like AND {mine}"
+                    ),
+                    self._p(re="(?<![a-z0-9])" + _re(v) + "(?![a-z0-9])", n=new, like=_like(v)),
                 ).rowcount
                 or 0
             )
         where = " OR ".join(f"lower(details::text) LIKE :v{i}" for i in range(len(values)))
-        params = {f"v{i}": _like(v) for i, v in enumerate(sorted(values))}
-        for rid, details in s.execute(sql(f"SELECT id, details FROM audit_log WHERE {where}"), params).all():
+        params = self._p(**{f"v{i}": _like(v) for i, v in enumerate(sorted(values))})
+        for rid, details in s.execute(sql(f"SELECT id, details FROM audit_log WHERE ({where}) AND {mine}"), params):
             fixed, hit = _scrub(details, values, new)
             if hit:
                 s.execute(
-                    sql("UPDATE audit_log SET details = CAST(:d AS jsonb) WHERE id = :id"),
-                    {"d": json.dumps(fixed, ensure_ascii=False), "id": rid},
+                    sql(f"UPDATE audit_log SET details = CAST(:d AS jsonb) WHERE id = :id AND {mine}"),
+                    self._p(d=json.dumps(fixed, ensure_ascii=False), id=rid),
                 )
                 n += 1
         return n
 
     # ---------------------------------------------------------------- retention
+    @_as_owner
     def due(self) -> Row:
         """The persons kept longer than the retention rule: inactive users without activity for N months, and the
         contacts of inactive customers without an invoice for N months."""
@@ -636,9 +794,12 @@ class PrivacyService:
         for r in s.execute(
             sql(
                 "SELECT u.id, u.username, u.name, u.email, GREATEST(u.last_login, u.created_at, "
-                "(SELECT max(at) FROM audit_log a WHERE lower(a.username) = lower(u.username))) AS last "
-                "FROM users u WHERE NOT u.active AND u.username NOT LIKE 'anon-%' ORDER BY lower(u.name)"
-            )
+                "(SELECT max(at) FROM audit_log WHERE lower(audit_log.username) = lower(u.username) "
+                f"AND {_owner_sql('audit_log')})) AS last "
+                "FROM users u WHERE NOT u.active AND u.username NOT LIKE 'anon-%' AND u.account_id = :acc "
+                "AND u.deleted_at IS NULL ORDER BY lower(u.name)"
+            ),
+            self._p(),
         ).mappings():
             if r["last"] is None or r["last"] < cut:
                 out.append(
@@ -652,15 +813,15 @@ class PrivacyService:
                     )
                 )
         stale = (
-            "SELECT c.id FROM customers c WHERE NOT c.active AND NOT EXISTS (SELECT 1 FROM sales_invoices i "
-            "WHERE i.customer = c.code AND i.date >= :d)"
+            f"SELECT c.id FROM customers c WHERE c.company_id IN {ACCOUNT_COMPANIES} AND NOT c.active AND NOT EXISTS "
+            "(SELECT 1 FROM sales_invoices i WHERE i.company_id = c.company_id AND i.customer = c.code AND i.date >= :d)"
         )
         for r in s.execute(
             sql(
                 "SELECT k.id, k.name, k.email, k.phone, c.code, c.name AS cname FROM customers_contacts k "
                 f"JOIN customers c ON c.id = k.parent_id WHERE c.id IN ({stale}) ORDER BY c.code, k.line_no"
             ),
-            {"d": limit},
+            self._p(d=limit),
         ).mappings():
             out.append(
                 self._person(
@@ -678,7 +839,7 @@ class PrivacyService:
                 f"JOIN customers c ON c.id = a.parent_id WHERE a.contact <> '' AND c.id IN ({stale}) "
                 "ORDER BY c.code, a.line_no"
             ),
-            {"d": limit},
+            self._p(d=limit),
         ).mappings():
             out.append(
                 self._person(
@@ -691,6 +852,7 @@ class PrivacyService:
             )
         return {"months": months, "before": limit.isoformat(), "items": out}
 
+    @_as_owner
     def apply_retention(self, me: str = "") -> Row:
         """Anonymize every person the retention rule lists."""
         items = self.due()["items"]

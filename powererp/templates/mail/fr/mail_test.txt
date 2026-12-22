@@ -1,0 +1,7 @@
+Subject: Courriel d'essai de $product
+
+Bonjour,
+
+Ce courriel d'essai confirme que l'envoi de courriels de $product fonctionne avec ces réglages.
+
+$product

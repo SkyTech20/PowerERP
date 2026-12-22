@@ -76,7 +76,7 @@ def test_credit_rules(client):
 
     def err(body):
         r = client.post("/api/sales-invoices", json={"cType": "credit", "dDate": DAY, **body})
-        assert r.status_code == 400, r.get_json()
+        assert r.status_code == 422, r.get_json()
         return r.get_json()["error"], r.get_json()["field"]
 
     assert err({"lines": []}) == ("required", "cOrigInvoice")

@@ -37,15 +37,16 @@ def areas() -> list[Area]:
                 Op(
                     "POST /api/auth/login",
                     "Sign in",
-                    "Checks the user name and password and opens a session: the answer sets the `powererp_session` "
-                    "cookie (HttpOnly, 12 hours). Answers the user with the permissions of their role.\n\n"
+                    "Checks the login name and password and opens a session: the answer sets the `powererp_session` "
+                    "cookie (HttpOnly, 12 hours). `username` is the verified e-mail, or, in a single-client "
+                    "deployment, the user name. Answers the user as `GET /api/auth/me`.\n\n"
                     "Five wrong passwords lock the account for 15 minutes (423 `locked`; `ERP_LOCKOUT_ATTEMPTS`, "
                     "`ERP_LOCKOUT_MINUTES`); too many failed sign-ins from one IP address within "
                     "`ERP_LOGIN_IP_MINUTES` answer 429 `too_many_attempts` (no `Retry-After` header: wait the "
                     "minutes) without checking the password.\n\nIn the example the `permissions` list of the "
                     "administrator is cut short: an administrator gets every permission.",
                     body=obj({"username": "string", "password": "string"}, ("username", "password")),
-                    errors=("401 bad_login", "423 locked", "429 too_many_attempts"),
+                    errors=("401 bad_login", "403 seat_suspended", "423 locked", "429 too_many_attempts"),
                 ),
                 Op(
                     "POST /api/auth/logout",
@@ -57,15 +58,19 @@ def areas() -> list[Area]:
                     "GET /api/auth/me",
                     "Signed-in user",
                     "The user of the session cookie, with the permissions of their role (`screen:action`) and "
-                    "`isAdmin`. 401 `unauthorized` without a session. Keys have no person: they get 401 here. In the "
+                    "`isAdmin`; its `account`, the `company` and `branch` of the request (null when the user has no "
+                    "branch left), the `companies` (with their active `branches`) it may switch to (never one "
+                    "outside its list), `allCompanies`, `platform` (the platform operator) and `tenancy` (`single`, "
+                    "`saas`). 401 `unauthorized` without a session. Keys have no person: they get 401 here. In the "
                     "example the administrator's `permissions` list is cut short (an administrator gets them all).",
+                    errors=("403 context_forbidden",),
                 ),
                 Op(
                     "POST /api/auth/lang",
                     "Set my language",
                     "Remembers the language the signed-in user picked (`en` or `fr`).",
                     body=obj({"lang": ("en", "fr")}, ("lang",)),
-                    errors=("400 invalid_choice/lang",),
+                    errors=("422 invalid_choice/lang",),
                 ),
                 Op(
                     "POST /api/auth/password",
@@ -75,9 +80,9 @@ def areas() -> list[Area]:
                     "sessions of the user end; this one goes on.",
                     body=obj({"current": "string", "password": "string"}, ("current", "password")),
                     errors=(
-                        "400 bad_password/current",
-                        "400 password_short/password",
-                        "400 password_weak/password",
+                        "422 bad_password/current",
+                        "422 password_short/password",
+                        "422 password_weak/password",
                         "423 locked/current",
                         "429 too_many_attempts/current",
                     ),
@@ -103,7 +108,12 @@ def areas() -> list[Area]:
                     "Creates a user with a role and a first password (10 characters or more, letters and digits). "
                     "An Agent Key cannot send a password (403 `agent_no_password`): a user it creates has no "
                     "password until an administrator sets one on the screen (decision 0034). The names `system`, "
-                    "`api`, `agent` and `agent:<name>` are reserved.",
+                    "`api`, `agent` and `agent:<name>` are reserved.\n\n"
+                    "Where it works (decision 0038): `allCompanies` (default, and always for the administrator "
+                    "role) or the `companies` of a sub-user, `[{companyId, branchIds}]` (`branchIds: []` = every "
+                    "branch of that company). In the online service (`ERP_TENANCY=saas`) the user is **invited**: no "
+                    "`password` (422 `invalid_value/password`), an `email` is required and receives the link to "
+                    "choose a password (7 days). Every active user counts in the plan's `max_users`.",
                     status=201,
                     body=obj(
                         {
@@ -114,19 +124,39 @@ def areas() -> list[Area]:
                             "password": "string",
                             "active": "boolean",
                             "lang": ("en", "fr"),
+                            "allCompanies": "boolean",
+                            "companies": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "companyId": {"type": "integer"},
+                                        "branchIds": {"type": "array", "items": {"type": "integer"}},
+                                    },
+                                },
+                            },
                         },
                         ("username", "name", "role"),
                     ),
                     errors=(
-                        "400 required/username",
-                        "400 required/name",
-                        "400 required/password",
-                        "400 invalid_value/username",
+                        "422 required/username",
+                        "422 required/name",
+                        "422 required/password",
+                        "422 required/email",
+                        "422 required/companies",
+                        "422 invalid_value/username",
+                        "422 invalid_value/password",
+                        "422 invalid_value/email",
                         "400 invalid_body/role",
-                        "400 password_short/password",
-                        "400 password_weak/password",
+                        "400 invalid_body/companies",
+                        "422 unknown_ref/companies",
+                        "422 password_short/password",
+                        "422 password_weak/password",
                         "403 agent_no_password/password",
                         "409 duplicate/username",
+                        "409 duplicate/email",
+                        "409 limit_reached/max_users",
+                        "503 mail_not_configured",
                     ),
                 ),
                 Op("GET /api/users/<int:user_id>", "Read a user", "One user, without the password hash."),
@@ -135,7 +165,8 @@ def areas() -> list[Area]:
                     "Update a user",
                     "Changes the fields sent (the user name cannot change). Sending `password` sets a new password "
                     "and ends the user's sessions; an Agent Key cannot send one. The last active administrator cannot "
-                    "lose the administrator role.",
+                    "lose the administrator role. `allCompanies` / `companies` as on creation (left out: kept); a new "
+                    "`email` must be verified again; reactivating a user counts in `max_users`.",
                     body=obj(
                         {
                             "name": "string",
@@ -147,18 +178,25 @@ def areas() -> list[Area]:
                         }
                     ),
                     errors=(
-                        "400 required/name",
+                        "422 required/name",
+                        "422 required/companies",
+                        "422 invalid_value/email",
                         "400 invalid_body/role",
-                        "400 password_short/password",
-                        "400 password_weak/password",
+                        "400 invalid_body/companies",
+                        "422 unknown_ref/companies",
+                        "422 password_short/password",
+                        "422 password_weak/password",
                         "403 agent_no_password/password",
                         "409 last_admin/role",
+                        "409 limit_reached/max_users",
                     ),
                 ),
                 Op(
                     "DELETE /api/users/<int:user_id>",
                     "Delete a user",
-                    "Deletes the user. Refused for oneself and for the last active administrator.",
+                    "Deletes the user. Refused for oneself and for the last active administrator. A user who "
+                    "accepted the terms or the privacy policy is kept as evidence, marked deleted (it can no longer "
+                    "sign in; its user name and e-mail can be used again).",
                     errors=("409 self_delete", "409 last_admin"),
                 ),
                 Op(
@@ -182,7 +220,10 @@ def areas() -> list[Area]:
                     "POST /api/roles",
                     "Create a role",
                     "Creates a role. `cCopyFrom` copies the permissions of another role; `permissions` sets them "
-                    "(`screen:action` items of the catalogue). The administrator role is built in.",
+                    "(`screen:action` items of the catalogue); `cPreset` starts from a preset (see *Role presets*: "
+                    "its descriptions, record scope and permissions, unless sent). `cRecordScope` (decision 0039 §5): "
+                    "the sales / CRM records its users see, `own` (default: theirs and the unassigned ones), `team` "
+                    "or `all`. The administrator role is built in (always `all`).",
                     status=201,
                     body=obj(
                         {
@@ -190,6 +231,8 @@ def areas() -> list[Area]:
                             "cDescFR": "string",
                             "cDescEN": "string",
                             "lActive": "boolean",
+                            "cRecordScope": ("own", "team", "all"),
+                            "cPreset": ("rep", "manager", "finance", "marketing", "owner"),
                             "cCopyFrom": "string A role to copy the permissions from.",
                             "permissions": {"type": "array", "items": {"type": "string"}},
                         },
@@ -203,9 +246,12 @@ def areas() -> list[Area]:
                         "permissions": ["prod.orders:view", "prod.orders:release", "quality.lots:view"],
                     },
                     errors=(
-                        "400 required/cCode",
-                        "400 bad_code/cCode",
-                        "400 required/cDescFR",
+                        "422 required/cCode",
+                        "422 bad_code/cCode",
+                        "422 required/cDescFR",
+                        "422 invalid_choice/cRecordScope",
+                        "422 invalid_choice/cPreset",
+                        "422 invalid_value/cPreset",
                         "400 invalid_body/permissions",
                         "409 duplicate/cCode",
                     ),
@@ -214,13 +260,14 @@ def areas() -> list[Area]:
                 Op(
                     "PUT /api/roles/<code>",
                     "Update a role",
-                    "Changes the descriptions, `lActive` and, when sent, the whole list of `permissions`. Every change "
-                    "is kept in the role's history. The administrator role cannot change.",
+                    "Changes the descriptions, `lActive`, `cRecordScope` and, when sent, the whole list of "
+                    "`permissions`. Every change is kept in the role's history. The administrator role cannot change.",
                     body=obj(
                         {
                             "cDescFR": "string",
                             "cDescEN": "string",
                             "lActive": "boolean",
+                            "cRecordScope": ("own", "team", "all"),
                             "permissions": {"type": "array", "items": {"type": "string"}},
                         }
                     ),
@@ -228,7 +275,12 @@ def areas() -> list[Area]:
                         "cDescEN": "Production supervisor",
                         "permissions": ["prod.orders:view", "prod.orders:release"],
                     },
-                    errors=("400 required/cDescFR", "400 invalid_body/permissions", "409 admin_role"),
+                    errors=(
+                        "422 required/cDescFR",
+                        "422 invalid_choice/cRecordScope",
+                        "400 invalid_body/permissions",
+                        "409 admin_role",
+                    ),
                 ),
                 Op(
                     "DELETE /api/roles/<code>",
@@ -237,6 +289,23 @@ def areas() -> list[Area]:
                     errors=("409 admin_role", "409 in_use"),
                 ),
                 Op("GET /api/roles/<code>/history", "Role history", "The changes of a role, newest first."),
+                Op(
+                    "GET /api/v1/roles/presets",
+                    "Role presets",
+                    "The starting points of the sales roles (decision 0041 §12.2): sales representative (`own`), "
+                    "manager (`team`), finance, marketing and owner (`all`), each with its record scope and "
+                    "permissions. `POST /api/roles` with `cPreset` creates a role from one; it is then edited like "
+                    "any other role.",
+                    response=[
+                        {
+                            "cPreset": "rep",
+                            "cDescFR": "Représentant des ventes",
+                            "cDescEN": "Sales representative",
+                            "cRecordScope": "own",
+                            "permissions": ["sales.customers:create", "sales.customers:edit", "sales.customers:view"],
+                        }
+                    ],
+                ),
             ],
             examples=users,
         ),
@@ -262,21 +331,35 @@ def areas() -> list[Area]:
                     "POST /api/admin/agent-keys",
                     "Create a key",
                     "Creates a key and answers it **once** in `key` (`perp_ak_` + 43 characters): only its hash is "
-                    "kept. `expiresAt` (YYYY-MM-DD, optional) is the last day the key works.",
+                    "kept. `expiresAt` (YYYY-MM-DD, optional) is the last day the key works.\n\n"
+                    "`scope` (decision 0038): `admin` (default) acts as an administrator; `services` has the rules of "
+                    "`ERP_API_KEY` (no administrator route): the key of SkyAI in the online service. `companyId` / "
+                    "`branchId`: where the key works by default (the request's company and its main branch when left "
+                    "out); `X-Company` / `X-Branch` switch to another one of the account. The active keys count in "
+                    "the plan's `max_agent_keys`.",
                     status=201,
                     body=obj(
                         {
                             "name": "string 1 to 60 characters: a letter or digit, then letters, digits, `.`, `_` or `-` "
                             "(`[A-Za-z0-9][A-Za-z0-9._-]{0,59}`; the audit names the calls agent:<name>).",
                             "expiresAt": "date",
+                            "scope": ("admin", "services"),
+                            "companyId": "integer",
+                            "branchId": "integer",
                         },
                         ("name",),
                     ),
                     errors=(
-                        "400 required/name",
-                        "400 invalid_value/name",
-                        "400 invalid_date/expiresAt",
+                        "422 required/name",
+                        "422 invalid_value/name",
+                        "422 invalid_value/companyId",
+                        "422 invalid_value/branchId",
+                        "422 invalid_choice/scope",
+                        "422 unknown_ref/companyId",
+                        "422 unknown_ref/branchId",
+                        "422 invalid_date/expiresAt",
                         "409 duplicate/name",
+                        "409 limit_reached/max_agent_keys",
                     ),
                 ),
                 Op(
@@ -300,10 +383,10 @@ def areas() -> list[Area]:
                         P("size", "Items per page (1 to 500, default 50).", type="integer"),
                     ),
                     errors=(
-                        "400 invalid_choice/method",
-                        "400 invalid_value/status",
-                        "400 invalid_date/from",
-                        "400 invalid_date/to",
+                        "422 invalid_choice/method",
+                        "422 invalid_value/status",
+                        "422 invalid_date/from",
+                        "422 invalid_date/to",
                     ),
                 ),
             ],
@@ -364,7 +447,7 @@ def areas() -> list[Area]:
                         P("page", "Page number, from 1.", type="integer"),
                         P("size", "Items per page (1 to 500, default 50).", type="integer"),
                     ),
-                    errors=("400 invalid_date/from",),
+                    errors=("422 invalid_date/from",),
                 ),
                 Op(
                     "GET /api/audit/filters", "Filter values", "The users and events found in the log, for the filters."
@@ -460,9 +543,9 @@ def areas() -> list[Area]:
                         "iRetentionMonths": 24,
                     },
                     errors=(
-                        "400 invalid_email/cOfficerEmail",
-                        "400 numeric/iRetentionMonths",
-                        "400 out_of_range/iRetentionMonths",
+                        "422 invalid_email/cOfficerEmail",
+                        "422 numeric/iRetentionMonths",
+                        "422 out_of_range/iRetentionMonths",
                     ),
                 ),
                 Op(
@@ -501,11 +584,11 @@ def areas() -> list[Area]:
                     "folder is served to the browser) are refused with `folder_not_allowed`.",
                     body=obj({"enabled": "boolean", "intervalHours": "integer", "keep": "integer", "path": "string"}),
                     errors=(
-                        "400 numeric",
-                        "400 out_of_range",
-                        "400 required/path",
-                        "400 folder_not_allowed/path",
-                        "400 folder_not_writable/path",
+                        "422 numeric",
+                        "422 out_of_range",
+                        "422 required/path",
+                        "422 folder_not_allowed/path",
+                        "422 folder_not_writable/path",
                     ),
                 ),
                 Op(
@@ -539,8 +622,8 @@ def areas() -> list[Area]:
                         },
                     },
                     errors=(
-                        "400 folder_not_allowed/path",
-                        "400 folder_not_writable/path",
+                        "422 folder_not_allowed/path",
+                        "422 folder_not_writable/path",
                         "409 backup_running",
                         "500 pg_dump_missing",
                         "500 backup_failed",
@@ -572,7 +655,7 @@ def areas() -> list[Area]:
                         "type": "object",
                         "description": "The fields of GET /api/company (not cLogo: see the logo routes).",
                     },
-                    errors=("400 invalid_value/cCurrency", "400 invalid_value/dMatchTolerancePct"),
+                    errors=("422 invalid_value/cCurrency", "422 invalid_value/dMatchTolerancePct"),
                 ),
                 Op(
                     "GET /api/company/logo",
@@ -586,7 +669,7 @@ def areas() -> list[Area]:
                     "Set the logo",
                     "`cLogo`: a `data:` URL of an image (up to 5 MB); it is stored as PNG.",
                     body=obj({"cLogo": "string data:image/png;base64,..."}, ("cLogo",)),
-                    errors=("400 logo_invalid/cLogo", "400 logo_too_big/cLogo"),
+                    errors=("422 logo_invalid/cLogo", "422 logo_too_big/cLogo"),
                 ),
                 Op("DELETE /api/admin/company/logo", "Remove the logo", "Removes the logo. Answers the profile."),
             ],
@@ -626,7 +709,7 @@ def areas() -> list[Area]:
                     "**Erases every business table** and loads the demo data again; `scenario` switches to another "
                     "data set. For demonstrations only. Administrators only.",
                     body=obj({"scenario": "string One of GET /api/demo scenarios (optional)."}),
-                    errors=("400 invalid_choice/scenario",),
+                    errors=("422 invalid_choice/scenario",),
                 ),
                 Op(
                     "POST /api/clear",
@@ -678,7 +761,7 @@ def areas() -> list[Area]:
                     "agility, cost, assets): `value`, with the numerator `num` and denominator `den` it comes from. "
                     "The last 90 days by default.",
                     params=(*FROM_TO, P("horizon", "Days ahead for the forward-looking indicators.", type="integer")),
-                    errors=("400 invalid_date/from", "400 invalid_period/from", "400 invalid_choice/horizon"),
+                    errors=("422 invalid_date/from", "422 invalid_period/from", "422 invalid_choice/horizon"),
                 ),
             ],
             examples=admin,

@@ -14,11 +14,16 @@ from typing import Any
 from sqlalchemy import case, delete, func, or_, select, update
 
 from powererp import database
-from powererp.models import AgentKey, AgentKeyActivity
+from powererp.core import tenant
+from powererp.models import Account, AgentKey, AgentKeyActivity, Branch, Company
 
 Row = dict[str, Any]
 KEY_FIELDS = (
     "id",
+    "account_id",
+    "company_id",
+    "branch_id",
+    "scope",
     "name",
     "prefix",
     "key_hash",
@@ -39,32 +44,75 @@ def _row(k: AgentKey) -> Row:
 class AgentKeyRepository:
     def exists(self, name: str) -> bool:
         s = database.current()
-        found = s.scalar(select(AgentKey.id).where(func.lower(AgentKey.name) == name.lower()).limit(1))
+        found = s.scalar(
+            select(AgentKey.id)
+            .where(AgentKey.account_id == tenant.account_id(), func.lower(AgentKey.name) == name.lower())
+            .limit(1)
+        )
         return found is not None
 
     def add(self, row: Row) -> Row:
+        """A key of the tenant's account; company_id / branch_id from the row, else the request's company (branch
+        null = the company's main branch, docs/decisions/0038)."""
         s = database.current()
-        k = AgentKey(**row)
+        row = {**row, "company_id": row.get("company_id") or tenant.company_id()}
+        k = AgentKey(**row, account_id=tenant.account_id())
         s.add(k)
         s.flush()
         s.refresh(k)
         return _row(k)
 
     def all(self) -> list[Row]:
+        """The keys of the tenant's account (docs/decisions/0038: keys belong to an account)."""
         s = database.current()
-        return [_row(k) for k in s.scalars(select(AgentKey).order_by(AgentKey.id.desc()))]
+        q = select(AgentKey).where(AgentKey.account_id == tenant.account_id()).order_by(AgentKey.id.desc())
+        return [_row(k) for k in s.scalars(q)]
+
+    def place_error(self, company_id: int | None, branch_id: int | None) -> str | None:
+        """The field of a company that is not the account's, or a branch that is not that company's (None: fine)."""
+        s = database.current()
+        account = tenant.account_id()
+        if company_id is not None:
+            found = s.scalar(select(Company.id).where(Company.id == company_id, Company.account_id == account))
+            if found is None:
+                return "companyId"
+        if branch_id is not None:
+            company = company_id or tenant.company_id()
+            found = s.scalar(select(Branch.id).where(Branch.id == branch_id, Branch.company_id == company))
+            if found is None:
+                return "branchId"
+        return None
+
+    def count_active(self, now: datetime) -> int:
+        """The active keys of the account (max_agent_keys), its row locked first: two creations at once cannot both
+        pass the limit."""
+        s = database.current()
+        account = tenant.account_id()
+        s.execute(select(Account.id).where(Account.id == account).with_for_update())
+        q = select(func.count()).where(
+            AgentKey.account_id == account,
+            AgentKey.revoked_at.is_(None),
+            or_(AgentKey.expires_at.is_(None), AgentKey.expires_at > now),
+        )
+        return int(s.scalar(q) or 0)
+
+    @staticmethod
+    def _one(key_id: int, lock: bool = False) -> AgentKey | None:
+        """The key with this id when it belongs to the tenant's account (another account's: None, a 404)."""
+        q = select(AgentKey).where(AgentKey.id == key_id, AgentKey.account_id == tenant.account_id())
+        return database.current().scalar(q.with_for_update() if lock else q)
 
     def get(self, key_id: int) -> Row | None:
-        k = database.current().get(AgentKey, key_id)
+        k = self._one(key_id)
         return _row(k) if k is not None else None
 
     def get_for_update(self, key_id: int) -> Row | None:
-        k = database.current().get(AgentKey, key_id, with_for_update=True)
+        k = self._one(key_id, lock=True)
         return _row(k) if k is not None else None
 
     def revoke(self, key_id: int, by: str, at: datetime) -> Row:
         s = database.current()
-        k = s.get(AgentKey, key_id)
+        k = self._one(key_id)
         assert k is not None
         k.revoked_at, k.revoked_by = at, by[:80]
         s.flush()

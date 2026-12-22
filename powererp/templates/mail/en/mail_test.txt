@@ -1,0 +1,7 @@
+Subject: $product test e-mail
+
+Hello,
+
+This test e-mail confirms that $product can send e-mails with these settings.
+
+$product

@@ -15,6 +15,9 @@ services:
       POSTGRES_USER: powererp
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-powererp}
       POSTGRES_DB: powererp
+    # a margin for the parallel tests (pytest -n auto: one database and one demo snapshot per worker, a lock per
+    # table and index in a transaction; docs/decisions/0037). Applied when the container is created again.
+    command: ["postgres", "-c", "max_locks_per_transaction=256"]
     ports:
       - "127.0.0.1:5433:5432"
     volumes:

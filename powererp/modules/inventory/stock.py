@@ -536,7 +536,7 @@ class StockService:
         `types` (movement codes) only hides rows: the balances always count every movement (decision 0001).
         The figures (on hand, reserved, available, expiry) are those at the end of the period: every movement up
         to `date_to` (all of them without `date_to`), decision 0009. The product and the warehouse are required
-        (400 required/product, /warehouse); the dates are YYYY-MM-DD (400 invalid_date/from, /to); an unknown product is
+        (422 required/product, /warehouse); the dates are YYYY-MM-DD (422 invalid_date/from, /to); an unknown product is
         404 not_found."""
         if not text(product):
             raise AppError("required", "product")

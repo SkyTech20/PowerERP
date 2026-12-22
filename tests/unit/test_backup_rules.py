@@ -40,10 +40,10 @@ def test_settings_validation(folder):
     svc, tmp = folder
     assert svc.validate({"intervalHours": "1,5", "keep": "30", "enabled": "on"})["intervalHours"] == 1.5
     assert svc.validate({"intervalHours": "12"})["intervalHours"] == 12
-    assert code_of(svc, {"intervalHours": "0"}) == ("out_of_range", "intervalHours", 400)
-    assert code_of(svc, {"keep": "366"}) == ("out_of_range", "keep", 400)
-    assert code_of(svc, {"keep": "many"}) == ("numeric", "keep", 400)
-    assert code_of(svc, {"path": " "}) == ("required", "path", 400)
+    assert code_of(svc, {"intervalHours": "0"}) == ("out_of_range", "intervalHours", 422)
+    assert code_of(svc, {"keep": "366"}) == ("out_of_range", "keep", 422)
+    assert code_of(svc, {"keep": "many"}) == ("numeric", "keep", 422)
+    assert code_of(svc, {"path": " "}) == ("required", "path", 422)
     new = tmp / "sub" / "dir"
     assert svc.validate({"path": str(new)})["path"] == str(new) and new.is_dir()  # created
 
@@ -57,7 +57,7 @@ def test_settings_are_saved(folder):
 def test_folders_refused():
     svc, _store = _service()
     for path in (str(ROOT / "static"), str(ROOT / "powererp" / "x"), str(ROOT), r"\\srv\share", "//srv/share"):
-        assert code_of(svc, {"path": path}) == ("folder_not_allowed", "path", 400), path
+        assert code_of(svc, {"path": path}) == ("folder_not_allowed", "path", 422), path
     assert folder_allowed(str(ROOT / "backups" / "x"))
 
 

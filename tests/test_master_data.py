@@ -30,7 +30,7 @@ def test_supplier_crud(client):
     assert row["iStatutAch"] == 0 and row["iTypePO"] == 1 and row["cNoTVQ"] == ""
     assert client.post("/api/suppliers", json={"cCode": "newsup", "cName": "x"}).status_code == 409
     assert client.put("/api/suppliers/NEWSUP", json={"cName": "Renamed"}).get_json()["cName"] == "Renamed"
-    assert client.put("/api/suppliers/NEWSUP", json={}).status_code == 400
+    assert client.put("/api/suppliers/NEWSUP", json={}).status_code == 422
     assert client.delete("/api/suppliers/NEWSUP").status_code == 200
 
 

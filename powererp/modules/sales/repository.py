@@ -14,9 +14,10 @@ from sqlalchemy import Numeric, Text, and_, case, cast, false, func, or_, select
 
 from powererp import database
 from powererp.core.pagination import paginate
+from powererp.core.tenant import company_id
 from powererp.core.values import text
 from powererp.modules.common.memory import MemoryRepository
-from powererp.store import Store, company_id
+from powererp.store import Store, ci
 
 Row = dict[str, Any]
 NUMERIC = r"^-?[0-9]+(\.[0-9]+)?$"
@@ -42,7 +43,7 @@ class InvoiceRepository(Store):
         c = self.cols
         no = database.current().scalar(
             select(c["iNo"]).where(
-                self.t.c.company_id == company_id(),
+                *self._scope(),
                 c["cType"] == "invoice",
                 c["cStatus"] == "posted",
                 c["cInvoiceNo"] == n,
@@ -58,6 +59,12 @@ class InvoiceRepository(Store):
         return self.all(
             where=lambda _c: [c["cType"] == "credit", c["cStatus"] == "posted", c["cOrigInvoice"] == text(invoice_no)]
         )
+
+    def branch_of(self, no: int) -> int | None:
+        """The branch the invoice belongs to (its branch_id: where its draft was created), whatever the caller's."""
+        c = self.cols
+        q = select(self.t.c.branch_id).where(self.t.c.company_id == company_id(), c["iNo"] == no)
+        return database.current().scalar(q)
 
     # ---------------------------------------------------------- numbers
     def numbers(self, kind: str) -> list[str]:
@@ -76,14 +83,14 @@ class InvoiceRepository(Store):
 
     # ---------------------------------------------------------- references
     def uses(self, field: str, code: str) -> bool:
-        return bool(self.exists(lambda c: [func.lower(c[field]) == text(code).lower()]))
+        return bool(self.exists(lambda c: [ci(c[field]) == text(code).lower()]))
 
     def uses_product(self, code: str) -> bool:
         lt, cols, _schema = self.children["lines"]
         q = (
             select(lt.c.id)
             .join(self.t, self.t.c.id == lt.c.parent_id)
-            .where(self.t.c.company_id == company_id(), func.lower(cols["cProduct"]) == text(code).lower())
+            .where(self.t.c.company_id == company_id(), ci(cols["cProduct"]) == text(code).lower())
             .limit(1)
         )
         return database.current().execute(q).first() is not None
@@ -105,7 +112,7 @@ class InvoiceRepository(Store):
         with iLines, instead of every invoice with its lines."""
         lt = self.children["lines"][0]
         n_lines = select(func.count()).where(lt.c.parent_id == self.t.c.id).scalar_subquery()
-        conds: list[Any] = [self.t.c.company_id == company_id()]
+        conds: list[Any] = self._scope()  # the company, and the caller's branches (docs/decisions/0038)
         q = text(args.get("q")).lower()
         if q:
             like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -175,6 +182,10 @@ class MemoryInvoiceRepository(MemoryRepository):
             for r in self.all()
             if r.get("cType") == "credit" and r["cStatus"] == "posted" and r["cOrigInvoice"] == text(invoice_no)
         ]
+
+    def branch_of(self, no: int) -> int | None:
+        row = next((r for r in self.rows if r.get("iNo") == no), None)
+        return (row or {}).get("branch_id")
 
     def numbers(self, kind: str) -> list[str]:
         return [str(r["cInvoiceNo"]) for r in self.rows if r.get("cType", "invoice") == kind and r.get("cInvoiceNo")]
