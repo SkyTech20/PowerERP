@@ -22,3 +22,6 @@ htmlcov/
 /data/cost_centers.json
 # database dumps can hold real data too
 *.dump
+
+# Agent worktrees (parallel work, see CLAUDE.md)
+.claude/worktrees/
