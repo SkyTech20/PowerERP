@@ -119,6 +119,7 @@ def test_screen_and_permission_of_a_code():
 def login(app, admin):
     """login(perms) -> a client logged in as a new user whose role has exactly these permissions."""
     from powererp import database
+    from powererp.core import tenant
     from powererp.models import Role, RolePermission
 
     count = {"n": 0}
@@ -127,9 +128,10 @@ def login(app, admin):
         count["n"] += 1
         code, name = f"H{count['n']}", f"help{count['n']}"
         with database.session_scope() as s:
-            s.add(Role(code=code, desc_fr=code, desc_en=code, active=True, is_admin=False))
+            r = Role(account_id=tenant.account_id(), code=code, desc_fr=code, desc_en=code, active=True, is_admin=False)
+            s.add(r)
             s.flush()
-            s.add_all(RolePermission(role_code=code, permission=p) for p in perms)
+            s.add_all(RolePermission(role_id=r.id, permission=p) for p in perms)
         r = admin.post("/api/users", json={"username": name, "name": name, "role": code, "password": "Secret-123"})
         assert r.status_code == 201, r.get_json()
         c = app.test_client()

@@ -29,6 +29,16 @@ ERRORS: dict[str, tuple[int, str]] = {
         "A change (POST, PUT, PATCH, DELETE) sent with the session cookie without the header "
         "`X-Requested-With: PowerERP` (or an `Origin` / `Referer` of the ERP's own address).",
     ),
+    "context_forbidden": (
+        403,
+        "The `X-Company` / `X-Branch` header (or the company / branch asked) is not one the caller may use: another "
+        "account's, a company or branch not listed for a sub-user, a branch of another company, or an inactive branch "
+        "(decision 0038).",
+    ),
+    "no_branch": (
+        403,
+        "The user has no active branch left that it may use: only the account routes answer (decision 0038).",
+    ),
     "agent_no_password": (403, "An Agent Key sent a `password` field: a key never sets or changes a password."),
     "self_approval": (403, "The person who submitted a recipe cannot approve it."),
     "too_many_attempts": (

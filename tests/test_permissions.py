@@ -60,7 +60,13 @@ def test_migration_roles(admin):
 
     with database.session_scope() as s:
         roles = {r.code: (r.is_admin, r.active) for r in s.scalars(select(Role))}
-        user = set(s.scalars(select(RolePermission.permission).where(RolePermission.role_code == "USER")))
+        user = set(
+            s.scalars(
+                select(RolePermission.permission)
+                .join(Role, Role.id == RolePermission.role_id)
+                .where(Role.code == "USER")
+            )
+        )
     assert roles["ADMIN"] == (True, True) and roles["USER"] == (False, True)
     # USER: everything a plain user could do before roles; approving recipes stayed with the administrator
     assert user == set(P.all_permissions()) - {"prod.recipes:approve"}

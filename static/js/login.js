@@ -1,5 +1,5 @@
 /* PowerERP: Login screen, language, entering the app. */
-import { $, I18N, api, lang, setLangValue, setUnauthorizedHandler, t } from "./core.js";
+import { $, I18N, api, lang, setApiContext, setLangValue, setUnauthorizedHandler, t } from "./core.js";
 import { applyStaticI18n, closeNav, renderSidebar, resetNavGroups } from "./menu.js";
 import { closeHelpPanel } from "./helpui.js";
 import { forgetApiDocs } from "./screens/apidocs.js";
@@ -32,6 +32,7 @@ export function showLogin() {
   nextNav(); // the screen shown is left: its pending answers are dropped, its timers and observers stopped
   setUser(null);
   setView(null);
+  setApiContext(null); // the company / branch of this tab was the previous user's
   $("#view").innerHTML = "";
   closeHelpPanel();
   closeNav(); // the phone drawer of the previous session

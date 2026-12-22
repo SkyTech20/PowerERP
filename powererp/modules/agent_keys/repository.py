@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy import case, delete, func, or_, select, update
 
 from powererp import database
+from powererp.core import tenant
 from powererp.models import AgentKey, AgentKeyActivity
 
 Row = dict[str, Any]
@@ -39,32 +40,45 @@ def _row(k: AgentKey) -> Row:
 class AgentKeyRepository:
     def exists(self, name: str) -> bool:
         s = database.current()
-        found = s.scalar(select(AgentKey.id).where(func.lower(AgentKey.name) == name.lower()).limit(1))
+        found = s.scalar(
+            select(AgentKey.id)
+            .where(AgentKey.account_id == tenant.account_id(), func.lower(AgentKey.name) == name.lower())
+            .limit(1)
+        )
         return found is not None
 
     def add(self, row: Row) -> Row:
         s = database.current()
-        k = AgentKey(**row)
+        # the account and company the ERP works on; branch null = the company's main branch (docs/decisions/0038)
+        k = AgentKey(**row, account_id=tenant.account_id(), company_id=tenant.company_id())
         s.add(k)
         s.flush()
         s.refresh(k)
         return _row(k)
 
     def all(self) -> list[Row]:
+        """The keys of the tenant's account (docs/decisions/0038: keys belong to an account)."""
         s = database.current()
-        return [_row(k) for k in s.scalars(select(AgentKey).order_by(AgentKey.id.desc()))]
+        q = select(AgentKey).where(AgentKey.account_id == tenant.account_id()).order_by(AgentKey.id.desc())
+        return [_row(k) for k in s.scalars(q)]
+
+    @staticmethod
+    def _one(key_id: int, lock: bool = False) -> AgentKey | None:
+        """The key with this id when it belongs to the tenant's account (another account's: None, a 404)."""
+        q = select(AgentKey).where(AgentKey.id == key_id, AgentKey.account_id == tenant.account_id())
+        return database.current().scalar(q.with_for_update() if lock else q)
 
     def get(self, key_id: int) -> Row | None:
-        k = database.current().get(AgentKey, key_id)
+        k = self._one(key_id)
         return _row(k) if k is not None else None
 
     def get_for_update(self, key_id: int) -> Row | None:
-        k = database.current().get(AgentKey, key_id, with_for_update=True)
+        k = self._one(key_id, lock=True)
         return _row(k) if k is not None else None
 
     def revoke(self, key_id: int, by: str, at: datetime) -> Row:
         s = database.current()
-        k = s.get(AgentKey, key_id)
+        k = self._one(key_id)
         assert k is not None
         k.revoked_at, k.revoked_by = at, by[:80]
         s.flush()

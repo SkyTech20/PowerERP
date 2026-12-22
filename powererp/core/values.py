@@ -139,9 +139,12 @@ def _zone(name: str) -> ZoneInfo:
 
 
 def business_tz() -> ZoneInfo:
-    """The time zone of the business dates (ERP_TIMEZONE, America/Toronto by default), whatever the server's clock
-    is set to (a container runs in UTC). An unknown name falls back to the default."""
-    return _zone(os.environ.get("ERP_TIMEZONE") or DEFAULT_TIMEZONE)
+    """The time zone of the business dates, whatever the server's clock is set to (a container runs in UTC): the
+    tenant's (its branch's, else its company's: Canada spans six zones, docs/decisions/0038 §2), else ERP_TIMEZONE
+    (America/Toronto by default). An unknown name falls back to the default."""
+    from . import tenant  # here: tenant reads the database, values is imported everywhere
+
+    return _zone(tenant.timezone() or os.environ.get("ERP_TIMEZONE") or DEFAULT_TIMEZONE)
 
 
 def _clock() -> datetime:

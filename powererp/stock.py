@@ -12,8 +12,8 @@ from typing import Any
 from sqlalchemy import delete, func, insert, select, text
 
 from . import database
+from .core.tenant import company_id
 from .models.stock import stock_balances as t
-from .store import company_id
 
 _UPSERT = text(
     """

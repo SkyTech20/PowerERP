@@ -18,6 +18,7 @@ from powererp import database
 from powererp import settings as db
 from powererp import store as store_mod
 from powererp.container import container_of
+from powererp.core import tenant
 from powererp.core.errors import AppError, register_error_handlers
 from powererp.store import store
 
@@ -61,7 +62,7 @@ def test_lock_row_of_a_repository_table(app):
     po_no = _sql("SELECT po_no FROM purchase_orders ORDER BY id LIMIT 1")[0][0]
     t = m.purchase_orders
     with database.unit_of_work():
-        row = store_mod.lock_row(t, t.c.company_id == store_mod.company_id(), t.c.po_no == po_no)
+        row = store_mod.lock_row(t, t.c.company_id == tenant.company_id(), t.c.po_no == po_no)
         assert row is not None and row["po_no"] == po_no
         assert store_mod.lock_row(t, t.c.po_no == "NO-SUCH-PO") is None
 
@@ -127,22 +128,27 @@ def test_a_value_of_the_wrong_kind_is_invalid_value(client):
     assert err.value.field == "dPrice1"
 
 
-def test_company_cache_is_per_engine(app, monkeypatch):
+def test_single_tenant_default_is_per_engine(app, monkeypatch):
+    """The single-tenant default (first company, main branch) is cached per engine, needs no session once known
+    (scheduler threads, scripts), and is never shared between two databases opened one after the other."""
+    from dataclasses import replace
+
     with database.unit_of_work():
-        cid = store_mod.company_id()
-    assert store_mod._company_cache[database.engine]["MAIN"] == cid
+        t = tenant.current()
+    assert tenant._single[database.engine] == t and t.branch_id is not None
     other = create_engine(database.engine.url)
     try:
-        assert other not in store_mod._company_cache
-        store_mod._company_cache[other] = {"MAIN": cid + 1000}  # another database, another id
-        assert store_mod.company_id() == cid  # no session needed once known (scheduler threads, scripts)
+        assert other not in tenant._single
+        tenant._single[other] = replace(t, company_id=t.company_id + 1000)  # another database, another id
+        assert tenant.company_id() == t.company_id  # no session needed once known
         monkeypatch.setattr(database, "engine", other)
-        assert store_mod.company_id() == cid + 1000
+        assert tenant.company_id() == t.company_id + 1000
     finally:
         monkeypatch.undo()
-        store_mod._company_cache.pop(other, None)
+        tenant._single.pop(other, None)
         other.dispose()
-    assert store_mod.company_id() == cid
+    assert tenant.company_id() == t.company_id
+    assert not hasattr(store_mod, "company_id") and not hasattr(store_mod, "account_id")
 
 
 # ---------------------------------------------------------------- failed commits

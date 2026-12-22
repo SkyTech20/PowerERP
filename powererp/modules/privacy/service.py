@@ -55,14 +55,19 @@ RESERVED = RESERVED_USERNAMES  # plus every "agent:<name>": reserved_username()
 # table with such a column is added here).
 USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("audit_log", "username"),
+    ("account_exports", "requested_by"),
+    ("account_subscriptions", "created_by"),
     ("agent_keys", "created_by"),
     ("agent_keys", "revoked_by"),
+    ("company_mail_settings", "updated_by"),
     ("role_history", "username"),
     ("lot_status", "user"),
     ("lot_status_history", "user"),
     ("nonconformances", "user"),
     ("nonconformances", "closed_by"),
     ("nonconformances_history", "user"),
+    ("policy_versions", "created_by"),
+    ("policy_versions", "published_by"),
     ("production_orders", "user"),
     ("production_orders", "released_by"),
     ("production_orders", "completed_by"),
@@ -82,12 +87,17 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("sales_invoices", "posted_by"),
     ("stock_counts", "user"),
     ("stock_movements", "user"),
+    ("subscription_events", "by"),
 )
 # The record each document table shows in the person's file (its number / code)
 DOC_KEYS = {
+    "account_exports": "id::text",
+    "account_subscriptions": "plan_code",
     "agent_keys": "name",
+    "company_mail_settings": "company_id::text",
     "lot_status": "product || ' / ' || lot",
     "nonconformances": "no::text",
+    "policy_versions": "policy || ' ' || version::text || ' ' || locale",
     "production_orders": "no::text",
     "purchase_price_variances": "invoice_no::text || ' / ' || reception_no || '-' || reception_line::text",
     "receptions": "reception_no::text",
@@ -95,6 +105,7 @@ DOC_KEYS = {
     "sales_invoices": "COALESCE(NULLIF(invoice_no, ''), no::text)",
     "stock_counts": "no::text",
     "stock_movements": "no::text",
+    "subscription_events": "event",
 }
 
 
@@ -296,8 +307,8 @@ class PrivacyService:
             self._s()
             .execute(
                 sql(
-                    "SELECT id, username, name, email, role, lang, active, created_at, last_login FROM users "
-                    "WHERE id = :id"
+                    "SELECT id, username, name, email, (SELECT code FROM roles WHERE roles.id = users.role_id) AS role, "
+                    "lang, active, created_at, last_login FROM users WHERE id = :id"
                 ),
                 {"id": uid},
             )

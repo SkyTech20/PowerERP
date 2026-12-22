@@ -110,7 +110,10 @@ def test_migration_0042_creates_the_projects_of_the_products_and_moves_the_line_
         ).one()
         assert gl == "5100" and extra == {"x": 1}
         perms = con.execute(
-            text("SELECT permission FROM role_permissions WHERE role_code = 'MIG42' ORDER BY 1")
+            text(
+                "SELECT rp.permission FROM role_permissions rp JOIN roles r ON r.id = rp.role_id "
+                "WHERE r.code = 'MIG42' ORDER BY 1"
+            )
         ).scalars()
         assert list(perms) == ["gl.accounts:edit", "gl.accounts:view", "gl.projects:edit", "gl.projects:view"]
     # the products now name the project as it writes it (one code, no spaces), and a save of them is accepted

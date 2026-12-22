@@ -18,6 +18,7 @@ from sqlalchemy import delete, func, select
 
 from powererp import database
 from powererp.core import permissions as P
+from powererp.core import tenant
 from powererp.core.errors import AppError
 from powererp.core.values import text
 from powererp.models import Role, RoleHistory, RolePermission, User
@@ -112,25 +113,31 @@ class RoleService:
 
     # ---------------------------------------------------------------- reading
     @staticmethod
-    def _perms(s) -> dict[str, list[str]]:
-        out: dict[str, list[str]] = {}
-        for code, perm in s.execute(select(RolePermission.role_code, RolePermission.permission)):
-            out.setdefault(code, []).append(perm)
+    def _perms(s) -> dict[int, list[str]]:
+        out: dict[int, list[str]] = {}
+        for role_id, perm in s.execute(select(RolePermission.role_id, RolePermission.permission)):
+            out.setdefault(role_id, []).append(perm)
         return out
 
     @staticmethod
-    def _users(s) -> dict[str, int]:
-        return dict(s.execute(select(User.role, func.count()).group_by(User.role)).all())  # type: ignore[arg-type]
+    def _users(s) -> dict[int, int]:
+        return dict(s.execute(select(User.role_id, func.count()).group_by(User.role_id)).all())  # type: ignore[arg-type]
 
     def rows(self) -> list[Row]:
         s = database.current()
         perms, users = self._perms(s), self._users(s)
-        return [
-            _view(r, perms.get(r.code, []), users.get(r.code, 0)) for r in s.scalars(select(Role).order_by(Role.code))
-        ]
+        roles = s.scalars(select(Role).where(Role.account_id == tenant.account_id()).order_by(Role.code))
+        return [_view(r, perms.get(r.id, []), users.get(r.id, 0)) for r in roles]
+
+    @staticmethod
+    def _by_code(s, code: str) -> Role | None:
+        """The role of the account with this code, whatever its case."""
+        return s.scalar(
+            select(Role).where(Role.account_id == tenant.account_id(), func.upper(Role.code) == text(code).upper())
+        )
 
     def _find(self, s, code: str) -> Role:
-        role = s.scalar(select(Role).where(func.upper(Role.code) == text(code).upper()))
+        role = self._by_code(s, code)
         if role is None:
             raise AppError("not_found", status=404)
         return role
@@ -138,10 +145,10 @@ class RoleService:
     def get(self, code: str) -> Row:
         s = database.current()
         role = self._find(s, code)
-        perms = list(s.scalars(select(RolePermission.permission).where(RolePermission.role_code == role.code)))
+        perms = list(s.scalars(select(RolePermission.permission).where(RolePermission.role_id == role.id)))
         users = [
             {"id": u.id, "username": u.username, "name": u.name, "active": u.active}
-            for u in s.scalars(select(User).where(User.role == role.code).order_by(User.username))
+            for u in s.scalars(select(User).where(User.role_id == role.id).order_by(User.username))
         ]
         row = _view(role, perms, len(users))
         row["users"] = users
@@ -151,7 +158,9 @@ class RoleService:
         s = database.current()
         rows = s.scalars(
             select(RoleHistory)
-            .where(func.upper(RoleHistory.role_code) == text(code).upper())
+            .where(
+                RoleHistory.account_id == tenant.account_id(), func.upper(RoleHistory.role_code) == text(code).upper()
+            )
             .order_by(RoleHistory.at.desc(), RoleHistory.id.desc())
         )
         return [
@@ -172,7 +181,12 @@ class RoleService:
     def _log(self, s, code: str, change: str, details: Row) -> None:
         s.add(
             RoleHistory(
-                at=datetime.now().astimezone(), role_code=code, username=self.username(), change=change, details=details
+                account_id=tenant.account_id(),
+                at=datetime.now().astimezone(),
+                role_code=code,
+                username=self.username(),
+                change=change,
+                details=details,
             )
         )
 
@@ -213,20 +227,21 @@ class RoleService:
         fields = self._fields(p)
         copy_from = text(p.get("cCopyFrom"))
         s = database.current()
-        if s.scalar(select(Role.code).where(func.upper(Role.code) == code)):
+        if self._by_code(s, code) is not None:
             raise AppError("duplicate", "cCode", status=409)
         src = self._find(s, copy_from) if copy_from else None
         if src is not None and "permissions" not in p:  # copied as is (the screen sends what was adjusted)
             perms = (
                 P.all_permissions()
                 if src.is_admin
-                else P.clean(s.scalars(select(RolePermission.permission).where(RolePermission.role_code == src.code)))
+                else P.clean(s.scalars(select(RolePermission.permission).where(RolePermission.role_id == src.id)))
             )
         else:
             perms = self._wanted(p)
-        s.add(Role(code=code, is_admin=False, **fields))
+        role = Role(account_id=tenant.account_id(), code=code, is_admin=False, **fields)
+        s.add(role)
         s.flush()
-        s.add_all(RolePermission(role_code=code, permission=x) for x in perms)
+        s.add_all(RolePermission(role_id=role.id, permission=x) for x in perms)
         details: Row = {"permissions": len(perms)}
         if src is not None:
             details["copiedFrom"] = src.code
@@ -246,12 +261,12 @@ class RoleService:
         if changed:
             self._log(s, role.code, "updated", changed)
         if "permissions" in p:
-            before = set(s.scalars(select(RolePermission.permission).where(RolePermission.role_code == role.code)))
+            before = set(s.scalars(select(RolePermission.permission).where(RolePermission.role_id == role.id)))
             after = set(self._wanted(p))
             added, removed = P.clean(after - before), P.clean(before - after)
             if added or removed:
-                s.execute(delete(RolePermission).where(RolePermission.role_code == role.code))
-                s.add_all(RolePermission(role_code=role.code, permission=x) for x in P.clean(after))
+                s.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
+                s.add_all(RolePermission(role_id=role.id, permission=x) for x in P.clean(after))
                 self._log(s, role.code, "permissions", {"added": added, "removed": removed})
         code = role.code
         return self.get(code)
@@ -261,7 +276,7 @@ class RoleService:
         role = self._find(s, code)
         if role.is_admin:
             raise AppError("admin_role", status=409)
-        if s.scalar(select(func.count()).select_from(User).where(User.role == role.code)):
+        if s.scalar(select(func.count()).select_from(User).where(User.role_id == role.id)):
             raise AppError("in_use", status=409)
         self._log(s, role.code, "deleted", {"cDescFR": role.desc_fr})
         s.delete(role)
@@ -271,16 +286,16 @@ class RoleService:
         """Puts the example roles back as in the demo (other roles are left alone)."""
         s = database.current()
         for d in DEMO_ROLES:
-            role = s.get(Role, d["cCode"])
+            role = self._by_code(s, d["cCode"])
             if role is None:
-                role = Role(code=d["cCode"], is_admin=False)
+                role = Role(account_id=tenant.account_id(), code=d["cCode"], is_admin=False)
                 s.add(role)
             role.desc_fr, role.desc_en, role.active = d["cDescFR"], d["cDescEN"], True
             s.flush()
-            before = set(s.scalars(select(RolePermission.permission).where(RolePermission.role_code == role.code)))
+            before = set(s.scalars(select(RolePermission.permission).where(RolePermission.role_id == role.id)))
             after = set(P.clean(d["permissions"]))
             if before == after:
                 continue
-            s.execute(delete(RolePermission).where(RolePermission.role_code == role.code))
-            s.add_all(RolePermission(role_code=role.code, permission=x) for x in P.clean(after))
+            s.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
+            s.add_all(RolePermission(role_id=role.id, permission=x) for x in P.clean(after))
             self._log(s, role.code, "demo", {"added": P.clean(after - before), "removed": P.clean(before - after)})

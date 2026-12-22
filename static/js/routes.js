@@ -1,25 +1,36 @@
 /* PowerERP: The menu entries, the routes and what the user may open. A leaf module: it imports only registry.js,
    state.js and views.js, so the screens, the resources, menu.js and router.js can all use it without an import cycle. */
 import { RES } from "./registry.js";
-import { can, isAdmin } from "./state.js";
+import {
+  allowed, can, entitled, hasContext, hasPlans, isAdmin, isPlatform, isSaas, moduleAccess, noBranch, noPlan, setScreenPlans,
+} from "./state.js";
 import { TABSETS, listRoute } from "./views.js";
 
 // ------------------------------------------------------------------ Menu entries
 // Items given as plain strings are visible but disabled. icon: a name from icons.js (menu.js draws it); foot: drawn
 // at the bottom of the sidebar.
+// Options of an entry (decision 0038):
+//   admin: true      administrators of the account only;   platform: true   platform operators only (Platform menu)
+//   plan: "<module>" the module of the plans that opens it (default: its group's key; Administration: none, the
+//                    account area, open without a plan); plan: null = the account area
+//   ctx: true        only with a server that knows companies and branches (/api/auth/me gives `companies`);
+//                    off: "placeholder" draws it, without one, as a disabled entry (as before)
+//   plans: true      only with a server that sells plans (/api/auth/me gives `modules`)
+//   single: true     only on a single-client server (ERP_TENANCY=single): e.g. the backups, platform-wide in SaaS
 export const MENU = [
   { k: "dashboard", icon: "home", route: "/" },
+  { k: "account.plan", icon: "tag", route: "/account/plan", plans: true, plan: null, foot: true },
   { k: "help", icon: "help", route: "/help", foot: true },
   { sep: true },
-  { k: "gl", icon: "book", items: [{ k: "gl.accounts", route: "/gl" }, { k: "gl.projects", route: "/gl/projects" }, "gl.journal", "gl.periods", "gl.statements", "gl.budgets", "gl.bankrec"] },
-  { k: "ap", icon: "card", items: [{ k: "ap.suppliers", route: "/suppliers" }, { k: "ap.invoices", route: "/invoices" }, { k: "ap.ppv", route: "/ap/price-variances" }, "ap.payments", "ap.chequeRun", "ap.recurring", "ap.aging"] },
+  { k: "gl", icon: "book", items: [{ k: "gl.accounts", route: "/gl", plan: "master" }, { k: "gl.projects", route: "/gl/projects", plan: "master" }, "gl.journal", "gl.periods", "gl.statements", "gl.budgets", "gl.bankrec"] },
+  { k: "ap", icon: "card", items: [{ k: "ap.suppliers", route: "/suppliers", plan: "master" }, { k: "ap.invoices", route: "/invoices" }, { k: "ap.ppv", route: "/ap/price-variances" }, "ap.payments", "ap.chequeRun", "ap.recurring", "ap.aging"] },
   { k: "pur", icon: "cart", items: [{ k: "pur.po", route: "/po" }, { k: "pur.receptions", route: "/receptions" }, "pur.requisitions", "pur.returns", "pur.pricelists"] },
   { k: "ar", icon: "wallet", items: ["ar.invoices", "ar.receipts", "ar.credits", "ar.collections"] },
-  { k: "sales", icon: "trend", items: [{ k: "sales.customers", route: "/sales/customers" }, { k: "sales.priceLists", route: "/sales/price-lists" }, { k: "sales.invoices", route: "/sales/invoices" }, "sales.quotes", "sales.orders", "sales.shipping", "sales.commissions"] },
+  { k: "sales", icon: "trend", items: [{ k: "sales.customers", route: "/sales/customers", plan: "master" }, { k: "sales.priceLists", route: "/sales/price-lists" }, { k: "sales.invoices", route: "/sales/invoices" }, "sales.quotes", "sales.orders", "sales.shipping", "sales.commissions"] },
   { k: "inv", icon: "box", items: [
-    { k: "inv.items", route: "/inv/items" }, { k: "inv.stock", route: "/inv/stock" }, { k: "inv.movements", route: "/inv/movements" },
+    { k: "inv.items", route: "/inv/items", plan: "master" }, { k: "inv.stock", route: "/inv/stock" }, { k: "inv.movements", route: "/inv/movements" },
     { k: "inv.replenishment", route: "/inv/replenishment" }, { k: "inv.count", route: "/inv/counts" }, { k: "inv.valuation", route: "/inv/valuation" },
-    { k: "inv.warehouses", route: "/inv/warehouses" }, { k: "inv.params", route: "/inv/params" }, { k: "inv.setup", route: "/inv/categories" },
+    { k: "inv.warehouses", route: "/inv/warehouses", plan: "master" }, { k: "inv.params", route: "/inv/params" }, { k: "inv.setup", route: "/inv/categories", plan: "master" },
   ] },
   { k: "prod", icon: "factory", items: [
     { k: "prod.recipes", route: "/prod/recipes" }, { k: "prod.orders", route: "/prod/orders" }, "prod.shopfloor", { k: "prod.traceability", route: "/prod/traceability" }, "prod.schedule", "prod.mrp",
@@ -32,11 +43,56 @@ export const MENU = [
   { k: "proj", icon: "folder", items: ["proj.projects", "proj.jobcost"] },
   { k: "crm", icon: "contacts", items: ["crm.contacts", "crm.opportunities"] },
   { k: "rep", icon: "chart", items: [{ k: "rep.scor", route: "/rep/scor" }, "rep.designer", "rep.bi"] },
-  { k: "admin", icon: "sliders", items: ["admin.companies", { k: "admin.users", route: "/admin/users", admin: true }, { k: "admin.roles", route: "/admin/roles", admin: true }, { k: "admin.audit", route: "/admin/audit", admin: true }, { k: "admin.privacy", route: "/admin/privacy", admin: true }, { k: "admin.agentKeys", route: "/admin/agent-keys", admin: true }, { k: "admin.taxes", route: "/admin/taxes" }, "admin.currencies", { k: "admin.backups", route: "/admin/backups", admin: true }, { k: "admin.settings", route: "/admin/settings", admin: true }] },
+  { k: "admin", icon: "sliders", items: [
+    { k: "admin.companies", route: "/admin/companies", admin: true, plan: "master", ctx: true, off: "placeholder" },
+    { k: "admin.branches", route: "/admin/branches", admin: true, plan: "master", ctx: true },
+    { k: "admin.users", route: "/admin/users", admin: true }, { k: "admin.roles", route: "/admin/roles", admin: true },
+    { k: "admin.audit", route: "/admin/audit", admin: true }, { k: "admin.privacy", route: "/admin/privacy", admin: true },
+    { k: "admin.agentKeys", route: "/admin/agent-keys", admin: true }, { k: "admin.taxes", route: "/admin/taxes", plan: "master" }, "admin.currencies",
+    { k: "admin.mail", route: "/admin/mail", admin: true, plan: "master", ctx: true },
+    { k: "admin.backups", route: "/admin/backups", admin: true, single: true },
+    { k: "admin.settings", route: "/admin/settings", admin: true, plan: "master" },
+  ] },
+  { k: "platform", icon: "settings", platform: true, items: [
+    { k: "platform.plans", route: "/platform/plans", platform: true, plan: null }, { k: "platform.accounts", route: "/platform/accounts", platform: true, plan: null },
+    { k: "platform.policies", route: "/platform/policies", platform: true, plan: null }, { k: "platform.settings", route: "/platform/settings", platform: true, plan: null },
+  ] },
 ];
-// Menu items flagged admin: true are links for administrators only; the others need the view of their screen
-// (the menu key is the screen of the permissions).
-export const usable = (i) => typeof i === "object" && (i.admin ? isAdmin() : can(i.k));
+
+// The module of the plans an entry needs (null: none, the account area)
+const PLAN_OF = new Map();
+MENU.forEach((m) => {
+  if (m.route) PLAN_OF.set(m, "plan" in m ? m.plan : null);
+  (m.items || []).filter((i) => typeof i === "object").forEach((i) => PLAN_OF.set(i, "plan" in i ? i.plan : m.k === "admin" ? null : m.k));
+});
+export const planOf = (i) => (PLAN_OF.has(i) ? PLAN_OF.get(i) : null);
+// state.can() checks the plans of a screen too (the hand-written screens ask can("inv.stock")…)
+setScreenPlans(Object.fromEntries([...PLAN_OF].filter(([i, p]) => i.k && p).map(([i, p]) => [i.k, p])));
+
+// Is the entry part of this server (tenancy, plans, operator)?
+const present = (i) => !(i.ctx && !hasContext()) && !(i.plans && !hasPlans()) && !(i.single && isSaas()) && !(i.platform && !isPlatform());
+// May the user's role open the entry (its plans aside)?
+const roleAllows = (i, action = "view") => (i.platform ? isPlatform() : i.admin ? isAdmin() : allowed(i.k, action));
+// What the menu draws for an entry:
+//   "placeholder" a module still to come (a plain string): disabled;   "hidden" not drawn (not on this server)
+//   "denied"      the role may not open it;   "locked" no plan opens its module ("Available in plan X")
+//   "read"        its plan ended: open read only;   "open" open
+export function itemState(i) {
+  if (typeof i !== "object") return "placeholder";
+  if (!present(i)) return i.off === "placeholder" ? "placeholder" : "hidden";
+  if ((noPlan() || noBranch()) && planOf(i)) return "hidden"; // no plan at all, or no branch: only the account area
+  if (!roleAllows(i)) return "denied";
+  const a = moduleAccess(planOf(i));
+  return a === "locked" ? "locked" : a === "read" ? "read" : "open";
+}
+// A top entry (Dashboard, My plan, Help): My plan only with plans; no dashboard while the account has no plan
+export const topShown = (m) => !(m.plans && !hasPlans()) && !(m.k === "dashboard" && (noPlan() || noBranch()));
+// Menu items the user may open (a read-only one too)
+export const usable = (i) => ["open", "read"].includes(itemState(i));
+
+// My plan, opened on the plans that unlock a module (a locked entry, a locked address)
+export const PLAN_ROUTE = "/account/plan";
+export const planRoute = (mod) => PLAN_ROUTE + (mod ? "?module=" + encodeURIComponent(mod) : "");
 
 // The screen (menu key) of a resource: the menu entry it opens from (a tab opens from the first tab's entry).
 const SCREEN_OF_ROUTE = Object.fromEntries(MENU.flatMap((m) => m.items || []).filter((i) => typeof i === "object").map((i) => [i.route, i]));
@@ -44,11 +100,19 @@ export function menuItemOf(R) {
   const first = R.tabset ? RES[TABSETS[R.tabset][0][0]] : R;
   return SCREEN_OF_ROUTE[R.menu || first.menu || first.route] || SCREEN_OF_ROUTE[R.route] || null;
 }
-// May the user do this on the screen of resource R? (an administrator-only screen: administrators only)
+// May the user do this on the screen of resource R? (an administrator-only screen: administrators only). The plans
+// count too: on a module whose plan ended (read only) every action but "view" is refused, so forms open read only,
+// without New / Save / Delete.
 export function canOn(R, action = "view") {
   const item = menuItemOf(R);
   if (!item) return isAdmin();
-  return item.admin ? isAdmin() : can(item.k, action);
+  return roleAllows(item, action) && entitled(planOf(item), action);
+}
+// The module whose plan the path needs when no plan of the account opens it (the router shows My plan instead), or
+// null. The path of a screen the role may not open anyway is not "locked" (it goes to the dashboard, as before).
+export function lockedModuleOf(path) {
+  const item = SCREEN_OF_ROUTE[activeMenuRoute(path.split("?")[0])];
+  return item && itemState(item) === "locked" ? planOf(item) : null;
 }
 
 // ------------------------------------------------------------------ Routes
@@ -89,6 +153,7 @@ export function canOpen(path) {
 // The one menu entry to mark for a path: the entry of its screen, else the longest entry the path sits under. Never
 // two: /gl/projects marks Projects, not also "GL Accounts" (/gl), whose route is a prefix of it.
 export function activeMenuEntry(path, routes) {
+  path = path.split("?")[0]; // My plan opened on a module: #/account/plan?module=crm
   const menuRoute = activeMenuRoute(path);
   if (routes.includes(menuRoute)) return menuRoute;
   if (path === "/") return routes.includes("/") ? "/" : null;

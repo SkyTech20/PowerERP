@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from powererp import database, settings
+from powererp.core import tenant
 from powererp.core.errors import AppError, NotFound
 from powererp.core.security import reserved_username
 from powererp.core.values import text
@@ -84,6 +85,7 @@ def as_row(u: User | None) -> Row | None:
         "name": u.name,
         "email": u.email,
         "role": u.role,
+        "role_id": u.role_id,
         "lang": u.lang,
         "active": u.active,
         "password_hash": u.password_hash,
@@ -154,11 +156,11 @@ class UserRepository:
 
     @staticmethod
     def _with_access(s: Session, row: Row) -> Row:
-        role = s.get(Role, row["role"])
+        role = s.get(Role, row["role_id"])
         # an inactive role gives no access (the administrator role cannot be deactivated)
         row["is_admin"] = bool(role and role.active and role.is_admin)
         row["permissions"] = (
-            set(s.scalars(select(RolePermission.permission).where(RolePermission.role_code == role.code)))
+            set(s.scalars(select(RolePermission.permission).where(RolePermission.role_id == role.id)))
             if role is not None and role.active
             else set()
         )
@@ -177,20 +179,25 @@ class UserRepository:
         return s.scalar(select(User).where(func.lower(User.username) == username.lower()))
 
     def all(self, s: Session) -> list[Row]:
-        admins = set(s.scalars(select(Role.code).where(Role.is_admin, Role.active)))
+        admins = set(s.scalars(select(Role.id).where(Role.is_admin, Role.active)))
         rows = [r for u in s.scalars(select(User).order_by(User.username)) if (r := as_row(u)) is not None]
         for r in rows:
-            r["is_admin"] = r["role"] in admins
+            r["is_admin"] = r["role_id"] in admins
         return rows
 
     @staticmethod
-    def role_code(s: Session, code: str) -> str | None:
-        """The code of an active role, written as stored ("user" finds USER); None when there is none."""
-        return s.scalar(select(Role.code).where(func.upper(Role.code) == code.upper(), Role.active.is_(True)))
+    def active_role(s: Session, code: str) -> Role | None:
+        """The active role of the account with this code, whatever its case ("user" finds USER); None when there is
+        none."""
+        return s.scalar(
+            select(Role).where(
+                Role.account_id == tenant.account_id(), func.upper(Role.code) == code.upper(), Role.active.is_(True)
+            )
+        )
 
     @staticmethod
-    def is_admin_role(s: Session, code: str) -> bool:
-        return bool(s.scalar(select(Role.is_admin).where(Role.code == code)))
+    def is_admin_role(s: Session, role_id: int) -> bool:
+        return bool(s.scalar(select(Role.is_admin).where(Role.id == role_id)))
 
     @staticmethod
     def count_admins(s: Session, exclude_id: int | None = None) -> int:
@@ -200,7 +207,7 @@ class UserRepository:
             s.scalar(
                 select(func.count())
                 .select_from(User)
-                .join(Role, Role.code == User.role)
+                .join(Role, Role.id == User.role_id)
                 .where(
                     Role.is_admin,
                     Role.active,
@@ -289,11 +296,11 @@ class UserService:
         return row
 
     def _role(self, s: Session, row: Row) -> None:
-        """Checks the role (an active role of the roles table) and writes its code as stored."""
-        code = self.repo.role_code(s, row["role"])
-        if code is None:
+        """Checks the role (an active role of the account) and replaces its code with its id (role_id)."""
+        role = self.repo.active_role(s, row.pop("role"))
+        if role is None:
             raise AuthError("invalid_body", "role")
-        row["role"] = code
+        row["role_id"] = role.id
 
     def list(self) -> list[Row]:
         return [public(r) for r in self.repo.all(self._s())]
@@ -324,7 +331,13 @@ class UserService:
         self._role(s, row)
         if self.repo.by_username(s, row["username"]) is not None:
             raise AuthError("duplicate", "username", 409)
-        u = User(**row, password_hash=NO_PASSWORD if by_agent else generate_password_hash(password))
+        # every company and branch of the account, as before sub-users (docs/decisions/0038; T5 adds the lists)
+        u = User(
+            **row,
+            account_id=tenant.account_id(),
+            all_companies=True,
+            password_hash=NO_PASSWORD if by_agent else generate_password_hash(password),
+        )
         s.add(u)
         s.flush()
         return public(self.get(u.id))
@@ -341,16 +354,17 @@ class UserService:
         self._role(s, row)
         # the last administrator who can sign in stays one (an administrator without a password does not count)
         last_admin = existing["is_admin"] and existing["active"] and existing["has_password"]
-        stays_admin = self.repo.is_admin_role(s, row["role"]) and row["active"]
+        stays_admin = self.repo.is_admin_role(s, row["role_id"]) and row["active"]
         if last_admin and not stays_admin and not self.repo.count_admins(s, user_id):
             raise AuthError("last_admin", "role", 409)
         u = s.get(User, user_id)
         assert u is not None
-        for k in ("name", "email", "role", "lang", "active"):
+        for k in ("name", "email", "role_id", "lang", "active"):
             setattr(u, k, row[k])
         if password:
             u.password_hash = generate_password_hash(password)
         s.flush()
+        s.expire(u, ["role"])  # the role code is read from role_id
         if password or (existing["active"] and not row["active"]):
             self.repo.end_sessions(s, user_id)
             s.expire(u)
@@ -439,7 +453,7 @@ class AuthService:
             u.failed_logins, u.locked_until = 0, None
             if login:
                 u.last_login = now
-            role = s.get(Role, u.role)
+            role = s.get(Role, u.role_id)
             info.update(id=u.id, role=u.role, is_admin=bool(role and role.active and role.is_admin))
             return "ok", info
 
@@ -574,10 +588,12 @@ class AuthService:
                 )
             s.add(
                 User(
+                    account_id=(account := tenant.account_id()),
                     username=username,
                     name="Administrator",
                     email="",
-                    role=ADMIN_ROLE,
+                    role_id=s.scalar(select(Role.id).where(Role.account_id == account, Role.code == ADMIN_ROLE)),
+                    all_companies=True,
                     lang="en",
                     active=True,
                     password_hash=generate_password_hash(password),

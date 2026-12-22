@@ -14,9 +14,10 @@ from sqlalchemy import Numeric, Text, and_, case, cast, false, func, or_, select
 
 from powererp import database
 from powererp.core.pagination import paginate
+from powererp.core.tenant import company_id
 from powererp.core.values import text
 from powererp.modules.common.memory import MemoryRepository
-from powererp.store import Store, company_id
+from powererp.store import Store
 
 Row = dict[str, Any]
 NUMERIC = r"^-?[0-9]+(\.[0-9]+)?$"

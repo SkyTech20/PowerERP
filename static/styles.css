@@ -1166,3 +1166,38 @@ tr.pv-open td { background: var(--primary-soft); }
   .totals table td:last-child { min-width: 0; }
   .totals input { width: 110px; }
 }
+
+/* ---------- Company / branch of the tab, plans, sub-users (decision 0038) ---------- */
+.ctx-bar { position: relative; min-width: 0; }
+.ctx-btn { max-width: 280px; min-width: 0; }
+.ctx-btn .ctx-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.ctx-btn:disabled { cursor: default; }
+.ctx-panel {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 300px; padding: 14px; display: grid; gap: 10px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: var(--shadow);
+}
+.ctx-panel h2 { margin: 0; font-size: 15px; }
+.ctx-panel .check { padding-top: 0; }
+.ctx-panel .help { margin: 0; }
+.ctx-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.alert.info { background: var(--info-soft); border-color: var(--border); color: var(--info); }
+.account-banner a { color: inherit; font-weight: 600; text-decoration: underline; }
+.nav-sub .nav-link.locked, .nav-sub .nav-link.locked:hover { color: var(--nav-faint); }
+.nav-badge { margin-left: auto; padding: 1px 6px; font-size: 10px; }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.plan-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.plan-card.hit { border-color: var(--warning-line); box-shadow: 0 0 0 1px var(--warning-line); }
+.plan-card h3 { margin: 0; font-size: 15px; }
+.plan-modules { margin: 0; font-size: 13px; color: var(--muted); }
+.plan-prices { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
+.plan-price { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.plan-action { margin-top: auto; }
+.plan-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.uc-company { padding: 8px 0; border-top: 1px solid var(--border-soft); }
+.uc-company:first-of-type { border-top: 0; }
+.uc-company .check { padding-top: 0; }
+.uc-branches { display: grid; gap: 4px; margin: 6px 0 0 26px; }
+@media (max-width: 760px) {
+  .ctx-btn { max-width: 140px; }
+  .ctx-panel { position: fixed; left: 12px; right: 12px; top: calc(var(--topbar-h) + 6px); width: auto; }
+}

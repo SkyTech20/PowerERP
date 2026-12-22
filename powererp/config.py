@@ -27,3 +27,22 @@ def masked(url: str) -> str:
     scheme, _, cred = head.partition("://")
     user = cred.split(":", 1)[0]
     return f"{scheme}://{user}:***@{tail}"
+
+
+# ---------------------------------------------------------------- tenancy (docs/decisions/0038 §6)
+TENANCY_SINGLE = "single"
+TENANCY_SAAS = "saas"
+TENANCIES = (TENANCY_SINGLE, TENANCY_SAAS)
+
+
+def tenancy() -> str:
+    """ERP_TENANCY: "single" (default: one client per deployment, as before) or "saas" (the online server, many
+    accounts in one database). Any other value is a configuration mistake: ValueError, never a silent "single"."""
+    value = (os.environ.get("ERP_TENANCY") or TENANCY_SINGLE).strip().lower()
+    if value not in TENANCIES:
+        raise ValueError(f"ERP_TENANCY must be one of {', '.join(TENANCIES)} (got {value!r})")
+    return value
+
+
+def is_saas() -> bool:
+    return tenancy() == TENANCY_SAAS

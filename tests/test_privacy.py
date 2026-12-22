@@ -230,7 +230,7 @@ def test_every_column_with_a_user_name_is_known(app, admin):
             for t, c in s.execute(
                 text(
                     "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() "
-                    "AND (column_name IN ('user', 'username', 'second_user') OR column_name LIKE '%\\_by')"
+                    "AND (column_name IN ('user', 'username', 'second_user', 'by') OR column_name LIKE '%\\_by')"
                 )
             ).all()
         }

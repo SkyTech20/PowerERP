@@ -1,6 +1,6 @@
 # 0005 - The API key opens the services, not the administration; PowerWARE services closed without a key; CSRF header
 
-- **Status:** Accepted. Superseded in part by 0034 (the "second, administrator API key" rejected below: the Agent Keys)
+- **Status:** Accepted. Superseded in part by 0034 (the "second, administrator API key" rejected below: the Agent Keys) and by 0038 (`ERP_API_KEY` works only in single-tenant mode)
 - **Date:** 2026-11-29
 - **Decided by:** user (fix all review findings), orchestrator
 

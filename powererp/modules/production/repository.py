@@ -17,9 +17,10 @@ from typing import Any
 from sqlalchemy import func, select, tuple_
 
 from powererp import database
+from powererp.core.tenant import company_id
 from powererp.core.values import text
 from powererp.models.master import SPECS
-from powererp.store import company_id, store
+from powererp.store import store
 
 Row = dict[str, Any]
 Key = tuple[str, str]  # (product, lot), upper case

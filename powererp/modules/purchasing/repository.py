@@ -18,9 +18,10 @@ from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from powererp import database
+from powererp.core.tenant import company_id
 from powererp.models import DocSequence
 from powererp.models import purchasing as m
-from powererp.store import company_id, lock_row
+from powererp.store import lock_row
 
 # ------------------------------------------------------------------ value conversion
 

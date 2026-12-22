@@ -5,8 +5,50 @@ export let view = null; // the screen shown (an object with load() and render())
 export let prefill = null; // { key, values }: defaults for the next "new" form (e.g. a movement for this product)
 export const lookupCache = {};
 export const isAdmin = () => !!user && !!user.isAdmin;
-// A permission of the user's role ("<screen>:<action>", powererp/core/permissions.py); the server checks it again.
-export const can = (screen, action = "view") => isAdmin() || (!!user && (user.permissions || []).includes(`${screen}:${action}`));
+// A permission of the user's role ("<screen>:<action>", powererp/core/permissions.py), without the plans.
+export const allowed = (screen, action = "view") => isAdmin() || (!!user && (user.permissions || []).includes(`${screen}:${action}`));
+
+// ------------------------------------------------------------------ Account, company, branch, plans (decision 0038)
+// What /api/auth/me says of them; a single-tenant server sends none of these fields: the app is then exactly as
+// before (every module in write, no switcher, no plan screen).
+export const tenancy = () => (user && user.tenancy) || "single";
+export const isSaas = () => tenancy() === "saas";
+export const isPlatform = () => !!user && !!user.platform; // a platform operator (Platform menu)
+export const hasContext = () => !!user && Array.isArray(user.companies); // the server knows companies / branches
+export const hasPlans = () => !!user && Array.isArray(user.modules); // the server gates the modules by plan
+export const currentCompany = () => (user && user.company) || null;
+export const currentBranch = () => (user && user.branch) || null;
+export const allowedCompanies = () => (hasContext() ? user.companies : []);
+export const accountStatus = () => (user && user.account && user.account.status) || "active";
+// The modules the plans open in write, or read only (a plan that ended: { module: { until } }); none at all = only
+// the account area (My plan, users, roles…) is open.
+export const readOnlyModules = () => (hasPlans() && user.readOnly) || {};
+export const noPlan = () => hasPlans() && !user.modules.length && !Object.keys(readOnlyModules()).length;
+// No branch left that the user may work in (403 no_branch on the business routes): only the account area too
+export const noBranch = () => hasContext() && !currentBranch();
+// "write", "read" or "locked": what the plans give on a module. No module (the account area), or a server without
+// plans: "write". A user left with no branch it may work in (403 no_branch) has only the account area.
+export function moduleAccess(mod) {
+  if (!mod || !hasPlans()) return "write";
+  if (hasContext() && !currentBranch()) return "locked";
+  if (user.modules.includes(mod)) return accountStatus() === "active" ? "write" : "read"; // a suspended account: read only
+  return readOnlyModules()[mod] ? "read" : "locked";
+}
+// The public plans that open a locked module: [{ code, name }]
+export const plansFor = (mod) => (hasPlans() && user.locked && user.locked[mod]) || [];
+// May the plans do this action on the module? On a read-only one, only "view" (the server refuses the rest:
+// 403 module_read_only)
+export function entitled(mod, action = "view") {
+  const a = moduleAccess(mod);
+  return a === "write" || (a === "read" && action === "view");
+}
+// The module (plan key) of each screen, given by routes.js (its menu entries): a screen with none is not gated here
+const screenPlans = {};
+export function setScreenPlans(map) { Object.assign(screenPlans, map); }
+export const planOfScreen = (screen) => screenPlans[screen] || null;
+
+// A permission of the user's role on a screen, and the plans allow it ("<screen>:<action>"); the server checks both.
+export const can = (screen, action = "view") => allowed(screen, action) && entitled(planOfScreen(screen), action);
 export function setUser(u) { user = u; }
 export function setView(v) { view = v; }
 export function setPrefill(p) { prefill = p; }

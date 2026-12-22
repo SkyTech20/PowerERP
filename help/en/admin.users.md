@@ -38,11 +38,19 @@ English or Français: the language of the screens when this user signs in. The u
 
 Unchecked: the user can no longer sign in. The last active administrator who can sign in (with a password) cannot be made inactive.
 
+### Every company and branch {#admin.users.allCompanies}
+
+Shown when the account has companies and branches (Administration > [Companies](#admin.companies)). Checked: the user works in every company and branch of the account; the administrators always do. Unchecked: the user is a **sub-user**, who works only where the section *Companies and branches* says.
+
+## Companies and branches {#admin.users.companies}
+
+Where a sub-user works. Check at least one company (else *This field is required*); inside a checked company, check the branches the user works in, or none for every branch of that company. The user never sees the other companies and branches: not in the switcher of the top bar, not in any list. Every user counts in the users limit of the plans (see [My plan](#account.plan)).
+
 ## Password {#admin.users.passwordSection}
 
 ### New password {#admin.users.password}
 
-At least 10 characters, not the user name nor one character repeated. Required for a new user. When changing a user, leave it empty to keep the current password. Each user can also change their own password in **My account**.
+At least 10 characters, not the user name nor one character repeated. Required for a new user. On the online service a new user is **invited** instead: the field is not shown, the user receives an e-mail at the address of the form (then required) and chooses a password from it. When changing a user, leave it empty to keep the current password. Each user can also change their own password in **My account**.
 
 A user created by an [API key](#admin.agentKeys) has **no password** (badge *No password* in the list, a notice on the form): nobody can sign in with that user name until an administrator sets a password here. An API key can never set or change a password.
 
