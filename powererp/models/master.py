@@ -6,6 +6,9 @@ d -> NUMERIC (unconstrained: keeps the scale that was typed, "12.50" stays 12.50
 i -> INTEGER, b -> BOOLEAN, date -> DATE, (choices) -> VARCHAR with a CHECK.
 Documents with lines (tax rate history, tax group taxes, product suppliers) get a child table <name>_lines.
 Every table has id (primary key) and company_id; codes are unique per company, ignoring case.
+The documents and the stock tables (TableSpec branch=True) also have branch_id (docs/decisions/0038, migration 0045):
+the branch of the company they belong to, a composite foreign key (company_id, branch_id) -> branches (company_id, id),
+so the database refuses a branch of another company.
 """
 
 import re
@@ -19,6 +22,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -97,6 +101,10 @@ class TableSpec:
     line_schema: dict | None = None  # the child list "lines" (table <name>_lines)
     children: dict = field(default_factory=dict)  # other child lists: key -> schema (table <name>_<key>)
     sparse: tuple = ()  # fields left out of a record while they are empty (NULL)
+    branch: bool = False  # a document or stock table: branch_id NOT NULL (docs/decisions/0038, migration 0045)
+    # the branch of a new row is that of a record it names (field, table), e.g. ("cWarehouse", "warehouses"): a stock
+    # movement is in the branch of its warehouse; None (or a record not found) = the branch of the work being done
+    branch_from: tuple[str, str] | None = None
     table: Table | None = None
     lines: Table | None = None
     child_tables: dict = field(default_factory=dict)  # key -> Table, "lines" included
@@ -110,6 +118,18 @@ class TableSpec:
         return {**({"lines": self.line_schema} if self.line_schema else {}), **self.children}
 
 
+def branch_columns(table: str) -> list:
+    """branch_id of a document or stock table: NOT NULL, (company_id, branch_id) -> branches (company_id, id), and an
+    index leading with it (the branch filter, the foreign key check of a branch delete)."""
+    return [
+        Column("branch_id", BigInteger, nullable=False),
+        ForeignKeyConstraint(
+            ["company_id", "branch_id"], ["branches.company_id", "branches.id"], name=f"fk_{table}_branch"
+        ),
+        Index(f"ix_{table}_branch", "branch_id"),
+    ]
+
+
 def _build(spec):
     cols = [_column(f, k, spec.name) for f, k in spec.fields.items()]
     checks = [c.info.pop("check") for c in cols if "check" in c.info]
@@ -121,6 +141,7 @@ def _build(spec):
         Column("company_id", BigInteger, ForeignKey("companies.id"), nullable=False, index=True),
         *cols,
         *checks,
+        *(branch_columns(spec.name) if spec.branch else ()),
         Index(
             f"uq_{spec.name}_key",
             text("company_id"),
@@ -168,7 +189,7 @@ SPECS = {
             line_schema=S.PRODUCT_SUPPLIER,
             children={"conversions": S.PRODUCT_UOM},
         ),
-        TableSpec("warehouses", S.WAREHOUSE, order=("cCode",)),
+        TableSpec("warehouses", S.WAREHOUSE, order=("cCode",), branch=True),
         TableSpec("locations", S.LOCATION, keys=("cWarehouse", "cCode"), order=("cWarehouse", "iPickSeq", "cCode")),
         # ---- stock (R3)
         TableSpec("stock_params", S.STOCK_PARAM, keys=("cProduct", "cWarehouse")),
@@ -179,6 +200,8 @@ SPECS = {
             keys=("iNo",),
             order=("iNo",),
             extra={"iNo": "i", "dValue": "d", "dAvgCostAfter": "d", "cUser": "s", "dCreated": "ts"},
+            branch=True,
+            branch_from=("cWarehouse", "warehouses"),  # copied from the warehouse at write (reports by branch)
         ),
         TableSpec(
             "stock_counts",
@@ -195,6 +218,7 @@ SPECS = {
             },
             line_schema={**S.COUNT_LINE, "cDescFR": "s", "dDiff": "d"},
             sparse=("dPosted", "dValueDiff", "movements"),
+            branch=True,
         ),
     )
 }

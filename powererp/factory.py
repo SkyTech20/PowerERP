@@ -26,7 +26,9 @@ from .modules import (
     agent_keys,
     audit,
     auth,
+    billing,
     catalog,
+    companies,
     inventory,
     ledger,
     manual,
@@ -126,6 +128,7 @@ def _register_all(app: Flask, c: Container, demo_of: Callable[[], DemoData]) -> 
     admin.register(app, c)  # Administration > Backups (BackupService "backups")
     privacy.register(app, c)  # Administration > Personal data (Quebec Law 25)
     agent_keys.register(app, c)  # Administration > API keys (Agent Keys; its activity hook runs after the commit)
+    billing.register(app, c)  # plans, subscriptions, My plan, platform settings (decision 0038)
     manual.register(app, c)  # the help: manual of the screens (help/)
     apidocs.register(app, c)  # the API documentation, #/api-docs (OpenAPI, Postman; decision 0036)
     database.init_app(app)  # one transaction per request
@@ -143,6 +146,7 @@ def _register_modules(app: Flask, c: Container, demo: DemoData) -> None:
     c.register("demo", demo)
     system.register(app, c)  # lifecycle (seed / reset / clear), dashboard, lookups, the screens' files
     c.register("references", ReferenceRegistry())
+    companies.register(app, c)  # Administration > Companies, Branches, Mail (decision 0038; the branch number prefix)
     ledger.register(app, c, demo.lists)
     suppliers.register(app, c, demo.lists)
     taxes.register(app, c, demo.inventory)

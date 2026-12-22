@@ -1,0 +1,10 @@
+Subject: Demande de forfait : $account ($plan)
+
+Bonjour,
+
+Le compte $account (n° $account_id) demande le forfait $plan au prix « $price ».
+Demandé par : $by
+
+Activez-le dans Plateforme > Comptes.
+
+$product

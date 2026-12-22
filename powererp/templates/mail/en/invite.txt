@@ -1,0 +1,12 @@
+Subject: Invitation to $account on $product
+
+Hello $name,
+
+$inviter invites you to use $product for $account.
+
+To accept the invitation and choose your password, open this link (valid for $days days):
+$link
+
+If you were not expecting this invitation, ignore this e-mail.
+
+$product

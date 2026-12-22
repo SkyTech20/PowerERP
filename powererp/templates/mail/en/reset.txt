@@ -1,0 +1,12 @@
+Subject: Reset your $product password
+
+Hello $name,
+
+A password reset was asked for your $product account.
+
+To choose a new password, open this link (valid for $hours hours, once):
+$link
+
+If you did not ask for it, ignore this e-mail: your password does not change.
+
+$product

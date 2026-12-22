@@ -37,8 +37,9 @@ def areas() -> list[Area]:
                 Op(
                     "POST /api/auth/login",
                     "Sign in",
-                    "Checks the user name and password and opens a session: the answer sets the `powererp_session` "
-                    "cookie (HttpOnly, 12 hours). Answers the user with the permissions of their role.\n\n"
+                    "Checks the login name and password and opens a session: the answer sets the `powererp_session` "
+                    "cookie (HttpOnly, 12 hours). `username` is the verified e-mail, or, in a single-client "
+                    "deployment, the user name. Answers the user as `GET /api/auth/me`.\n\n"
                     "Five wrong passwords lock the account for 15 minutes (423 `locked`; `ERP_LOCKOUT_ATTEMPTS`, "
                     "`ERP_LOCKOUT_MINUTES`); too many failed sign-ins from one IP address within "
                     "`ERP_LOGIN_IP_MINUTES` answer 429 `too_many_attempts` (no `Retry-After` header: wait the "
@@ -57,8 +58,12 @@ def areas() -> list[Area]:
                     "GET /api/auth/me",
                     "Signed-in user",
                     "The user of the session cookie, with the permissions of their role (`screen:action`) and "
-                    "`isAdmin`. 401 `unauthorized` without a session. Keys have no person: they get 401 here. In the "
+                    "`isAdmin`; its `account`, the `company` and `branch` of the request (null when the user has no "
+                    "branch left), the `companies` (with their active `branches`) it may switch to (never one "
+                    "outside its list), `allCompanies`, `platform` (the platform operator) and `tenancy` (`single`, "
+                    "`saas`). 401 `unauthorized` without a session. Keys have no person: they get 401 here. In the "
                     "example the administrator's `permissions` list is cut short (an administrator gets them all).",
+                    errors=("403 context_forbidden",),
                 ),
                 Op(
                     "POST /api/auth/lang",
@@ -103,7 +108,12 @@ def areas() -> list[Area]:
                     "Creates a user with a role and a first password (10 characters or more, letters and digits). "
                     "An Agent Key cannot send a password (403 `agent_no_password`): a user it creates has no "
                     "password until an administrator sets one on the screen (decision 0034). The names `system`, "
-                    "`api`, `agent` and `agent:<name>` are reserved.",
+                    "`api`, `agent` and `agent:<name>` are reserved.\n\n"
+                    "Where it works (decision 0038): `allCompanies` (default, and always for the administrator "
+                    "role) or the `companies` of a sub-user, `[{companyId, branchIds}]` (`branchIds: []` = every "
+                    "branch of that company). In the online service (`ERP_TENANCY=saas`) the user is **invited**: no "
+                    "`password` (400 `invalid_value/password`), an `email` is required and receives the link to "
+                    "choose a password (7 days). Every active user counts in the plan's `max_users`.",
                     status=201,
                     body=obj(
                         {
@@ -114,6 +124,17 @@ def areas() -> list[Area]:
                             "password": "string",
                             "active": "boolean",
                             "lang": ("en", "fr"),
+                            "allCompanies": "boolean",
+                            "companies": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "companyId": {"type": "integer"},
+                                        "branchIds": {"type": "array", "items": {"type": "integer"}},
+                                    },
+                                },
+                            },
                         },
                         ("username", "name", "role"),
                     ),
@@ -121,12 +142,21 @@ def areas() -> list[Area]:
                         "400 required/username",
                         "400 required/name",
                         "400 required/password",
+                        "400 required/email",
+                        "400 required/companies",
                         "400 invalid_value/username",
+                        "400 invalid_value/password",
+                        "400 invalid_value/email",
                         "400 invalid_body/role",
+                        "400 invalid_body/companies",
+                        "400 unknown_ref/companies",
                         "400 password_short/password",
                         "400 password_weak/password",
                         "403 agent_no_password/password",
                         "409 duplicate/username",
+                        "409 duplicate/email",
+                        "409 limit_reached/max_users",
+                        "503 mail_not_configured",
                     ),
                 ),
                 Op("GET /api/users/<int:user_id>", "Read a user", "One user, without the password hash."),
@@ -135,7 +165,8 @@ def areas() -> list[Area]:
                     "Update a user",
                     "Changes the fields sent (the user name cannot change). Sending `password` sets a new password "
                     "and ends the user's sessions; an Agent Key cannot send one. The last active administrator cannot "
-                    "lose the administrator role.",
+                    "lose the administrator role. `allCompanies` / `companies` as on creation (left out: kept); a new "
+                    "`email` must be verified again; reactivating a user counts in `max_users`.",
                     body=obj(
                         {
                             "name": "string",
@@ -148,17 +179,24 @@ def areas() -> list[Area]:
                     ),
                     errors=(
                         "400 required/name",
+                        "400 required/companies",
+                        "400 invalid_value/email",
                         "400 invalid_body/role",
+                        "400 invalid_body/companies",
+                        "400 unknown_ref/companies",
                         "400 password_short/password",
                         "400 password_weak/password",
                         "403 agent_no_password/password",
                         "409 last_admin/role",
+                        "409 limit_reached/max_users",
                     ),
                 ),
                 Op(
                     "DELETE /api/users/<int:user_id>",
                     "Delete a user",
-                    "Deletes the user. Refused for oneself and for the last active administrator.",
+                    "Deletes the user. Refused for oneself and for the last active administrator. A user who "
+                    "accepted the terms or the privacy policy is kept as evidence, marked deleted (it can no longer "
+                    "sign in; its user name and e-mail can be used again).",
                     errors=("409 self_delete", "409 last_admin"),
                 ),
                 Op(
@@ -262,21 +300,35 @@ def areas() -> list[Area]:
                     "POST /api/admin/agent-keys",
                     "Create a key",
                     "Creates a key and answers it **once** in `key` (`perp_ak_` + 43 characters): only its hash is "
-                    "kept. `expiresAt` (YYYY-MM-DD, optional) is the last day the key works.",
+                    "kept. `expiresAt` (YYYY-MM-DD, optional) is the last day the key works.\n\n"
+                    "`scope` (decision 0038): `admin` (default) acts as an administrator; `services` has the rules of "
+                    "`ERP_API_KEY` (no administrator route): the key of SkyAI in the online service. `companyId` / "
+                    "`branchId`: where the key works by default (the request's company and its main branch when left "
+                    "out); `X-Company` / `X-Branch` switch to another one of the account. The active keys count in "
+                    "the plan's `max_agent_keys`.",
                     status=201,
                     body=obj(
                         {
                             "name": "string 1 to 60 characters: a letter or digit, then letters, digits, `.`, `_` or `-` "
                             "(`[A-Za-z0-9][A-Za-z0-9._-]{0,59}`; the audit names the calls agent:<name>).",
                             "expiresAt": "date",
+                            "scope": ("admin", "services"),
+                            "companyId": "integer",
+                            "branchId": "integer",
                         },
                         ("name",),
                     ),
                     errors=(
                         "400 required/name",
                         "400 invalid_value/name",
+                        "400 invalid_value/companyId",
+                        "400 invalid_value/branchId",
+                        "400 invalid_choice/scope",
+                        "400 unknown_ref/companyId",
+                        "400 unknown_ref/branchId",
                         "400 invalid_date/expiresAt",
                         "409 duplicate/name",
+                        "409 limit_reached/max_agent_keys",
                     ),
                 ),
                 Op(

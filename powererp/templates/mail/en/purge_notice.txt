@@ -1,0 +1,9 @@
+Subject: $account: your data will be deleted on $date
+
+Hello,
+
+The account $account has no active plan any more. Its data will be deleted for good on $date (in $days days).
+
+Before that date, you can export your data (My plan > Export) or pick a plan to go on: $link
+
+$product

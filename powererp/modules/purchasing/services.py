@@ -136,11 +136,35 @@ def int_or_none(value: Any) -> int | None:
     return int(s) if s.isdigit() else None
 
 
+BRANCH_PREFIXED = r"(?:[A-Z0-9]{1,6}-)?"  # the doc_prefix of a branch in front of a number (branches.doc_prefix)
+
+
 class DocumentNumbering:
-    """Next number of each document type (doc_sequences, row locked until the end of the transaction)."""
+    """Next number of each document type (doc_sequences, row locked until the end of the transaction).
+
+    The series is the company's (one legal entity, one series: docs/decisions/0038 section 3). A branch may have a
+    doc_prefix, put in front of the numbers given as text in that branch ("MTL-" + "000123"): prefix() gives it,
+    number_of() reads the number of a document back whatever its branch prefix."""
+
+    def __init__(self, prefix: Callable[[int | None], str] | None = None) -> None:
+        self._prefix = prefix
 
     def next(self, doc_type: str, start: int = 1, minimum: int | None = None) -> int:
         return repo.next_number(doc_type, start=start, minimum=minimum)
+
+    def prefix(self, branch_id: int | None = None) -> str:
+        """The text in front of the numbers: "MTL-" when the branch has the doc_prefix MTL. branch_id: the branch the
+        document belongs to (a sales invoice numbered when it is posted); None: the branch of the work being done (a
+        PO, numbered when it is created)."""
+        p = self._prefix(branch_id) if self._prefix is not None else ""
+        return f"{p}-" if p else ""
+
+    @staticmethod
+    def number_of(no: Any, lead: str = "") -> int | None:
+        """The number of a document number given as text: "123", "MTL-123" (a branch prefix), lead + "45" with
+        lead = "NC-" ("NC-45", "MTL-NC-45"); None for another text (typed by hand)."""
+        found = re.fullmatch(BRANCH_PREFIXED + re.escape(lead) + r"(\d+)", text(no))
+        return int(found.group(1)) if found else None
 
     def set_next(self, doc_type: str, value: int) -> None:
         repo.set_next_number(doc_type, value)
@@ -256,7 +280,9 @@ class PurchaseOrderService:
         return view
 
     def exists(self, cpo: str) -> bool:
-        return self.find(cpo) is not None
+        """A PO with that number in the company, also in a branch the caller cannot use (the number is unique in the
+        company: a new PO may not take it)."""
+        return repo.po_exists(cpo)
 
     def list(self) -> Rows:
         return [v for no, det, unb in repo.po_all() if (v := self.view(no, (det, unb))) is not None]
@@ -438,8 +464,10 @@ class PurchaseOrderService:
 
     def next_number(self, first: int) -> str:
         """Next PO number: from the "PO" sequence, never below `first` nor an existing (typed) number."""
-        nums = [int(no) for no, _d, _u in repo.po_all() if str(no).isdigit()]
-        return str(self.numbering.next("PO", start=first, minimum=max([first - 1, *nums]) + 1))
+        # every PO of the company, whatever its branch: the series is the company's (decision 0038 section 3)
+        nums = [n for no in repo.po_numbers() if (n := self.numbering.number_of(no)) is not None]
+        value = self.numbering.next("PO", start=first, minimum=max([first - 1, *nums]) + 1)
+        return self.numbering.prefix() + str(value)
 
     def last_price(self, supplier: str, product: str) -> float:
         """Unit cost of the product on the supplier's most recent PO (0 when never ordered)."""
@@ -716,7 +744,7 @@ class ReceptionService:
         no = text(payload["NoReception"])
         if not no.isdigit():
             raise AppError("numeric", "NoReception")
-        if self.find(no):
+        if repo.rec_exists(no):  # in the company, also in a branch the caller cannot use: the number is unique there
             raise AppError("duplicate", "NoReception", 409)
         self._check_po(payload)
         payload = self.with_accounts(payload)

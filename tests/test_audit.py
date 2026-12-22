@@ -168,3 +168,58 @@ def test_export_never_runs_a_formula_and_is_kept(app, admin):
     assert ws["B2"].value == "'=1+2" and ws["D2"].value == "login_failed"
     [e] = _events(admin, event="audit_exported")
     assert (e["username"], e["details"]["filters"]) == ("admin", {"user": "=1+2"})
+
+
+# ---------------------------------------------------------------- per account (docs/decisions/0038 §2, §3)
+
+
+def _rows(**where):
+    """The audit rows in the database itself (account_id, company_id, username, event)."""
+    from sqlalchemy import text
+
+    from powererp import database
+
+    cond = " AND ".join(f"{k} = :{k}" for k in where) or "true"
+    with database.engine.connect() as con:
+        return [
+            tuple(r)
+            for r in con.execute(
+                text(f"SELECT account_id, company_id, username, event FROM audit_log WHERE {cond} ORDER BY id"), where
+            )
+        ]
+
+
+def test_each_account_keeps_and_reads_only_its_own_log(tenants, admin, admin_b, agent_a):
+    """B's logins and changes carry B's account and company; A's screen, filters and export never show them."""
+    from openpyxl import load_workbook
+
+    r = admin_b.post("/api/customers", json={"cCode": "AUD-B", "cName": "Audit B", "cTaxGroup": "QC"})
+    assert r.status_code == 201, r.get_json()
+    r = agent_a.post("/api/customers", json={"cCode": "AUD-A", "cName": "Audit A", "cTaxGroup": "QC"})
+    assert r.status_code == 201, r.get_json()
+    b, a = tenants.b, tenants.a
+    assert (b.account_id, None, "bossb", "login_ok") in _rows(username="bossb", event="login_ok")
+    assert _rows(record="AUD-B") == [(b.account_id, b.company_id, "bossb", "create")]
+    assert _rows(record="AUD-A") == [(a.account_id, a.company_id, "agent:tenant-a", "create")]
+    # B reads its own rows, A never sees them
+    mine = [e for e in admin_b.get("/api/audit?size=500").get_json()["items"]]
+    assert {"bossb"} == {e["username"] for e in mine if e["username"] != "agent"}
+    a_log = admin.get("/api/audit?size=500").get_json()
+    assert a_log["total"] > 0 and not [e for e in a_log["items"] if e["username"] == "bossb"]
+    assert "AUD-B" not in str(a_log) and "AUD-A" in str(a_log)
+    assert admin.get("/api/audit?user=bossb").get_json()["total"] == 0
+    assert "bossb" not in admin.get("/api/audit/filters").get_json()["users"]
+    assert "bossb" in admin_b.get("/api/audit/filters").get_json()["users"]
+    ws = load_workbook(io.BytesIO(admin.get("/api/audit/export").data)).active
+    assert "bossb" not in {row[1] for row in ws.iter_rows(min_row=2, values_only=True)}
+
+
+def test_a_refused_login_has_no_account_and_only_single_tenancy_shows_it(app, admin, monkeypatch):
+    c = app.test_client()
+    assert c.post("/api/auth/login", json={"username": "ghost-z", "password": "x"}).status_code == 401
+    assert _rows(username="ghost-z") == [(None, None, "ghost-z", "login_failed")]
+    assert admin.get("/api/audit?user=ghost-z").get_json()["total"] == 1  # single tenancy: as before
+    monkeypatch.setenv("ERP_TENANCY", "saas")
+    r = admin.get("/api/audit?user=ghost-z")
+    assert r.status_code == 200 and r.get_json()["total"] == 0  # SaaS: the platform's, never an account's
+    assert "ghost-z" not in admin.get("/api/audit/filters").get_json()["users"]

@@ -1,0 +1,10 @@
+Subject: Mise à jour : $policy_name de $product
+
+Bonjour,
+
+Une nouvelle version ($version) de « $policy_name » de $product entre en vigueur le $effective.
+
+Vous pouvez la lire ici : $link
+Elle vous sera présentée à votre prochaine connexion à partir de cette date.
+
+$product

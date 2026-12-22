@@ -374,6 +374,10 @@
     "usr.companiesHelp": "Where this user works: at least one company. The user never sees the others.",
     "usr.branchesHelp": "No branch checked: every branch of this company.",
     "usr.inviteNotice": "An invitation is sent to the e-mail address: the user chooses a password from it.",
+    "usr.resendInvite": "Resend invitation",
+    "usr.resendInviteConfirm": "Send a new invitation to this user's e-mail address? The links sent before will stop working.",
+    "usr.inviteSent": "A new invitation was sent.",
+    "err.already_verified": "This user's e-mail is already verified: they can sign in (a forgotten password is reset from the sign-in page).",
   });
   Object.assign(I.fr, {
     "menu.admin.backups": "Sauvegardes",
@@ -749,5 +753,9 @@
     "usr.companiesHelp": "Où cet utilisateur travaille : au moins une entreprise. Il ne voit jamais les autres.",
     "usr.branchesHelp": "Aucun établissement coché : tous les établissements de cette entreprise.",
     "usr.inviteNotice": "Une invitation est envoyée à l'adresse courriel : l'utilisateur y choisit son mot de passe.",
+    "usr.resendInvite": "Renvoyer l'invitation",
+    "usr.resendInviteConfirm": "Envoyer une nouvelle invitation à l'adresse courriel de cet utilisateur ? Les liens envoyés avant ne fonctionneront plus.",
+    "usr.inviteSent": "Une nouvelle invitation a été envoyée.",
+    "err.already_verified": "L'adresse courriel de cet utilisateur est déjà vérifiée : il peut se connecter (un mot de passe oublié se réinitialise depuis la page de connexion).",
   });
 })(window.ERP_I18N);

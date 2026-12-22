@@ -44,7 +44,7 @@ api (Flask routes)  ->  service (business rules)  ->  repository (database)  -> 
 - Type hints on public functions and methods.
 - No real client data in the repository or in an image: fictitious data only in `data/demo`, `data/maple` and the
   shared `data/*.json` that are tracked (docs/decisions/0015).
-- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest -n auto`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs tests/js/saas.test.mjs` (the CI runs the same).
+- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest -n auto`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs tests/js/saas.test.mjs tests/js/platform.test.mjs` (the CI runs the same).
 - Tests: the API tests in `tests/` are the contract (screens, SkyAI); add unit tests in `tests/unit/` for every service.
 - Test databases (docs/decisions/0037): `-n auto` (pytest-xdist) runs the suite on every CPU; plain `python -m pytest`
   works too. Every run, and every worker of a run, gets its own database on the `TEST_DATABASE_URL` server, named

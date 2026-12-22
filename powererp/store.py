@@ -141,6 +141,28 @@ class Store:
             owner["branch_id"] = t.branch_id
         return owner
 
+    def _branches_of(self, rows: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+        """TableSpec.branch_from (a stock movement is in the branch of its warehouse): the branch of each record
+        named by these rows, by lower(code). Every branch of the company (a transfer between two branches is a
+        movement in each of their warehouses), not only the caller's."""
+        if self.spec.branch_from is None:
+            return {}
+        field, table = self.spec.branch_from
+        codes = {str(r.get(field) or "").lower() for r in rows} - {""}
+        if not codes:
+            return {}
+        ref = SPECS[table].table
+        q = select(func.lower(ref.c.code), ref.c.branch_id).where(
+            *tenant.scope(ref), func.lower(ref.c.code).in_(sorted(codes))
+        )
+        return {code: bid for code, bid in database.current().execute(q).all()}
+
+    def _owner_of(self, row: Mapping[str, Any], owner: dict[str, Any], branches: Mapping[str, int]) -> dict[str, Any]:
+        if self.spec.branch_from is None:
+            return owner
+        bid = branches.get(str(row.get(self.spec.branch_from[0]) or "").lower())
+        return owner if bid is None else {**owner, "branch_id": bid}
+
     def _where_key(self, key_values, ci):
         key_values = list(key_values)
         if len(key_values) != len(self.spec.keys):
@@ -269,8 +291,9 @@ class Store:
 
     def insert(self, row: dict[str, Any]) -> dict[str, Any]:
         s = database.current()
+        owner = self._owner_of(row, self._owner(), self._branches_of([row]))
         new_id = s.execute(
-            insert(self.t).values(**self._owner(), **self._values(row, full=True)).returning(self.t.c.id)
+            insert(self.t).values(**owner, **self._values(row, full=True)).returning(self.t.c.id)
         ).scalar()
         self._write_lines(s, new_id, row, replace=False)
         return row
@@ -305,9 +328,10 @@ class Store:
             return
         s = database.current()
         owner = self._owner()
+        branches = self._branches_of(rows)
         # Multi-row INSERT ... VALUES statements (one round trip each; executemany is slow with psycopg's
         # pipeline mode on some networks), in chunks to keep the statements a reasonable size.
-        params = [{**owner, **self._values(r, full=True)} for r in rows]
+        params = [{**self._owner_of(r, owner, branches), **self._values(r, full=True)} for r in rows]
         key_cols = [self.cols[k] for k in self.spec.keys]
         ids = {}
         for chunk in range(0, len(params), 500):

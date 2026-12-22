@@ -625,7 +625,8 @@ window.ERP_I18N = {
     "err.draft_exists": "A draft of this policy already exists.",
     "err.published": "A published version is never changed: create a new version.",
     "err.notice_too_short": "The notice before it takes effect is too short (days).",
-    "err.placeholders_left": "The text still has placeholders in brackets."
+    "err.placeholders_left": "The text still has placeholders in brackets.",
+    "err.secrets_unavailable": "The server cannot store this password: ERP_SECRETS_KEY is not set."
   },
 
   fr: {
@@ -1253,6 +1254,7 @@ window.ERP_I18N = {
     "err.draft_exists": "Une ébauche de cette politique existe déjà.",
     "err.published": "Une version publiée n'est jamais modifiée : créez une nouvelle version.",
     "err.notice_too_short": "Le préavis avant l'entrée en vigueur est trop court (jours).",
-    "err.placeholders_left": "Le texte contient encore des espaces réservés entre crochets."
+    "err.placeholders_left": "Le texte contient encore des espaces réservés entre crochets.",
+    "err.secrets_unavailable": "Le serveur ne peut pas conserver ce mot de passe : ERP_SECRETS_KEY n'est pas défini."
   }
 };

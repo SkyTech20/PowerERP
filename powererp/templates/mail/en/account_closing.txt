@@ -1,0 +1,9 @@
+Subject: Closing of the account $account
+
+Hello,
+
+The closing of the account $account was asked by $by. Its data will be deleted for good on $date.
+
+If you did not ask for this closing, contact us at once by replying to this e-mail.
+
+$product

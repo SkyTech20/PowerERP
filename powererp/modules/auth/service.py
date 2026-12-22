@@ -1,39 +1,69 @@
 """Users and login: UserService (Administration > Users) and AuthService (login, second signature, own password and
-language, sessions). docs/decisions/0014: throttling, lockout, enumeration and session revocation.
+language, sessions, password reset, invitations, marketing consent). docs/decisions/0014: throttling, lockout,
+enumeration and session revocation; docs/decisions/0038: accounts and sub-users.
 
 Password check (login and second signature, one private method AuthService._verify):
-- an unknown, inactive or locked user is checked against a dummy hash (the same time as a real check), and answers
-  like a wrong password (401 bad_login, 400 bad_signature): the answer does not tell whether the user exists;
+- an unknown, inactive, deleted or locked user (or a user of a closed account) is checked against a dummy hash (the
+  same time as a real check), and answers like a wrong password (401 bad_login, 400 bad_signature): the answer does
+  not tell whether the user exists;
 - a wrong password adds 1 to failed_logins in one UPDATE (two requests at once both count); at ERP_LOCKOUT_ATTEMPTS
   the account is locked for ERP_LOCKOUT_MINUTES. Only the right password of a locked account learns that it is
   locked (423 locked, minutes left in detail);
 - the address of the caller is throttled: after ERP_LOGIN_IP_ATTEMPTS failed logins / signatures from one address
   within ERP_LOGIN_IP_MINUTES (counted in the audit log, so every process sees them), it answers 429
   too_many_attempts without checking the password.
+Login name (0038 section 3): the verified e-mail (unique across accounts) or, in single tenancy only, the user name (a
+user name is unique only inside an account). A second signature names a user of the signer's own account.
 Sessions: users.session_version is kept in the login cookie; a password change, a logout or a deactivation adds 1,
 which ends every session of the user (current_user() compares them).
+
+Users belong to an account (0038 section 1). all_companies: every company and branch of the account (always for the
+administrator role); else a sub-user, limited to its `companies` [{companyId, branchIds}] (branchIds [] = every branch
+of that company, stored as user_companies.all_branches). A user is never hard-deleted once it has accepted a policy
+(policy_acceptances are evidence): it is marked deleted_at. In SaaS a new user is invited (no password: it chooses one
+through the e-mailed link, which verifies its e-mail). Tokens (invite 7 days, reset 24 h): 32 random bytes, only their
+SHA-256 kept, single use.
+
+Hooks given by other modules (all optional; container names in powererp/modules/auth/__init__.py):
+- limits(account_id, key) -> int | None: the limit of the account (T6 entitlements; None = unlimited);
+- legal: missing(accepted) -> [{policy, version}] and record(user_id, account_id, accepted, locale, source, ip,
+  user_agent) (T12, the policies to accept at the invitation);
+- captcha: check(token, ip) (T7, Turnstile on the password-reset request).
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import Session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from powererp import database, settings
+from powererp import config, database, settings
 from powererp.core import tenant
 from powererp.core.errors import AppError, NotFound
+from powererp.core.mail import MailService, not_configured, valid_email
 from powererp.core.security import reserved_username
 from powererp.core.values import text
-from powererp.models import Role, RolePermission, User
+from powererp.models import (
+    Account,
+    Branch,
+    Company,
+    PolicyAcceptance,
+    Role,
+    RolePermission,
+    User,
+    UserBranch,
+    UserCompany,
+    UserToken,
+)
 from powererp.models.core import ADMIN_ROLE, USER_ROLE
 
 LANGS = ("en", "fr")
@@ -48,8 +78,13 @@ THROTTLE_ATTEMPTS = 20
 THROTTLE_MINUTES = 10
 # The password hash of a user created by an Agent Key: matches no password (werkzeug refuses it), so the user cannot
 # sign in until a human administrator sets a password on the screen (docs/decisions/0034). Any hash that starts with
-# it is no password (an anonymized user gets "!" + random, privacy).
+# it is no password (an anonymized user gets "!" + random, privacy; an invited user until it accepts).
 NO_PASSWORD = "!"
+INVITE_DAYS = 7
+RESET_HOURS = 24
+RESETS_PER_HOUR = 3  # reset links of one user within an hour (more: answered 202, nothing sent)
+TOKEN_BYTES = 32
+CLOSED = "closed"  # a closed account: its users cannot sign in (401 bad_login, docs/decisions/0014)
 
 
 def usable_hash(password_hash: str | None) -> bool:
@@ -60,11 +95,43 @@ def usable_hash(password_hash: str | None) -> bool:
 FAILURE_EVENTS = ("login_failed", "signature_failed", "password_failed")  # what the throttle counts
 ROOT = Path(__file__).resolve().parents[3]
 Row = dict[str, Any]
+Limits = Callable[[int, str], "int | None"]
 logger = logging.getLogger(__name__)
 
 
 class AuthError(AppError):
     """Login and user errors (same JSON as every other error)."""
+
+
+class DetailError(AppError):
+    """An error whose `detail` is an object or a list (decision 0033): limit_reached {"limit", "used"},
+    policy_acceptance_required [{"policy", "version"}]."""
+
+    def __init__(self, code: str, field: str | None = None, status: int | None = None, info: Any = None):
+        super().__init__(code, field, status)
+        self.info = info
+
+    def to_dict(self) -> dict:
+        body = super().to_dict()
+        if self.info is not None:
+            body["detail"] = self.info
+        return body
+
+
+def limit_reached(key: str, limit: int, used: int) -> DetailError:
+    """409 {"error": "limit_reached", "field": <key>, "detail": {"limit", "used"}} (0038 section 5)."""
+    return DetailError("limit_reached", key, 409, {"limit": limit, "used": used})
+
+
+class Legal(Protocol):
+    def missing(self, accepted: Any) -> list[Row]: ...
+    def record(
+        self, user_id: int, account_id: int, accepted: Any, locale: str, source: str, ip: str, user_agent: str
+    ) -> None: ...
+
+
+class Captcha(Protocol):
+    def check(self, token: str | None, ip: str) -> None: ...
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -75,12 +142,23 @@ def _now() -> datetime:
     return datetime.now(UTC).replace(microsecond=0)
 
 
+def token_hash(raw: str) -> str:
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def new_token() -> tuple[str, str]:
+    """(the token for the link, its SHA-256 to keep)."""
+    raw = secrets.token_urlsafe(TOKEN_BYTES)
+    return raw, token_hash(raw)
+
+
 def as_row(u: User | None) -> Row | None:
     """A users row as a dict (what the rest of the ERP reads), password hash included."""
     if u is None:
         return None
     return {
         "id": u.id,
+        "account_id": u.account_id,
         "username": u.username,
         "name": u.name,
         "email": u.email,
@@ -95,12 +173,18 @@ def as_row(u: User | None) -> Row | None:
         "failed_logins": u.failed_logins or 0,
         "locked_until": _iso(u.locked_until),
         "session_version": u.session_version or 0,
+        "all_companies": bool(u.all_companies),
+        "default_branch_id": u.default_branch_id,
+        "email_verified_at": _iso(u.email_verified_at),
+        "platform_role": u.platform_role or "",
+        "marketing_consent_at": _iso(u.marketing_consent_at),
+        "deleted_at": _iso(u.deleted_at),
     }
 
 
 def public(row: Row) -> Row:
     """A user as returned by the API (never the password hash)."""
-    return {
+    out = {
         "id": row["id"],
         "username": row["username"],
         "name": row["name"],
@@ -115,7 +199,13 @@ def public(row: Row) -> Row:
         "locked_until": row.get("locked_until") if _locked(row.get("locked_until")) else None,
         "locked": _locked(row.get("locked_until")),
         "hasPassword": bool(row.get("has_password", True)),
+        "allCompanies": bool(row.get("all_companies", True)),
+        "emailVerified": bool(row.get("email_verified_at")),
+        "marketingConsent": bool(row.get("marketing_consent_at")),
     }
+    if "companies" in row:
+        out["companies"] = row["companies"]
+    return out
 
 
 def _locked(until: str | None) -> bool:
@@ -150,6 +240,29 @@ def check_password(pw: str, field: str = "password", username: str = "") -> None
         raise AuthError("password_weak", field)
 
 
+def parse_companies(value: Any) -> list[tuple[int, list[int]]]:
+    """The `companies` of a user payload: [{companyId, branchIds}] -> [(company id, [branch ids])]; branchIds [] (or
+    missing) = every branch. 400 invalid_body/companies for another shape, invalid_value/companies for a company
+    listed twice."""
+    if not isinstance(value, list):
+        raise AuthError("invalid_body", "companies")
+    out: list[tuple[int, list[int]]] = []
+    seen: set[int] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            raise AuthError("invalid_body", "companies")
+        cid, branches = item.get("companyId"), item.get("branchIds") or []
+        if not isinstance(cid, int) or isinstance(cid, bool) or not isinstance(branches, list):
+            raise AuthError("invalid_body", "companies")
+        if any(not isinstance(b, int) or isinstance(b, bool) for b in branches):
+            raise AuthError("invalid_body", "companies")
+        if cid in seen:
+            raise AuthError("invalid_value", "companies")
+        seen.add(cid)
+        out.append((cid, sorted(set(branches))))
+    return out
+
+
 class UserRepository:
     """The users table. In a request it works in the request's transaction (database.current()); get() without a
     session (the logged-in user of current_user()) and the login read in a transaction of their own."""
@@ -164,10 +277,11 @@ class UserRepository:
             if role is not None and role.active
             else set()
         )
+        row["account_status"] = s.scalar(select(Account.status).where(Account.id == row["account_id"])) or ""
         return row
 
     def get(self, user_id: int, s: Session | None = None) -> Row | None:
-        """The user with the access of their role: is_admin and permissions (a set)."""
+        """The user with the access of their role: is_admin and permissions (a set), and its account's status."""
         if s is not None:
             row = as_row(s.get(User, user_id))
             return None if row is None else self._with_access(s, row)
@@ -175,12 +289,64 @@ class UserRepository:
             row = as_row(own.get(User, user_id))
             return None if row is None else self._with_access(own, row)
 
-    def by_username(self, s: Session, username: str) -> User | None:
-        return s.scalar(select(User).where(func.lower(User.username) == username.lower()))
+    def by_username(self, s: Session, username: str, account_id: int | None = None) -> User | None:
+        """The user of the account with this user name (any case); without an account, the first one (single
+        tenancy). Deleted users are never found."""
+        q = select(User).where(func.lower(User.username) == username.lower(), User.deleted_at.is_(None))
+        if account_id is not None:
+            q = q.where(User.account_id == account_id)
+        return s.scalar(q.order_by(User.account_id, User.id).limit(1))
 
-    def all(self, s: Session) -> list[Row]:
-        admins = set(s.scalars(select(Role.id).where(Role.is_admin, Role.active)))
-        rows = [r for u in s.scalars(select(User).order_by(User.username)) if (r := as_row(u)) is not None]
+    @staticmethod
+    def by_verified_email(s: Session, email: str) -> User | None:
+        """The user whose verified e-mail this is (unique across accounts), deleted users never."""
+        return s.scalar(
+            select(User).where(
+                func.lower(User.email) == email.lower(),
+                User.email_verified_at.is_not(None),
+                User.deleted_at.is_(None),
+            )
+        )
+
+    def by_login(self, s: Session, login: str) -> User | None:
+        """The user of a login name: the verified e-mail; in single tenancy also the user name."""
+        if "@" in login:
+            found = self.by_verified_email(s, login)
+            if found is not None or config.is_saas():
+                return found
+        if config.is_saas():
+            return None  # a user name is unique only inside an account
+        return self.by_username(s, login)
+
+    def by_reset_email(self, s: Session, email: str) -> User | None:
+        """The user a password-reset link goes to: the verified e-mail; in single tenancy also the only active user
+        with this (not verified) e-mail."""
+        found = self.by_verified_email(s, email)
+        if found is not None or config.is_saas():
+            return found
+        rows = list(
+            s.scalars(
+                select(User)
+                .where(func.lower(User.email) == email.lower(), User.deleted_at.is_(None), User.active.is_(True))
+                .limit(2)
+            )
+        )
+        return rows[0] if len(rows) == 1 else None
+
+    @staticmethod
+    def email_taken(s: Session, email: str, except_id: int | None = None) -> bool:
+        """Another user (not deleted) has this e-mail verified."""
+        q = select(User.id).where(
+            func.lower(User.email) == email.lower(), User.email_verified_at.is_not(None), User.deleted_at.is_(None)
+        )
+        if except_id is not None:
+            q = q.where(User.id != except_id)
+        return s.scalar(q.limit(1)) is not None
+
+    def all(self, s: Session, account_id: int) -> list[Row]:
+        admins = set(s.scalars(select(Role.id).where(Role.account_id == account_id, Role.is_admin, Role.active)))
+        q = select(User).where(User.account_id == account_id, User.deleted_at.is_(None)).order_by(User.username)
+        rows = [r for u in s.scalars(q) if (r := as_row(u)) is not None]
         for r in rows:
             r["is_admin"] = r["role_id"] in admins
         return rows
@@ -200,15 +366,18 @@ class UserRepository:
         return bool(s.scalar(select(Role.is_admin).where(Role.id == role_id)))
 
     @staticmethod
-    def count_admins(s: Session, exclude_id: int | None = None) -> int:
-        """The active administrators who can sign in: an administrator without a password (created by an Agent Key,
-        docs/decisions/0034) does not count, so the last one who can sign in is never removed for it."""
+    def count_admins(s: Session, account_id: int, exclude_id: int | None = None) -> int:
+        """The active administrators of the account who can sign in: an administrator without a password (created by
+        an Agent Key, docs/decisions/0034; or invited, not yet accepted) does not count, so the last one who can sign
+        in is never removed for it."""
         return int(
             s.scalar(
                 select(func.count())
                 .select_from(User)
                 .join(Role, Role.id == User.role_id)
                 .where(
+                    User.account_id == account_id,
+                    User.deleted_at.is_(None),
                     Role.is_admin,
                     Role.active,
                     User.active.is_(True),
@@ -219,6 +388,79 @@ class UserRepository:
             )
             or 0
         )
+
+    @staticmethod
+    def lock_account(s: Session, account_id: int) -> None:
+        """SELECT ... FROM accounts FOR UPDATE: two creations at once cannot both pass a limit (0038 section 5)."""
+        s.execute(select(Account.id).where(Account.id == account_id).with_for_update())
+
+    @staticmethod
+    def count_users(s: Session, account_id: int) -> int:
+        """The active users of the account (max_users)."""
+        return int(
+            s.scalar(
+                select(func.count())
+                .select_from(User)
+                .where(User.account_id == account_id, User.active.is_(True), User.deleted_at.is_(None))
+            )
+            or 0
+        )
+
+    @staticmethod
+    def access(s: Session, user_ids: list[int]) -> dict[int, list[Row]]:
+        """The companies of sub-users: {user id: [{companyId, branchIds}]} (branchIds [] = every branch)."""
+        if not user_ids:
+            return {}
+        out: dict[int, list[Row]] = {}
+        branches: dict[tuple[int, int], list[int]] = {}
+        for b in s.execute(
+            select(UserBranch.user_id, UserBranch.company_id, UserBranch.branch_id)
+            .where(UserBranch.user_id.in_(user_ids))
+            .order_by(UserBranch.branch_id)
+        ):
+            branches.setdefault((b.user_id, b.company_id), []).append(int(b.branch_id))
+        for c in s.execute(
+            select(UserCompany.user_id, UserCompany.company_id, UserCompany.all_branches)
+            .where(UserCompany.user_id.in_(user_ids))
+            .order_by(UserCompany.company_id)
+        ):
+            ids = [] if c.all_branches else branches.get((c.user_id, c.company_id), [])
+            out.setdefault(int(c.user_id), []).append({"companyId": int(c.company_id), "branchIds": ids})
+        return out
+
+    @staticmethod
+    def check_companies(s: Session, account_id: int, companies: list[tuple[int, list[int]]]) -> None:
+        """Every company is the account's and every branch belongs to the company it is listed under: else 400
+        unknown_ref/companies (another account's company, another company's branch)."""
+        ids = [cid for cid, _ in companies]
+        found = set(s.scalars(select(Company.id).where(Company.account_id == account_id, Company.id.in_(ids))))
+        if found != set(ids):
+            raise AuthError("unknown_ref", "companies")
+        wanted = {b: cid for cid, bs in companies for b in bs}
+        if wanted:
+            owners = {
+                int(r.id): int(r.company_id)
+                for r in s.execute(select(Branch.id, Branch.company_id).where(Branch.id.in_(list(wanted))))
+            }
+            if any(owners.get(b) != cid for b, cid in wanted.items()):
+                raise AuthError("unknown_ref", "companies")
+
+    @staticmethod
+    def set_access(s: Session, user: User, companies: list[tuple[int, list[int]]]) -> None:
+        """Replaces the companies / branches of a user (none when it works in every company)."""
+        s.execute(delete(UserCompany).where(UserCompany.user_id == user.id))  # its user_branches go (CASCADE)
+        s.flush()
+        for cid, branches in companies:
+            s.add(UserCompany(account_id=user.account_id, user_id=user.id, company_id=cid, all_branches=not branches))
+        s.flush()
+        for cid, branches in companies:
+            s.add_all(UserBranch(user_id=user.id, company_id=cid, branch_id=b) for b in branches)
+        s.flush()
+
+    @staticmethod
+    def has_evidence(s: Session, user_id: int) -> bool:
+        """The user accepted a policy: kept forever (policy_acceptances restrict the delete)."""
+        return s.scalar(select(PolicyAcceptance.id).where(PolicyAcceptance.user_id == user_id).limit(1)) is not None
 
     @staticmethod
     def end_sessions(s: Session, user_id: int) -> int:
@@ -254,12 +496,90 @@ class UserRepository:
         now_locked = bool(attempts) and locked_until is not None and locked_until >= until
         return (attempts if now_locked else int(count)), now_locked
 
+    # ---------------------------------------------------------------- tokens (invite, reset)
+    @staticmethod
+    def add_token(s: Session, user_id: int, purpose: str, digest: str, expires_at: datetime) -> None:
+        s.add(UserToken(user_id=user_id, purpose=purpose, token_hash=digest, expires_at=expires_at))
+        s.flush()
+
+    @staticmethod
+    def take_token(s: Session, digest: str, purpose: str, now: datetime) -> UserToken | None:
+        """The unused, unexpired token with this hash and purpose, locked (it is used once)."""
+        return s.scalar(
+            select(UserToken)
+            .where(
+                UserToken.token_hash == digest,
+                UserToken.purpose == purpose,
+                UserToken.used_at.is_(None),
+                UserToken.expires_at > now,
+            )
+            .with_for_update()
+        )
+
+    @staticmethod
+    def count_tokens(s: Session, user_id: int, purpose: str, since: datetime) -> int:
+        return int(
+            s.scalar(
+                select(func.count())
+                .select_from(UserToken)
+                .where(UserToken.user_id == user_id, UserToken.purpose == purpose, UserToken.created_at >= since)
+            )
+            or 0
+        )
+
+    @staticmethod
+    def use_tokens(s: Session, user_id: int, purpose: str, now: datetime) -> None:
+        """Every open token of this purpose of the user is spent (a reset ends the other reset links)."""
+        s.execute(
+            update(UserToken)
+            .where(UserToken.user_id == user_id, UserToken.purpose == purpose, UserToken.used_at.is_(None))
+            .values(used_at=now)
+            .execution_options(synchronize_session=False)
+        )
+
+    # ---------------------------------------------------------------- names (the switcher of `me`)
+    @staticmethod
+    def names(s: Session, company_ids: list[int], branch_ids: list[int]) -> tuple[dict[int, Row], dict[int, Row]]:
+        companies = {
+            int(r.id): {"id": int(r.id), "code": r.code, "name": r.name}
+            for r in s.execute(select(Company.id, Company.code, Company.name).where(Company.id.in_(company_ids)))
+        }
+        branches = {
+            int(r.id): {"id": int(r.id), "code": r.code, "name": r.name}
+            for r in s.execute(select(Branch.id, Branch.code, Branch.name).where(Branch.id.in_(branch_ids)))
+        }
+        return companies, branches
+
+    @staticmethod
+    def account(s: Session, account_id: int) -> Row | None:
+        a = s.get(Account, account_id)
+        return None if a is None else {"id": int(a.id), "name": a.name, "status": a.status}
+
+    @staticmethod
+    def account_status(account_id: int) -> str:
+        """The status of an account (its own short transaction: the guard reads it before the request's work)."""
+        with database.session_scope() as s:
+            return str(s.scalar(select(Account.status).where(Account.id == account_id)) or "")
+
 
 class UserService:
     """Administration > Users, in the transaction of the request (database.current())."""
 
-    def __init__(self, repo: UserRepository):
+    def __init__(
+        self,
+        repo: UserRepository,
+        limits: Limits | None = None,
+        mailer: MailService | None = None,
+        links: Callable[[], str] | None = None,
+        username: Callable[[], str] | None = None,
+    ):
+        """limits(account_id, key): the account's limit (None = unlimited); mailer: the invitations (SaaS);
+        links(): the public address of the ERP for the links of the mails; username(): who acts (the inviter)."""
         self.repo = repo
+        self.limits = limits or (lambda account_id, key: None)
+        self.mailer = mailer
+        self.links = links
+        self.username = username or (lambda: "")
 
     @staticmethod
     def _s() -> Session:
@@ -302,13 +622,52 @@ class UserService:
             raise AuthError("invalid_body", "role")
         row["role_id"] = role.id
 
+    def _access(self, s: Session, p: Row, existing: Row | None, admin_role: bool) -> list[tuple[int, list[int]]] | None:
+        """Where the user works, from allCompanies / companies (0038 section 1): None = every company of the account;
+        else the companies of a sub-user (checked against the account). A field left out keeps what the user had (a
+        new user: every company, as before sub-users). The administrator role always works everywhere."""
+        if admin_role:
+            return None
+        sent_all = "allCompanies" in p
+        sent_list = "companies" in p
+        if not sent_all and not sent_list:
+            if existing is None or existing.get("all_companies", True):
+                return None
+            return [(c["companyId"], c["branchIds"]) for c in existing.get("companies", [])]
+        every = p.get("allCompanies") in (True, 1, "1", "true", "on") if sent_all else False
+        if every:
+            return None
+        companies = parse_companies(p.get("companies")) if sent_list else []
+        if not companies:
+            raise AuthError("required", "companies")
+        self.repo.check_companies(s, tenant.account_id(), companies)
+        return companies
+
+    def _check_users_limit(self, s: Session) -> None:
+        account = tenant.account_id()
+        limit = self.limits(account, "max_users")
+        if limit is None or limit < 0:
+            return
+        self.repo.lock_account(s, account)
+        used = self.repo.count_users(s, account)
+        if used >= limit:
+            raise limit_reached("max_users", limit, used)
+
     def list(self) -> list[Row]:
-        return [public(r) for r in self.repo.all(self._s())]
+        s = self._s()
+        rows = self.repo.all(s, tenant.account_id())
+        access = self.repo.access(s, [r["id"] for r in rows if not r["all_companies"]])
+        for r in rows:
+            r["companies"] = access.get(r["id"], [])
+        return [public(r) for r in rows]
 
     def get(self, user_id: int) -> Row:
-        row = self.repo.get(user_id, self._s())
-        if row is None:
+        """A user of the tenant's account (another account's, or a deleted one: 404), with its companies."""
+        s = self._s()
+        row = self.repo.get(user_id, s)
+        if row is None or row["account_id"] != tenant.account_id() or row["deleted_at"]:
             raise AuthError("not_found", status=404)
+        row["companies"] = [] if row["all_companies"] else self.repo.access(s, [user_id]).get(user_id, [])
         return row
 
     @staticmethod
@@ -319,56 +678,156 @@ class UserService:
             raise AuthError("agent_no_password", "password", status=403)
 
     def create(self, p: Row, by_agent: bool = False) -> Row:
-        """A new user. By an Agent Key: without a password (NO_PASSWORD) until a human administrator sets one."""
+        """A new user. By an Agent Key: without a password (NO_PASSWORD) until a human administrator sets one. In
+        SaaS: invited (no `password`: 400 invalid_value/password; an e-mail is required), it chooses its password
+        through the link of the invitation (7 days)."""
         self._no_password_by_agent(p, by_agent)
+        saas = config.is_saas()
         row = self.from_payload(p)
         password = p.get("password") or ""
-        if not by_agent:
+        if saas:
+            if "password" in p:
+                raise AuthError("invalid_value", "password")
+            if not row["email"]:
+                raise AuthError("required", "email")
+        elif not by_agent:
             if not password:
                 raise AuthError("required", "password")
             check_password(password, username=row["username"])
+        if row["email"] and not valid_email(row["email"]):
+            raise AuthError("invalid_value", "email")
         s = self._s()
         self._role(s, row)
-        if self.repo.by_username(s, row["username"]) is not None:
+        account = tenant.account_id()
+        if self.repo.by_username(s, row["username"], account) is not None:
             raise AuthError("duplicate", "username", 409)
-        # every company and branch of the account, as before sub-users (docs/decisions/0038; T5 adds the lists)
+        if saas and self.repo.email_taken(s, row["email"]):
+            raise AuthError("duplicate", "email", 409)
+        companies = self._access(s, p, None, self.repo.is_admin_role(s, row["role_id"]))
+        if row["active"]:
+            self._check_users_limit(s)
+        invite = self._invitation(row) if saas else None  # 503 mail_not_configured before anything is written
         u = User(
             **row,
-            account_id=tenant.account_id(),
-            all_companies=True,
-            password_hash=NO_PASSWORD if by_agent else generate_password_hash(password),
+            account_id=account,
+            all_companies=companies is None,
+            password_hash=NO_PASSWORD if (by_agent or saas) else generate_password_hash(password),
         )
         s.add(u)
         s.flush()
+        if companies is not None:
+            self.repo.set_access(s, u, companies)
+        if invite is not None:
+            digest, out = invite
+            self.repo.add_token(s, u.id, "invite", digest, _now() + timedelta(days=INVITE_DAYS))
+            assert self.mailer is not None
+            self.mailer.send(out)
         return public(self.get(u.id))
 
+    def _invitation(self, row: Row) -> tuple[str, Any]:
+        """(token hash, the mail) of an invitation, checked before the user is written: 503 mail_not_configured when
+        no sender or no public address is configured."""
+        if self.mailer is None or self.links is None:
+            raise not_configured()
+        raw, digest = new_token()
+        s = self._s()
+        account = self.repo.account(s, tenant.account_id()) or {"name": ""}
+        out = self.mailer.prepare(
+            "invite",
+            row["email"],
+            "invite",
+            row["lang"],
+            {
+                "name": row["name"],
+                "inviter": self.username(),
+                "account": account["name"],
+                "days": INVITE_DAYS,
+                "link": f"{self.links()}#invite={raw}",
+            },
+            account_id=tenant.account_id(),
+        )
+        return digest, out
+
     def update(self, user_id: int, p: Row, by_agent: bool = False) -> Row:
-        """Saves a user. A new password or a deactivation ends the user's sessions. An Agent Key sends no password."""
+        """Saves a user. A new password or a deactivation ends the user's sessions. An Agent Key sends no password. A
+        deactivation or a new e-mail spends the user's open invite and reset links. In SaaS a new e-mail (the login) must
+        not be verified by another user (409 duplicate/email) and is verified again through an invitation link sent to
+        it (503 mail_not_configured before anything is written)."""
         self._no_password_by_agent(p, by_agent)
         existing = self.get(user_id)
         row = self.from_payload(p, existing)
         password = p.get("password") or ""
         if password:
             check_password(password, username=existing["username"])
+        if row["email"] != existing["email"] and row["email"] and not valid_email(row["email"]):
+            raise AuthError("invalid_value", "email")
+        email_changed = row["email"].lower() != (existing["email"] or "").lower()
+        saas_email = config.is_saas() and email_changed
+        if saas_email and not row["email"]:
+            raise AuthError("required", "email")  # in SaaS the e-mail is the login
         s = self._s()
         self._role(s, row)
+        if saas_email and self.repo.email_taken(s, row["email"], except_id=user_id):
+            raise AuthError("duplicate", "email", 409)
         # the last administrator who can sign in stays one (an administrator without a password does not count)
         last_admin = existing["is_admin"] and existing["active"] and existing["has_password"]
         stays_admin = self.repo.is_admin_role(s, row["role_id"]) and row["active"]
-        if last_admin and not stays_admin and not self.repo.count_admins(s, user_id):
+        if last_admin and not stays_admin and not self.repo.count_admins(s, existing["account_id"], user_id):
             raise AuthError("last_admin", "role", 409)
+        companies = self._access(s, p, existing, self.repo.is_admin_role(s, row["role_id"]))
+        if row["active"] and not existing["active"]:
+            self._check_users_limit(s)  # reactivating counts as a new user
+        # SaaS, a new address: verified again through an invitation-style link (503 before anything is written)
+        invite = self._invitation(row) if saas_email else None
         u = s.get(User, user_id)
         assert u is not None
         for k in ("name", "email", "role_id", "lang", "active"):
             setattr(u, k, row[k])
+        if email_changed:
+            u.email_verified_at = None  # a new address is verified again (invitation, reset)
         if password:
             u.password_hash = generate_password_hash(password)
+        u.all_companies = companies is None
         s.flush()
+        if companies is not None or not existing["all_companies"]:
+            self.repo.set_access(s, u, companies or [])
+        switched_off = existing["active"] and not row["active"]
+        if email_changed or switched_off:
+            # the open links were for the old address or for a user who may no longer sign in
+            now = _now()
+            self.repo.use_tokens(s, user_id, "invite", now)
+            self.repo.use_tokens(s, user_id, "reset", now)
+        if invite is not None:
+            digest, out = invite
+            self.repo.add_token(s, user_id, "invite", digest, _now() + timedelta(days=INVITE_DAYS))
+            assert self.mailer is not None
+            self.mailer.send(out)
         s.expire(u, ["role"])  # the role code is read from role_id
-        if password or (existing["active"] and not row["active"]):
+        if password or switched_off:
             self.repo.end_sessions(s, user_id)
             s.expire(u)
         return public(self.get(user_id))
+
+    def resend_invite(self, user_id: int) -> None:
+        """POST /api/users/<id>/invite: the invitation sent again to a user whose e-mail is not verified yet (the old
+        link lost or expired). The open invitation links are spent and a new one (INVITE_DAYS) is mailed after the
+        commit. 404 another account's (or a deleted) user; 400 required/email (no address); 409 inactive (switched
+        off: it could not accept); 409 already_verified (it signs in: a forgotten password is a reset); 503
+        mail_not_configured before anything is written."""
+        existing = self.get(user_id)
+        if not existing["email"]:
+            raise AuthError("required", "email")
+        if not existing["active"]:
+            raise AuthError("inactive", status=409)
+        if existing["email_verified_at"]:
+            raise AuthError("already_verified", "email", 409)
+        digest, out = self._invitation(existing)  # 503 mail_not_configured before any write
+        s = self._s()
+        now = _now()
+        self.repo.use_tokens(s, user_id, "invite", now)
+        self.repo.add_token(s, user_id, "invite", digest, now + timedelta(days=INVITE_DAYS))
+        assert self.mailer is not None
+        self.mailer.send(out)
 
     def unlock(self, user_id: int) -> Row:
         """Lets a locked user log in again at once (and forgets the failed logins)."""
@@ -379,6 +838,8 @@ class UserService:
         return public(self.get(user_id))
 
     def delete(self, user_id: int, me_id: int | None) -> None:
+        """Deletes a user. One that accepted a policy is kept as evidence (0038 section 4b): marked deleted (it can no
+        longer sign in, its user name and e-mail are free again), never removed."""
         existing = self.get(user_id)
         if user_id == me_id:
             raise AuthError("self_delete", status=409)
@@ -387,10 +848,20 @@ class UserService:
             existing["is_admin"]
             and existing["active"]
             and existing["has_password"]
-            and not self.repo.count_admins(s, user_id)
+            and not self.repo.count_admins(s, existing["account_id"], user_id)
         ):
             raise AuthError("last_admin", status=409)
-        s.delete(s.get(User, user_id))
+        u = s.get(User, user_id)
+        assert u is not None
+        if not self.repo.has_evidence(s, user_id):
+            s.delete(u)
+            return
+        u.deleted_at, u.active, u.default_branch_id = _now(), False, None
+        u.password_hash = NO_PASSWORD + secrets.token_hex(8)
+        self.repo.set_access(s, u, [])
+        s.execute(delete(UserToken).where(UserToken.user_id == user_id))
+        s.flush()
+        self.repo.end_sessions(s, user_id)
 
 
 class AuthService:
@@ -400,14 +871,22 @@ class AuthService:
         audit: Callable[..., None] | None = None,
         failures: Callable[[str, datetime], int] | None = None,
         client_ip: Callable[[], str] | None = None,
+        mailer: MailService | None = None,
+        links: Callable[[], str] | None = None,
+        optional: Callable[[str], Any] | None = None,
     ):
         """audit(event, username, **details): keeps a security event (the audit trail).
         failures(ip, since): the failed logins / signatures from that address since then (the throttle).
-        client_ip(): the caller's address ("" when unknown: no throttle)."""
+        client_ip(): the caller's address ("" when unknown: no throttle).
+        mailer / links(): the password-reset mails and the public address of their links.
+        optional(name): a service of another module when it is registered, else None (legal, captcha)."""
         self.repo = repo
         self.audit = audit or (lambda *a, **k: None)
         self.failures = failures or (lambda ip, since: 0)
         self.client_ip = client_ip or (lambda: "")
+        self.mailer = mailer
+        self.links = links
+        self.optional = optional or (lambda name: None)
         # checked when the user is unknown, inactive or locked: the same time as a real password check
         self._dummy_hash = generate_password_hash(secrets.token_hex(16))
 
@@ -419,7 +898,17 @@ class AuthService:
             return False
         return self.failures(ip, _now() - timedelta(minutes=minutes)) >= attempts
 
-    def _verify(self, username: str, password: str, login: bool) -> tuple[str, Row]:
+    def _find(self, s: Session, name: str, account_id: int | None) -> User | None:
+        """The user a password is checked for: in an account (second signature, own password) by user name, else by
+        login name. A user of a closed account is not found."""
+        u = self.repo.by_username(s, name, account_id) if account_id is not None else self.repo.by_login(s, name)
+        if u is None:
+            return None
+        if s.scalar(select(Account.status).where(Account.id == u.account_id)) == CLOSED:
+            return None
+        return u
+
+    def _verify(self, username: str, password: str, login: bool, account_id: int | None = None) -> tuple[str, Row]:
         """Checks a user's password, for a login or a second signature. Returns (outcome, info):
         ok (info: id, username, role, is_admin), throttled, unknown_user, inactive, bad_password (info: attempt),
         now_locked (info: minutes), locked (right password while locked; info: minutes), locked_bad.
@@ -430,7 +919,7 @@ class AuthService:
         attempts, minutes = lockout()
         now = _now()
         with database.session_scope() as s:
-            u = self.repo.by_username(s, username)
+            u = self._find(s, username, account_id)
             if u is None or not u.active:
                 check_password_hash(self._dummy_hash, password)
                 return ("unknown_user" if u is None else "inactive"), info
@@ -458,10 +947,11 @@ class AuthService:
             return "ok", info
 
     def login(self, username: str, password: str) -> int:
-        """The user id after checking the password; records the login time. 401 bad_login for an unknown,
-        inactive user or a wrong password (also the one that locks the account, and while it is locked);
-        423 locked (minutes left in detail) only for the right password of a locked account; 429
-        too_many_attempts when the caller's address made too many failed attempts (see the top of the file)."""
+        """The user id after checking the password; records the login time. `username` is the login name (the
+        verified e-mail, or the user name in single tenancy). 401 bad_login for an unknown, inactive user or a wrong
+        password (also the one that locks the account, and while it is locked); 423 locked (minutes left in detail)
+        only for the right password of a locked account; 429 too_many_attempts when the caller's address made too
+        many failed attempts (see the top of the file)."""
         outcome, info = self._verify(username, password, login=True)
         name = info["username"]
         if outcome == "ok":
@@ -484,15 +974,15 @@ class AuthService:
         raise AuthError("bad_login", status=401)
 
     def signer(self, username: str, password: str) -> Row:
-        """A second signature (shop floor records): the other user, checked with their own password (failures
-        counted and locked like a login). Returns {username, role, is_admin}; 400 bad_signature (field
-        cSecondPassword) when the user is unknown, inactive, locked or the password is wrong (not 401: the operator
-        stays logged in); 429 too_many_attempts when the address made too many failed attempts."""
+        """A second signature (shop floor records): another user of the same account, checked with their own
+        password (failures counted and locked like a login). Returns {username, role, is_admin}; 400 bad_signature
+        (field cSecondPassword) when the user is unknown, inactive, locked or the password is wrong (not 401: the
+        operator stays logged in); 429 too_many_attempts when the address made too many failed attempts."""
         if not text(username):
             raise AuthError("required", "cSecondUser")
         if not password:
             raise AuthError("required", "cSecondPassword")
-        outcome, info = self._verify(username, password, login=False)
+        outcome, info = self._verify(username, password, login=False, account_id=tenant.account_id())
         name = info["username"]
         if outcome == "ok":
             self.audit("signature_ok", name)
@@ -506,10 +996,12 @@ class AuthService:
 
     # ---------------------------------------------------------------- sessions
     def session_user(self, user_id: int, version: int) -> Row | None:
-        """The user of a session (with the access of their role), or None when the user is gone, inactive or the
-        session was ended (its number is not the user's session_version any more)."""
+        """The user of a session (with the access of their role), or None when the user is gone, deleted, inactive,
+        of a closed account, or the session was ended (its number is not the user's session_version any more)."""
         row = self.repo.get(user_id)
-        if row is None or not row["active"] or int(row["session_version"]) != int(version or 0):
+        if row is None or not row["active"] or row["deleted_at"] or int(row["session_version"]) != int(version or 0):
+            return None
+        if row.get("account_status") == CLOSED:
             return None
         return row
 
@@ -524,7 +1016,7 @@ class AuthService:
         of the address, so a stolen session cannot guess it without limit; 429 too_many_attempts when throttled,
         423 locked while the account is locked."""
         check_password(new, username=user["username"])
-        outcome, info = self._verify(user["username"], current or "", login=False)
+        outcome, info = self._verify(user["username"], current or "", login=False, account_id=user["account_id"])
         if outcome != "ok":
             self.audit("password_failed", user["username"], reason=outcome)
             if outcome == "now_locked":
@@ -551,6 +1043,132 @@ class AuthService:
         if u is not None:
             u.lang = lang
 
+    def set_marketing_consent(self, user: Row, consent: Any) -> None:
+        """CASL (0038 section 4b): the user's consent to marketing e-mails, true or false (null = none). 400
+        invalid_value/consent for anything but a boolean."""
+        if not isinstance(consent, bool):
+            raise AuthError("invalid_value", "consent")
+        u = database.current().get(User, user["id"])
+        if u is not None:
+            u.marketing_consent_at = _now() if consent else None
+        self.audit("marketing_consent", user["username"], consent=consent)
+
+    def remember_branch(self, user: Row, branch_id: int | None) -> None:
+        """POST /api/auth/context with remember: the branch the user starts in next time."""
+        u = database.current().get(User, user["id"])
+        if u is not None:
+            u.default_branch_id = branch_id
+
+    # ---------------------------------------------------------------- password reset and invitations
+    def _captcha(self, token: Any) -> None:
+        captcha = self.optional("captcha")
+        if captcha is not None:
+            captcha.check(text(token) or None, self.client_ip())
+
+    def request_reset(self, email: str, captcha: Any = None) -> None:
+        """POST /api/auth/password-reset: a link (24 h, single use) to the user of this e-mail, after the commit. The
+        same answer whether the e-mail is known or not; at most RESETS_PER_HOUR links an hour per user. 400
+        required/email, invalid_value/email, captcha_failed; 503 mail_not_configured (before anything is written)."""
+        email = text(email).strip()
+        if not email:
+            raise AuthError("required", "email")
+        if not valid_email(email):
+            raise AuthError("invalid_value", "email")
+        self._captcha(captcha)
+        if self.mailer is None or self.links is None or not self.mailer.platform_ready():
+            raise not_configured()
+        base = self.links()
+        s = database.current()
+        u = self.repo.by_reset_email(s, email)
+        if u is None or not u.active:
+            self.audit("password_reset_asked", "", known=False)
+            return
+        if s.scalar(select(Account.status).where(Account.id == u.account_id)) == CLOSED:
+            return
+        now = _now()
+        if self.repo.count_tokens(s, u.id, "reset", now - timedelta(hours=1)) >= RESETS_PER_HOUR:
+            self.audit("password_reset_asked", u.username, known=True, sent=False)
+            return
+        raw, digest = new_token()
+        out = self.mailer.prepare(
+            "reset",
+            u.email,
+            "reset",
+            u.lang,
+            {"name": u.name, "hours": RESET_HOURS, "link": f"{base}#reset={raw}"},
+            account_id=u.account_id,
+        )
+        self.repo.add_token(s, u.id, "reset", digest, now + timedelta(hours=RESET_HOURS))
+        self.mailer.send(out)
+        self.audit("password_reset_asked", u.username, known=True, sent=True)
+
+    def _token_user(self, s: Session, token: Any, purpose: str) -> tuple[UserToken, User]:
+        """The token (locked) and its user: 400 invalid_token for an unknown, used or expired token or a user that
+        cannot sign in any more (one answer for all)."""
+        raw = text(token)
+        tok = self.repo.take_token(s, token_hash(raw), purpose, _now()) if raw else None
+        u = s.get(User, tok.user_id) if tok is not None else None
+        if tok is None or u is None or u.deleted_at is not None or not u.active:
+            raise AuthError("invalid_token", "token")
+        if s.scalar(select(Account.status).where(Account.id == u.account_id)) == CLOSED:
+            raise AuthError("invalid_token", "token")
+        return tok, u
+
+    def confirm_reset(self, token: Any, password: str) -> None:
+        """POST /api/auth/password-reset/confirm: the new password; every session of the user ends, the lock and the
+        other reset links go. 400 invalid_token, password_short, password_weak."""
+        s = database.current()
+        tok, u = self._token_user(s, token, "reset")
+        check_password(password or "", username=u.username)
+        now = _now()
+        u.password_hash = generate_password_hash(password)
+        u.failed_logins, u.locked_until = 0, None
+        self.repo.use_tokens(s, u.id, "reset", now)
+        tok.used_at = now
+        s.flush()
+        self.repo.end_sessions(s, u.id)
+        self.audit("password_reset", u.username)
+
+    def accept_invite(
+        self,
+        token: Any,
+        password: str,
+        accepted: Any = None,
+        locale: str = "",
+        marketing: Any = False,
+        user_agent: str = "",
+    ) -> tuple[int, int]:
+        """POST /api/auth/invite/accept: the invited user chooses its password, which verifies its e-mail; the
+        policies are accepted (SaaS, through the legal module) and the CASL box kept. Returns (user id, session
+        number) to sign in. 400 invalid_token, password_short, password_weak, policy_acceptance_required/accepted
+        (detail: the missing versions); 409 duplicate/email (another account verified this e-mail meanwhile)."""
+        s = database.current()
+        tok, u = self._token_user(s, token, "invite")
+        check_password(password or "", username=u.username)
+        legal = self.optional("legal") if config.is_saas() else None
+        if legal is not None:
+            missing = legal.missing(accepted)
+            if missing:
+                raise DetailError("policy_acceptance_required", "accepted", 400, missing)
+        if self.repo.email_taken(s, u.email, except_id=u.id):
+            raise AuthError("duplicate", "email", 409)
+        now = _now()
+        u.password_hash = generate_password_hash(password)
+        u.email_verified_at = now  # active stays what the administrator set (a deactivated invitee: invalid_token)
+        if locale in LANGS:
+            u.lang = locale
+        if marketing is True:
+            u.marketing_consent_at = now
+        self.repo.use_tokens(s, u.id, "invite", now)
+        tok.used_at = now
+        s.flush()
+        if legal is not None:
+            legal.record(u.id, u.account_id, accepted, locale or u.lang, "invite", self.client_ip(), user_agent)
+        version = self.repo.end_sessions(s, u.id)
+        self.audit("invite_accepted", u.username)
+        return int(u.id), version
+
+    # ---------------------------------------------------------------- start-up
     @staticmethod
     def secret_key() -> str:
         """ERP_SECRET_KEY, else a random key kept in the database (sessions survive a restart). Two processes
@@ -627,14 +1245,84 @@ class AuthService:
         return path
 
 
+# ---------------------------------------------------------------- the platform operator (flask platform-operator)
+
+
+def make_operator(email: str, create: Row | None = None, revoke: bool = False) -> Row:
+    """Gives (or takes back, revoke) the platform operator role to the user with this e-mail (0038 section 3: never
+    through the API). create {name, password, username?}: creates that user in the platform's own account (the first
+    account) as an administrator, its e-mail verified, when nobody has the e-mail. Returns {username, account_id,
+    platform_role, created}. ValueError with the reason when it cannot."""
+    email = text(email).strip()
+    if not valid_email(email):
+        raise ValueError(f"not an e-mail address: {email!r}")
+    repo = UserRepository()
+    with database.session_scope() as s:
+        u = repo.by_verified_email(s, email)
+        if u is None:
+            matches = list(
+                s.scalars(
+                    select(User).where(func.lower(User.email) == email.lower(), User.deleted_at.is_(None)).limit(2)
+                )
+            )
+            if len(matches) > 1:
+                raise ValueError(f"several users have the e-mail {email}: verify one first")
+            u = matches[0] if matches else None
+        created = False
+        if u is None:
+            if revoke:
+                raise ValueError(f"no user has the e-mail {email}")
+            if not create:
+                raise ValueError(f"no user has the e-mail {email}: use --create")
+            account = s.scalar(select(Account.id).order_by(Account.id).limit(1))
+            if account is None:
+                raise ValueError("no account in the database")
+            username = text(create.get("username")) or email.split("@", 1)[0]
+            if reserved_username(username) or repo.by_username(s, username, account) is not None:
+                raise ValueError(f"the user name {username!r} is taken in account {account}: give --username")
+            check_password(create.get("password") or "", username=username)
+            role_id = s.scalar(select(Role.id).where(Role.account_id == account, Role.code == ADMIN_ROLE))
+            if role_id is None:
+                raise ValueError(f"account {account} has no {ADMIN_ROLE} role")
+            u = User(
+                account_id=account,
+                username=username,
+                name=text(create.get("name")) or username,
+                email=email,
+                role_id=role_id,
+                all_companies=True,
+                lang="fr",
+                active=True,
+                password_hash=generate_password_hash(create["password"]),
+            )
+            s.add(u)
+            created = True
+        if u.email_verified_at is None and not repo.email_taken(s, email, except_id=u.id):
+            u.email_verified_at = _now()  # the operator signs in with its e-mail
+        u.platform_role = "" if revoke else "operator"
+        s.flush()
+        return {
+            "username": u.username,
+            "account_id": u.account_id,
+            "platform_role": u.platform_role,
+            "created": created,
+        }
+
+
 __all__ = [
     "AuthError",
     "AuthService",
+    "DetailError",
     "NotFound",
     "UserRepository",
     "UserService",
     "check_password",
+    "limit_reached",
     "lockout",
+    "make_operator",
+    "new_token",
+    "parse_companies",
     "public",
     "throttle",
+    "token_hash",
 ]

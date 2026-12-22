@@ -1,7 +1,8 @@
 """Administration > API keys: the Agent Keys (docs/decisions/0034).
 
   GET  /api/admin/agent-keys?q=&status=&page=&size=      the keys, newest first (never a hash, never a key)
-  POST /api/admin/agent-keys {name, expiresAt?}           a new key: the answer holds the key, once ("key")
+  POST /api/admin/agent-keys {name, expiresAt?, scope?, companyId?, branchId?}   a new key: the answer holds the
+                                                          key, once ("key"); scope admin (default) or services
   POST /api/admin/agent-keys/<id>/revoke                  revokes it (for good)
   GET  /api/admin/agent-keys/<id>/activity?from=&to=&method=&status=&path=&page=&size=   the calls made with it
 
@@ -21,7 +22,9 @@ from datetime import datetime
 
 from flask import Blueprint, Flask, Response, g, jsonify, request
 
+from powererp import config
 from powererp.container import Container
+from powererp.core import tenant
 from powererp.core.http import json_payload
 from powererp.core.security import current_username
 from powererp.modules.audit import client_ip
@@ -133,7 +136,16 @@ def register(app: Flask, c: Container) -> AgentKeyService:
             details={"reason": reason},
         )
 
-    keys = c.register("agent_keys", AgentKeyService(AgentKeyRepository(), audit, failures, failed, throttle))
+    def limit() -> int | None:
+        """max_agent_keys of the request's account (the container's "limits", SaaS only; None = unlimited)."""
+        if not config.is_saas() or "limits" not in c:
+            return None
+        result: int | None = c.get("limits")(tenant.account_id(), "max_agent_keys")
+        return result
+
+    keys = c.register(
+        "agent_keys", AgentKeyService(AgentKeyRepository(), audit, failures, failed, throttle, limit=limit)
+    )
     try:
         if not app.config.get("ROUTES_ONLY"):  # factory.routes_app: no database
             keys.purge()  # the cheap schedule of the retention: at each start, and at each read of an activity

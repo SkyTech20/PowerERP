@@ -1,0 +1,9 @@
+Subject: Fermeture du compte $account
+
+Bonjour,
+
+La fermeture du compte $account a été demandée par $by. Ses données seront supprimées définitivement le $date.
+
+Si vous n'avez pas demandé cette fermeture, communiquez avec nous immédiatement en répondant à ce courriel.
+
+$product

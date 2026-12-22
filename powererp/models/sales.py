@@ -35,6 +35,7 @@ register_specs(
         line_schema=S.SALES_INVOICE_LINE,
         children={"taxes": S.SALES_INVOICE_TAX, "allocations": S.SALES_INVOICE_ALLOC},
         sparse=("snapshot",),
+        branch=True,
     ),
     TableSpec(
         "customers",

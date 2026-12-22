@@ -22,6 +22,7 @@ from powererp.core import tenant
 from powererp.core.errors import AppError
 from powererp.core.values import text
 from powererp.models import Role, RoleHistory, RolePermission, User
+from powererp.models.core import ADMIN_ROLE, USER_ROLE
 
 Row = dict[str, Any]
 CODE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,29}$")
@@ -121,7 +122,8 @@ class RoleService:
 
     @staticmethod
     def _users(s) -> dict[int, int]:
-        return dict(s.execute(select(User.role_id, func.count()).group_by(User.role_id)).all())  # type: ignore[arg-type]
+        q = select(User.role_id, func.count()).where(User.deleted_at.is_(None)).group_by(User.role_id)
+        return dict(s.execute(q).all())  # type: ignore[arg-type]
 
     def rows(self) -> list[Row]:
         s = database.current()
@@ -299,3 +301,32 @@ class RoleService:
             s.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
             s.add_all(RolePermission(role_id=role.id, permission=x) for x in P.clean(after))
             self._log(s, role.code, "demo", {"added": P.clean(after - before), "removed": P.clean(before - after)})
+
+
+def create_account_roles(s: Any, account_id: int, by: str = "system", user_permissions: tuple[str, ...] = ()) -> dict:
+    """The built-in roles of a new account (the sign-up, docs/decisions/0038 section 1): ADMIN (every permission,
+    cannot be changed) and USER (user_permissions, none by default: the administrator gives them). Both written to
+    role_history. Returns {code: id}. In the caller's transaction."""
+    out: dict[str, int] = {}
+    for code, fr, en, admin in (
+        (ADMIN_ROLE, "Administrateur", "Administrator", True),
+        (USER_ROLE, "Utilisateur", "User", False),
+    ):
+        role = Role(account_id=account_id, code=code, desc_fr=fr, desc_en=en, is_admin=admin)
+        s.add(role)
+        s.flush()
+        out[code] = int(role.id)
+        perms = [] if admin else P.clean(user_permissions)
+        s.add_all(RolePermission(role_id=role.id, permission=x) for x in perms)
+        s.add(
+            RoleHistory(
+                account_id=account_id,
+                at=datetime.now().astimezone(),
+                role_code=code,
+                username=by,
+                change="created",
+                details={"note": "new account", **({"permissions": perms} if perms else {})},
+            )
+        )
+    s.flush()
+    return out

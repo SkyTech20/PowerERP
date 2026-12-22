@@ -43,7 +43,7 @@ class InvoiceRepository(Store):
         c = self.cols
         no = database.current().scalar(
             select(c["iNo"]).where(
-                self.t.c.company_id == company_id(),
+                *self._scope(),
                 c["cType"] == "invoice",
                 c["cStatus"] == "posted",
                 c["cInvoiceNo"] == n,
@@ -59,6 +59,12 @@ class InvoiceRepository(Store):
         return self.all(
             where=lambda _c: [c["cType"] == "credit", c["cStatus"] == "posted", c["cOrigInvoice"] == text(invoice_no)]
         )
+
+    def branch_of(self, no: int) -> int | None:
+        """The branch the invoice belongs to (its branch_id: where its draft was created), whatever the caller's."""
+        c = self.cols
+        q = select(self.t.c.branch_id).where(self.t.c.company_id == company_id(), c["iNo"] == no)
+        return database.current().scalar(q)
 
     # ---------------------------------------------------------- numbers
     def numbers(self, kind: str) -> list[str]:
@@ -106,7 +112,7 @@ class InvoiceRepository(Store):
         with iLines, instead of every invoice with its lines."""
         lt = self.children["lines"][0]
         n_lines = select(func.count()).where(lt.c.parent_id == self.t.c.id).scalar_subquery()
-        conds: list[Any] = [self.t.c.company_id == company_id()]
+        conds: list[Any] = self._scope()  # the company, and the caller's branches (docs/decisions/0038)
         q = text(args.get("q")).lower()
         if q:
             like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -176,6 +182,10 @@ class MemoryInvoiceRepository(MemoryRepository):
             for r in self.all()
             if r.get("cType") == "credit" and r["cStatus"] == "posted" and r["cOrigInvoice"] == text(invoice_no)
         ]
+
+    def branch_of(self, no: int) -> int | None:
+        row = next((r for r in self.rows if r.get("iNo") == no), None)
+        return (row or {}).get("branch_id")
 
     def numbers(self, kind: str) -> list[str]:
         return [str(r["cInvoiceNo"]) for r in self.rows if r.get("cType", "invoice") == kind and r.get("cInvoiceNo")]

@@ -297,3 +297,27 @@ test("a switch from the top-bar panel: the bar shows the new branch at once (a l
     ctx.syncContext();
   }
 });
+
+test("every screen of a module, swept: read-only lets only view, locked nothing, written as the role says; account screens stay open", () => {
+  const MODULES = ["master", "gl", "ap", "pur", "ar", "sales", "quotes", "inv", "prod", "qa", "hr", "fa", "proj", "crm", "rep"];
+  const ACTIONS = ["create", "edit", "delete", "approve", "print", "post"];
+  const gated = Object.values(RES).filter((R) => { const i = routes.menuItemOf(R); return i && routes.planOf(i); });
+  const account = Object.values(RES).filter((R) => { const i = routes.menuItemOf(R); return i && !routes.planOf(i); });
+  assert.ok(gated.length > 30, `${gated.length} screens of a module`);
+  const readOnly = Object.fromEntries(MODULES.map((m) => [m, { until: "2027-12-01" }]));
+  S.setUser({ ...SAAS, modules: [], readOnly, locked: {} });
+  for (const R of gated) {
+    assert.equal(routes.canOn(R, "view"), true, R.route);
+    for (const a of ACTIONS) assert.equal(routes.canOn(R, a), false, `${R.route} ${a}`);
+  }
+  S.setUser({ ...SAAS, modules: ["master"], readOnly: {}, locked: {} });
+  for (const R of gated.filter((R) => routes.planOf(routes.menuItemOf(R)) !== "master")) {
+    assert.equal(routes.canOn(R, "view"), false, R.route);
+  }
+  S.setUser({ ...SAAS, modules: MODULES, readOnly: {}, locked: {} });
+  for (const R of gated) for (const a of ["view", ...ACTIONS]) assert.equal(routes.canOn(R, a), true, `${R.route} ${a}`);
+  for (const modules of [[], ["master"]]) {
+    S.setUser({ ...SAAS, modules, readOnly: {}, locked: {} });
+    for (const R of account) assert.equal(routes.canOn(R, "view"), true, R.route); // no plan needed
+  }
+});

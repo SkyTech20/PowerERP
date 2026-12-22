@@ -1,0 +1,10 @@
+Subject: Plan request: $account ($plan)
+
+Hello,
+
+The account $account (no. $account_id) asks for the plan $plan at the price "$price".
+Asked by: $by
+
+Activate it in Platform > Accounts.
+
+$product

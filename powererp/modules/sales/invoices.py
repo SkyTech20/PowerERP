@@ -51,6 +51,7 @@ an account that requires a cost center needs one (the ledger's AccountingCheck).
 from __future__ import annotations
 
 import copy
+import re
 from collections.abc import Callable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
@@ -66,6 +67,8 @@ DRAFT_SEQUENCE = "SALES_INVOICE_DRAFT"
 INVOICE_SEQUENCE = "SALES_INVOICE"
 CREDIT_SEQUENCE = "SALES_CREDIT"
 CREDIT_PREFIX = "NC-"
+# the doc_prefix of a branch in front of a number given in that branch ("MTL-123", "MTL-NC-4"; docs/decisions/0038)
+BRANCH_PREFIXED = r"(?:[A-Z0-9]{1,6}-)?"
 EPS = 1e-9
 CENT = Decimal("0.01")
 ZERO = Decimal(0)
@@ -74,6 +77,13 @@ Rows = list[Row]
 ADDRESS_PRINTED = ("cName", "cAddress1", "cAddress2", "cCity", "cProvince", "cZipCode", "cCountry")
 CUSTOMER_PRINTED = (*ADDRESS_PRINTED, "cLegalName", "cTaxExemptNo")
 TAX_CODE_PRINTED = ("cCode", "cDescFR", "cDescEN", "cRegistrationNo")
+
+
+def number_of(no: Any, lead: str = "") -> int | None:
+    """The number of a posted invoice ("123", "MTL-123") or, with lead = CREDIT_PREFIX, of a credit note ("NC-4",
+    "MTL-NC-4"); None for a number typed otherwise."""
+    found = re.fullmatch(BRANCH_PREFIXED + re.escape(lead) + r"(\d+)", text(no))
+    return int(found.group(1)) if found else None
 
 
 def _net(price: Any, discount: Any) -> Decimal:
@@ -693,7 +703,9 @@ class SalesInvoiceService:
         if result["problems"]:
             p = result["problems"][0]
             raise AppError(p["code"], p["field"] or None, detail=p["detail"])
-        number_ = self._next_credit_no() if credit else self._next_invoice_no()
+        # the prefix of the branch the document belongs to (where its draft was created), not the poster's branch
+        branch = self.repo.branch_of(no)
+        number_ = self._next_credit_no(branch) if credit else self._next_invoice_no(branch)
         staged: list[tuple[Row, Row]] = []
         for a in result["allocations"]:
             payload = {
@@ -773,15 +785,15 @@ class SalesInvoiceService:
         return dict(snap.get("company") or {}), snap.get("customer"), snap.get("shipTo"), codes
 
     # ---------------------------------------------------------- numbers
-    def _next_credit_no(self) -> str:
-        used = [
-            int(n[len(CREDIT_PREFIX) :])
-            for n in self.repo.numbers("credit")
-            if n.startswith(CREDIT_PREFIX) and n[len(CREDIT_PREFIX) :].isdigit()
-        ]
-        return CREDIT_PREFIX + str(self.numbering.next(CREDIT_SEQUENCE, minimum=max(used, default=0) + 1))
+    def _next_credit_no(self, branch_id: int | None) -> str:
+        # one series per company; the branch's doc_prefix in front ("MTL-NC-12"), docs/decisions/0038
+        found = (number_of(n, CREDIT_PREFIX) for n in self.repo.numbers("credit"))
+        used = [n for n in found if n is not None]
+        value = self.numbering.next(CREDIT_SEQUENCE, minimum=max(used, default=0) + 1)
+        return self.numbering.prefix(branch_id) + CREDIT_PREFIX + str(value)
 
-    def _next_invoice_no(self) -> str:
+    def _next_invoice_no(self, branch_id: int | None) -> str:
         start = max(1, int(self.refs["invoice_start"]() or 0))
-        used = [int(n) for n in self.repo.numbers("invoice") if n.isdigit()]
-        return str(self.numbering.next(INVOICE_SEQUENCE, start=start, minimum=max([start - 1, *used]) + 1))
+        used = [n for x in self.repo.numbers("invoice") if (n := number_of(x)) is not None]
+        value = self.numbering.next(INVOICE_SEQUENCE, start=start, minimum=max([start - 1, *used]) + 1)
+        return self.numbering.prefix(branch_id) + str(value)

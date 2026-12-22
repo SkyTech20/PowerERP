@@ -325,3 +325,44 @@ def test_the_events_of_a_file_are_bounded_and_newest_first(app, admin):
     assert len(every) >= 4 and two == every[:2]  # 3 logins + the creation by the administrator
     assert [(e["at"], e["id"]) for e in every] == sorted(((e["at"], e["id"]) for e in every), reverse=True)
     assert any(e["username"] == "admin" for e in every)  # the creation names the user: found by the value
+
+
+# ---------------------------------------------------------------- per account (docs/decisions/0038 §3)
+
+
+def _b_contact(tenants):
+    from sqlalchemy import text
+
+    from powererp import database
+
+    with database.engine.connect() as con:
+        return con.execute(
+            text(
+                "SELECT k.id, k.name FROM customers_contacts k JOIN customers c ON c.id = k.parent_id "
+                "WHERE c.company_id = :c AND k.name <> '' ORDER BY k.id LIMIT 1"
+            ),
+            {"c": tenants.b.company_id},
+        ).first()
+
+
+@pytest.mark.parametrize("mode", ["single", "saas"])
+def test_search_and_files_stay_in_the_account(request, tenants, admin, admin_b, mode):
+    """A's administrator never finds, opens nor anonymizes a person of account B (its users, the names written in
+    its documents, its customers' contacts, its warehouse managers); B finds its own."""
+    from conftest import MARK_B
+    from test_tenancy import enter
+
+    contact = _b_contact(tenants)
+    assert contact is not None and MARK_B in contact.name
+    enter(mode, request)
+    assert _find(admin, MARK_B) == [] and _find(admin, "bossb") == []
+    found = admin_b.get(f"{URL}/search?q={MARK_B}").get_json()["items"]
+    assert {"contact"} <= {p["kind"] for p in found}
+    assert [p for p in _find(admin_b, "bossb", "user")]
+    for kind, ref in (("contact", contact.id), ("former", "bossb"), ("user", tenants.admin_b_id)):
+        assert admin.get(f"{URL}/{kind}/{ref}").status_code == 404, (kind, ref)
+        assert admin.post(f"{URL}/{kind}/{ref}/anonymize").status_code == 404, (kind, ref)
+    assert _b_contact(tenants) == contact  # still there
+    # the retention list: only A's persons
+    due = admin.get(f"{URL}/retention").get_json()["items"]
+    assert MARK_B not in json.dumps(due)

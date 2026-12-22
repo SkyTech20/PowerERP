@@ -39,6 +39,24 @@ ERRORS: dict[str, tuple[int, str]] = {
         403,
         "The user has no active branch left that it may use: only the account routes answer (decision 0038).",
     ),
+    "module_locked": (
+        403,
+        "No plan of the account opens this module (`field` = the module): see My plan (decision 0038, SaaS mode).",
+    ),
+    "module_read_only": (
+        403,
+        "The plan of this module ended: its data can be read and exported, not changed, until the end of the "
+        "read-only window (`field` = the module).",
+    ),
+    "account_suspended": (
+        403,
+        "The account is suspended or closing: only reads and the routes of one's own account answer (decision 0038).",
+    ),
+    "policy_acceptance_required": (
+        403,
+        "A newer version of the terms of service or the privacy policy must be accepted first (`detail`: the "
+        "`[{policy, version}]` to accept; 400 with `field` `accepted` when an invitation does not accept them).",
+    ),
     "agent_no_password": (403, "An Agent Key sent a `password` field: a key never sets or changes a password."),
     "self_approval": (403, "The person who submitted a recipe cannot approve it."),
     "too_many_attempts": (
@@ -96,6 +114,18 @@ ERRORS: dict[str, tuple[int, str]] = {
     "duplicate": (409, "A record with this key already exists (or a value is repeated in a list)."),
     "unknown_ref": (400, "The value names a record that does not exist (a supplier, a product, a step...)."),
     "in_use": (409, "Other records use this record: it cannot be deleted."),
+    # companies, branches, mail settings (decision 0038)
+    "limit_reached": (
+        409,
+        "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, "
+        'max_agent_keys...; `detail` = `{"limit": 3, "used": 3}`): creating or reactivating one more is refused, '
+        "what exists stays usable.",
+    ),
+    "main_branch": (
+        409,
+        "The main branch of a company stays active, stays main (make another branch main instead) and cannot be "
+        "deleted.",
+    ),
     "bad_code": (400, "The code has characters that are not allowed."),
     "password_short": (400, "The password is too short (`detail`: the minimum length)."),
     "password_weak": (400, "The password is the user name, or one character repeated."),
@@ -103,7 +133,40 @@ ERRORS: dict[str, tuple[int, str]] = {
     "admin_role": (409, "The administrator role cannot be changed or deleted."),
     "last_admin": (409, "The last active administrator who can sign in cannot be removed, demoted or switched off."),
     "self_delete": (409, "A user cannot delete their own account."),
+    "invalid_token": (400, "The link's token is unknown, used or expired (one answer for all): ask for a new link."),
+    # e-mail (decision 0038)
+    "mail_not_configured": (
+        503,
+        "No mail sender is configured (the platform sender, the company's server, or `ERP_PUBLIC_URL` for the links; "
+        "`detail` names a missing server setting); nothing was written.",
+    ),
+    "mail_cap_reached": (
+        429,
+        "The company sent its daily number of business e-mails through the platform sender (`detail`: the cap).",
+    ),
+    "captcha_failed": (400, "The captcha (Cloudflare Turnstile) token is missing or refused."),
+    "captcha_unavailable": (503, "The captcha service did not answer: try again (fail closed)."),
+    "mail_failed": (400, "The mail server refused the e-mail or could not be reached (`detail`: its answer)."),
     "already_revoked": (409, "The Agent Key is already revoked."),
+    "already_verified": (
+        409,
+        "The user's e-mail is already verified: the invitation is not sent again (a forgotten password is a reset).",
+    ),
+    # plans, subscriptions and limits (decision 0038)
+    "already_subscribed": (
+        409,
+        "The account already has a live subscription (active, past due, suspended) to this plan.",
+    ),
+    "module_requires": (
+        409,
+        'A module of the plans needs another one the account does not have (`detail` = `{"module", "requires"}`).',
+    ),
+    "unknown_module": (400, "A module key that is not in the catalog (`detail` = the key; GET /api/platform/modules)."),
+    "unknown_limit": (400, "A limit key that is not in the catalog (`detail` = the key; GET /api/platform/limits)."),
+    "secrets_unavailable": (
+        503,
+        "A secret (password, access key) cannot be stored: the server has no `ERP_SECRETS_KEY` (or no encryption).",
+    ),
     # personal data (Law 25)
     "user_active": (409, "Switch the user off before anonymizing them."),
     "already_anonymized": (409, "The person is already anonymized."),
@@ -165,7 +228,10 @@ ERRORS: dict[str, tuple[int, str]] = {
     "nothing_counted": (400, "The stock count has no counted line."),
     "no_supplier": (400, "The product has no supplier to order from."),
     # sales
-    "inactive": (400, "The customer is inactive."),
+    "inactive": (
+        400,
+        "The customer is inactive (also 409 for a branch or a user that is switched off, see the route).",
+    ),
     "not_sellable": (400, "The product cannot be sold."),
     "below_min_price": (400, "The price is below the minimum price of the product."),
     "above_invoice_price": (400, "A credit note line is above the price of the invoice."),

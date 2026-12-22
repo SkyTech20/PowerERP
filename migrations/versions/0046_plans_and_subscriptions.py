@@ -27,7 +27,7 @@ from sqlalchemy.dialects import postgresql
 revision = "0046"
 # 0045 (branch columns, task T4 of decision 0038) goes between 0044 and this one: it sets its own down_revision to
 # "0044" and changes this one to "0045" (no database has 0046 yet).
-down_revision = "0044"
+down_revision = "0045"
 branch_labels = None
 depends_on = None
 

@@ -476,6 +476,10 @@ UTC.
 (`branchIds: []` = every branch of that company). In SaaS, `POST /api/users` sends an invitation (no `password`
 field: 400 `invalid_value/password`). 400 `required/companies` (sub-user with none), `unknown_ref/companies` (a company
 or branch of another account, or a branch of another company); 409 `limit_reached/max_users`.
+`POST /api/users/<id>/invite` -> 202 `{"status": "invitation_sent"}`: the invitation sent again to an active user
+whose e-mail is not verified (the open invite links are spent, a new 7-day link is mailed after the commit). 400
+`required/email`; 404 `not_found` (another account's user); 409 `inactive`, `already_verified/email`; 503
+`mail_not_configured`.
 
 **Companies, branches, mail** (module `master`)
 - `GET /api/companies` / `GET|PUT /api/companies/<id>` / `POST /api/companies`
@@ -674,6 +678,47 @@ client's decisions are unchanged, the API of §7 is unchanged):
 - For 0045 (T4) on existing databases: add `branch_id` nullable, backfill from the main branch, then `SET NOT NULL`
   and the FK; the migration runs with the app stopped (start-up `upgrade()`), so the full-table update and scan are
   acceptable; on a large `stock_movements` backfill in batches by id.
+
+**Implementation notes (wave 1-2)**, where the code departs from or adds to the text above:
+- **Schema (wave 1):** `mail_log.account_id` is nullable (a mail sent before an account exists, e.g. sign-up).
+  `User.role` is a read-only `column_property` (the role code read through `role_id`); write `role_id`. The 0047
+  tables (tokens, exports, legal, mail) live in `powererp/models/core.py`.
+- **Branches (T4):** a company created from the Companies screen gets its main branch with the company's code; the
+  main branch is not counted against `max_branches`. The branch prefix `<doc_prefix>-` goes in front of text numbers
+  only (PO, sales invoice, credit note); integer numbers (AP invoice, production order, stock count, nonconformance)
+  get none, and every series stays per company. A stock movement takes its warehouse's branch; every other document
+  takes the request's branch. Reads are limited to the caller's branches (so a credit note whose invoice is in a
+  branch the caller cannot use reports it not found); uniqueness checks, delete references and replenishment totals
+  stay company-wide. A branch delete is refused when any table with a `branch_id` FK names it (`user_branches` rows
+  are deleted with it). The last active company of an account cannot be turned off (409 `in_use`/`active`, detail
+  `last_company`).
+- **Users and mail (T5):** links in mails come only from `ERP_PUBLIC_URL` (never the Host header); missing = 503
+  `mail_not_configured`, detail `ERP_PUBLIC_URL`. In SaaS the login is by verified e-mail only and users are invited
+  (an admin cannot set their password); single mode keeps the user name. A user who accepted a policy is soft-deleted
+  (`deleted_at`) and the name is free again. Agent Key scope `services` has the rules of `ERP_API_KEY` (refused in
+  SaaS). An inactive user's tokens are refused and accepting an invite never activates the user; switching a user
+  off or changing their e-mail spends their links; in SaaS an e-mail change is re-verified (409 if taken, 503 before
+  any write without a sender). Mail of a request goes out after the commit, only for an answer below 400; the daily
+  cap counts business mails through the platform sender per company per UTC day; `mail_log` keeps no address and is
+  purged after 90 days. An error `detail` may be an object or a list (`limit_reached`, `policy_acceptance_required`).
+  Re-sending an invitation: `POST /api/users/<id>/invite` (`auth.user_invite`), for an active user whose e-mail is not
+  verified (old links spent, new 7-day link; 409 `already_verified`, 404 other account, 503 without a sender). The
+  plan-request notice goes to the users with `platform_role='operator'`, each in their language. One Fernet helper,
+  `core/secretbox.py`, encrypts every secret (company and platform mail).
+- **Audit and privacy (fix round):** audit rows take account and company from the caller, else from the tenant; reads
+  are per account (single mode also shows rows with no account); privacy queries are scoped per account. Open: SaaS
+  login rows are written with `account_id` NULL (the person's file misses them); `privacy.policy` is a global setting
+  shared by every account; under RLS (T8) anonymization updates `audit_log`, so it needs the owner connection.
+- **Plans (T6):** platform settings are `settings` rows `platform.<name>`, the sender as JSON in `platform.mail` with
+  `*_enc` fields; secrets are encrypted with Fernet (`ERP_SECRETS_KEY`, package `cryptography`). A plan must give
+  modules or limits; its code cannot be changed by PUT; without `periodEnd` an activation ends at start + the
+  price's interval; storage use is reported as 0 for now. Account-area routes that show figures of other modules
+  (the dashboard) filter them with `entitlements.caller_readable()`.
+- **Integration:** one source for limits, `entitlements.limit_or_none(account, key)` (None = unlimited, always in
+  single mode), registered as the container's `"limits"` and used by companies / branches (T4's private helper was
+  removed). The plan part of `GET /api/auth/me` is the `me_parts` entry billing registers. The module gate
+  (`entitlements.gate()`) runs once, at the end of the auth guard's `_context()`, after the tenant, the account
+  status and the legal gate, for sessions and Agent Keys alike.
 
 ## Rejected alternatives
 - **A database (or schema) per account**: strongest isolation, but N migrations per release, a pool per tenant,

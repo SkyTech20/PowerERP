@@ -8,6 +8,8 @@ is one row with two flags, has_detail and unbilled, and the fields of both recor
 Field maps: PowerWARE / API key -> (column, kind). Kinds: s = TEXT, d = NUMERIC (keeps the scale), date = DATE,
 b = BOOLEAN, ts = TIMESTAMP. Every mapped column is nullable: NULL means the record did not have that key. Keys that are not
 mapped are kept in the JSONB column `extra`, so nothing sent by SkyAI or found in older data is lost.
+Each purchase order, reception and supplier invoice belongs to a branch of its company (branch_id, migration 0045,
+docs/decisions/0038): the branch the document was made in.
 """
 
 from sqlalchemy import (
@@ -29,6 +31,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 
 from ..database import Base
+from .master import branch_columns
 
 _TYPES = {"s": Text, "d": Numeric, "date": Date, "b": Boolean, "ts": DateTime}
 
@@ -190,6 +193,7 @@ def _doc_table(name, key_col, maps):
         *maps,
         Column("extra", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
         Index(f"uq_{name}_key", "company_id", key_col, unique=True),
+        *branch_columns(name),
     )
 
 
@@ -240,6 +244,7 @@ ap_invoices = Table(
     Column("invoice_no", Integer, nullable=False),
     *_cols(INV_DOC),
     Column("extra", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    *branch_columns("ap_invoices"),
     Index("uq_ap_invoices_no", "company_id", "invoice_no", unique=True),
     Index(  # unique since 0036: SkyAI retries never create the same supplier invoice twice
         "ix_ap_invoices_supplier_number",

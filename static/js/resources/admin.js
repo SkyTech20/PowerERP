@@ -1,7 +1,7 @@
 /* PowerERP: Administration of the account (decision 0038): companies, branches, and the companies / branches a
    sub-user works in (the users form). Loaded after resources/erp.js (main.js), whose users form it completes.
    Lists of companies and branches: screens/companies.js; forms: the generic form of these resources. */
-import { $, $$, esc, t } from "../core.js";
+import { $, $$, api, esc, t } from "../core.js";
 import { RES } from "../registry.js";
 import { allowedCompanies, currentCompany, hasContext, isSaas } from "../state.js";
 
@@ -157,6 +157,14 @@ if (U) {
   const baseDefaults = U.defaults;
   U.defaults = () => Object.assign(baseDefaults(), hasContext()
     ? { allCompanies: false, companies: currentCompany() ? [{ companyId: currentCompany().id, branchIds: [] }] : [] } : {});
+  // the invitation sent again to a user who has not verified the e-mail yet (link lost or expired): a new 7-day link,
+  // the old ones stop working (POST /api/users/<id>/invite -> 202; the form keeps its record)
+  U.actions = [
+    ...(U.actions || []),
+    { id: "invite", l: "usr.resendInvite", show: (m, isNew) => !isNew && m.active && !!m.email && m.emailVerified === false,
+      confirm: "usr.resendInviteConfirm", done: "usr.inviteSent",
+      run: async (m, ctx) => { await api(ctx.path + "/invite", { method: "POST", body: {} }); } },
+  ];
   U.panels = [
     ...(U.panels || []),
     { onNew: true, html: (m) => (isSaas() && !m.id ? `<div class="alert info">${esc(t("usr.inviteNotice"))}</div>` : "") },

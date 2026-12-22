@@ -1,22 +1,37 @@
 """Login, users and access control.
 
-Who needs what (docs/decisions/0005):
+Who needs what (docs/decisions/0005, 0038):
   /  and  /assets/*            open (the page shows the login screen itself)
-  /api/health, /api/auth/*     open
+  permissions.OPEN_PATHS       open: health, login, logout, me, and the password reset / invitation links
   /api/*                       a logged-in user (session cookie), with the permission of the route for the user's
                                role (powererp/core/permissions.py: own account, lookups and dashboard for everyone;
                                users, backups, settings and demo data for the administrator role; every other
-                               route the "<screen>:<action>" it needs); or the API key, for every route except
-                               the administrator ones (ADMIN_ENDPOINTS: 403)
+                               route the "<screen>:<action>" it needs); or the API key (single tenancy only), for
+                               every route except the administrator ones (ADMIN_ENDPOINTS: 403)
+  /api/platform/*              the platform operator only (users.platform_role = operator), with its session: an
+                               account administrator and every key get 403
   PowerERP web services        the X-API-Key header with ERP_API_KEY; without ERP_API_KEY they answer 401,
   (/cgi-bin/..., used by SkyAI) unless ERP_POWERWARE_OPEN=1 (local development only: open to anyone); or an Agent Key
 
-Agent Keys (docs/decisions/0034): "Authorization: Bearer perp_ak_..." (a key created in Administration > API keys)
-makes the request act as the administrator "agent:<name>" (current_is_admin() and current_can() are True): every
-route a logged-in administrator may call, and /cgi-bin/, except the routes that manage the keys, save the backup
-settings or download a backup file (SESSION_ADMIN_ENDPOINTS: 403). An unknown, revoked or expired key: 401 invalid_key; too many failures from one
-address: 429 too_many_attempts; over ERP_AGENT_RATE_LIMIT a minute: 429 rate_limited with Retry-After. No CSRF check
-(no cookie). A valid X-API-Key is checked first and keeps its own rules.
+ERP_TENANCY=saas (0038 section 6): ERP_API_KEY and ERP_POWERWARE_OPEN are refused (401; a warning at start-up when
+set): SkyAI uses an Agent Key with scope "services" there.
+
+Agent Keys (docs/decisions/0034, 0038): "Authorization: Bearer perp_ak_..." (a key created in Administration > API
+keys). scope "admin" (the default) makes the request act as the administrator "agent:<name>" (current_is_admin() and
+current_can() are True): every route a logged-in administrator may call, and /cgi-bin/, except the routes that manage
+the keys, save the backup settings or download a backup file (SESSION_ADMIN_ENDPOINTS: 403). scope "services" has the
+rules of ERP_API_KEY (0005): every route but the administrator ones (ADMIN_ENDPOINTS: 403), never an administrator.
+A key works in its account: its company and branch by default, another one of the account with X-Company / X-Branch.
+An unknown, revoked or expired key: 401 invalid_key; too many failures from one address: 429 too_many_attempts; over
+ERP_AGENT_RATE_LIMIT a minute: 429 rate_limited with Retry-After. No CSRF check (no cookie). A valid X-API-Key is
+checked first and keeps its own rules.
+
+The tenant (0038 section 2): once the caller is known the guard resolves the company / branch of the request
+(tenant.resolve_request: the X-Company / X-Branch headers checked against what the caller may use, 403
+context_forbidden / no_branch); the account routes (this blueprint, permissions.ACCOUNT_ENDPOINTS) answer without a
+branch. In SaaS it also checks the caller's account (closed: 401; suspended or closing: every write but the account
+routes 403 account_suspended) and, for a person, the legal gate (the container's "legal" service: 403
+policy_acceptance_required with the versions to accept, except this blueprint and /api/legal/*).
 
 CSRF: a POST / PUT / PATCH / DELETE authenticated by the session cookie needs the header
 X-Requested-With: PowerERP (static/js/core.js api() sends it), or an Origin / Referer of this host; else 403 "csrf".
@@ -31,6 +46,17 @@ ERP_ADMIN_PASSWORD; without it a random password is generated and written to ins
 Sessions (docs/decisions/0014): the cookie keeps the user id and the user's session_version ("sv"); a logout, a
 password change or a deactivation adds 1 to it, which ends every session of the user. Login and second signature:
 see service.py (lockout, throttle of the address, same answer for an unknown user).
+
+Mail links (invitations, password reset): ERP_PUBLIC_URL (e.g. https://erp.example.ca), never the Host header of the
+request (a forged Host would send the token elsewhere); without it they answer 503 mail_not_configured (detail
+ERP_PUBLIC_URL). The links open <ERP_PUBLIC_URL>/signup.html#invite=<token> and #reset=<token> (the fragment is never
+sent to a server nor written in an access log).
+
+Hooks of other modules, read from the container when registered:
+  "limits"    callable (account_id, key) -> int | None  the limit of an account (SaaS only; None = unlimited)
+  "legal"     missing(accepted), record(...), pending(user_id) -> [{policy, version}]   (decision 0038 section 4b)
+  "captcha"   check(token, ip)                          Turnstile on the password-reset request
+  "me_parts"  a list this module registers: functions (user) -> dict merged into GET /api/auth/me (entitlements)
 """
 
 from __future__ import annotations
@@ -39,21 +65,37 @@ import hmac
 import logging
 import os
 import time
+from collections.abc import Callable
 from datetime import timedelta
+from typing import Any
 from urllib.parse import urlsplit
 
+import click
 from flask import Blueprint, Flask, current_app, g, has_request_context, jsonify, request, session
 from flask.globals import request_ctx
 
+from powererp import config, database, settings
 from powererp.container import Container, container_of
-from powererp.core import permissions
+from powererp.core import entitlements, permissions, tenant
+from powererp.core import mail as mail_core
+from powererp.core.errors import AppError
 from powererp.core.http import json_payload
 from powererp.core.pagination import page_when_asked
 from powererp.core.security import current_username
 from powererp.core.values import text
 
 from .roles import RoleService
-from .service import FAILURE_EVENTS, AuthError, AuthService, UserRepository, UserService, public
+from .service import (
+    CLOSED,
+    FAILURE_EVENTS,
+    AuthError,
+    AuthService,
+    DetailError,
+    UserRepository,
+    UserService,
+    make_operator,
+    public,
+)
 
 __all__ = [
     "AuthError",
@@ -63,23 +105,29 @@ __all__ = [
     "UserService",
     "current_agent",
     "current_user",
+    "public_page",
     "register",
     "role_lookup",
 ]
 
 PW_PREFIX = "/cgi-bin/"
+PLATFORM_PREFIX = "/api/platform/"
 OPEN_PATHS = permissions.OPEN_PATHS  # answered before any authentication (powererp/core/permissions.py)
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 CSRF_HEADER = "X-Requested-With"
 CSRF_VALUE = "PowerERP"
+SERVICES = "services"  # the scope of an Agent Key with the rules of ERP_API_KEY
+OPERATOR = "operator"
+SUSPENDED = ("suspended", "closing")
+LINK_PAGE = "/signup.html"  # the public page of the links (sign-up, invitation, password reset)
 
 logger = logging.getLogger(__name__)
 
 
 def current_user() -> dict | None:
     """The logged-in user (a dict, with the password hash), or None. Clears the session of a user who is gone,
-    inactive, or whose sessions were ended (logout elsewhere, password changed: session_version). Read once per
-    request. RuntimeError outside a request."""
+    inactive, deleted, of a closed account, or whose sessions were ended (logout elsewhere, password changed:
+    session_version). Read once per request. RuntimeError outside a request."""
     uid = session.get("uid")
     if not uid:
         return None
@@ -120,9 +168,12 @@ def _apply_new_session(response):
 
 
 def api_key_ok() -> bool:
+    """A valid X-API-Key (ERP_API_KEY). Never in SaaS mode: one key for every account would cross them (0038)."""
     key = os.environ.get("ERP_API_KEY", "")
+    if not key or config.is_saas():
+        return False
     sent = request.headers.get("X-API-Key", "")
-    return bool(key) and hmac.compare_digest(sent.encode(), key.encode())
+    return hmac.compare_digest(sent.encode(), key.encode())
 
 
 def bearer_token() -> str | None:
@@ -134,14 +185,16 @@ def bearer_token() -> str | None:
 
 
 def current_agent() -> dict | None:
-    """The Agent Key of this request ({"id", "name", "prefix"}) once the guard admitted it, else None."""
+    """The Agent Key of this request ({"id", "name", "prefix", "scope", "account_id"}) once the guard admitted it,
+    else None."""
     if not has_request_context():
         return None
     return g.get("_erp_agent")
 
 
 def _agent_guard(token: str):
-    """A request with an Agent Key: 401 / 429 when refused; else it acts as the administrator "agent:<name>"."""
+    """A request with an Agent Key: 401 / 429 when refused; else it acts as "agent:<name>" (an administrator with
+    scope admin, a service caller with scope services)."""
     from powererp.modules.audit import client_ip
 
     g._erp_agent_t0 = time.perf_counter()
@@ -151,7 +204,7 @@ def _agent_guard(token: str):
     g._erp_user = None
     decision = container_of(current_app).get("agent_keys").admit(token, client_ip())
     if decision.agent is not None:
-        g._erp_agent = decision.agent
+        g._erp_agent = {**decision.agent, "scope": decision.scope, "account_id": decision.account_id}
     if decision.error:
         response = jsonify({"error": decision.error})
         response.status_code = decision.status
@@ -160,14 +213,21 @@ def _agent_guard(token: str):
         return response
     if request.endpoint in permissions.PERSON_ENDPOINTS:
         return jsonify({"error": "unauthorized"}), 401  # a person's own account: a key has no person
-    if request.endpoint in permissions.SESSION_ADMIN_ENDPOINTS:
-        return jsonify({"error": "forbidden"}), 403  # a logged-in administrator only (keys, backup folder and files)
+    if request.endpoint in permissions.SESSION_ADMIN_ENDPOINTS or request.path.startswith(PLATFORM_PREFIX):
+        return jsonify({"error": "forbidden"}), 403  # a logged-in administrator / operator only
+    if decision.scope == SERVICES and request.endpoint in permissions.ADMIN_ENDPOINTS:
+        return jsonify({"error": "forbidden"}), 403  # the rules of ERP_API_KEY (0005)
     return None
 
 
 def powerware_open() -> bool:
-    """ERP_POWERWARE_OPEN=1 without ERP_API_KEY: the PowerERP web services (/cgi-bin/) answer anyone (local development)."""
-    return os.environ.get("ERP_POWERWARE_OPEN", "").strip() == "1" and not os.environ.get("ERP_API_KEY")
+    """ERP_POWERWARE_OPEN=1 without ERP_API_KEY: the PowerERP web services (/cgi-bin/) answer anyone (local
+    development; never in SaaS mode)."""
+    return (
+        os.environ.get("ERP_POWERWARE_OPEN", "").strip() == "1"
+        and not os.environ.get("ERP_API_KEY")
+        and not config.is_saas()
+    )
 
 
 def same_origin() -> bool:
@@ -184,7 +244,7 @@ def same_origin() -> bool:
 def guard():
     """Access control of every request (see the table at the top)."""
     path = request.path
-    if request.method == "OPTIONS" or path in OPEN_PATHS or path.startswith("/assets/"):
+    if request.method == "OPTIONS" or path in permissions.OPEN_PATHS or path.startswith("/assets/"):
         return None
     if path.startswith(PW_PREFIX):
         # SkyAI calls these without a session, with the API key; closed when no key is set (unless opted out)
@@ -192,27 +252,80 @@ def guard():
             return None
         token = bearer_token()
         if token is not None:
-            return _agent_guard(token)
+            return _agent_guard(token) or _context()
         return jsonify({"error": "unauthorized"}), 401
     if api_key_ok():
         if request.endpoint in permissions.PERSON_ENDPOINTS:
             return jsonify({"error": "unauthorized"}), 401  # a person's own account: the API key has no person
-        if request.endpoint in permissions.ADMIN_ENDPOINTS:
+        if request.endpoint in permissions.ADMIN_ENDPOINTS or path.startswith(PLATFORM_PREFIX):
             return jsonify({"error": "forbidden"}), 403  # users, roles, backups, demo data: a logged-in admin
         return None
     token = bearer_token()
     if token is not None:
-        return _agent_guard(token)
+        return _agent_guard(token) or _context()
     user = current_user()
     if user is None:
         return jsonify({"error": "unauthorized"}), 401
     if request.method in WRITES and not same_origin():
         return jsonify({"error": "csrf"}), 403
-    if not permissions.allowed(
+    if path.startswith(PLATFORM_PREFIX):
+        if user.get("platform_role") != OPERATOR:
+            return jsonify({"error": "forbidden"}), 403  # the platform operator only, never an account admin
+    elif not permissions.allowed(
         request.endpoint, request.method, request.view_args or {}, user["permissions"], user["is_admin"]
     ):
         return jsonify({"error": "forbidden"}), 403
+    return _context()
+
+
+def _account_route() -> bool:
+    """The routes of one's own account: they answer without a branch and while the account is suspended."""
+    return (
+        request.blueprint == "auth"
+        or request.path.startswith(PLATFORM_PREFIX)
+        or (request.endpoint or "") in getattr(permissions, "ACCOUNT_ENDPOINTS", ())
+    )
+
+
+def _context():
+    """After authentication (0038 section 2): the tenant of the request, then in SaaS the account's status and the
+    legal gate. An AppError raised here is answered by the error handler (403 context_forbidden / no_branch...)."""
+    account_route = _account_route()
+    tenant.resolve_request(require_branch=not account_route)
+    if not config.is_saas():
+        entitlements.gate()  # single mode: only the operator's platform routes are gated
+        return None
+    user = g.get("_erp_user")
+    agent = g.get("_erp_agent")
+    if user:
+        status = user.get("account_status") or ""
+    else:
+        status = container_of(current_app).get("user_repository").account_status(int(agent["account_id"]))
+    if status == CLOSED:
+        return jsonify({"error": "unauthorized"}), 401
+    if status in SUSPENDED and request.method in WRITES and not account_route:
+        return jsonify({"error": "account_suspended"}), 403
+    if user and request.blueprint not in ("auth", "legal"):
+        legal = _optional("legal")
+        pending = legal.pending(int(user["id"])) if legal is not None else []
+        if pending:
+            raise DetailError("policy_acceptance_required", status=403, info=pending)
+    entitlements.gate()  # the plans of the account (decision 0038 §5): 403 module_locked / module_read_only
     return None
+
+
+def _optional(name: str) -> Any:
+    c = container_of(current_app)
+    return c.get(name) if name in c else None
+
+
+def public_page() -> str:
+    """The public page the mailed links open: ERP_PUBLIC_URL + /signup.html. 503 mail_not_configured (detail
+    ERP_PUBLIC_URL) when it is not set or not an http(s) address: never the Host header of the request."""
+    base = os.environ.get("ERP_PUBLIC_URL", "").strip().rstrip("/")
+    if not base or urlsplit(base).scheme not in ("http", "https") or not urlsplit(base).netloc:
+        raise mail_core.not_configured(detail="ERP_PUBLIC_URL")
+    return base + LINK_PAGE
 
 
 def _paged_users(rows):
@@ -234,11 +347,45 @@ def _paged_users(rows):
     return {"total": len(rows), "page": page, "size": size, "items": rows[start : start + size]}
 
 
+def _where(user: dict) -> dict:
+    """The account, the company / branch of the request and the companies / branches the user may use (the switcher):
+    never one outside its list (0038 section 1). company / branch null when the user has no branch left."""
+    t = tenant.resolve_request(require_branch=False)
+    found = tenant.allowed()
+    repo = container_of(current_app).get("user_repository")
+    s = database.current()
+    companies = list(found.companies) if found is not None else []
+    company_names, branch_names = repo.names(
+        s, [c.id for c in companies], [b.id for c in companies for b in c.branches]
+    )
+    account_id = found.account_id if found is not None else int(user["account_id"])
+    return {
+        "account": repo.account(s, account_id),
+        "company": company_names.get(t.company_id) if t is not None else None,
+        "branch": branch_names.get(t.branch_id) if t is not None and t.branch_id is not None else None,
+        "companies": [
+            {
+                **company_names[c.id],
+                "branches": [branch_names[b.id] for b in c.branches if b.active and b.id in branch_names],
+            }
+            for c in companies
+            if c.id in company_names
+        ],
+        "allCompanies": bool(user.get("all_companies", True)),
+        "platform": user.get("platform_role") == OPERATOR,
+        "tenancy": config.tenancy(),
+    }
+
+
 def _me(user: dict) -> dict:
-    """The logged-in user with the permissions of their role: what the menu and the screens show (the server
-    checks every call again)."""
+    """The logged-in user with the permissions of their role, where it works and what it may switch to: what the
+    menu and the screens show (the server checks every call again). The parts other modules registered
+    (container "me_parts": entitlements...) are merged in."""
     perms = permissions.all_permissions() if user["is_admin"] else permissions.clean(user["permissions"])
-    return {**public(user), "permissions": perms}
+    body = {**public(user), "permissions": perms, **_where(user)}
+    for part in container_of(current_app).get("me_parts"):
+        body.update(part(user))
+    return body
 
 
 def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blueprint:
@@ -250,11 +397,17 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
 
     @bp.route("/api/auth/login", methods=["POST"])
     def login():
+        """`username`: the user name (single tenancy) or the verified e-mail."""
         p = json_payload()
         uid = auth.login(text(p.get("username")), p.get("password") or "")
-        me = users.get(uid)
-        _start_session(uid, int(me["session_version"]))
-        return jsonify(_me(me))
+        row = auth.repo.get(uid, database.current())
+        if row is None:
+            raise AuthError("bad_login", status=401)
+        _start_session(uid, int(row["session_version"]))
+        user = current_user()
+        if user is None:  # e.g. the account closed between the check and now
+            raise AuthError("bad_login", status=401)
+        return jsonify(_me(user))
 
     @bp.route("/api/auth/logout", methods=["POST"])
     def logout():
@@ -272,6 +425,24 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
         user = current_user()
         if user is None:
             return jsonify({"error": "unauthorized"}), 401
+        return jsonify(_me(user))
+
+    @bp.route("/api/auth/context", methods=["POST"])
+    def context():
+        """The company / branch this tab works in (the switcher): the `me` body. remember: the user starts there next
+        time. 403 context_forbidden outside what the user may use; 409 inactive/branchId."""
+        user = current_user()
+        if user is None:
+            raise AuthError("unauthorized", status=401)
+        p = json_payload()
+        company_id, branch_id = p.get("companyId"), p.get("branchId")
+        if not isinstance(company_id, int) or isinstance(company_id, bool):
+            raise AuthError("required" if company_id in (None, "") else "invalid_value", "companyId")
+        if branch_id is not None and (not isinstance(branch_id, int) or isinstance(branch_id, bool)):
+            raise AuthError("invalid_value", "branchId")
+        t = tenant.switch(company_id, branch_id)
+        if p.get("remember") is True:
+            auth.remember_branch(user, t.branch_id)
         return jsonify(_me(user))
 
     @bp.route("/api/auth/password", methods=["POST"])
@@ -293,6 +464,44 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
             raise AuthError("unauthorized", status=401)
         auth.set_lang(user, text(json_payload().get("lang")))
         return jsonify({"ok": True})
+
+    @bp.route("/api/auth/marketing-consent", methods=["PUT"])
+    def marketing_consent():
+        """CASL: the logged-in user's consent to marketing e-mails {consent: true | false}."""
+        user = current_user()
+        if user is None:
+            raise AuthError("unauthorized", status=401)
+        auth.set_marketing_consent(user, json_payload().get("consent"))
+        return "", 204
+
+    @bp.route("/api/auth/password-reset", methods=["POST"])
+    def password_reset():
+        """Open: e-mails a reset link to the user of this e-mail (the same answer whether it is known or not)."""
+        p = json_payload()
+        auth.request_reset(text(p.get("email")), p.get("captcha"))
+        return jsonify({"status": "reset_sent"}), 202
+
+    @bp.route("/api/auth/password-reset/confirm", methods=["POST"])
+    def password_reset_confirm():
+        """Open: the new password of a reset link; every session of the user ends."""
+        p = json_payload()
+        auth.confirm_reset(p.get("token"), p.get("password") or "")
+        return "", 204
+
+    @bp.route("/api/auth/invite/accept", methods=["POST"])
+    def invite_accept():
+        """Open: the invited user chooses its password (and accepts the policies); then it is signed in."""
+        p = json_payload()
+        uid, version = auth.accept_invite(
+            p.get("token"),
+            p.get("password") or "",
+            p.get("accepted"),
+            text(p.get("locale")),
+            p.get("marketingConsent"),
+            request.headers.get("User-Agent", "")[:500],
+        )
+        _keep_session_after_commit(uid, version)  # signed in once the acceptance is saved
+        return "", 204
 
     @bp.route("/api/users", methods=["GET", "POST"])
     def users_collection():
@@ -318,6 +527,11 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
         row = users.unlock(user_id)
         auth.audit("unlocked", row["username"], by=current_username())
         return jsonify(row)
+
+    @bp.route("/api/users/<int:user_id>/invite", methods=["POST"])
+    def user_invite(user_id):
+        users.resend_invite(user_id)
+        return jsonify({"status": "invitation_sent"}), 202
 
     @bp.route("/api/permissions")
     def permission_catalog():
@@ -362,6 +576,28 @@ def role_lookup(roles: RoleService):
     return fn
 
 
+def _cli(app: Flask) -> None:
+    @app.cli.command("platform-operator")
+    @click.argument("email")
+    @click.option("--create", is_flag=True, help="Create the user in the platform's own account when nobody has it.")
+    @click.option("--name", default="", help="Name of the user created.")
+    @click.option("--username", default="", help="User name of the user created (default: the e-mail's local part).")
+    @click.option("--revoke", is_flag=True, help="Take the operator role back.")
+    def platform_operator(email: str, create: bool, name: str, username: str, revoke: bool) -> None:
+        """Gives the platform operator role (Platform > ...) to the user with this e-mail (docs/decisions/0038)."""
+        extra = None
+        if create and not revoke:
+            password = click.prompt("Password of the new user", hide_input=True, confirmation_prompt=True)
+            extra = {"name": name, "username": username, "password": password}
+        try:
+            done = make_operator(email, extra, revoke=revoke)
+        except (ValueError, AppError) as e:
+            raise click.ClickException(str(e) if isinstance(e, ValueError) else f"{e.code} {e.field or ''}") from None
+        verb = "is no longer" if revoke else "is now"
+        made = " (created)" if done["created"] else ""
+        click.echo(f"{done['username']}{made} of account {done['account_id']} {verb} a platform operator")
+
+
 def register(app: Flask, c: Container) -> None:
     from powererp.modules.audit import client_ip
 
@@ -375,9 +611,20 @@ def register(app: Flask, c: Container) -> None:
     def failures(ip: str, since) -> int:
         return trail.count_since(FAILURE_EVENTS, ip, since)
 
+    def optional(name: str) -> Any:
+        return c.get(name) if name in c else None
+
+    def limits(account_id: int, key: str) -> int | None:
+        fn: Callable[[int, str], int | None] | None = optional("limits")
+        return fn(account_id, key) if fn is not None and config.is_saas() else None  # single tenancy: no limit
+
+    mailer = c.register("mail", mail_core.MailService(settings.get_setting))
+    c.register("me_parts", [])
     repo = c.register("user_repository", UserRepository())
-    auth = c.register("auth", AuthService(repo, security, failures, client_ip))
-    users = c.register("users", UserService(repo))
+    auth = c.register(
+        "auth", AuthService(repo, security, failures, client_ip, mailer=mailer, links=public_page, optional=optional)
+    )
+    users = c.register("users", UserService(repo, limits, mailer, public_page, current_username))
     roles = c.register("roles", RoleService(current_username))
     routes_only = app.config.get("ROUTES_ONLY")  # factory.routes_app: the routes only, no database
     app.config.update(
@@ -391,9 +638,17 @@ def register(app: Flask, c: Container) -> None:
     )
     if not routes_only:
         auth.ensure_admin()
+        try:
+            mailer.purge_log()  # mail_log is kept 90 days
+        except Exception:
+            logger.exception("PowerERP: purge of the mail log failed")
     if powerware_open():
         logger.warning("PowerERP: ERP_POWERWARE_OPEN=1, no ERP_API_KEY: /cgi-bin/ is open to anyone")
+    if config.is_saas() and os.environ.get("ERP_API_KEY"):
+        logger.warning("PowerERP: ERP_API_KEY is refused with ERP_TENANCY=saas: use an Agent Key (scope services)")
     app.before_request(guard)
-    # registered before the commit hook of powererp.database.init_app, so it runs after the commit
+    # registered before the commit hook of powererp.database.init_app, so they run after the commit
     app.after_request(_apply_new_session)
+    mail_core.init_app(app, mailer)
+    _cli(app)
     app.register_blueprint(_blueprint(auth, users, roles))

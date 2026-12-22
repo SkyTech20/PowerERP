@@ -10,6 +10,7 @@ import { bindHelpUi } from "./helpui.js";
 import { paintIcons } from "./icons.js";
 import { enterApp, setLang, setLangPicked, showLogin } from "./login.js";
 import { applyStaticI18n, bindShell } from "./menu.js";
+import "./policygate.js"; // the "accept the new version" page on 403 policy_acceptance_required (decision 0038 §4b)
 import { route } from "./router.js";
 import { user } from "./state.js";
 import { bindTheme } from "./theme.js";

@@ -1,0 +1,9 @@
+Subject: $account : vos données seront supprimées le $date
+
+Bonjour,
+
+Le compte $account n'a plus de forfait actif. Ses données seront supprimées définitivement le $date (dans $days jours).
+
+Avant cette date, vous pouvez exporter vos données (Mon forfait > Exporter) ou choisir un forfait pour continuer : $link
+
+$product

@@ -228,11 +228,12 @@ def _blueprint(lifecycle: DataLifecycle, dashboard: DashboardRegistry, lookups: 
 
     @bp.route("/api/summary")
     def summary():
-        """The figures of the screens the user's role may view."""
+        """The figures of the screens the user's role may view, of the modules the account's plans open (SaaS)."""
+        from powererp.core.entitlements import caller_readable
         from powererp.core.permissions import dashboard_for
         from powererp.core.security import current_can
 
-        return jsonify(dashboard_for(dashboard.summary(), current_can))
+        return jsonify(dashboard_for(dashboard.summary(), current_can, caller_readable()))
 
     @bp.route("/api/lookups/<kind>")
     def lookup(kind):
