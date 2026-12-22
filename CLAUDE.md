@@ -30,8 +30,8 @@ checks in `CONTRIBUTING.md`. If the user says to do it directly, without the tea
 
 1. **Context first.** Before planning, check the project memory with `memory_briefing` and, if the topic
    came up before, `memory_query` (e.g. "decision stock movements"). Read `docs/decisions/` too.
-2. **Plan.** Split into tasks and say which agent does each one. For anything bigger than a small fix,
-   show the plan to the user before starting.
+2. **Plan.** Split into tasks and say which agent does each one and **which tasks can run in parallel**
+   (see "Parallel work"). For anything bigger than a small fix, show the plan to the user before starting.
 3. **Build.** Delegate. Subagents do not see this conversation: put in each prompt the task, the files
    involved and the decisions from step 1 that apply.
 4. **Review.** All code goes through `code-reviewer`; every delivery goes through `reality-checker`.
@@ -40,6 +40,42 @@ checks in `CONTRIBUTING.md`. If the user says to do it directly, without the tea
 6. **Ship.** When `reality-checker` says READY, tell the user what to test by hand and ask:
    "Commit and open the PR?". Only after a yes (or if the request already asked for the PR), call
    `powererp-git` with the exact list of files of the task and the decision files. Give the user the PR link.
+
+## Parallel work
+
+Run work in parallel whenever it is independent; waiting for one agent to finish before starting an
+unrelated one only makes the user wait.
+
+- **Independent tasks run at the same time.** Tasks that touch different areas (different services,
+  routes, screens, `i18n-<area>.js` files) are delegated in one message, each agent with
+  `isolation: "worktree"` so they never edit the same working tree. A worktree starts from the last
+  commit: work the orchestrator has not committed yet is not in it, so start parallel agents from a clean tree
+  or tell them what is missing.
+- **Bringing the worktrees together.** Agents in a worktree do not commit (the no-commit rule below still
+  holds). When an agent is done, the orchestrator copies its changes into the main working tree
+  (`git -C <worktree> diff HEAD | git apply`, plus the new untracked files it lists), then removes the
+  worktree with `git worktree remove <worktree>` and deletes its branch.
+- **Worktrees have no `.venv`, `.env` or gitignored data.** An agent that runs ruff, black, mypy or pytest
+  inside its worktree uses the main tree's interpreter: `../../../.venv/Scripts/python -m pytest -n auto`
+  (the worktree is in `.claude/worktrees/<name>/`). `pytest -n auto` is safe: each run and worker has its
+  own database.
+- **Shared files have one owner.** When several tasks need the same file (`static/js/routes.js` `MENU`,
+  `static/index.html`, `static/i18n.js`, `powererp/models/__init__.py`, ...), one agent changes it, or the
+  orchestrator adds those lines after the others finish. Say who owns each shared file in the plan.
+- **Numbers are handed out in the plan.** Migration revisions (`0044`, `0045`, ...) and decision files
+  (`docs/decisions/NNNN-...`) are numbered by hand, so two agents would pick the same number. The plan gives
+  each task its numbers; parallel migrations all keep the current head as `down_revision`, which makes
+  them separate heads. Add `alembic merge heads` as soon as they are brought together, **before** running the
+  checks: the tests need a single head.
+- **Dependent tasks wait.** A screen waits for the API it calls only if the contract is not written yet:
+  write the contract (path, method, fields, example JSON, errors) in the plan and both sides start together.
+- **Review in parallel.** `code-reviewer` reviews each task in its worktree as soon as it is done, without
+  waiting for the others. `reality-checker` runs once on the main tree after everything is brought together,
+  because that is where conflicts, migration heads and shared files show up. With a single task, both run at
+  the same time.
+- **Big batches.** With more than 3 independent tasks, propose a Workflow (one script that spreads the
+  tasks over several agents) and say roughly how many agents it would start; run it only after the user
+  says yes, or when the request itself says "use a workflow".
 
 ## Shared decisions
 
