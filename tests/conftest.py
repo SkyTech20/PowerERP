@@ -636,10 +636,15 @@ _FINGERPRINT_SQL = {}
 
 
 def company_fingerprint(company_id, account_id=None):
-    """{table: md5 of its rows} of a company (tables with a company_id and their child tables) and, with account_id,
-    of that account's row, companies, users and their companies, roles, Agent Keys, subscriptions and policy
-    acceptances: compare it before and after a call to show the call changed none
-    of that company's rows. One statement (built once per run)."""
+    """{key: md5 of its rows} of a company (tables with a company_id and their child tables, key: the table) and, with
+    account_id, of that account's row, companies, users and their companies, roles, Agent Keys, subscriptions and policy
+    acceptances (key: "<table> (account)"): compare it before and after a call to show the call changed none
+    of that company's rows. One statement (built once per run).
+
+    Every part has a key of its own: a table with a company_id that is also read by account (user_companies,
+    agent_keys, account_subscriptions since migration 0052...) gives two rows, and one key for both let dict() keep
+    whichever row the UNION ALL returned last, an order PostgreSQL does not keep from one execution to the next: an
+    unchanged table then looked changed (test_fingerprint_keys_are_unique)."""
     from sqlalchemy import MetaData
 
     from powererp import database
@@ -649,7 +654,7 @@ def company_fingerprint(company_id, account_id=None):
         meta = MetaData()
         meta.reflect(database.engine)
         digest = (
-            "SELECT '{0}' AS t, md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) AS h FROM {0} x WHERE {1}"
+            "SELECT '{2}' AS t, md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) AS h FROM {0} x WHERE {1}"
         )
         parts = [
             digest.format(
@@ -659,12 +664,13 @@ def company_fingerprint(company_id, account_id=None):
                     if parent is None
                     else f"parent_id IN (SELECT id FROM {parent.name} WHERE company_id = :c)"
                 ),
+                t.name,
             )
             for t, parent in _company_tables(meta)
         ]
         if key:
             parts += [
-                digest.format(n, "account_id = :a")
+                digest.format(n, "account_id = :a", f"{n} (account)")
                 for n in (
                     "users",
                     "roles",
@@ -677,10 +683,13 @@ def company_fingerprint(company_id, account_id=None):
                     "policy_acceptances",
                 )
             ]
-            parts.append(digest.format("accounts", "id = :a"))
+            parts.append(digest.format("accounts", "id = :a", "accounts (account)"))
         _FINGERPRINT_SQL[key] = " UNION ALL ".join(parts)
     with database.engine.connect() as con:
-        return dict(con.execute(text(_FINGERPRINT_SQL[key]), {"c": company_id, "a": account_id}).all())
+        rows = con.execute(text(_FINGERPRINT_SQL[key]), {"c": company_id, "a": account_id}).all()
+    out = dict(rows)
+    assert len(out) == len(rows), "company_fingerprint: two parts share a key"
+    return out
 
 
 def _mark(con, meta, company_id, mark):
@@ -894,7 +903,21 @@ def agent_b(app, tenants):
 #   @pytest.mark.unscoped_sql: a test that runs a platform job on purpose.
 
 UNSCOPED_TABLES = frozenset(
-    {"branches", "user_companies", "user_branches", "agent_keys", "audit_log", "mail_log", "account_exports"}
+    {
+        "branches",
+        "user_companies",
+        "user_branches",
+        "agent_keys",
+        "audit_log",
+        "mail_log",
+        "account_exports",
+        # SaaS v2 (docs/decisions/0040, migration 0052): account / platform billing tables with a nullable company_id,
+        # read per account (the legacy subscriptions of 0038, My plan, the operator) or before the company is known
+        # (the webhook inbox); not under RLS
+        "account_subscriptions",
+        "subscription_events",
+        "billing_events",
+    }
 )
 UNSCOPED_CALLERS: dict[str, str] = {
     "powererp/core/outbox.py:_next_due": "the outbox dispatcher: a platform job over every company (decision 0042)",

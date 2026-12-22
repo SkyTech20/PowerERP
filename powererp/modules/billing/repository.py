@@ -2,6 +2,10 @@
 
 Platform tables (plans, plan_modules, plan_limits, plan_prices) have no company; the subscriptions and their events
 belong to an account (account_id), read by the account itself (My plan) or by the platform operator.
+
+SaaS v2 (docs/decisions/0040, migration 0052): these 0038 reads see only the legacy rows (kind legacy, their events
+without a company) and, in the plan list, not the ranked v2 tiers (FREE...): the per-company tiers, trials and their
+events are read by the capability service (task T4) and the v2 console (T11).
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from powererp.models import (
 
 Row = dict[str, Any]
 LIVE = ("active", "past_due", "suspended")
+LEGACY = AccountSubscription.kind == "legacy"  # the 0038 subscriptions (see the top)
 
 
 def _rows(result: Iterable[Any]) -> list[Row]:
@@ -44,9 +49,12 @@ class BillingRepository:
 
     # ------------------------------------------------------------ plans
     def plans(self, ids: Iterable[int] | None = None) -> list[Row]:
-        """Every plan (or those of `ids`) with "modules", "limits" and "prices", by sort then code."""
+        """Every 0038 plan (or those of `ids`) with "modules", "limits" and recurring "prices", by sort then code.
+
+        Only the 0038 plans (kind tier without a tier_rank) and their recurring prices: the v2 tiers, add-ons, packs,
+        onboarding and enterprise plans and the one-time prices (0040) are not sold by the 0038 flow."""
         s = self._s()
-        q = select(Plan.__table__).order_by(Plan.sort, Plan.code)
+        q = select(Plan.__table__).where(Plan.kind == "tier", Plan.tier_rank.is_(None)).order_by(Plan.sort, Plan.code)
         if ids is not None:
             q = q.where(Plan.id.in_(list(ids)))
         plans = _rows(s.execute(q))
@@ -61,7 +69,9 @@ class BillingRepository:
             by_id[lim.plan_id]["limits"][lim.key] = int(lim.value)
         for r in _rows(
             s.execute(
-                select(PlanPrice.__table__).where(PlanPrice.plan_id.in_(by_id)).order_by(PlanPrice.sort, PlanPrice.id)
+                select(PlanPrice.__table__)
+                .where(PlanPrice.plan_id.in_(by_id), PlanPrice.billing == "recurring")
+                .order_by(PlanPrice.sort, PlanPrice.id)
             )
         ):
             by_id[r["plan_id"]]["prices"].append(r)
@@ -157,7 +167,7 @@ class BillingRepository:
         return _rows(
             self._s().execute(
                 select(AccountSubscription.__table__)
-                .where(AccountSubscription.account_id == account_id)
+                .where(AccountSubscription.account_id == account_id, LEGACY)
                 .order_by(AccountSubscription.created_at.desc(), AccountSubscription.id.desc())
             )
         )
@@ -167,13 +177,13 @@ class BillingRepository:
             return {}
         rows = self._s().execute(
             select(AccountSubscription.account_id, func.count())
-            .where(AccountSubscription.account_id.in_(account_ids), AccountSubscription.status.in_(LIVE))
+            .where(AccountSubscription.account_id.in_(account_ids), AccountSubscription.status.in_(LIVE), LEGACY)
             .group_by(AccountSubscription.account_id)
         )
         return {int(a): int(n) for a, n in rows}
 
     def subscription(self, sub_id: int, lock: bool = False) -> Row | None:
-        q = select(AccountSubscription.__table__).where(AccountSubscription.id == sub_id)
+        q = select(AccountSubscription.__table__).where(AccountSubscription.id == sub_id, LEGACY)
         if lock:
             q = q.with_for_update()
         row = self._s().execute(q).first()
@@ -187,6 +197,7 @@ class BillingRepository:
                     AccountSubscription.account_id == account_id,
                     AccountSubscription.plan_id == plan_id,
                     AccountSubscription.status.in_(LIVE),
+                    LEGACY,
                 )
             )
             .first()
@@ -213,6 +224,7 @@ class BillingRepository:
             self._s().execute(
                 select(AccountSubscription.__table__)
                 .where(
+                    LEGACY,
                     AccountSubscription.status.in_(("active", "past_due")),
                     AccountSubscription.current_period_end.is_not(None),
                     AccountSubscription.current_period_end < now,
@@ -231,7 +243,7 @@ class BillingRepository:
         return _rows(
             self._s().execute(
                 select(SubscriptionEvent.__table__)
-                .where(SubscriptionEvent.account_id == account_id)
+                .where(SubscriptionEvent.account_id == account_id, SubscriptionEvent.company_id.is_(None))
                 .order_by(SubscriptionEvent.at.desc(), SubscriptionEvent.id.desc())
                 .limit(limit)
             )

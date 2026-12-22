@@ -213,6 +213,7 @@ ROUTES = {
     "/api/roles": R(body={"cCode": "R1", "cDescFR": "x", "cDescEN": "x"}),
     "/api/roles/<code>": R({"code": Attr("USER", ONLY)}, body={"cDescFR": "x"}),
     "/api/roles/<code>/history": R({"code": Attr("USER", ONLY)}),
+    "/api/v1/roles/presets": R(),
     "/api/admin/agent-keys": R(body={"name": "robot-x"}),
     "/api/admin/agent-keys/<int:key_id>/activity": R({"key_id": Attr("key_a_id", "key_b_id")}),
     "/api/admin/agent-keys/<int:key_id>/revoke": R({"key_id": Attr("key_a_id", "key_b_id")}),
@@ -259,10 +260,18 @@ ROUTES = {
     "/api/products/<path:key>": R({"key": Row("products", "code")}),
     "/api/products/<code>/recipe": R({"code": Row("recipes", "product")}),
     "/api/products/unit-check": R(body={"cCode": ONLY}),
+    # catalog v2 (decision 0041 §3): attributes of the variants, the variants of a template, a product by its barcode
+    "/api/item-attributes": R(body={"cCode": ONLY, "cDescFR": "x"}),
+    "/api/item-attributes/<path:key>": R({"key": Row("item_attributes", "code")}),
+    "/api/v1/items/<path:code>/variants": R({"code": Row("products", "code")}, body={"attributes": {"SIZE": []}}),
+    "/api/v1/items/by-barcode/<path:code>": R({"code": Lit("4006381333931")}),
     "/api/suppliers": R(body={"cCode": ONLY}),
     "/api/suppliers/<code>": R({"code": Row("suppliers", "code")}),
     "/api/customers": R(body={"cCode": ONLY}),
     "/api/customers/<path:key>": R({"key": Row("customers", "code")}),
+    # customers v2: the duplicates of B's names / e-mails are never A's, the next code is A's sequence
+    "/api/v1/customers/duplicates": R(query={"name": "ZQXB customer", "email": "ap@zqxb.example"}),
+    "/api/v1/customers/next-code": R(),
     "/api/price-lists": R(body={"cCode": ONLY}),
     "/api/price-lists/<path:key>": R({"key": Row("price_lists", "code")}),
     "/api/pricing": R(
@@ -281,6 +290,11 @@ ROUTES = {
     "/api/tax-groups": R(body={"cCode": ONLY}),
     "/api/tax-groups/<path:key>": R({"key": Row("tax_groups", "code")}),
     "/api/tax-groups/<code>/calc": R({"code": Row("tax_groups", "code")}, query={"amount": "100"}),
+    # ---- the money masters of Sales v2 (decision 0041 §7): routes under /api/v1 only
+    "/api/v1/currencies": R(body={"cCode": "ZZA", "cDescFR": ONLY}),
+    "/api/v1/currencies/<path:key>": R({"key": Row("currencies", "code")}),
+    "/api/v1/payment-terms": R(body={"cCode": ONLY}),
+    "/api/v1/payment-terms/<path:key>": R({"key": Row("payment_terms", "code")}),
     # ---- inventory
     "/api/warehouses": R(body={"cCode": ONLY}),
     "/api/warehouses/<path:key>": R({"key": Row("warehouses", "code")}),
@@ -404,6 +418,41 @@ ROUTES = {
     "/api/traceability/export": R(
         query={"product": Row("lot_status", "product"), "lot": Row("lot_status", "lot")}, b_get=(200, 422, 404)
     ),
+    # ---- CRM and activities (wave V2): the two-tenant set has no CRM rows yet (tests/conftest.py ONLY_KEYS, task
+    # S1): the keyed calls use a key no company has; tests/test_crm.py covers the rules
+    "/api/v1/crm/leads": R(body={"cName": ONLY}),
+    "/api/v1/crm/leads/<int:no>": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}, body={"cName": "x"}),
+    "/api/v1/crm/leads/<int:no>/activities": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}, body={"cSummary": "x"}),
+    "/api/v1/crm/leads/<int:no>/convert": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
+    "/api/v1/crm/leads/<int:no>/lose": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}, body={"cLostReason": "x"}),
+    "/api/v1/crm/leads/<int:no>/messages": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}, body={"cBody": "x"}),
+    "/api/v1/crm/leads/<int:no>/restore": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
+    "/api/v1/crm/leads/<int:no>/stage": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}, body={"cStage": "x"}),
+    "/api/v1/crm/leads/<int:no>/timeline": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
+    "/api/v1/crm/leads/<int:no>/win": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
+    "/api/v1/crm/pipeline": R(),
+    "/api/v1/crm/reports/won": R(),
+    "/api/v1/crm/teams": R(body={"cCode": ONLY}),
+    "/api/v1/crm/teams/<path:key>": R({"key": Row("crm_teams", "code")}),
+    "/api/v1/crm/stages": R(body={"cCode": ONLY}),
+    "/api/v1/crm/stages/<path:key>": R({"key": Row("crm_stages", "code")}),
+    "/api/v1/crm/tags": R(body={"cCode": ONLY}),
+    "/api/v1/crm/tags/<path:key>": R({"key": Row("crm_tags", "code")}),
+    "/api/v1/crm/lost-reasons": R(body={"cCode": ONLY}),
+    "/api/v1/crm/lost-reasons/<path:key>": R({"key": Row("crm_lost_reasons", "code")}),
+    "/api/v1/utm/sources": R(body={"cCode": ONLY}),
+    "/api/v1/utm/sources/<path:key>": R({"key": Row("utm_sources", "code")}),
+    "/api/v1/utm/mediums": R(body={"cCode": ONLY}),
+    "/api/v1/utm/mediums/<path:key>": R({"key": Row("utm_mediums", "code")}),
+    "/api/v1/utm/campaigns": R(body={"cCode": ONLY}),
+    "/api/v1/utm/campaigns/<path:key>": R({"key": Row("utm_campaigns", "code")}),
+    "/api/v1/activity-types": R(body={"cCode": ONLY}),
+    "/api/v1/activity-types/<path:key>": R({"key": Row("activity_types", "code")}),
+    "/api/v1/activities": R(query={"user": "*"}),
+    "/api/v1/activities/reminders": R(),
+    "/api/v1/activities/<int:activity_id>": R({"activity_id": Id("activities")}, body={"cSummary": "x"}),
+    "/api/v1/activities/<int:activity_id>/cancel": R({"activity_id": Id("activities")}),
+    "/api/v1/activities/<int:activity_id>/done": R({"activity_id": Id("activities")}),
     # ---- reports
     "/api/kpi/scor": R(query={"from": "2026-01-01", "to": "2026-12-31"}),
     # ---- PowerWARE feeds (SkyAI): the API key / an Agent Key
@@ -588,6 +637,26 @@ def test_writes_change_nothing_of_another_tenant(app, request, mode, rule):
         after = company_fingerprint(tenants.b.company_id, tenants.b.account_id)
         changed = sorted(t for t in before if before[t] != after[t])
         assert not changed, f"{name} {method} {url} changed rows of account B: {changed}"
+
+
+def test_fingerprint_keys_are_unique(tenants):
+    """The fingerprint of the sweep does not depend on the order of its rows. account_subscriptions has a company_id
+    since migration 0052 and is also read by account: with one key for both parts, dict() kept whichever row came
+    last, and the sweep failed now and then on an unchanged table (no write: the rows were the same)."""
+    import conftest
+    from sqlalchemy import text
+
+    give_plan(tenants.b.account_id)
+    company_fingerprint(tenants.b.company_id, tenants.b.account_id)  # builds the statement
+    with database.engine.connect() as con:
+        rows = con.execute(
+            text(conftest._FINGERPRINT_SQL[True]), {"c": tenants.b.company_id, "a": tenants.b.account_id}
+        ).all()
+    keys = [t for t, _h in rows]
+    assert sorted(k for k in set(keys) if keys.count(k) > 1) == []
+    assert {"account_subscriptions", "account_subscriptions (account)"} <= set(keys)
+    assert dict(rows) == dict(reversed(rows))  # any order of the rows gives the same fingerprint
+    assert company_fingerprint(tenants.b.company_id, tenants.b.account_id) == dict(rows)
 
 
 @pytest.mark.parametrize("mode", MODES)

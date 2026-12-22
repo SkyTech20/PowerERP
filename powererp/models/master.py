@@ -48,7 +48,9 @@ _OVERRIDES = {
     "cGLRecoverable": "gl_recoverable",
     "cGroup": "reason_group",  # "group" is an SQL keyword
     "lDefault": "is_default",  # "default" too
+    "lPrimary": "is_primary",  # "primary" too
     "cClass": "item_class",  # "class" too
+    "lTemplate": "is_template",  # cTemplate is "template"
 }
 
 
@@ -194,10 +196,13 @@ SPECS = {
             "products",
             S.PRODUCT,
             order=("cCode",),
-            extra={"dAvgCost": "d", "dLastCost": "d"},
+            # cCombinationKey: the sorted "attr=value" list of a variant (set by the service, decision 0041 §3)
+            extra={"dAvgCost": "d", "dLastCost": "d", "cCombinationKey": "s"},
             line_schema=S.PRODUCT_SUPPLIER,
-            children={"conversions": S.PRODUCT_UOM},
+            children={"conversions": S.PRODUCT_UOM, "variant_values": S.PRODUCT_VARIANT_VALUE},
         ),
+        # the attributes of the variants and their values (decision 0041 §3, migration 0055)
+        TableSpec("item_attributes", S.ITEM_ATTRIBUTE, order=("cCode",), children={"values": S.ITEM_ATTRIBUTE_VALUE}),
         TableSpec("warehouses", S.WAREHOUSE, order=("cCode",), branch=True),
         TableSpec("locations", S.LOCATION, keys=("cWarehouse", "cCode"), order=("cWarehouse", "iPickSeq", "cCode")),
         # ---- stock (R3)
@@ -231,6 +236,26 @@ SPECS = {
         ),
     )
 }
+
+
+# products (migration 0055, decision 0041 §3): a barcode is unique in its company, and so is a combination of values
+# of the variants of one template (plain columns: the service writes the template's code as it is written)
+_products = SPECS["products"].table
+Index(
+    "uq_products_upc",
+    _products.c.company_id,
+    _products.c.upc,
+    unique=True,
+    postgresql_where=_products.c.upc != "",
+)
+Index(
+    "uq_products_variant",
+    _products.c.company_id,
+    _products.c.template,
+    _products.c.combination_key,
+    unique=True,
+    postgresql_where=_products.c.template != "",
+)
 
 
 def register_specs(*specs: TableSpec) -> None:

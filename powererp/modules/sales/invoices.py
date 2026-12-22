@@ -8,8 +8,13 @@ What a draft is calculated from (calc(), on every save and by POST /api/sales-in
 - each line: an empty price or discount takes the customer's (PriceResolver, V2: price list, category, customer
   discount); a price typed by hand is kept (source "manual"); net price = price x (1 - discount %), never below
   the minimum price of the product; amount = quantity x net price, to the cent;
-- the taxes are calculated on the total of the lines of each tax group (TaxCalculator: GST, QST, HST...), at the
-  date of the invoice.
+- the taxes of each line are calculated on its amount and rounded half up, then summed per tax group and code
+  (decision 0041 §7.2, calc.py; the rates of TaxCalculator: GST, QST, HST...), at the date of the invoice; amounts
+  are rounded to the decimals of the invoice's currency (cCurrency: the customer's when it has one, else the
+  company's; a credit note takes its invoice's).
+- the version (iVersion, decision 0041 §11): 1 when created, + 1 on each save and on the posting; a change sent with
+  another version (body iVersion or If-Match) is 409 stale_version (core/versioning.py). Posting stores the due date
+  (dDueDate) from the payment term (money.py).
 
 Posting (V4, post()): everything is checked first (check(): the same calculation, then the stock), and nothing
 moves while one problem is left. Then, in one transaction:
@@ -57,11 +62,14 @@ from decimal import Decimal
 from typing import Any
 
 from powererp import schemas as S
+from powererp.core import versioning
 from powererp.core.errors import AppError, NotFound
 from powererp.core.values import amount, now, number, quantity, round_half_up, text, to_decimal, today, unit_cost
 from powererp.modules.common.forms import RecordForm, Row
 from powererp.modules.common.registry import ReferenceRegistry
 from powererp.modules.inventory.picking import location_usable, pick_order, received_dates, shortage_code
+
+from . import calc
 
 DRAFT_SEQUENCE = "SALES_INVOICE_DRAFT"
 INVOICE_SEQUENCE = "SALES_INVOICE"
@@ -71,6 +79,7 @@ CREDIT_PREFIX = "NC-"
 BRANCH_PREFIXED = r"(?:[A-Z0-9]{1,6}-)?"
 EPS = 1e-9
 CENT = Decimal("0.01")
+MONEY_DECIMALS = calc.DEFAULT_DECIMALS  # (inside the class, `calc` is the method)
 ZERO = Decimal(0)
 Rows = list[Row]
 # what the snapshot of a posted invoice keeps (printing.context reads these)
@@ -87,7 +96,7 @@ def number_of(no: Any, lead: str = "") -> int | None:
 
 
 def _net(price: Any, discount: Any) -> Decimal:
-    return to_decimal(price) * (1 - to_decimal(discount) / 100)
+    return calc.net_price(price, discount)
 
 
 class SalesInvoiceService:
@@ -175,6 +184,9 @@ class SalesInvoiceService:
                 "cInvoiceNo": "",
                 "cCustomerName": "",
                 "cTaxGroup": "",
+                "cCurrency": "",
+                "dDueDate": "",
+                "iVersion": 0,
                 "dSubTotal": "0.00",
                 "dDiscountTotal": "0.00",
                 "dTaxTotal": "0.00",
@@ -237,48 +249,67 @@ class SalesInvoiceService:
             check(rows)
 
     def _totals(self, inv: Row, tax_date: str, strict: bool, credit: tuple[Row, Row] | None = None) -> Row:
-        """The taxes on the total of the lines of each tax group (at tax_date), the totals (Decimal)."""
-        bases: dict[str, Decimal] = {}
-        gross = ZERO
-        for ln in inv.get("lines", []):
-            gross += to_decimal(ln["dQty"]) * to_decimal(ln["dPrice"])
-            if ln["cTaxGroup"]:
-                bases[ln["cTaxGroup"]] = bases.get(ln["cTaxGroup"], ZERO) + to_decimal(ln["dAmount"])
-        sub = sum((to_decimal(ln["dAmount"]) for ln in inv.get("lines", [])), ZERO)
-        taxes: list[Row] = []
+        """The taxes of each line rounded, summed per tax group and code (at tax_date; calc.py, decision 0041 §7.2),
+        and the totals, to the decimals of the invoice's currency."""
+        decimals = self._decimals(inv)
         warnings: list[str] = []
-        for code in sorted(bases):
-            result = self.refs["tax_calculator"].calc(code, bases[code], tax_date, strict=strict)
-            if result is None:  # the group of a line no longer exists: never "no tax" silently
+        rates: dict[str, list[calc.TaxRate]] = {}
+        for code in sorted({ln["cTaxGroup"] for ln in inv.get("lines", []) if ln["cTaxGroup"]}):
+            found = self.refs["tax_calculator"].rates(code, tax_date, strict=strict)
+            if found is None:  # the group of a line no longer exists: never "no tax" silently
                 if strict:
                     raise AppError("no_tax_rate", "lines", detail=f"{code}: unknown tax group")
                 warnings.append(f"{code}: unknown tax group")
+                rates[code] = []
                 continue
-            warnings += result.get("warnings", [])
-            for tx in result.get("taxes", []):
-                taxes.append(
-                    {
-                        "cTaxGroup": code,
-                        "cTaxCode": tx["cTaxCode"],
-                        "cKind": tx["cKind"],
-                        "dRate": tx["dRate"],
-                        "dBase": tx["dBase"],
-                        "dTax": tx["dTax"],
-                    }
-                )
+            warnings += found.get("warnings", [])
+            rates[code] = [calc.TaxRate.of(r) for r in found["rates"]]
+        totals = calc.document_totals(
+            (calc.CalcLine(ln["dQty"], ln["dPrice"], ln["dAmount"], ln["cTaxGroup"]) for ln in inv.get("lines", [])),
+            rates.__getitem__,
+            decimals,
+        )
+        taxes: list[Row] = [
+            {
+                "cTaxGroup": t.group,
+                "cTaxCode": t.code,
+                "cKind": t.kind,
+                "dRate": quantity(t.rate),
+                "dBase": calc.money_text(t.base, decimals),
+                "dTax": calc.money_text(t.tax, decimals),
+            }
+            for t in totals.taxes
+        ]
         if credit is not None:
-            self._tax_remainders(taxes, bases, *credit)
+            self._tax_remainders(taxes, totals.bases, *credit, decimals=decimals)
         tax_total = sum((to_decimal(tx["dTax"]) for tx in taxes), ZERO)
         inv["taxes"] = taxes
-        inv["dSubTotal"] = amount(sub)
-        inv["dDiscountTotal"] = amount(gross - sub)
-        inv["dTaxTotal"] = amount(tax_total)
-        inv["dTotal"] = amount(sub + tax_total)
+        inv["dSubTotal"] = calc.money_text(totals.sub_total, decimals)
+        inv["dDiscountTotal"] = calc.money_text(totals.discount_total, decimals)
+        inv["dTaxTotal"] = calc.money_text(tax_total, decimals)
+        inv["dTotal"] = calc.money_text(totals.sub_total + tax_total, decimals)
         if strict:
             inv.pop("warnings", None)
         else:
             inv["warnings"] = warnings
         return inv
+
+    # ---------------------------------------------------------- money (decision 0041 §7)
+    def _company_currency(self) -> str:
+        fn = self.refs.get("company_currency")
+        return (text(fn()) if fn is not None else "").upper() or "CAD"
+
+    def _decimals(self, inv: Row) -> int:
+        """The decimals of an amount in the invoice's currency (2 when it has none, or without the currencies)."""
+        fn = self.refs.get("currency_decimals")
+        code = text(inv.get("cCurrency"))
+        return int(fn(code)) if fn is not None and code else calc.DEFAULT_DECIMALS
+
+    def _due_date(self, inv: Row) -> str:
+        """The due date of a posted invoice: from its payment term (money.PaymentTermService), else its date."""
+        terms = self.refs.get("payment_terms")
+        day = text(inv.get("dDate"))[:10]
+        return str(terms.due_date(inv.get("cTermCode"), day)) if terms is not None else day
 
     def _header(self, inv: Row) -> Row:
         code = text(inv["cCustomer"])
@@ -311,6 +342,8 @@ class SalesInvoiceService:
             raise AppError("invalid_choice", "cLang")
         if changed or not inv["cTermCode"]:
             inv["cTermCode"], inv["cTermDesc"] = customer.get("cTermCode", ""), customer.get("cTermDesc", "")
+        if changed or not text(inv.get("cCurrency")):  # the customer's at creation, copied (decision 0041 §7.1)
+            inv["cCurrency"] = text(customer.get("cCurrency")).upper() or self._company_currency()
         return dict(customer)
 
     def _line(
@@ -354,7 +387,10 @@ class SalesInvoiceService:
         if text(p["dMinPrice"]) and net < to_decimal(p["dMinPrice"]):
             raise AppError("below_min_price", "lines", detail=f"{where}: {unit_cost(net)} < {p['dMinPrice']}")
         ln["dNetPrice"] = unit_cost(net)
-        ln["dAmount"] = amount(to_decimal(ln["dQty"]) * net)
+        decimals = self._decimals(inv)
+        ln["dAmount"] = calc.money_text(
+            calc.line_amount(ln["dQty"], ln["dPrice"], ln["dDiscountPct"], decimals), decimals
+        )
         ln["cTaxGroup"] = self._line_tax_group(inv, prod, invoice_taxable)
 
     def _line_tax_group(self, inv: Row, prod: Row, invoice_taxable: bool) -> str:
@@ -406,6 +442,7 @@ class SalesInvoiceService:
             raise AppError("unknown_ref", "cOrigInvoice")
         for f in ("cCustomer", "cCustomerName", "cShipTo", "cWarehouse", "cLang", "cTaxGroup", "cCustomerPO"):
             inv[f] = orig[f]
+        inv["cCurrency"] = text(orig.get("cCurrency")).upper() or self._company_currency()
         inv["cTermCode"], inv["cTermDesc"] = "", ""
         inv["dDate"] = inv["dDate"] or max(today(), text(orig["dDate"])[:10])  # never before the invoice
         if text(inv["dDate"])[:10] < text(orig["dDate"])[:10]:
@@ -459,7 +496,8 @@ class SalesInvoiceService:
                 "above_invoice_price", "lines", detail=f"{where}: {unit_cost(net)} > {unit_cost(invoiced_net)}"
             )
         ln["dNetPrice"] = unit_cost(net)
-        value = round_half_up(qty * net, 2)
+        decimals = self._decimals(inv)
+        value = calc.round_money(qty * net, decimals)
         remaining = (
             to_decimal(ol["dAmount"]) - credited["amount"] - sum((to_decimal(x["dAmount"]) for x in before), ZERO)
         )
@@ -467,14 +505,16 @@ class SalesInvoiceService:
         drift = CENT * (credited["notes"] + len(before) + 1)  # at most half a cent of rounding per credit note
         if qty == left and round_half_up(net, 4) == round_half_up(invoiced_net, 4) and abs(remaining - value) <= drift:
             value = remaining  # the last credit of the line takes what is left of it, to the cent
-        ln["dAmount"] = amount(min(value, remaining))
+        ln["dAmount"] = calc.money_text(min(value, remaining), decimals)
         prod = self.refs["products"].find(ln["cProduct"]) or {}
         if prod and products is not None:
             products[str(prod["cCode"]).upper()] = prod
         ln["lReturn"] = bool(ln.get("lReturn")) and bool(prod.get("lStocked"))
 
     @staticmethod
-    def _tax_remainders(taxes: Rows, bases: dict[str, Decimal], orig: Row, done: Row) -> None:
+    def _tax_remainders(
+        taxes: Rows, bases: dict[str, Decimal], orig: Row, done: Row, decimals: int = MONEY_DECIMALS
+    ) -> None:
         """The credit note that completes the base of a tax group takes what is left of each of its taxes, so the
         credit notes of an invoice add up to the invoice's taxes to the cent."""
         invoiced: dict[str, Decimal] = {}
@@ -491,8 +531,8 @@ class SalesInvoiceService:
             if ot is None:
                 continue
             base_done, tax_done = done["taxes"].get(key, [ZERO, ZERO])
-            tx["dBase"] = amount(to_decimal(ot["dBase"]) - base_done)
-            tx["dTax"] = amount(max(to_decimal(ot["dTax"]) - tax_done, ZERO))
+            tx["dBase"] = calc.money_text(to_decimal(ot["dBase"]) - base_done, decimals)
+            tx["dTax"] = calc.money_text(max(to_decimal(ot["dTax"]) - tax_done, ZERO), decimals)
 
     def credit_from(self, no: int) -> Row:
         """A draft credit note of a posted invoice: every line still creditable, the goods coming back."""
@@ -521,17 +561,25 @@ class SalesInvoiceService:
         inv["iNo"] = self.numbering.next(DRAFT_SEQUENCE)
         inv["cUser"] = self.username()
         inv["dCreated"] = now()
+        inv["iVersion"] = 1
         self.repo.insert(inv)
         return inv
 
-    def update(self, no: int, payload: Row) -> Row:
+    def update(self, no: int, payload: Row, if_match: str | None = None) -> Row:
+        """Save the draft; the version sent (payload iVersion or if_match), if any, must be the stored one."""
+        sent = versioning.expected(payload, if_match)
         current = self.draft(no, lock=True)  # a post running at the same time: wait, then see it posted
+        versioning.check(current, sent)
         inv = self.calc(self._apply(copy.deepcopy(current), payload), shown=self._shown(payload))
+        versioning.bump(inv)
         self.repo.update(inv, [current["iNo"]])
         return inv
 
-    def delete(self, no: int) -> None:
-        self.repo.delete(self.draft(no, lock=True))
+    def delete(self, no: int, if_match: str | None = None) -> None:
+        sent = versioning.expected(None, if_match)
+        current = self.draft(no, lock=True)
+        versioning.check(current, sent)
+        self.repo.delete(current)
 
     # ---------------------------------------------------------- posting (V4)
     def check(self, no: int) -> Row:
@@ -683,14 +731,16 @@ class SalesInvoiceService:
             "dValue": "",
         }
 
-    def post(self, no: int) -> Row:
+    def post(self, no: int, if_match: str | None = None) -> Row:
         """Check everything, then take the stock out and give the invoice its number (see the module's docstring).
         The first problem is the error (422 / 409); nothing has moved then.
 
         Lock order (docs/decisions/0003, 0018): the draft, then (a credit note) the invoice it credits, then the
         products of its lines (stock.lock_products, sorted), then the stock is read; the status and the quantities
         left are checked on what was read locked."""
+        sent = versioning.expected(None, if_match)
         current = self.draft(no, lock=True)
+        versioning.check(current, sent)
         credit = current.get("cType") == "credit"
         if credit:  # two credit notes of one invoice: the second waits, then sees what the first credited
             self.posted_invoice(current["cOrigInvoice"], lock=True)
@@ -749,8 +799,10 @@ class SalesInvoiceService:
                 "dCost": amount(cost),
                 "allocations": result["allocations"],
                 "snapshot": self._snapshot(inv),
+                "dDueDate": "" if credit else self._due_date(inv),
             }
         )
+        versioning.bump(inv)
         self.repo.update(inv, [current["iNo"]])
         return inv
 

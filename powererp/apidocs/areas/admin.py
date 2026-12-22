@@ -220,7 +220,10 @@ def areas() -> list[Area]:
                     "POST /api/roles",
                     "Create a role",
                     "Creates a role. `cCopyFrom` copies the permissions of another role; `permissions` sets them "
-                    "(`screen:action` items of the catalogue). The administrator role is built in.",
+                    "(`screen:action` items of the catalogue); `cPreset` starts from a preset (see *Role presets*: "
+                    "its descriptions, record scope and permissions, unless sent). `cRecordScope` (decision 0039 §5): "
+                    "the sales / CRM records its users see, `own` (default: theirs and the unassigned ones), `team` "
+                    "or `all`. The administrator role is built in (always `all`).",
                     status=201,
                     body=obj(
                         {
@@ -228,6 +231,8 @@ def areas() -> list[Area]:
                             "cDescFR": "string",
                             "cDescEN": "string",
                             "lActive": "boolean",
+                            "cRecordScope": ("own", "team", "all"),
+                            "cPreset": ("rep", "manager", "finance", "marketing", "owner"),
                             "cCopyFrom": "string A role to copy the permissions from.",
                             "permissions": {"type": "array", "items": {"type": "string"}},
                         },
@@ -244,6 +249,9 @@ def areas() -> list[Area]:
                         "422 required/cCode",
                         "422 bad_code/cCode",
                         "422 required/cDescFR",
+                        "422 invalid_choice/cRecordScope",
+                        "422 invalid_choice/cPreset",
+                        "422 invalid_value/cPreset",
                         "400 invalid_body/permissions",
                         "409 duplicate/cCode",
                     ),
@@ -252,13 +260,14 @@ def areas() -> list[Area]:
                 Op(
                     "PUT /api/roles/<code>",
                     "Update a role",
-                    "Changes the descriptions, `lActive` and, when sent, the whole list of `permissions`. Every change "
-                    "is kept in the role's history. The administrator role cannot change.",
+                    "Changes the descriptions, `lActive`, `cRecordScope` and, when sent, the whole list of "
+                    "`permissions`. Every change is kept in the role's history. The administrator role cannot change.",
                     body=obj(
                         {
                             "cDescFR": "string",
                             "cDescEN": "string",
                             "lActive": "boolean",
+                            "cRecordScope": ("own", "team", "all"),
                             "permissions": {"type": "array", "items": {"type": "string"}},
                         }
                     ),
@@ -266,7 +275,12 @@ def areas() -> list[Area]:
                         "cDescEN": "Production supervisor",
                         "permissions": ["prod.orders:view", "prod.orders:release"],
                     },
-                    errors=("422 required/cDescFR", "400 invalid_body/permissions", "409 admin_role"),
+                    errors=(
+                        "422 required/cDescFR",
+                        "422 invalid_choice/cRecordScope",
+                        "400 invalid_body/permissions",
+                        "409 admin_role",
+                    ),
                 ),
                 Op(
                     "DELETE /api/roles/<code>",
@@ -275,6 +289,23 @@ def areas() -> list[Area]:
                     errors=("409 admin_role", "409 in_use"),
                 ),
                 Op("GET /api/roles/<code>/history", "Role history", "The changes of a role, newest first."),
+                Op(
+                    "GET /api/v1/roles/presets",
+                    "Role presets",
+                    "The starting points of the sales roles (decision 0041 §12.2): sales representative (`own`), "
+                    "manager (`team`), finance, marketing and owner (`all`), each with its record scope and "
+                    "permissions. `POST /api/roles` with `cPreset` creates a role from one; it is then edited like "
+                    "any other role.",
+                    response=[
+                        {
+                            "cPreset": "rep",
+                            "cDescFR": "Représentant des ventes",
+                            "cDescEN": "Sales representative",
+                            "cRecordScope": "own",
+                            "permissions": ["sales.customers:create", "sales.customers:edit", "sales.customers:view"],
+                        }
+                    ],
+                ),
             ],
             examples=users,
         ),

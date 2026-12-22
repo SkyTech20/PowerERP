@@ -114,7 +114,15 @@ SCREENS: tuple[Screen, ...] = (
     ),
     # Sales
     # the Price check panel of the customer form asks GET /api/pricing (sales.price_of)
-    Screen("sales.customers", "sales", plan="master", crud=("sales.customers",), reads=("sales.price_of",)),
+    # customers v2 (docs/decisions/0041 section 2.2): the duplicates of a name / e-mail, the next automatic code
+    Screen(
+        "sales.customers",
+        "sales",
+        plan="master",
+        crud=("sales.customers",),
+        routes={"sales.customer_duplicates": "view", "sales.customer_next_code": "create"},
+        reads=("sales.price_of",),
+    ),
     Screen("sales.priceLists", "sales", plan="sales", crud=("sales.price_lists",), routes={"sales.price_of": "view"}),
     Screen(
         "sales.invoices",
@@ -133,12 +141,19 @@ SCREENS: tuple[Screen, ...] = (
         reads=("sales.price_of",),
     ),
     # Inventory
+    # cost: sees the costs and margins of the products (decision 0041 §3, QA-23; migration 0055 gave it to the roles
+    # that had the view); the variants of a template are made with "create"
     Screen(
         "inv.items",
         "inv",
         plan="master",
+        actions=(*CRUD, "cost"),
         crud=("inventory.products",),
-        routes={"inventory.products_unit_check": "view"},
+        routes={
+            "inventory.products_unit_check": "view",
+            "inventory.items_by_barcode": "view",
+            "inventory.items_variants": "create",
+        },
     ),
     Screen(
         "inv.stock",
@@ -182,7 +197,7 @@ SCREENS: tuple[Screen, ...] = (
         "inv.setup",
         "inv",
         plan="master",
-        crud=("catalog.categories", "catalog.uom", "catalog.uom_conversions"),
+        crud=("catalog.categories", "catalog.uom", "catalog.uom_conversions", "catalog.item_attributes"),
         routes={"catalog.conversion_factor": "view", "catalog.add_standard_conversions": "create"},
     ),
     # Production
@@ -298,6 +313,56 @@ SCREENS: tuple[Screen, ...] = (
             "quality.nonconformance_action": "close",
         },
     ),
+    # ---- CRM (decisions 0039 §5, 0041 §2 and §12; plan module "crm"; wave V2: T0 skeleton + T1 records) ----
+    Screen(
+        "crm.pipeline",  # the leads and opportunities: list, kanban, form, chatter, follow-ups
+        "crm",
+        plan="crm",
+        actions=(*CRUD, "convert", "close"),
+        routes={
+            "crm.leads_list": "view",
+            "crm.leads_create": "create",
+            "crm.lead_item": "crud",
+            "crm.lead_stage": "edit",
+            "crm.lead_convert": "convert",
+            "crm.lead_win": "close",
+            "crm.lead_lose": "close",
+            "crm.lead_restore": "close",
+            "crm.lead_timeline": "view",
+            "crm.lead_message": "edit",
+            "crm.lead_activities": "view",
+            "crm.lead_activity_create": "edit",
+            "crm.crm_pipeline": "view",
+            "crm.crm_won_report": "view",
+        },
+    ),
+    Screen(
+        "crm.activities",  # my activities (follow-ups), done / cancelled history, reminders
+        "crm",
+        plan="crm",
+        routes={
+            "records.activities_list": "view",
+            "records.activities_reminders": "view",
+            "records.activity_item": "crud",
+            "records.activity_done": "edit",
+            "records.activity_cancel": "edit",
+        },
+    ),
+    Screen("crm.teams", "crm", plan="crm", crud=("crm.crm_teams", "crm.crm_stages")),
+    Screen(
+        "crm.setup",
+        "crm",
+        plan="crm",
+        crud=(
+            "crm.crm_tags",
+            "crm.crm_lost_reasons",
+            "crm.utm_sources",
+            "crm.utm_mediums",
+            "crm.utm_campaigns",
+            "records.activity_types",
+        ),
+    ),
+    # ---- end CRM ----
     # Reports
     Screen("rep.scor", "rep", plan="rep", actions=("view",), routes={"reports.kpi_scor": "view"}),
     # Administration (the screens any role can be given; users, roles, backups and settings: ADMIN_ENDPOINTS)
@@ -305,7 +370,8 @@ SCREENS: tuple[Screen, ...] = (
         "admin.taxes",
         "admin",
         plan="master",
-        crud=("taxes.tax_codes", "taxes.tax_groups"),
+        # the money masters of the sales documents (decision 0041 §7) go with the taxes until they get a screen
+        crud=("taxes.tax_codes", "taxes.tax_groups", "sales.currencies", "sales.payment_terms"),
         routes={"taxes.tax_group_calc": "view"},
     ),
 )
@@ -439,6 +505,7 @@ ADMIN_ENDPOINTS = frozenset(
         "auth.roles_collection",
         "auth.roles_item",
         "auth.role_history",
+        "auth.role_presets",  # GET /api/v1/roles/presets (docs/decisions/0041 section 12.2)
         "backup.backup_settings",
         "backup.backup_settings_save",
         "backup.backup_file",
@@ -501,6 +568,7 @@ ACCOUNT_ENDPOINTS = frozenset(
         "auth.roles_collection",
         "auth.roles_item",
         "auth.role_history",
+        "auth.role_presets",  # GET /api/v1/roles/presets (docs/decisions/0041 section 12.2)
         "audit.audit_list",
         "audit.audit_filters",
         "audit.audit_export",
@@ -640,8 +708,29 @@ LOOKUP_SCREENS: Mapping[str, tuple[str, ...]] = {
     # Quality
     "lot_products": ("qa.lots",),
     "lot_choices": ("qa.lots", "qa.nc"),
+    # ---- CRM (wave V2) ----
+    "crm_teams": ("crm.teams", "crm.pipeline"),
+    "crm_stages": ("crm.teams", "crm.pipeline"),
+    "crm_tags": ("crm.setup", "crm.pipeline"),
+    "crm_lost_reasons": ("crm.setup", "crm.pipeline"),
+    "utm_sources": ("crm.setup", "crm.pipeline"),
+    "utm_mediums": ("crm.setup", "crm.pipeline"),
+    "utm_campaigns": ("crm.setup", "crm.pipeline"),
+    "activity_types": ("crm.setup", "crm.pipeline", "crm.activities"),
+    # ---- end CRM ----
     # "roles" (the Role field of the users): not listed, the administrator role only
 }
+
+# ---- CRM (wave V2): the feature of each CRM screen in the registry of decision 0040 (0041 §12.1), for its
+# capability service; until it lands the plan module "crm" of the screens opens them all. crm.advanced (import,
+# merge, assignment, scoring, web-to-lead, team inbox, CRM reports) comes with the screens of wave W2.
+SCREEN_FEATURES: Mapping[str, str] = {
+    "crm.pipeline": "crm.basic",
+    "crm.activities": "crm.basic",
+    "crm.teams": "crm.basic",
+    "crm.setup": "crm.basic",
+}
+# ---- end CRM ----
 
 
 def lookup_allowed(kind: str, perms: Iterable[str], admin: bool) -> bool:

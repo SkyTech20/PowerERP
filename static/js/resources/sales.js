@@ -127,9 +127,9 @@ Object.assign(RES, {
         cols: [
           { f: "cName", l: "f.cName", w: "w-md" }, { f: "cTitle", l: "sales.f.cTitle", w: "w-md" },
           { f: "cPhone", l: "sales.f.cPhone", w: "w-sm" }, { f: "cEmail", l: "sales.f.cEmail", w: "w-lg" },
-          { f: "lInvoices", l: "sales.f.lInvoices", w: "w-xs", type: "check" },
+          { f: "lBilling", l: "sales.f.lInvoices", w: "w-xs", type: "check" },
         ],
-        newLine: () => ({ cName: "", cTitle: "", cPhone: "", cEmail: "", lInvoices: false }) },
+        newLine: () => ({ cName: "", cTitle: "", cPhone: "", cEmail: "", lBilling: false }) },
     ],
     panel: priceCheck,
   },

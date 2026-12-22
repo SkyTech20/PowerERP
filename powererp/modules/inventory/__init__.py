@@ -2,6 +2,8 @@
 stock and valuation lists, replenishment (POs) and physical counts.
 
     masters.py        ProductService, WarehouseService, LocationService, StockParamService (CrudService)
+    variants.py       VariantService: the variants of a template product (decision 0041 §3)
+    barcodes.py       GTIN check digits of the barcodes
     stock.py          StockService: movements checked, costed and posted; balances; stock, valuation, product figures
     costing.py        Costing strategies (moving average, standard)
     ledger.py         StockLedger: DatabaseLedger (tables, lock per product) and MemoryLedger (demo data)
@@ -24,6 +26,7 @@ from powererp import stock as balances_table
 from powererp.container import Container
 from powererp.core.errors import AppError
 from powererp.core.http import json_payload
+from powererp.core.idempotency import idempotent
 from powererp.core.pagination import paginate_request
 from powererp.core.security import current_can, current_username
 from powererp.core.values import amount, boolean, round_half_up, text, to_decimal
@@ -37,6 +40,7 @@ from .ledger import DatabaseLedger, MemoryLedger
 from .masters import LocationService, ProductService, StockParamService, WarehouseService
 from .replenishment import ReplenishmentService
 from .stock import StockService
+from .variants import VariantService
 
 __all__ = [
     "CountService",
@@ -45,6 +49,7 @@ __all__ = [
     "ReplenishmentService",
     "StockParamService",
     "StockService",
+    "VariantService",
     "WarehouseService",
     "register",
 ]
@@ -97,7 +102,9 @@ def _codes(value: str | None) -> list[str]:
     return [p for p in text(value).split(",") if p.strip()]
 
 
-def _blueprint(s: dict, counts: CountService, replenishment: ReplenishmentService) -> Blueprint:
+def _blueprint(
+    s: dict, counts: CountService, replenishment: ReplenishmentService, variants: VariantService
+) -> Blueprint:
     bp = Blueprint("inventory", __name__)
     stock: StockService = s["stock"]
     register_crud_routes(
@@ -123,6 +130,18 @@ def _blueprint(s: dict, counts: CountService, replenishment: ReplenishmentServic
     register_crud_routes(
         bp, "stock-params", "stock_params", s["params"], ("cProduct", "cWarehouse", "cDescFR", "cDescEN")
     )
+
+    @bp.route("/api/v1/items/<path:code>/variants", methods=["POST"])
+    @idempotent
+    def items_variants(code):
+        """Generate the missing variants of a template: {"attributes": {"SIZE": ["S", "M"], "COLOR": []}} ([] = every
+        value of the attribute); answers the variants made (decision 0041 §3)."""
+        return jsonify(variants.generate(code, json_payload().get("attributes"))), 201
+
+    @bp.route("/api/v1/items/by-barcode/<path:code>")
+    def items_by_barcode(code):
+        """The product of a barcode (cUPC), 404 when none has it."""
+        return jsonify(s["products"].view(s["products"].by_barcode(code)))
 
     @bp.route("/api/products/unit-check", methods=["POST"])
     def products_unit_check():
@@ -255,11 +274,15 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         "suppliers": suppliers.list,
         "unit_factor": c.get("unit_converter").factor,
         "projects": c.get("projects").find if "projects" in c else None,  # the project of a product (decision 0026)
+        # the attribute and value a variant names (decision 0041 §3)
+        "attribute_value": c.get("item_attributes").value if "item_attributes" in c else None,
     }
     s = build_services(repos, ledger, refs, on_order=pos.quantity_on_order)
     stock = c.register("stock", s["stock"])
     products = c.register("products", s["products"])
     products.references = c.get("references")
+    products.can_see_cost = lambda: current_can("inv.items:cost")  # decision 0041 §3, QA-23
+    variants = c.register("variants", VariantService(products, c.get("item_attributes").find))
     warehouses = c.register("warehouses", s["warehouses"])
     warehouses.references = c.get("references")
     c.register("locations", s["locations"])
@@ -278,7 +301,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
             c.get("unit_converter").factor,
         ),
     )
-    app.register_blueprint(_blueprint(s, counts, replenishment))
+    app.register_blueprint(_blueprint(s, counts, replenishment, variants))
 
     # The products tell taxes, units and categories when a code is still used
     references = c.get("references")
@@ -286,6 +309,8 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     references.register("uom", products.uses_unit)
     references.register("category", lambda code: products.uses(("cCategory",), code))
     references.register("supplier", products.uses_supplier)  # a supplier line of a product
+    references.register("item_attribute", products.uses_attribute)  # the values of a variant
+    references.register("item_attribute_value", products.uses_attribute_value)
 
     lookups = c.get("lookups")
     lookups.register("products", label_lookup(products, DESC_FR, DESC_EN, limit=30))

@@ -75,6 +75,12 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("agent_keys", "created_by"),
     ("agent_keys", "revoked_by"),
     ("company_mail_settings", "updated_by"),
+    # CRM (wave V2; the salesperson, the assignee and the authors of messages come with the CRM privacy task)
+    ("activities", "created_by"),
+    ("activities", "done_by"),
+    ("crm_leads", "created_by"),
+    ("crm_leads", "closed_by"),
+    ("crm_teams_members", "user"),
     ("role_history", "username"),
     ("lot_status", "user"),
     ("lot_status_history", "user"),
@@ -110,6 +116,9 @@ DOC_KEYS = {
     "account_subscriptions": "plan_code",
     "agent_keys": "name",
     "company_mail_settings": "company_id::text",
+    "activities": "res_model || ' ' || res_id::text",
+    "crm_leads": "no::text",
+    "crm_teams_members": "(SELECT code FROM crm_teams WHERE crm_teams.id = crm_teams_members.parent_id)",
     "lot_status": "product || ' / ' || lot",
     "nonconformances": "no::text",
     "policy_versions": "policy || ' ' || version::text || ' ' || locale",
@@ -311,7 +320,8 @@ class PrivacyService:
             sql(
                 "SELECT k.id, k.name, k.title, k.phone, k.email, c.code, c.name AS cname, c.active FROM customers_contacts k "
                 f"JOIN customers c ON c.id = k.parent_id WHERE c.company_id IN {ACCOUNT_COMPANIES} AND "
-                "(lower(k.name) LIKE :q OR lower(k.email) LIKE :q OR lower(k.phone) LIKE :q) ORDER BY lower(k.name), k.id"
+                "(lower(k.name) LIKE :q OR lower(k.email) LIKE :q OR lower(k.phone) LIKE :q OR lower(k.mobile) LIKE :q) "
+                "ORDER BY lower(k.name), k.id"
             ),
             self._p(**like),
         ).mappings():
@@ -448,7 +458,8 @@ class PrivacyService:
         if kind == "contact":
             r = self._one(
                 kind,
-                "SELECT k.name, k.title, k.phone, k.email, k.invoices, c.code AS customer, c.name AS customer_name "
+                "SELECT k.name, k.title, k.phone, k.mobile, k.email, k.billing AS invoices, c.code AS customer, "
+                "c.name AS customer_name "
                 "FROM customers_contacts k JOIN customers c ON c.id = k.parent_id WHERE k.id = :id "
                 f"AND c.company_id IN {ACCOUNT_COMPANIES}",
                 ref,

@@ -1,7 +1,9 @@
-"""Catalog module: units of measure (/api/uom), their conversions (/api/uom-conversions) and product categories."""
+"""Catalog module: units of measure (/api/uom), their conversions (/api/uom-conversions), product categories and
+the attributes of the variants (/api/item-attributes, decision 0041 §3)."""
 
 from __future__ import annotations
 
+import re
 import weakref
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
@@ -260,6 +262,57 @@ class CategoryService(CrudService):
         self.references.check("category", row["cCode"])
 
 
+# the code of an attribute or of one of its values: a part of the code of a variant (T-SHIRT-RED-M) and of its
+# combination key ("COLOR=RED;SIZE=M"), so no "=", ";", "/" or space
+ATTRIBUTE_CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,29}")
+
+
+class ItemAttributeService(CrudService):
+    """The attributes of the variants (Size, Colour...) and their values (S, M, L): decision 0041 §3. A variant names
+    one value of each attribute (ProductService); an attribute or a value a variant names cannot go."""
+
+    children = {"values": S.ITEM_ATTRIBUTE_VALUE}
+
+    def __init__(self, repo: Store, references: ReferenceRegistry):
+        super().__init__(repo, S.ITEM_ATTRIBUTE, S.DEFAULTS["item_attributes"])
+        self.references = references
+
+    def keep_child(self, key: str, line: Row) -> bool:
+        return bool(text(line["cCode"]))
+
+    def validate(self, row: Row, is_new: bool) -> None:
+        if is_new and not ATTRIBUTE_CODE.fullmatch(text(row["cCode"])):
+            raise AppError("invalid_value", "cCode")
+        require(row, "cDescFR")
+        seen: set[str] = set()
+        for i, v in enumerate(row["values"], 1):
+            v["cCode"] = text(v["cCode"])
+            if not ATTRIBUTE_CODE.fullmatch(v["cCode"]):
+                raise AppError("invalid_value", "values", detail=f"line {i}: {v['cCode']}")
+            if v["cCode"].upper() in seen:
+                raise AppError("duplicate", "values", detail=f"line {i}: {v['cCode']}")
+            seen.add(v["cCode"].upper())
+            v["iSeq"] = v["iSeq"] or i
+        if not is_new:
+            before = self.find(row["cCode"]) or {}
+            for v in before.get("values", []):
+                if v["cCode"].upper() not in seen and self.references.is_used(
+                    "item_attribute_value", f"{before['cCode']}={v['cCode']}"
+                ):
+                    raise AppError("in_use", "values", status=409, detail=v["cCode"])
+
+    def before_delete(self, row: Row) -> None:
+        self.references.check("item_attribute", row["cCode"])
+
+    def value(self, attribute: str, value: str) -> tuple[Row, Row] | None:
+        """(attribute, value) as they are written, found ignoring case; None when either is unknown."""
+        attr = self.find(text(attribute)) if text(attribute) else None
+        if attr is None:
+            return None
+        v = next((x for x in attr.get("values", []) if x["cCode"].upper() == text(value).upper()), None)
+        return None if v is None else (attr, v)
+
+
 def register(app: Flask, c: Container, seed: dict) -> None:
     units = c.register("units", UnitService(store("uoms"), c.get("references")))
     conversions = c.register("unit_conversions", UnitConversionService(store("uom_conversions"), units))
@@ -267,6 +320,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     c.get("lifecycle").on_clear(converter.forget)  # the conversions loaded again (reset, restore): read them again
     c.get("lifecycle").after_load(lambda _data: converter.forget())
     categories = c.register("categories", CategoryService(store("product_categories"), c.get("references")))
+    attributes = c.register("item_attributes", ItemAttributeService(store("item_attributes"), c.get("references")))
     bp = Blueprint("catalog", __name__)
     register_crud_routes(bp, "uom", "uom", units, ("cCode", "cDescFR", "cDescEN"))
     register_crud_routes(bp, "uom-conversions", "uom_conversions", conversions, ("cFromUOM", "cToUOM", "cNotes"))
@@ -284,6 +338,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         return jsonify({"dFactor": f})
 
     register_crud_routes(bp, "categories", "categories", categories, ("cCode", "cDescFR", "cDescEN", "cParent"))
+    register_crud_routes(bp, "item-attributes", "item_attributes", attributes, ("cCode", "cDescFR", "cDescEN"))
     app.register_blueprint(bp)
     c.get("lookups").register("uom", label_lookup(units, DESC_FR, DESC_EN))
 
@@ -308,3 +363,4 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         conversions.repo, "inv_uom_conversions", seed.get("uom_conversions", []), clear_to=standard_conversions
     )
     c.get("lifecycle").add(categories.repo, "inv_categories", seed.get("categories", []))
+    c.get("lifecycle").add(attributes.repo, "inv_item_attributes", seed.get("item_attributes", []))

@@ -211,6 +211,11 @@ ERRORS: dict[str, tuple[int, str]] = {
     # purchasing and supplier invoices
     "po_in_use": (409, "The purchase order has receptions or invoices: its supplier or lines cannot change."),
     "posted": (409, "The document is posted: it cannot be changed or deleted."),
+    "stale_version": (
+        409,
+        "The document was changed since the version sent (`If-Match` or `iVersion`; decision 0041): `detail` is its "
+        "current version. Read it again, then send the change again.",
+    ),
     "not_posted": (409, "The document is not posted yet."),
     "supplier_mismatch": (422, "The purchase order belongs to another supplier."),
     "unknown_reception": (422, "A line names a reception that does not exist."),
@@ -249,7 +254,8 @@ ERRORS: dict[str, tuple[int, str]] = {
     # sales
     "inactive": (
         422,
-        "The customer is inactive (also 409 for a branch or a user that is switched off, see the route).",
+        "The customer is inactive, or the product of a new line is archived (inactive or discontinued: it stays on "
+        "the documents made before, decision 0041 §3); also 409 for a branch or a user that is switched off.",
     ),
     "not_sellable": (422, "The product cannot be sold."),
     "below_min_price": (422, "The price is below the minimum price of the product."),
@@ -260,6 +266,12 @@ ERRORS: dict[str, tuple[int, str]] = {
     "fully_credited": (409, "The invoice is fully credited already."),
     "no_tax_rate": (422, "A tax of the tax group has no rate on this date."),
     "one_default": (422, "Only one address can be the default one."),
+    # customers v2 (decision 0041 section 2.2)
+    "one_primary": (422, "Only one contact can be the primary one."),
+    "currency_in_use": (
+        409,
+        "The customer's currency cannot change while it has an open document (`detail`: the current currency).",
+    ),
     # production
     "not_made": (422, "The product is not a manufactured product."),
     "below_min_batch": (422, "The quantity is below the minimum batch of the recipe."),
@@ -313,6 +325,12 @@ ERRORS: dict[str, tuple[int, str]] = {
         409,
         "The texts still have placeholders in brackets (`detail`: the list); publish again with "
         "`confirmPlaceholders: true` to keep them.",
+    ),
+    # CRM (decisions 0039 / 0041, wave V2)
+    "stage_not_in_team": (
+        422,
+        "The stage is one of another sales team (`detail`: its team): a lead takes the stages of its team and the "
+        "stages of every team.",
     ),
     # quality
     "unknown_lot": (404, "No such lot of this product."),

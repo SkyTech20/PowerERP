@@ -14,6 +14,8 @@ from powererp.modules.common.crud import CrudService
 from powererp.modules.common.forms import Row
 from powererp.store import ci
 
+from . import barcodes
+
 
 def must_exist(finder, row: Row, field: str, required: bool = False) -> Row | None:
     """A reference to another master file must exist (empty is fine unless required)."""
@@ -288,11 +290,44 @@ class WarehouseService(CrudService):
                 self.params_repo.delete(par)
 
 
+# Cost and margin (decision 0041 §3, QA-23): without "inv.items:cost" a product is answered without them (an
+# allow-list of the serializer, not a hidden field of the screen) and a save keeps the stored ones
+COST_FIELDS = ("dStdCost", "dAvgCost", "dLastCost", "dCost", "dMargin", "dMarginPct", "dStockValue")
+LINE_COST_FIELDS = ("dPurchasePrice",)  # the price of a supplier line (lines)
+STOCK_COST_FIELDS = ("dValue",)  # the value of the stock of a warehouse (stock)
+COST_INPUTS = ("dStdCost",)  # the cost fields a save takes (dAvgCost / dLastCost are the stock's)
+# the only status a new document line takes; any other (inactive, discontinued) is an archived product: it stays on
+# the documents made before, no new line takes it
+ACTIVE = "active"
+
+
+def without_costs(row: Row) -> Row:
+    """A product (or its list row) without its cost and margin fields, nor the prices of its supplier lines and the
+    value of its stock by warehouse."""
+    out = {k: v for k, v in row.items() if k not in COST_FIELDS}
+    if isinstance(row.get("lines"), list):
+        out["lines"] = [{k: v for k, v in ln.items() if k not in LINE_COST_FIELDS} for ln in row["lines"]]
+    if isinstance(row.get("stock"), list):
+        out["stock"] = [{k: v for k, v in s.items() if k not in STOCK_COST_FIELDS} for s in row["stock"]]
+    return out
+
+
+def combination_key(values: Iterable[Row]) -> str:
+    """The key of a combination of values of a variant: "attr=value" sorted by attribute, joined by ";"."""
+    pairs = sorted(((text(v["cAttribute"]), text(v["cValue"])) for v in values), key=lambda p: p[0].upper())
+    return ";".join(f"{a}={v}" for a, v in pairs)
+
+
 class ProductService(CrudService):
-    """The item master. The full view (one product) adds its stock by warehouse, value, quantity on order, margin."""
+    """The item master. The full view (one product) adds its stock by warehouse, value, quantity on order, margin.
+
+    Catalog v2 (decision 0041 §3): a template (lTemplate) is not sold, stocked or bought itself; a variant (cTemplate)
+    is an ordinary product with its own code, stock, prices and barcode, and one value of each attribute
+    (variant_values). A barcode (cUPC) is a GTIN with its check digit, unique in the company."""
 
     line_schema = S.PRODUCT_SUPPLIER
-    children = {"conversions": S.PRODUCT_UOM}  # its own units: 1 BAG = 25 KG (the stock unit)
+    # its own units: 1 BAG = 25 KG (the stock unit); the values of the attributes of a variant
+    children = {"conversions": S.PRODUCT_UOM, "variant_values": S.PRODUCT_VARIANT_VALUE}
     readonly = ("dAvgCost", "dLastCost")
 
     def __init__(self, repo: Any, refs: dict[str, Any], stock: Any = None):
@@ -303,15 +338,144 @@ class ProductService(CrudService):
         # and what goes with it when it is deleted (e.g. its manufacturing data)
         self.references = None
         self.on_delete: list[Callable[[str], None]] = []
+        # set by the module: may the caller see costs and margins ("inv.items:cost")? Everything, outside a request
+        self.can_see_cost: Callable[[], bool] = lambda: True
 
     def keep_line(self, line: Row) -> bool:
         return bool(line["cSupplierCode"])
 
     def keep_child(self, key: str, line: Row) -> bool:
+        if key == "variant_values":
+            return bool(text(line["cAttribute"]))
         return bool(text(line["cUOM"]))
+
+    def create(self, payload: Row) -> Row:
+        return super().create(self._costs_kept(payload, None))
+
+    def create_variant(self, payload: Row) -> Row:
+        """A variant made by VariantService.generate: a copy of its template, cost and supplier prices included."""
+        return super().create(payload)
+
+    def _costs_kept(self, payload: Row, current: Row | None) -> Row:
+        """The payload of a caller without "inv.items:cost": its cost fields left out (a new product has none, an edit
+        keeps the stored ones), and each supplier line keeps the price stored for the same supplier and item."""
+        if self.can_see_cost() or not isinstance(payload, dict):
+            return payload
+        out = {k: v for k, v in payload.items() if k not in COST_INPUTS}
+        if isinstance(payload.get("lines"), list):
+            before = {
+                (text(ln.get("cSupplierCode")).upper(), text(ln.get("cSupplierItem")).upper()): ln
+                for ln in (current or {}).get("lines", [])
+            }
+            lines = []
+            for ln in payload["lines"]:
+                if isinstance(ln, dict):
+                    old = before.get((text(ln.get("cSupplierCode")).upper(), text(ln.get("cSupplierItem")).upper()))
+                    ln = {k: v for k, v in ln.items() if k not in LINE_COST_FIELDS}
+                    if old is not None:
+                        ln.update({k: old.get(k, "") for k in LINE_COST_FIELDS})
+                lines.append(ln)
+            out["lines"] = lines
+        return out
+
+    def _check_barcode(self, row: Row, is_new: bool) -> None:
+        """cUPC: a GTIN-8/12/13/14 with its check digit (422 invalid_value), held by no other product of the company
+        (409 duplicate). A barcode stored before the rule is only checked when it is changed."""
+        upc = barcodes.normalize(row.get("cUPC"))
+        row["cUPC"] = upc
+        if not upc:
+            return
+        before = "" if is_new else barcodes.normalize((self.repo.get(row["cCode"]) or {}).get("cUPC"))
+        if upc == before:
+            return
+        if not barcodes.is_gtin(upc):
+            raise AppError("invalid_value", "cUPC")
+        other = self.barcode_owner(upc)
+        if other is not None and other["cCode"].upper() != text(row["cCode"]).upper():
+            raise AppError("duplicate", "cUPC", 409, detail=other["cCode"])
+
+    def barcode_owner(self, upc: str) -> Row | None:
+        """The product of this barcode (as stored), or None."""
+        upc = barcodes.normalize(upc)
+        if not upc:
+            return None
+        rows = self.repo.all(lines=False, where=lambda c: [c["cUPC"] == upc])
+        return next((r for r in rows if text(r.get("cUPC")) == upc), None)
+
+    def by_barcode(self, code: str) -> Row:
+        """The product of a barcode (GET /api/v1/items/by-barcode/<code>): 404 when no product has it."""
+        found = self.barcode_owner(code)
+        if found is None:
+            raise NotFound()
+        return self.get(found["cCode"])
+
+    def variants_of(self, template: str) -> list[Row]:
+        """The variants of a template (each with its variant_values)."""
+        code = text(template)
+        return [r for r in self.repo.all(where=lambda c: [c["cTemplate"] == code]) if r.get("cTemplate") == code]
+
+    def _check_template(self, row: Row, is_new: bool) -> None:
+        """A template is not stocked, sold or bought itself and is no variant; a variant names a template of the
+        company and one known value of each attribute it lists, a combination no other variant of it has."""
+        if row.get("lTemplate"):
+            if text(row.get("cTemplate")):
+                raise AppError("invalid_value", "lTemplate", detail="a variant cannot be a template")
+            row["lStocked"] = row["lSellable"] = row["lPurchasable"] = False
+            row["variant_values"], row["cCombinationKey"] = [], ""
+            return
+        if not is_new and (self.repo.get(row["cCode"]) or {}).get("lTemplate") and self.variants_of(row["cCode"]):
+            raise AppError("in_use", "lTemplate", status=409)  # a template with variants stays one
+        code = text(row.get("cTemplate"))
+        if not code:
+            row["cTemplate"], row["variant_values"], row["cCombinationKey"] = "", [], ""
+            return
+        template = self.repo.get(code)
+        if template is None:
+            raise AppError("unknown_ref", "cTemplate")
+        if not template.get("lTemplate") or template["cCode"].upper() == text(row["cCode"]).upper():
+            raise AppError("invalid_value", "cTemplate")
+        row["cTemplate"] = template["cCode"]
+        find = self.refs.get("attribute_value")
+        seen: set[str] = set()
+        for i, v in enumerate(row.get("variant_values", []), 1):
+            if find is not None:
+                found = find(v["cAttribute"], v["cValue"])
+                if found is None:
+                    raise AppError("unknown_ref", "variant_values", detail=f"line {i}: {v['cAttribute']}={v['cValue']}")
+                v["cAttribute"], v["cValue"] = found[0]["cCode"], found[1]["cCode"]
+            if v["cAttribute"].upper() in seen:
+                raise AppError("duplicate", "variant_values", detail=f"line {i}: {v['cAttribute']}")
+            seen.add(v["cAttribute"].upper())
+        if not seen:
+            raise AppError("required", "variant_values")
+        row["cCombinationKey"] = combination_key(row["variant_values"])
+        twin = next(
+            (
+                r
+                for r in self.variants_of(template["cCode"])
+                if r.get("cCombinationKey") == row["cCombinationKey"] and r["cCode"].upper() != row["cCode"].upper()
+            ),
+            None,
+        )
+        if twin is not None:
+            raise AppError("duplicate", "variant_values", 409, detail=twin["cCode"])
+
+    def for_new_line(self, code: str, field: str = "cProduct") -> Row:
+        """The product of a new document line (quotes, orders: decision 0041 §3, QA-04): 422 unknown_ref when unknown,
+        422 inactive when archived (inactive or discontinued: it stays on the documents made before, a new line does
+        not take it), 422 invalid_value for a template (its variants are sold)."""
+        prod = self.find(text(code)) if text(code) else None
+        if prod is None:
+            raise AppError("unknown_ref" if text(code) else "required", field)
+        if prod.get("cStatus", ACTIVE) != ACTIVE:
+            raise AppError("inactive", field, detail=prod["cCode"])
+        if prod.get("lTemplate"):
+            raise AppError("invalid_value", field, detail=f"{prod['cCode']}: template")
+        return prod
 
     def validate(self, row: Row, is_new: bool) -> None:
         require(row, "cDescFR")
+        self._check_barcode(row, is_new)
         must_exist(self.refs["categories"], row, "cCategory")
         for f in ("cStockUOM", "cPurchaseUOM", "cSalesUOM"):
             must_exist(self.refs["uom"], row, f, required=(f == "cStockUOM"))
@@ -326,6 +490,7 @@ class ProductService(CrudService):
             row["cStockType"], row["cClass"] = "nonphysical", ""
         if row["cStockType"] != "physical":  # only a physical product can have its stock controlled
             row["lStocked"] = False
+        self._check_template(row, is_new)
         if not is_new and not row["lStocked"] and self.stock is not None:
             in_use(abs(self.stock.product_totals(row["cCode"])[0]) > 1e-9)  # still has stock
         codes = {s["cCode"].upper(): s["cCode"] for s in self.refs["suppliers"]()}
@@ -356,7 +521,7 @@ class ProductService(CrudService):
         """Save an edit of the product without its costs: dAvgCost / dLastCost belong to the stock (update_costs),
         and writing the copy read before would bring back an older cost if a receipt was posted meanwhile."""
         current = self.get(*list(key_values))
-        row = self._fill(copy.deepcopy(current), payload, False)
+        row = self._fill(copy.deepcopy(current), self._costs_kept(payload, current), False)
         self.repo.update({k: v for k, v in row.items() if k not in self.readonly}, [current[k] for k in self.keys])
         return row
 
@@ -370,12 +535,12 @@ class ProductService(CrudService):
         return [f for f in ("cPurchaseUOM", "cSalesUOM") if text(row.get(f)) and factor(row[f], stock, row) is None]
 
     def view(self, row: Row, full: bool = True) -> Row:
-        if self.stock is None:
-            return row
-        return self.stock.product_view(row, full)
+        out = row if self.stock is None else self.stock.product_view(row, full)
+        return out if self.can_see_cost() else without_costs(out)
 
     def before_delete(self, row: Row) -> None:
         in_use(self.stock is not None and self.stock.product_used(row["cCode"]))
+        in_use(bool(row.get("lTemplate")) and bool(self.variants_of(row["cCode"])))
         if self.references is not None:
             self.references.check("product", row["cCode"])
         for fn in self.on_delete:
@@ -414,6 +579,22 @@ class ProductService(CrudService):
         """Is the supplier on a supplier line of a product?"""
         cu = code.upper()
         return any(text(ln.get("cSupplierCode")).upper() == cu for p in self.repo.all() for ln in p.get("lines", []))
+
+    def uses_attribute(self, code: str) -> bool:
+        """Does a variant name this attribute?"""
+        cu = code.upper()
+        return any(
+            text(v.get("cAttribute")).upper() == cu for p in self.repo.all() for v in p.get("variant_values", [])
+        )
+
+    def uses_attribute_value(self, pair: str) -> bool:
+        """Does a variant name this value ("ATTR=VALUE") of an attribute?"""
+        attr, _sep, value = pair.upper().partition("=")
+        return any(
+            text(v.get("cAttribute")).upper() == attr and text(v.get("cValue")).upper() == value
+            for p in self.repo.all()
+            for v in p.get("variant_values", [])
+        )
 
     def uses_unit(self, code: str) -> bool:
         """Is the unit a stock, purchase or sales unit, or a conversion, of a product?"""

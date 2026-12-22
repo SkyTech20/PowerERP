@@ -214,6 +214,8 @@ CROSS_PACKAGE = {
     ("powererp.modules.ledger", "unknown_gl", 422): "AccountingCheck: the lines of the purchasing documents",
     ("powererp.modules.ledger", "unknown_project", 422): "AccountingCheck: the lines of the purchasing documents",
     ("powererp.modules.ledger", "invalid_choice", 422): None,  # LineAccounts.defaults: called by no route
+    # ProductService.for_new_line: the archive check of the lines of the quotes and orders (decision 0041 §3)
+    ("powererp.modules.inventory", "inactive", 422): "ProductService.for_new_line: new lines of the sales documents",
 }
 
 

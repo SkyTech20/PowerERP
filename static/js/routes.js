@@ -17,6 +17,9 @@ import { TABSETS, listRoute } from "./views.js";
 //                    off: "placeholder" draws it, without one, as a disabled entry (as before)
 //   plans: true      only with a server that sells plans (/api/auth/me gives `modules`)
 //   single: true     only on a single-client server (ERP_TENANCY=single): e.g. the backups, platform-wide in SaaS
+//   soon: true       a screen whose server permissions exist (powererp/core/permissions.py SCREENS) but whose page
+//                    is not built yet: drawn as a disabled entry, like a plain string, never opened (its route is
+//                    the one the screen will take; drop `soon` when the screen lands)
 export const MENU = [
   { k: "dashboard", icon: "home", route: "/" },
   { k: "account.plan", icon: "tag", route: "/account/plan", plans: true, plan: null, foot: true },
@@ -41,7 +44,10 @@ export const MENU = [
   { k: "hr", icon: "users", items: ["hr.employees", "hr.timesheets", "hr.payroll", "hr.benefits"] },
   { k: "fa", icon: "building", items: ["fa.assets", "fa.depreciation"] },
   { k: "proj", icon: "folder", items: ["proj.projects", "proj.jobcost"] },
-  { k: "crm", icon: "contacts", items: ["crm.contacts", "crm.opportunities"] },
+  { k: "crm", icon: "contacts", items: [
+    { k: "crm.pipeline", route: "/crm/pipeline", soon: true }, { k: "crm.activities", route: "/crm/activities", soon: true }, "crm.contacts",
+    { k: "crm.teams", route: "/crm/teams", soon: true }, { k: "crm.setup", route: "/crm/setup", soon: true },
+  ] },
   { k: "rep", icon: "chart", items: [{ k: "rep.scor", route: "/rep/scor" }, "rep.designer", "rep.bi"] },
   { k: "admin", icon: "sliders", items: [
     { k: "admin.companies", route: "/admin/companies", admin: true, plan: "master", ctx: true, off: "placeholder" },
@@ -78,7 +84,7 @@ const roleAllows = (i, action = "view") => (i.platform ? isPlatform() : i.admin 
 //   "denied"      the role may not open it;   "locked" no plan opens its module ("Available in plan X")
 //   "read"        its plan ended: open read only;   "open" open
 export function itemState(i) {
-  if (typeof i !== "object") return "placeholder";
+  if (typeof i !== "object" || i.soon) return "placeholder";
   if (!present(i)) return i.off === "placeholder" ? "placeholder" : "hidden";
   if ((noPlan() || noBranch()) && planOf(i)) return "hidden"; // no plan at all, or no branch: only the account area
   if (!roleAllows(i)) return "denied";

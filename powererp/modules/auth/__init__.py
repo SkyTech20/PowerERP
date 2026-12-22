@@ -86,6 +86,7 @@ from powererp.core.security import current_username
 from powererp.core.values import text
 
 from .roles import RoleService
+from .roles import presets as role_presets_list
 from .service import (
     CLOSED,
     FAILURE_EVENTS,
@@ -573,6 +574,11 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
             roles.delete(code)
             return jsonify({"ok": True})
         return jsonify(roles.update(code, json_payload()))
+
+    @bp.route("/api/v1/roles/presets")
+    def role_presets():
+        """The role presets (sales rep, manager, finance, marketing, owner): POST /api/roles with cPreset."""
+        return jsonify(role_presets_list())
 
     @bp.route("/api/roles/<code>/history")
     def role_history(code):

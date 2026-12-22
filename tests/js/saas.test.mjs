@@ -161,6 +161,20 @@ test("menu: open, read only (plan ended) and locked (Available in plan X) entrie
   assert.equal(routes.itemState(item("platform.plans")), "open");
 });
 
+test("menu: a `soon` entry (permissions on the server, page not built) is a disabled placeholder, never opened", () => {
+  const soon = routes.MENU.flatMap((m) => m.items || []).filter((i) => typeof i === "object" && i.soon);
+  assert.deepEqual(soon.map((i) => i.k), ["crm.pipeline", "crm.activities", "crm.teams", "crm.setup"]);
+  for (const modules of [["crm"], []]) {
+    S.setUser({ ...SAAS, modules, readOnly: {}, locked: {} });
+    for (const i of soon) {
+      assert.equal(routes.itemState(i), "placeholder", i.k);
+      assert.equal(routes.usable(i), false, i.k);
+      assert.equal(routes.lockedModuleOf(i.route), null, i.k); // not sent to My plan either
+    }
+  }
+  for (const i of soon) for (const l of ["en", "fr"]) assert.ok(`menu.${i.k}` in window.ERP_I18N[l], `${l} menu.${i.k}`);
+});
+
 test("canOn / can: on a read-only module only view; a locked one nothing; a role still needs its permission", () => {
   S.setUser({ ...SAAS });
   assert.equal(routes.canOn(RES.recipes, "view"), true);

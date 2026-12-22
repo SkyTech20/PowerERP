@@ -511,6 +511,30 @@ Order: T0 and T1 + T2 first (T0 is independent); then T3, T4, T5, T6 in parallel
 `core/permissions.py` and `static/js/routes.js` belong to T4); then T7, T8; then T9, T10, T11 in parallel; T12 runs
 with each wave and in full at the end; T13 after everything else, as the client asked.
 
+#### Implementation notes (wave 4: T1 + T2, migrations 0051 and 0052)
+Departures from section 3 and choices made while building; later tasks follow them.
+- **The 0038 code reads only legacy rows.** `billing/repository.py` and `core/entitlements.py` read
+  `account_subscriptions` with `kind = 'legacy'` only, and events with `company_id IS NULL`; `plans()` hides the ranked
+  v2 tiers (`kind = 'tier'` with a `tier_rank`) and loads only `billing = 'recurring'` prices, so a one-time price
+  (NULL interval) never reaches the 0038 screens. T4 drops these filters when the 0038 reads go (contract step M4).
+- **User-id foreign keys instead of name columns:** `requested_by_id`, `started_by_id`, `confirmed_by_id`,
+  `published_by_id`, `catalog_history.changed_by_id`, `usage_events.user_id` (ON DELETE SET NULL), so they stay out
+  of the privacy `USER_COLUMNS`.
+- **`subscription_items` has its own `company_id`** (NOT NULL, under RLS) with a composite FK to
+  `account_subscriptions (company_id, id)`; its unique key is `(company_id, subscription_id, purpose)`.
+- **Legacy plan contents** become features `legacy.module.<key>` / `legacy.limit.<key>` on a published version 1 of
+  every plan; they are not mapped onto the v2 keys.
+- **Free rows from the backfill are unpinned:** `plan_version_id` NULL means "follow the published FREE version"; T3
+  attaches them when it fills FREE. Closed accounts get no Free row.
+- **`companies.onboarding_step` defaults to `'done'`**: sign-up (T6) sets it and creates the Free row itself.
+- **One-time prices:** `plan_prices.interval_unit` / `interval_count` are NULL exactly when `billing = one_time`; the
+  seed must pass NULL explicitly (the server default of `interval_count` is 1, which breaks the CHECK).
+- **Seats:** users with `all_companies` created or edited after 0052 get no `user_companies` row (auth `set_access`
+  deletes them); seat counting must add these rows or count those users, and join on `users.active`.
+- **Tests:** `account_subscriptions`, `subscription_events` and `billing_events` are in `UNSCOPED_TABLES` of
+  `tests/conftest.py` (account or platform tables with a nullable `company_id`, not under RLS).
+- **Migration chain of wave 4:** 0050 -> 0051 -> 0052 -> 0053 -> 0054 -> 0055 -> 0056 (linear, one head).
+
 ## Rejected alternatives
 - **Keep 0038's a-la-carte, account-scoped, no-free model:** replaced by the client's v2 spec (answer 1).
 - **Subscription per account covering all its companies:** the spec bills per company; one tier per company keeps

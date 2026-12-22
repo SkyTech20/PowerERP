@@ -167,8 +167,8 @@ def _load(account_id: int) -> Entitlement:
                 AccountSubscription.limits,
                 AccountSubscription.current_period_end,
                 AccountSubscription.ended_at,
-            ).where(AccountSubscription.account_id == account_id)
-        ).all()
+            ).where(AccountSubscription.account_id == account_id, AccountSubscription.kind == "legacy")
+        ).all()  # the 0038 subscriptions only: the per-company tiers of 0040 are read by the capability service (T4)
         subs = [
             Subscription(r.status, tuple(r.modules or ()), dict(r.limits or {}), r.current_period_end, r.ended_at)
             for r in rows

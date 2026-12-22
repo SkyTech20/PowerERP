@@ -172,7 +172,7 @@ Phone number of the person.
 
 E-mail of the person. Required when *Invoices* is checked.
 
-### Invoices {#sales.customers.contacts.lInvoices}
+### Invoices {#sales.customers.contacts.lBilling}
 
 The people who receive the invoices. For information only until invoices are sent by e-mail.
 

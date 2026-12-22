@@ -116,6 +116,17 @@ The code + label lists of the form fields are `GET /api/lookups/<kind>`.
   another request: 422 `idempotency_mismatch`; while the first call still runs: 409 `idempotency_in_progress` (retry a
   moment later). An error answer does not keep the key: the request can be sent again with it. Keys are kept 48 hours.
 
+## Versions and stale copies
+
+- **`/api/v1`:** every route of `/api` also answers under `/api/v1` (`/api/v1/suppliers` is `/api/suppliers`: the
+  same handler, rights and answers). New routes are written under `/api/v1` only (they say so in their path). The
+  `/api` paths keep working for the screens and the integrations; prefer `/api/v1` in new clients. The PowerWARE
+  services keep their paths.
+- **`If-Match`:** a versioned document (the sales invoices, and the Sales v2 documents) has `iVersion` and is read
+  with an `ETag` header (`"3"`). Send it back in `If-Match` (or `iVersion` in the body) with a change: if another
+  request changed the document since, the change is refused with 409 `stale_version` (`detail`: the current version)
+  and nothing is saved. Read it again and retry. Without the header the change is not checked (the `/api` routes).
+
 ## PowerWARE-compatible services
 
 The services under `/cgi-bin/cgiip.exe/WService=wsbroker1/wm/custom/vol100/SkyAI/` copy the web services of the

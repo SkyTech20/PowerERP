@@ -19,7 +19,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import apidocs, database, settings
 from .container import Container
-from .core import correlation, idempotency, jobs, outbox
+from .core import api_version, correlation, idempotency, jobs, outbox
 from .core.errors import register_error_handlers
 from .integrations import powerware
 from .modules import (
@@ -30,6 +30,7 @@ from .modules import (
     billing,
     catalog,
     companies,
+    crm,
     inventory,
     ledger,
     legal,
@@ -38,6 +39,7 @@ from .modules import (
     production,
     purchasing,
     quality,
+    records,
     reports,
     sales,
     suppliers,
@@ -76,6 +78,7 @@ def create_app(database_url: str | None = None, dataset: str | None = None) -> F
     # static_folder=None: no Flask /static/<path> route; the screens' files are served by /assets/ only (system)
     app = Flask("powererp", root_path=str(ROOT), static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = max_content_length()  # larger bodies: 413
+    api_version.init_app(app)  # /api/v1/<rest>: the route /api/<rest> unless written under /api/v1 (decision 0041)
     if trusted_proxies():
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxies())  # type: ignore[method-assign]
     c = Container()
@@ -175,6 +178,8 @@ def _register_modules(app: Flask, c: Container, demo: DemoData) -> None:
     production.register(app, c, demo.production)  # reference lists of the shop floor (M0)
     quality.register(app, c)  # lot status and nonconformances (step 5 of the SCOR / ISO plan)
     sales.register(app, c, demo.sales)  # customers and company profile (V1)
+    records.register(app, c)  # the chatter and the activities of any record (decision 0039 §2.1-2.2, wave V2)
+    crm.register(app, c)  # leads, opportunities, pipeline, CRM masters (decisions 0039 / 0041, wave V2)
     reports.register(app, c)  # the supply chain indicators (step 7 of the SCOR / ISO plan)
     c.get("lifecycle").use_seed(demo.story)  # the tables after the story of the scenario (data/maple/story.json)
 

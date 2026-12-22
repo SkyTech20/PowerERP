@@ -50,6 +50,16 @@ IDEMPOTENCY_ERRORS = (
     "422 idempotency_mismatch/Idempotency-Key",
 )
 
+# The stale check of a versioned document (powererp/core/versioning.py, decision 0041 §11.2)
+IF_MATCH = P(
+    "If-Match",
+    'The version the change was made from: the `ETag` of the read (`"3"`), or `iVersion` in the body. Another '
+    "version is stored: 409 `stale_version` (read it again). Not sent: not checked.",
+    where="header",
+    example='"3"',
+)
+VERSION_ERRORS = ("422 invalid_value/If-Match", "422 invalid_value/iVersion", "409 stale_version/iVersion")
+
 
 @dataclass(frozen=True)
 class Resp:

@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
-from ..model import IDEMPOTENCY_ERRORS, IDEMPOTENCY_KEY, Area, Op, P, crud, load_examples, obj
+from ..model import (
+    IDEMPOTENCY_ERRORS,
+    IDEMPOTENCY_KEY,
+    IF_MATCH,
+    VERSION_ERRORS,
+    Area,
+    Op,
+    P,
+    crud,
+    load_examples,
+    obj,
+)
 
 SALES_INVOICE = obj(
     {
@@ -69,18 +80,72 @@ def areas() -> list[Area]:
                     "/api/customers/<path:key>",
                     "a customer",
                     "customers",
-                    description="A customer with its `addresses` (one is the default ship-to) and `contacts`.",
+                    description="A customer with its `addresses` (one is the default ship-to) and `contacts`.\n\n"
+                    "Customers v2 (decision 0041 §2.2): `cStatus` (`prospect`, `active`, `on_hold`, `archived`; "
+                    "`lActive` is false only when archived, and a change of `lActive` alone archives / reactivates), "
+                    "`cCurrency` (the company's when empty; 409 `currency_in_use` while the customer has an open "
+                    "document), `cExternalId` (unique), `cSalesperson` / `cTeam` (record scope: a user whose role is "
+                    "`own` sees only its customers and the unassigned ones, the others answer 404), credit limit and "
+                    "hold. Read only: `cEmailNorm`, `cNameNorm`, `cMergedInto`, `iVersion` (send it back with a PUT: "
+                    "another value is 409 `stale_version`). A contact keeps its `cUid` (send it back); `lBilling` "
+                    "(alias `lInvoices` for one release), `lPurchasing`, `lPrimary`. An empty `cCode` (or the preview "
+                    "of *Next customer code*) takes the next automatic code (`C-00001`).",
                     create_errors=(
                         "422 unknown_ref",
                         "422 unknown_ref/cWarehouse",
                         "422 unknown_ref/cPriceList",
                         "422 out_of_range/dDiscountPct",
                         "422 invalid_email",
+                        "422 invalid_choice/cStatus",
+                        "422 invalid_value/cCurrency",
+                        "422 negative/dCreditLimit",
+                        "422 required/cCreditHoldReason",
                         "422 required/addresses",
                         "422 duplicate/addresses",
                         "422 one_default/addresses",
                         "422 required/contacts",
+                        "422 one_primary/contacts",
+                        "409 duplicate/cExternalId",
+                        "409 conflict/cCode",
                     ),
+                    update_errors=(
+                        "409 stale_version/iVersion",
+                        "409 currency_in_use/cCurrency",
+                        "422 invalid_value/iVersion",
+                    ),
+                ),
+                Op(
+                    "GET /api/v1/customers/duplicates",
+                    "Possible duplicates",
+                    "The customers that may be the same as an e-mail and / or a name (a warning, never a block): the "
+                    "same normalized e-mail (the customer's or one of its contacts'), or a normalized name (no "
+                    "accents, punctuation or `inc` / `ltée` / `ltd` / `llc`) with a trigram similarity of 0.6 or "
+                    "more. Merged customers are left out; only the customers of the caller's record scope.",
+                    params=(
+                        P("email", "An e-mail address."),
+                        P("name", "A customer name."),
+                        P("exclude", "A customer code to leave out (the one being edited)."),
+                    ),
+                    response=[
+                        {
+                            "cCode": "MAPLE-FOODS",
+                            "cName": "Maple Foods Distribution Ltd.",
+                            "cEmail": "ap@maplefoods.example",
+                            "cStatus": "active",
+                            "cSalesperson": "",
+                            "lEmail": False,
+                            "lName": True,
+                            "dScore": "0.82",
+                        }
+                    ],
+                    errors=("422 required/email",),
+                ),
+                Op(
+                    "GET /api/v1/customers/next-code",
+                    "Next customer code",
+                    "The code the next customer created without a code would get (the company's prefix and digits, "
+                    "*Company profile*): a preview, the number is taken only when the customer is saved.",
+                    response={"cCode": "C-00001"},
                 ),
                 *crud(
                     "/api/price-lists",
@@ -152,7 +217,11 @@ def areas() -> list[Area]:
                 Op(
                     "GET /api/sales-invoices/<int:no>",
                     "Read a sales invoice",
-                    "One invoice with its lines and, once posted, its stock allocations.",
+                    "One invoice with its lines and, once posted, its stock allocations. `cCurrency` is the "
+                    "currency of its amounts (the customer's when it was created, else the company's; a credit note: "
+                    "its invoice's), rounded to that currency's decimals; the tax of each line is rounded, then "
+                    "summed per tax code (decision 0041). `dDueDate` is set when it is posted, from its payment term. "
+                    "The header `ETag` is its version (`iVersion`), for `If-Match`.",
                     path_params=NO,
                 ),
                 Op(
@@ -166,17 +235,21 @@ def areas() -> list[Area]:
                 Op(
                     "PUT /api/sales-invoices/<int:no>",
                     "Update a sales invoice",
-                    "Changes a draft invoice. The lines sent replace its lines.",
+                    "Changes a draft invoice. The lines sent replace its lines. With `If-Match` (or `iVersion` in "
+                    "the body), refused with 409 `stale_version` when another request changed it since that version. "
+                    "Answers the invoice with its new `ETag`.",
                     path_params=NO,
+                    params=(IF_MATCH,),
                     body=SALES_INVOICE,
-                    errors=(*LINE_ERRORS, "409 posted"),
+                    errors=(*LINE_ERRORS, "409 posted", *VERSION_ERRORS),
                 ),
                 Op(
                     "DELETE /api/sales-invoices/<int:no>",
                     "Delete a sales invoice",
-                    "Deletes a draft invoice.",
+                    "Deletes a draft invoice (with `If-Match`: only that version of it).",
                     path_params=NO,
-                    errors=("409 posted",),
+                    params=(IF_MATCH,),
+                    errors=("409 posted", *VERSION_ERRORS),
                 ),
                 Op(
                     "POST /api/sales-invoices/<int:no>/check",
@@ -191,8 +264,10 @@ def areas() -> list[Area]:
                     "Gives the invoice its number, takes the goods out of the stock (first expiry, first in) and "
                     "freezes it. A credit note brings the goods back.\n\n"
                     "It checks everything first, like `check`: the first problem is the error (422, `detail` names "
-                    "the line) and nothing moves. 409 `posted` when it is no longer a draft.",
+                    "the line) and nothing moves. 409 `posted` when it is no longer a draft. Stores its due date "
+                    "(`dDueDate`) from its payment term. With `If-Match`, only that version is posted.",
                     path_params=NO,
+                    params=(IF_MATCH,),
                     errors=(
                         *LINE_ERRORS,
                         "422 no_lines/lines",
@@ -202,6 +277,7 @@ def areas() -> list[Area]:
                         "422 insufficient_released/lines",
                         "422 over_return/lines",
                         "409 posted",
+                        *VERSION_ERRORS,
                     ),
                 ),
                 Op(
@@ -226,5 +302,33 @@ def areas() -> list[Area]:
                 ),
             ],
             examples=sales,
+        ),
+        Area(
+            "Currencies and payment terms",
+            "The money masters of the sales documents (decision 0041): the currencies with the decimals their "
+            "amounts are rounded to, and the payment terms that give an invoice its due date. New routes: under "
+            "`/api/v1` only. A company with no row for a currency or a term uses the standard one (CAD, USD, EUR "
+            "with 2 decimals; DUE, N15, N30, N45, N60, EOM30).",
+            [
+                *crud(
+                    "/api/v1/currencies",
+                    "/api/v1/currencies/<path:key>",
+                    "a currency",
+                    "currencies",
+                    description="A currency: its ISO 4217 code (`cCode`, 3 letters), names and `iDecimals` (0 to 4).",
+                    create_errors=("422 invalid_value/cCode", "422 required/cDescFR", "422 out_of_range/iDecimals"),
+                    update_errors=("422 required/cDescFR", "422 out_of_range/iDecimals"),
+                ),
+                *crud(
+                    "/api/v1/payment-terms",
+                    "/api/v1/payment-terms/<path:key>",
+                    "a payment term",
+                    "payment terms",
+                    description="A payment term: an invoice is due `iDays` after its date (`cBasis` `invoice_date`) "
+                    "or after the last day of its month (`end_of_month`).",
+                    create_errors=("422 required/cDescFR", "422 out_of_range/iDays", "422 invalid_choice/cBasis"),
+                    update_errors=("422 required/cDescFR", "422 out_of_range/iDays", "422 invalid_choice/cBasis"),
+                ),
+            ],
         ),
     ]

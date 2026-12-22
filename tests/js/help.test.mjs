@@ -25,7 +25,7 @@ const documented = Object.fromEntries(readdirSync(HELP).filter((f) => f.endsWith
 
 // The screens of the menu with no help page yet. Remove a screen from this list when its page is written;
 // a new screen of the menu must be added here or get its page.
-const PENDING = [];
+const PENDING = ["crm.pipeline", "crm.activities", "crm.teams", "crm.setup"]; // routes.js `soon`: pages with the screens
 
 const TOC = {
   screens: [

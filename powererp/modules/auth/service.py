@@ -272,6 +272,8 @@ class UserRepository:
         role = s.get(Role, row["role_id"])
         # an inactive role gives no access (the administrator role cannot be deactivated)
         row["is_admin"] = bool(role and role.active and role.is_admin)
+        # which sales / CRM records the user sees (powererp/core/record_scope.py); an administrator sees them all
+        row["record_scope"] = "all" if row["is_admin"] or role is None else role.record_scope
         row["permissions"] = (
             set(s.scalars(select(RolePermission.permission).where(RolePermission.role_id == role.id)))
             if role is not None and role.active

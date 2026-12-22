@@ -35,8 +35,16 @@ from ..database import Base
 
 ADMIN_ROLE = "ADMIN"  # built-in: every permission, cannot be changed
 USER_ROLE = "USER"  # built-in at the migration: what a plain user could do before roles existed
+# The record scope of a role (docs/decisions/0039 section 5, 0041 section 12.2): own = the records whose salesperson is
+# the user (or nobody), team = also those of the user's teams, all = every record. A new role is own; the roles that
+# existed before migration 0056 are all; an administrator role is always all.
+RECORD_SCOPES = ("own", "team", "all")
 LANGS = ("en", "fr")
 ACCOUNT_STATUSES = ("active", "suspended", "closing", "closed")
+# SaaS v2 (docs/decisions/0040 §3)
+MEMBERSHIP_KINDS = ("internal", "external")  # external: portal buyers, never a seat
+SEAT_STATES = ("active", "suspended")
+ONBOARDING_STEPS = ("company", "needs", "plan", "first_session", "maestro", "done")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -52,6 +60,7 @@ class Account(Base):
     __table_args__ = (
         CheckConstraint(_in("status", ACCOUNT_STATUSES), name="ck_accounts_status"),
         CheckConstraint(_in("lang", LANGS), name="ck_accounts_lang"),
+        CheckConstraint("max_companies = -1 OR max_companies >= 1", name="ck_accounts_max_companies"),
         Index(
             "uq_accounts_stripe_customer",
             "stripe_customer_id",
@@ -70,6 +79,8 @@ class Account(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     purge_after: Mapped[date | None] = mapped_column(Date)
+    # 0040 §4: companies the account may have (1 for the self-service plans; the operator raises it, -1 = unlimited)
+    max_companies: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
 
 class Company(Base):
@@ -80,6 +91,14 @@ class Company(Base):
     __table_args__ = (
         Index("uq_companies_account_code", "account_id", text("lower(code)"), unique=True),
         UniqueConstraint("account_id", "id", name="uq_companies_account_id"),  # target of the composite FKs
+        Index(
+            "uq_companies_stripe_customer",
+            "stripe_customer_id",
+            unique=True,
+            postgresql_where=text("stripe_customer_id IS NOT NULL"),
+        ),
+        CheckConstraint("country = 'CA'", name="ck_companies_country"),  # market: Canada only (0040)
+        CheckConstraint(_in("onboarding_step", ONBOARDING_STEPS), name="ck_companies_onboarding_step"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -96,6 +115,15 @@ class Company(Base):
     timezone: Mapped[str | None] = mapped_column(String(64))  # IANA; null = ERP_TIMEZONE
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # onboarding and billing (0040 §3, §9, §10); onboarding_step: where the setup resumes (done for the companies made
+    # before 0052 and by the operator: sign-up sets the first step itself)
+    country: Mapped[str] = mapped_column(String(2), default="CA", server_default="CA")
+    industry: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    staff_range: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    first_objective: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    onboarding_step: Mapped[str] = mapped_column(String(20), default="done", server_default="done")
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(255))
+    billing_email: Mapped[str] = mapped_column(String(200), default="", server_default="")
 
 
 class Branch(Base):
@@ -137,6 +165,7 @@ class Role(Base):
     __table_args__ = (
         UniqueConstraint("account_id", "code", name="uq_roles_account_code"),
         UniqueConstraint("account_id", "id", name="uq_roles_account_id"),  # target of users (account_id, role_id)
+        CheckConstraint("record_scope IN ('own', 'team', 'all')", name="ck_roles_record_scope"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -147,6 +176,7 @@ class Role(Base):
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    record_scope: Mapped[str] = mapped_column(String(10), default="own", server_default="own")
 
 
 class RolePermission(Base):
@@ -239,7 +269,11 @@ class User(Base):
 
 class UserCompany(Base):
     """A company a sub-user works in. all_branches: every branch of that company (the API's branchIds: []); else only
-    the branches of user_branches (none left = none: it fails closed)."""
+    the branches of user_branches (none left = none: it fails closed).
+
+    Also the membership that counts a seat (0040 §3-§4): kind internal (a seat) or external (portal buyer, never
+    counted); seat_state suspended (over the plan's seats after a trial or a downgrade: cannot sign in, keeps its
+    data). The all_companies users have a row per company too (migration 0052), so a seat counts once per company."""
 
     __tablename__ = "user_companies"
     __table_args__ = (
@@ -257,12 +291,18 @@ class UserCompany(Base):
             ondelete="CASCADE",
         ),
         Index("ix_user_companies_company", "company_id"),
+        CheckConstraint(_in("kind", MEMBERSHIP_KINDS), name="ck_user_companies_kind"),
+        CheckConstraint(_in("seat_state", SEAT_STATES), name="ck_user_companies_seat_state"),
+        CheckConstraint("seat_state = 'suspended' OR suspended_reason = ''", name="ck_user_companies_suspended"),
     )
 
     account_id: Mapped[int] = mapped_column(BigInteger)
     user_id: Mapped[int] = mapped_column(BigInteger)
     company_id: Mapped[int] = mapped_column(BigInteger)
     all_branches: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    kind: Mapped[str] = mapped_column(String(8), default="internal", server_default="internal")
+    seat_state: Mapped[str] = mapped_column(String(10), default="active", server_default="active")
+    suspended_reason: Mapped[str] = mapped_column(String(40), default="", server_default="")
 
 
 class UserBranch(Base):

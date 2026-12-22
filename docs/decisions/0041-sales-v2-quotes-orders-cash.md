@@ -728,6 +728,67 @@ below. The orchestrator writes the shared-file blocks (routes, i18n, permissions
 Each wave ends with `code-reviewer` per task, `reality-checker` on the merged tree, the user's browser test and a
 fix round (assessment section 7: 2-3 hours of agent time per wave, about 1-1.5 working days end to end).
 
+#### Implementation notes (wave 4: F1, F5, 0039 T0-T1, P1, C4; migrations 0053-0056)
+Departures from this decision and choices made while building; later tasks follow them.
+
+**F1 (`/api/v1` and stale checks)**
+- `/api/v1` is one WSGI path alias (`core/api_version.py`): `/api/v1/<rest>` is rewritten to `/api/<rest>` unless a
+  route is written under `/api/v1`, so every guard sees the path it knows. New routes live under `/api/v1` only.
+  Exception kept from wave 4: the `item-attributes` CRUD is under `/api` (reachable through the alias); new work
+  follows the `/api/v1`-only rule.
+- `core/versioning.py` is the one stale check: `iVersion` in the body or `If-Match`, checked on the locked row,
+  409 `stale_version` (`detail` = current version). Optional on existing `/api` routes, `required=True` for new
+  Sales v2 actions. The generic form sends the whole model, so screen saves of sales invoices are now version-checked.
+- Invoice `iVersion` is 0 on rows written before 0053 and 1 on new ones. Customers (C4) have their own `iVersion`
+  check written before the helper existed (no `If-Match` yet): move it onto `core/versioning.py` in a later task.
+
+**F5 (calculator and money masters)**
+- `sales/calc.py` is the one calculator (quotes, orders, invoices, credits); `TaxCalculator` only supplies rates.
+  Per-line rounding of section 7.2 is in effect on invoices.
+- `currencies` and `payment_terms` are per-company tables with code fallbacks (CAD/USD/EUR; DUE, N15...EOM30); an
+  unknown `N<days>` code is read as days, an empty or unknown term is due on the invoice date; `dDueDate` is set at
+  posting. Migration 0053's `due_date` backfill only reads `N<days>` codes (EOM30 history gets the invoice date).
+- They ride on the `admin.taxes` permissions until they get a screen.
+- Not adopted yet: the 7.2 validation codes (`positive`, `non_negative`, `range` on lines); invoices still raise
+  `negative` / `out_of_range` (I1/Q1).
+
+**0039 T0-T1 (CRM skeleton, activities; migration 0054)**
+- The stage key is `cCode` only (unique per company) with a `cTeam` field (empty: every team), replacing 0039's
+  `(cTeam, cCode)`; a stage of another team is 422 `stage_not_in_team`.
+- `crm_leads` and `activities` are Core tables with their own repositories (nullable `branch_id`, scope
+  `branch_id IS NULL OR IN tenant.branch_ids()`).
+- Entering or leaving a won stage by any path needs `crm.pipeline:close` (403 `forbidden/cStage`, detail
+  `close_required`); `mark_won` is exempt.
+- Interfaces: `container.get("crm").mark_won(no, order_id)` -> `won` / `already_won`; `for_quote(no)`;
+  `container.get("activities").register_model(...)`; outbox `activity.reminder` {activity, user, resModel, resId,
+  deadline, summary}; `container.get("crm_teams").teams_of(user)` gives the active teams a user leads or belongs to
+  (used by the `team` record scope).
+- `permissions.SCREEN_FEATURES` (screen -> plan feature) is new; CRM screens are `crm.basic`. The CRM screens are MENU entries marked
+  `soon: true` (`static/js/routes.js`: drawn as a disabled placeholder, never opened, route reserved:
+  `/crm/pipeline`, `/crm/activities`, `/crm/teams`, `/crm/setup`) so `test_screens_are_menu_entries` holds and the
+  roles screen names them (EN / FR menu texts); `crm.opportunities` gave way to `crm.pipeline`. The screens wave
+  drops `soon` on each entry it builds and takes it out of `PENDING` in `tests/js/help.test.mjs`.
+- The `cReferredBy` column is `referrer` (any `*_by` column is treated as a user name by privacy).
+
+**P1 (catalog v2; migration 0055)**
+- The variant values table is `products_variant_values` (the items table is `products`).
+- Archive is not a new status: `cStatus` in {inactive, discontinued}; `ProductService.for_new_line` is the check
+  quote and order lines call. Sales invoices keep `not_sellable/lines`.
+- Cost hiding (`inv.items:cost`) covers the item master only; stock, valuation, reports and Agent Keys still show
+  costs (follow-up). The migration grants `inv.items:cost` to every role with `inv.items:view` (nobody loses
+  anything), so upgraded databases and demo resets differ for rep-like roles until the presets decide.
+- The variants plan gate (`sales.pricing_advanced`, Team+) is not wired: the feature key does not exist yet.
+
+**C4 (customers v2, record scope; migration 0056)**
+- `core/record_scope.py` is the one record-scope helper: out of scope is 404, `find()` between modules stays
+  unscoped; Agent Keys, the API key and jobs are `all`. Existing roles were set to `all`; new roles default to `own`.
+- `customers.salesperson`, `team` and `customers_contacts.mobile` are in 0056: the CRM tasks must not add them again.
+- `lPrimary` is stored in `is_primary`; the contacts grid sends `lBilling`; the `lInvoices` alias goes next release.
+- The contact uid is globally unique (child tables have no `company_id`), not `(company_id, uid)`.
+- An empty customer code takes the next `CUSTOMER` number (`cCustomerPrefix` + `iCustomerDigits`).
+- Follow-ups: `customers.salesperson` is not in privacy `USER_COLUMNS` yet; `cTermCode` is still free text (payment
+  terms now exist: make it a reference); the roles and customer screens do not show the new fields yet.
+
 ## Rejected alternatives
 - Keep 0039's single quotes / orders table: revisions, per-revision acceptance and unique conversion need a
   quote root, revisions and a separate order.

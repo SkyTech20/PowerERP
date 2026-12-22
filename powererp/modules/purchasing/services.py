@@ -152,6 +152,10 @@ class DocumentNumbering:
     def next(self, doc_type: str, start: int = 1, minimum: int | None = None) -> int:
         return repo.next_number(doc_type, start=start, minimum=minimum)
 
+    def peek(self, doc_type: str, start: int = 1) -> int:
+        """The next number of a document type without taking it (a preview: someone may take it first)."""
+        return repo.peek_number(doc_type, start=start)
+
     def prefix(self, branch_id: int | None = None) -> str:
         """The text in front of the numbers: "MTL-" when the branch has the doc_prefix MTL. branch_id: the branch the
         document belongs to (a sales invoice numbered when it is posted); None: the branch of the work being done (a

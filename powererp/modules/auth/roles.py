@@ -5,6 +5,12 @@ powererp/core/permissions.py). The administrator role (is_admin) has every permi
 deleted. A role given to a user cannot be deleted; an inactive role gives its users no access.
 Every change is written to role_history: created (copied from), updated (fields: old -> new), permissions
 (added / removed), demo (put back by the demo data) and deleted.
+
+The record scope of a role (cRecordScope: own / team / all, powererp/core/record_scope.py): own by default for a new
+role, all for the roles that existed before migration 0056; an administrator role is always all.
+The presets (docs/decisions/0041 section 12.2: sales rep, manager, finance, marketing, owner) are starting points:
+GET /api/v1/roles/presets lists them, POST /api/roles with cPreset creates a role from one (its permissions, scope
+and descriptions, unless the request gives its own); the role is then edited like any other.
 """
 
 from __future__ import annotations
@@ -21,7 +27,7 @@ from powererp.core import permissions as P
 from powererp.core.errors import AppError
 from powererp.core.values import text
 from powererp.models import Role, RoleHistory, RolePermission, User
-from powererp.models.core import ADMIN_ROLE, USER_ROLE
+from powererp.models.core import ADMIN_ROLE, RECORD_SCOPES, USER_ROLE
 
 Row = dict[str, Any]
 CODE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,29}$")
@@ -94,6 +100,76 @@ DEMO_ROLES: tuple[Row, ...] = (
 )
 
 
+def _sales_screens(*actions_of: tuple[str, tuple[str, ...]]) -> list[str]:
+    """Permissions "<screen>:<action>" of the screens named, keeping only the actions a screen has ("*" = all)."""
+    out: list[str] = []
+    for key, actions in actions_of:
+        screen = P.SCREEN_BY_KEY.get(key)
+        if screen is None:  # a screen of a later wave: its preset line is ignored until it exists
+            continue
+        out += [f"{key}:{a}" for a in screen.actions if "*" in actions or a in actions]
+    return P.clean(out)
+
+
+ALL_ACTIONS = ("*",)
+VIEW = ("view",)
+# The role presets of docs/decisions/0041 section 12.2 (the screens of today; quotes, orders, payments, portal and
+# marketing add theirs when they exist). key -> (FR, EN, record scope, permissions)
+PRESETS: dict[str, tuple[str, str, str, Any]] = {
+    "rep": (
+        "Représentant des ventes",
+        "Sales representative",
+        "own",
+        lambda: _sales_screens(
+            ("sales.customers", ("view", "create", "edit")),
+            ("sales.priceLists", VIEW),
+            ("sales.invoices", VIEW),
+            ("inv.items", VIEW),
+        ),
+    ),
+    "manager": (
+        "Directeur des ventes",
+        "Sales manager",
+        "team",
+        lambda: _sales_screens(
+            ("sales.customers", ALL_ACTIONS),
+            ("sales.priceLists", ("view", "create", "edit")),
+            ("sales.invoices", VIEW),
+            ("inv.items", VIEW),
+            ("inv.stock", VIEW),
+        ),
+    ),
+    "finance": (
+        "Finances",
+        "Finance",
+        "all",
+        lambda: _sales_screens(
+            ("sales.customers", VIEW),
+            ("sales.priceLists", VIEW),
+            ("sales.invoices", ALL_ACTIONS),
+            ("inv.items", VIEW),
+        ),
+    ),
+    "marketing": ("Marketing", "Marketing", "all", lambda: _sales_screens(("sales.customers", VIEW))),
+    "owner": ("Propriétaire", "Owner", "all", lambda: P.all_permissions()),
+}
+
+
+def presets() -> list[Row]:
+    """The role presets: [{cPreset, cDescFR, cDescEN, cRecordScope, permissions}]."""
+    return [
+        {"cPreset": key, "cDescFR": fr, "cDescEN": en, "cRecordScope": scope, "permissions": perms()}
+        for key, (fr, en, scope, perms) in PRESETS.items()
+    ]
+
+
+def _record_scope(value: Any) -> str:
+    scope = text(value).strip().lower()
+    if scope not in RECORD_SCOPES:
+        raise AppError("invalid_choice", "cRecordScope")
+    return scope
+
+
 def _view(r: Role, perms: list[str], users: int) -> Row:
     return {
         "cCode": r.code,
@@ -101,6 +177,7 @@ def _view(r: Role, perms: list[str], users: int) -> Row:
         "cDescEN": r.desc_en,
         "lAdmin": bool(r.is_admin),
         "lActive": bool(r.active),
+        "cRecordScope": "all" if r.is_admin else r.record_scope,
         "iUsers": users,
         "iScreens": len(P.SCREENS) if r.is_admin else len({p.split(":")[0] for p in perms if p.endswith(":view")}),
         "permissions": P.all_permissions() if r.is_admin else P.clean(perms),
@@ -201,6 +278,12 @@ class RoleService:
                 if "lActive" in p or existing is None
                 else existing.active
             ),
+            # a new role sees its own records unless told otherwise (docs/decisions/0039 section 5)
+            "record_scope": (
+                _record_scope(p.get("cRecordScope"))
+                if text(p.get("cRecordScope"))
+                else (existing.record_scope if existing is not None else "own")
+            ),
         }
         if not row["desc_fr"]:
             raise AppError("required", "cDescFR")
@@ -219,12 +302,30 @@ class RoleService:
         views = {p.split(":")[0] + ":view" for p in wanted}
         return P.clean([*wanted, *views])
 
+    @staticmethod
+    def _from_preset(p: Row) -> Row:
+        """The request with the preset's descriptions, scope and permissions where it gives none of its own."""
+        key = text(p.get("cPreset")).strip().lower()
+        if key not in PRESETS:
+            raise AppError("invalid_choice", "cPreset")
+        fr, en, scope, perms = PRESETS[key]
+        out = {"cDescFR": fr, "cDescEN": en, "cRecordScope": scope, "permissions": perms(), **p}
+        for f, v in (("cDescFR", fr), ("cDescEN", en), ("cRecordScope", scope)):
+            out[f] = out[f] if text(out.get(f)) else v
+        if not out.get("permissions"):
+            out["permissions"] = perms()
+        return out
+
     def create(self, p: Row) -> Row:
         code = text(p.get("cCode")).upper()
         if not code:
             raise AppError("required", "cCode")
         if not CODE.match(code):
             raise AppError("bad_code", "cCode")
+        if text(p.get("cPreset")):
+            if text(p.get("cCopyFrom")):
+                raise AppError("invalid_value", "cPreset", detail="cPreset or cCopyFrom")
+            p = self._from_preset(p)
         fields = self._fields(p)
         copy_from = text(p.get("cCopyFrom"))
         s = database.current()
@@ -255,7 +356,7 @@ class RoleService:
         if role.is_admin:
             raise AppError("admin_role", status=409)
         fields = self._fields(p, role)
-        names = {"desc_fr": "cDescFR", "desc_en": "cDescEN", "active": "lActive"}
+        names = {"desc_fr": "cDescFR", "desc_en": "cDescEN", "active": "lActive", "record_scope": "cRecordScope"}
         changed = {names[k]: [getattr(role, k), v] for k, v in fields.items() if getattr(role, k) != v}
         for k, v in fields.items():
             setattr(role, k, v)
@@ -311,7 +412,14 @@ def create_account_roles(s: Any, account_id: int, by: str = "system", user_permi
         (ADMIN_ROLE, "Administrateur", "Administrator", True),
         (USER_ROLE, "Utilisateur", "User", False),
     ):
-        role = Role(account_id=account_id, code=code, desc_fr=fr, desc_en=en, is_admin=admin)
+        role = Role(
+            account_id=account_id,
+            code=code,
+            desc_fr=fr,
+            desc_en=en,
+            is_admin=admin,
+            record_scope="all" if admin else "own",
+        )
         s.add(role)
         s.flush()
         out[code] = int(role.id)

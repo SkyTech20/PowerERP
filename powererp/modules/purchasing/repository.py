@@ -501,6 +501,14 @@ def next_number(doc_type, start=1, minimum=None):
     return value
 
 
+def peek_number(doc_type: str, start: int = 1) -> int:
+    """The number next_number() would give now, without taking it (no lock: a preview)."""
+    value = _session().scalar(
+        select(DocSequence.next_value).where(DocSequence.company_id == company_id(), DocSequence.doc_type == doc_type)
+    )
+    return int(value) if value is not None else start
+
+
 def set_next_number(doc_type, value):
     s = _session()
     cid = company_id()

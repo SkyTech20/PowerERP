@@ -8,7 +8,7 @@ The texts of the operations are in English only (the labels of the screen are in
 from __future__ import annotations
 
 from ..model import Area
-from . import access, admin, billing, companies, finance, inventory, legal, powerware, production, sales
+from . import access, admin, billing, companies, crm, finance, inventory, legal, powerware, production, sales
 
 
 def areas() -> list[Area]:
@@ -21,6 +21,7 @@ def areas() -> list[Area]:
         *legal.areas(),
         *finance.areas(),
         *sales.areas(),
+        *crm.areas(),
         *inventory.areas(),
         *production.areas(),
         *powerware.areas(),

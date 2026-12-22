@@ -10,12 +10,18 @@ V4: posting: what went out of the stock for each line (sales_invoices_allocation
 V6: the credit notes are sales invoices of type "credit" (cType, cOrigInvoice; lines: iOrigLine, lReturn).
 A number is given once per type (uq_sales_invoices_number, migration 0036); a posted one keeps what it printed
 (snapshot, docs/decisions/0017).
+Sales v2 (decision 0041 §7, migration 0053): the currencies (iDecimals) and the payment terms masters; the invoices
+get cCurrency, dDueDate and iVersion.
+Customers v2 (docs/decisions/0041 section 2.2, migration 0056): status, currency, external id (unique per company
+when not empty, on its generated external_id_ci), salesperson / team (record scope), credit fields, the normalized
+e-mail and name of the duplicate detection (a trigram GIN index on name_norm, pg_trgm), iVersion; the contacts get a
+stable uid (unique), billing / purchasing / primary flags.
 """
 
 from sqlalchemy import Index
 
 from .. import schemas as S
-from .master import SPECS, TableSpec, register_specs
+from .master import SPECS, TableSpec, ci_column, register_specs
 
 register_specs(
     TableSpec("company_profile", S.COMPANY_PROFILE),
@@ -41,9 +47,37 @@ register_specs(
         "customers",
         S.CUSTOMER,
         order=("cCode",),
+        extra=S.CUSTOMER_EXTRA,
         children={"addresses": S.CUSTOMER_ADDRESS, "contacts": S.CUSTOMER_CONTACT},
     ),
+    TableSpec("currencies", S.CURRENCY, order=("cCode",)),
+    TableSpec("payment_terms", S.PAYMENT_TERM, order=("cCode",)),
 )
+
+_customers = SPECS["customers"].table
+_customers.append_column(ci_column("external_id"))
+Index(
+    "uq_customers_external_id",
+    _customers.c.company_id,
+    _customers.c.external_id_ci,
+    unique=True,
+    postgresql_where=_customers.c.external_id != "",
+)
+Index(
+    "ix_customers_email_norm",
+    _customers.c.company_id,
+    _customers.c.email_norm,
+    postgresql_where=_customers.c.email_norm != "",
+)
+Index(
+    "ix_customers_name_trgm",
+    _customers.c.name_norm,
+    postgresql_using="gin",
+    postgresql_ops={"name_norm": "gin_trgm_ops"},
+)
+_contacts = SPECS["customers"].child_tables["contacts"]
+# the uid is a UUID: unique over every company (the child tables have no company_id)
+Index("uq_customers_contacts_uid", _contacts.c.uid, unique=True, postgresql_where=_contacts.c.uid != "")
 
 _invoices = SPECS["sales_invoices"].table
 # two posts of the same number (two requests, a sequence put back) are refused by the database

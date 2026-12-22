@@ -3,7 +3,7 @@ the replenishment."""
 
 from __future__ import annotations
 
-from ..model import Area, Op, P, crud, load_examples, obj
+from ..model import IDEMPOTENCY_ERRORS, IDEMPOTENCY_KEY, Area, Op, P, crud, load_examples, obj
 
 MOVE_TYPES = ("IN", "OUT", "TRF", "ADJ", "RSV")
 NO = {"no": "The number (`iNo`)."}
@@ -65,12 +65,43 @@ def areas() -> list[Area]:
                     create_errors=("422 invalid_ref/cParent", "422 unknown_ref/cParent", "422 category_cycle/cParent"),
                 ),
                 *crud(
+                    "/api/item-attributes",
+                    "/api/item-attributes/<path:key>",
+                    "an item attribute",
+                    "item attributes",
+                    description="An attribute of the variants (size, colour) and its `values` (`cCode`, `cDescFR`, "
+                    "`cDescEN`, `iSeq`), decision 0041 §3. The codes are letters, digits, `.`, `_` and `-` (they "
+                    "make the codes of the variants). An attribute, or a value, that a variant names cannot go.",
+                    create_errors=(
+                        "422 invalid_value/cCode",
+                        "422 required/cDescFR",
+                        "422 invalid_value/values",
+                        "422 duplicate/values",
+                    ),
+                    update_errors=(
+                        "422 required/cDescFR",
+                        "422 invalid_value/values",
+                        "422 duplicate/values",
+                        "409 in_use/values",
+                    ),
+                ),
+                *crud(
                     "/api/products",
                     "/api/products/<path:key>",
                     "a product",
                     "products",
                     description="A product: units, costs, lot and serial control, suppliers (`lines`) and unit "
-                    "`conversions` of its own.",
+                    "`conversions` of its own.\n\n"
+                    "Catalog v2 (decision 0041 §3): `cUPC` is a GTIN-8, 12, 13 or 14 with its check digit, unique in "
+                    "the company (a barcode stored before is only checked when it changes). A template (`lTemplate`) "
+                    "is not stocked, sold or bought itself; a variant names its template (`cTemplate`) and one value "
+                    "of each attribute (`variant_values`: `cAttribute`, `cValue`, see `/api/item-attributes`), a "
+                    "combination (`cCombinationKey`, read only) no other variant of the template has. An archived "
+                    "product (`cStatus` inactive or discontinued) stays on the documents made before.\n\n"
+                    "Costs and margins (`dStdCost`, `dAvgCost`, `dLastCost`, `dMarginPct`, `dStockValue`, the "
+                    "`dPurchasePrice` of the supplier lines and the `dValue` of the stock by warehouse) are answered "
+                    "only to a caller with `inv.items:cost`; without it they are left out of every answer and a save "
+                    "keeps the stored ones.",
                     create_errors=(
                         "422 unknown_ref",
                         "422 unknown_ref/lines",
@@ -79,6 +110,57 @@ def areas() -> list[Area]:
                         "422 duplicate/conversions",
                         "422 positive/conversions",
                         "422 no_conversion",
+                        "422 invalid_value/cUPC",
+                        "409 duplicate/cUPC",
+                        "422 unknown_ref/cTemplate",
+                        "422 invalid_value/cTemplate",
+                        "422 invalid_value/lTemplate",
+                        "422 required/variant_values",
+                        "422 unknown_ref/variant_values",
+                        "422 duplicate/variant_values",
+                        "409 duplicate/variant_values",
+                        "409 in_use/lTemplate",
+                    ),
+                ),
+                Op(
+                    "GET /api/v1/items/by-barcode/<path:code>",
+                    "Find a product by its barcode",
+                    "The product whose `cUPC` is this barcode (spaces left out), as `GET /api/products/<code>` "
+                    "answers it (costs only with `inv.items:cost`). 404 `not_found` when no product of the company "
+                    "has it.",
+                    path_params={"code": "The barcode (GTIN)."},
+                ),
+                Op(
+                    "POST /api/v1/items/<path:code>/variants",
+                    "Generate the variants of a template",
+                    "Makes the variants of the template `code` for every combination of the values sent that it "
+                    "does not have yet: code `<template>-<value>-<value>...` (attributes in code order), a copy of "
+                    "the template (units, prices, taxes, suppliers) with the descriptions of the values added. "
+                    "An empty list takes every value of the attribute. Answers the variants made (list rows; empty "
+                    "when every combination exists). Send an `Idempotency-Key` to retry safely (decision 0042).",
+                    path_params={"code": "The template product."},
+                    params=(IDEMPOTENCY_KEY,),
+                    status=201,
+                    body=obj({"attributes": "object Attribute code -> list of value codes ([] = every value)."}),
+                    request={"attributes": {"COLOR": ["RED", "BLUE"], "SIZE": []}},
+                    response=[
+                        {
+                            "cCode": "TSHIRT-RED-M",
+                            "cTemplate": "TSHIRT",
+                            "cCombinationKey": "COLOR=RED;SIZE=M",
+                            "cDescFR": "T-shirt Rouge, Moyen",
+                            "dQtyOnHand": "0",
+                        }
+                    ],
+                    errors=(
+                        "422 invalid_value/lTemplate",
+                        "422 required/attributes",
+                        "422 unknown_ref/attributes",
+                        "422 invalid_value/attributes",
+                        "422 duplicate/attributes",
+                        "422 out_of_range/attributes",
+                        "409 duplicate/cCode",
+                        *IDEMPOTENCY_ERRORS,
                     ),
                 ),
                 Op(
