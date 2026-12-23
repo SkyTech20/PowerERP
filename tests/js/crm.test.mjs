@@ -58,6 +58,8 @@ const P = await load("screens/pipeline.js");
 const A = await load("screens/activities.js");
 const V = await load("screens/crm-views.js");
 const R = await load("screens/crm-report.js");
+const Q = await load("screens/crm-quotes.js");
+const RL = await load("screens/roles.js");
 const { resolve } = await load("router.js");
 
 const I = window.ERP_I18N;
@@ -86,7 +88,7 @@ const BOARD = {
 
 // ------------------------------------------------------------------ texts
 const NEW_FILES = ["screens/crm-common.js", "screens/crm-dialog.js", "screens/pipeline.js", "screens/lead.js", "screens/activities.js", "resources/crm.js",
-  "screens/crm-views.js", "screens/crm-report.js"];
+  "screens/crm-views.js", "screens/crm-report.js", "screens/crm-quotes.js"];
 test("every text of the CRM screens exists in French and English", () => {
   const missing = [];
   for (const f of NEW_FILES) {
@@ -115,6 +117,8 @@ test("every text of the CRM screens exists in French and English", () => {
     ...["draft", "posted"].map((s) => `crm.hist.doc.status.${s}`), ...["own", "team"].map((s) => `crm.report.scope.${s}`),
     ...["owner", "currency", "openCount", "dOpen", "dWeighted", "wonCount", "dWon", "lostCount", "dLost", "overdue"].map((c) => `crm.report.col.${c}`),
     "menu.crm.report", "rl.act.edit_shared_views",
+    // wave 7 task D: the statuses of a quote in the related panel
+    ...["draft", "pending_approval", "approved", "sent", "accepted", "declined", "expired", "superseded"].map((st) => `crm.quote.st.${st}`),
   ];
   for (const k of dyn) for (const l of ["fr", "en"]) if (!(k in I[l])) missing.push(`${l} ${k}`);
   assert.deepEqual(missing, []);
@@ -676,4 +680,130 @@ test("CRM setup read-only roles still copy the snippet; the error field is escap
   const dialog = readFileSync(join(STATIC, "js", "screens", "crm-dialog.js"), "utf-8");
   assert.doesNotMatch(dialog, /form-bar/);
   assert.match(dialog, /class="card-actions"/);
+});
+
+// ------------------------------------------------------------------ wave 7 task D: quotes of an opportunity, roles
+test("a quote from an opportunity: the body, the button by status and permission, the list of the related panel", () => {
+  const opp = { iNo: 40, cType: "opportunity", cStatus: "open", cCustomer: "LAURIER" };
+  assert.deepEqual(Q.quoteBody(opp), { iOpportunity: 40, cCustomer: "LAURIER" });
+  const all = () => true;
+  assert.equal(Q.canCreateQuote(opp, all), true);
+  assert.equal(Q.canCreateQuote({ ...opp, cType: "lead" }, all), false, "a lead is qualified first");
+  assert.equal(Q.canCreateQuote({ ...opp, cStatus: "won" }, all), false);
+  assert.equal(Q.canCreateQuote(opp, (s, a) => !(s === "sales.quotes" && a === "create")), false, "a role without sales.quotes:create");
+  assert.equal(Q.quoteHref(7), "#/sales/quotes/7");
+  assert.deepEqual(Q.quoteItems({ items: [{ id: 1 }] }), [{ id: 1 }]);
+  assert.deepEqual(Q.quoteItems([{ id: 2 }]), [{ id: 2 }]);
+  assert.deepEqual(Q.quoteItems(null), []);
+  const html = Q.quotesListHtml([{ id: 7, cQuoteNo: "Q-<7>", cStatus: "sent", iCurrentRevision: 2, dTotal: "1241.73", cCurrency: "CAD" }]);
+  assert.match(html, /href="#\/sales\/quotes\/7">Q-&lt;7&gt;<\/a>/);
+  assert.match(html, /rev\. 2/);
+  assert.match(html, />Sent</);
+  assert.match(html, /\$1,241\.73/);
+  assert.match(Q.quotesListHtml([]), /No quote for this opportunity yet/);
+  assert.equal(Q.quotesBlockHtml({ hidden: true, items: [] }), "", "hidden when the route or the role has none");
+  assert.match(Q.quotesBlockHtml({ hidden: false, items: null, error: { code: "generic" } }), /id="crmQuotesRetry"/);
+  assert.match(Q.quotesBlockHtml({ hidden: false, items: null, error: null }), /Loading/);
+});
+
+test("the lead form: Create quote posts the opportunity and opens the quote editor; the quotes list; hidden on 404", async () => {
+  S.setUser({ ...MANAGER, permissions: [...ALL, "sales.quotes:view", "sales.quotes:create"] });
+  const lead = { iNo: 40, cType: "opportunity", cName: "Plant", cStatus: "open", lActive: true, cTeam: "DIRECT", cStage: "NEW", cSalesperson: "boss", cPriority: "1",
+    cCustomer: "LAURIER", tags: [], dProbability: "10", lProbabilityManual: false, dAutoProbability: "10", iWonOrder: 0, cCurrency: "CAD", nextActivity: null };
+  let quotesAnswer = { status: 200, data: { items: [{ id: 7, cQuoteNo: "S-0007", cStatus: "draft", iCurrentRevision: 1, dTotal: "1241.73", cCurrency: "CAD" }] } };
+  let created = { status: 201, data: { id: 9, cQuoteNo: "S-0009" } };
+  answer = (url, method) => {
+    if (url.includes("lookups/")) return { status: 200, data: [] };
+    if (url.endsWith("api/v1/crm/leads/40")) return { status: 200, data: lead };
+    if (url.includes("leads/40/activities")) return { status: 200, data: { items: [] } };
+    if (url.includes("leads/40/history")) return { status: 200, data: { items: [], next: "" } };
+    if (url.includes("leads/40/related")) return { status: 200, data: { customer: null, contacts: [], opportunities: { count: 0, items: [], byCurrency: [] }, activities: { open: 0, overdue: 0 } } };
+    if (url.includes("leads/40/duplicates")) return { status: 200, data: { items: [] } };
+    if (url.includes("leads/40/quotes")) return quotesAnswer;
+    if (url.endsWith("api/v1/quotes") && method === "POST") return created;
+    if (url.includes("v1/crm/pipeline")) return { status: 200, data: { stages: STAGES } };
+    return { status: 200, data: {} };
+  };
+  let v = resolve("/crm/pipeline/40");
+  assert.ok(await v.load());
+  v.render();
+  let html = view();
+  assert.match(html, /id="crmQuote"[^>]*>.*Create quote/);
+  assert.match(html, /data-help-f="quotes"/);
+  assert.match(html, /href="#\/sales\/quotes\/7">S-0007<\/a>/);
+  assert.match(html, />Draft</);
+  // Create quote: POST /api/v1/quotes {iOpportunity, cCustomer}, then the editor of the new quote
+  sent.length = 0;
+  location.hash = "#/crm/pipeline/40";
+  await v.quote();
+  const post = sent.find((x) => x.method === "POST");
+  assert.ok(post.url === "api/v1/quotes", post.url);
+  assert.deepEqual(post.body, { iOpportunity: 40, cCustomer: "LAURIER" });
+  assert.equal(location.hash, "#/sales/quotes/9");
+  // refused (the Free plan's quota): no navigation, the button is usable again
+  created = { status: 409, data: { error: "quota_exhausted" } };
+  location.hash = "#/crm/pipeline/40";
+  await v.quote();
+  assert.equal(location.hash, "#/crm/pipeline/40");
+  // no customer saved yet: nothing is sent
+  v = resolve("/crm/pipeline/40");
+  lead.cCustomer = "";
+  await v.load(); v.render();
+  sent.length = 0;
+  await v.quote();
+  assert.equal(sent.filter((x) => x.method === "POST").length, 0);
+  lead.cCustomer = "LAURIER";
+  // the quotes route is not there (404) or refused (403): no block, no error; a 500 has a retry
+  for (const status of [404, 403]) {
+    quotesAnswer = { status, data: { error: status === 404 ? "not_found" : "forbidden" } };
+    v = resolve("/crm/pipeline/40");
+    await v.load(); v.render();
+    assert.doesNotMatch(view(), /crm-rel-quotes/, String(status));
+    assert.doesNotMatch(view(), /id="crmQuotesRetry"/);
+  }
+  quotesAnswer = { status: 500, data: { error: "generic" } };
+  v = resolve("/crm/pipeline/40");
+  await v.load(); v.render();
+  assert.match(view(), /id="crmQuotesRetry"/);
+  // a role without the quotes: no button, no list, the route is not even asked
+  S.setUser(MANAGER);
+  sent.length = 0;
+  v = resolve("/crm/pipeline/40");
+  await v.load(); v.render();
+  html = view();
+  assert.doesNotMatch(html, /id="crmQuote"/);
+  assert.doesNotMatch(html, /crm-rel-quotes/);
+  assert.ok(!sent.some((x) => x.url.includes("/quotes")));
+});
+
+test("roles: a preset fills the permissions, the scope and the descriptions; the save sends the scope and the preset", async () => {
+  const preset = { cPreset: "rep", cDescFR: "Représentant des ventes", cDescEN: "Sales representative", cRecordScope: "own",
+    permissions: ["crm.pipeline:view", "crm.pipeline:edit", "sales.quotes:view", "sales.quotes:send"] };
+  const r = RL.applyPreset({ cCode: "REP", cDescFR: "", cDescEN: "Mine", cCopyFrom: "USER", cRecordScope: "all" }, preset);
+  assert.equal(r.role.cPreset, "rep");
+  assert.equal(r.role.cCopyFrom, "", "a preset or a role, not both");
+  assert.equal(r.role.cRecordScope, "own");
+  assert.equal(r.role.cDescFR, "Représentant des ventes");
+  assert.equal(r.role.cDescEN, "Mine", "a typed description stays");
+  assert.deepEqual(r.map["sales.quotes"].sort(), ["send", "view"]);
+  assert.equal(RL.applyPreset({ cPreset: "rep" }, undefined).role.cPreset, "");
+  assert.deepEqual(RL.roleBody({ cCode: "REP", cDescFR: "x", cDescEN: "", lActive: true, cRecordScope: "team", cPreset: "rep" }, ["crm.pipeline:view"], true),
+    { cDescFR: "x", cDescEN: "", lActive: true, cRecordScope: "team", permissions: ["crm.pipeline:view"], cCode: "REP", cPreset: "rep" });
+  assert.deepEqual(RL.roleBody({ cCode: "B", cDescFR: "x", lActive: true, cCopyFrom: "USER" }, [], true).cCopyFrom, "USER");
+  assert.ok(!("cCode" in RL.roleBody({ cCode: "B", cDescFR: "x", lActive: true }, [], false)));
+  assert.equal(RL.roleBody({ cDescFR: "x" }, [], false).cRecordScope, "own");
+  // the screen: the preset and the scope fields, with their labels; the new quote actions have labels in both languages
+  answer = (url) => {
+    if (url === "api/permissions") return { status: 200, data: [{ cScreen: "sales.quotes", cModule: "sales", actions: ["view", "create", "edit", "approve", "send", "accept", "revise"] }] };
+    if (url === "api/roles") return { status: 200, data: { items: [] } };
+    if (url === "api/v1/roles/presets") return { status: 200, data: [preset] };
+    return { status: 200, data: {} };
+  };
+  const v = RL.roleFormView("");
+  await v.load(); v.render();
+  const html = view();
+  assert.match(html, /id="rlPreset"[\s\S]*Sales representative/);
+  assert.match(html, /id="rlScope"[\s\S]*Own \(theirs and unassigned\)[\s\S]*Team[\s\S]*All/);
+  for (const a of ["merge", "send", "accept", "revise", "reprice", "approve"]) for (const l of ["fr", "en"]) assert.ok(`rl.act.${a}` in I[l], `${l} rl.act.${a}`);
+  for (const k of ["rl.scope", "rl.scope.own", "rl.scope.team", "rl.scope.all", "rl.scope.help", "rl.preset", "rl.presetNone", "rl.presetHelp"]) for (const l of ["fr", "en"]) assert.ok(k in I[l], `${l} ${k}`);
 });

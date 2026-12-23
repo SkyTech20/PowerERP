@@ -222,6 +222,8 @@ CROSS_PACKAGE = {
     ("powererp.modules.usage", "limit_reached", 409): "UsageService.check_limit: customers' contacts, new leads",
     ("powererp.modules.usage", "not_reserved", 409): None,  # UsageService.finalize: the Maestro runs (no route yet)
     ("powererp.modules.usage", "invalid_value", 422): None,  # UsageService: a request id given by the code
+    # the public quote link /q/<token> (decision 0041 §4.5): a page outside /api/, not in the API documentation
+    ("powererp.modules.sales", "link_invalid", 404): None,
 }
 
 

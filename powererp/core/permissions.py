@@ -154,6 +154,37 @@ SCREENS: tuple[Screen, ...] = (
         },
         reads=("sales.price_of", "sales.pricing_resolve"),
     ),
+    # quotes 09A (decision 0041 §4, wave W3): send (e-mail or marked sent), accept / decline (manual, with evidence),
+    # approve (the discount approval: approve / reject a held revision; feature module.40 by ENDPOINT_FEATURES),
+    # reprice (sales.pricing_advanced), print (the PDF of a revision), convert (into a sales order, 0041 §12.2: the
+    # route comes with the orders, W4; the action exists ahead so the rep preset and the roles screen carry it)
+    Screen(
+        "sales.quotes",
+        "sales",
+        plan="sales",
+        actions=(*CRUD, "send", "accept", "approve", "reprice", "print", "convert"),
+        routes={
+            "sales.quotes_collection": "crud",
+            "sales.quote_item": "crud",
+            "sales.quote_calc": "view",
+            "sales.quote_submit": "edit",
+            "sales.quote_approve": "approve",
+            "sales.quote_reject": "approve",
+            "sales.quote_send": "send",
+            "sales.quote_accept": "accept",
+            "sales.quote_decline": "accept",
+            "sales.quote_revise": "edit",
+            "sales.quote_reprice": "reprice",
+            "sales.quote_attachment": "accept",
+            "sales.quote_revisions": "view",
+            "sales.quote_pdf": "print",
+            "sales.quote_events": "view",
+            "sales.sales_settings_get": "view",
+            "sales.sales_settings_save": "approve",
+        },
+        # the editor reads the customer (GET /api/customers/<code>: currency, language, contacts) and the prices
+        reads=("sales.price_of", "sales.pricing_resolve", "sales.customers_item"),
+    ),
     # Inventory
     # cost: sees the costs and margins of the products (decision 0041 §3, QA-23; migration 0055 gave it to the roles
     # that had the view); the variants of a template are made with "create"
@@ -357,6 +388,7 @@ SCREENS: tuple[Screen, ...] = (
             # ---- end task B
             "crm_data.lead_duplicates": "view",  # the lead form's possible duplicates (wave 6; crm.advanced)
             "crm.lead_assign": "edit",  # manual reassignment (wave W2 task C; feature crm.advanced)
+            "sales.lead_quotes": "view",  # the quotes of an opportunity (wave W3, QA-02; their own record scope)
         },
     ),
     Screen(
@@ -475,6 +507,15 @@ OPEN_PATHS = frozenset(
         "/signup.html",
     }
 )
+# Path prefixes the guard lets through like OPEN_PATHS: the public quote link /q/<token> and its accept / decline
+# (decision 0041 §4.5, wave W3; the token names its company, the service checks its plan, limits per address).
+OPEN_PREFIXES: tuple[str, ...] = ("/q/",)
+
+
+def is_open_path(path: str) -> bool:
+    """Answered before any authentication: an OPEN_PATHS path or one under an OPEN_PREFIXES prefix."""
+    return path in OPEN_PATHS or path.startswith(OPEN_PREFIXES)
+
 
 # A person's own account: a session only. A key (X-API-Key, an Agent Key) has no person: the guard answers 401
 # unauthorized. Read by the guard and by the API documentation.
@@ -517,6 +558,10 @@ OPEN_ENDPOINTS = frozenset(
         "signup.verify",
         "signup.page",
         "crm.web_lead_submit",  # the public web-to-lead form (OPEN_PATHS; checks its company's plan itself)
+        # the public quote link (OPEN_PREFIXES "/q/"; checks its company's plan itself, decision 0041 §4.5)
+        "sales.quote_link",
+        "sales.quote_link_accept",
+        "sales.quote_link_decline",
         "auth.password_reset",
         "auth.password_reset_confirm",
         "auth.invite_accept",
@@ -750,13 +795,14 @@ LOOKUP_SCREENS: Mapping[str, tuple[str, ...]] = {
     "po": ("pur.po", "ap.invoices", "pur.receptions"),
     "billable_receptions": ("pur.receptions", "ap.invoices"),
     # Sales
-    "customers": ("sales.customers", "sales.invoices", "crm.pipeline"),  # the lead form picks a customer (0039)
-    "customer_terms": ("sales.customers", "sales.invoices"),
-    "customer_addresses": ("sales.customers", "sales.invoices"),
-    "price_lists": ("sales.priceLists", "sales.customers"),
+    # the lead form picks a customer (0039)
+    "customers": ("sales.customers", "sales.invoices", "crm.pipeline", "sales.quotes"),
+    "customer_terms": ("sales.customers", "sales.invoices", "sales.quotes"),
+    "customer_addresses": ("sales.customers", "sales.invoices", "sales.quotes"),
+    "price_lists": ("sales.priceLists", "sales.customers", "sales.quotes"),
     "tier_lists": ("sales.priceLists", "sales.customers"),  # decision 0041 §3: the lists of kind tier
-    "sellable_products": ("inv.items", "sales.customers", "sales.invoices", "sales.priceLists"),
-    "product_uoms": ("inv.items", "sales.invoices", "sales.priceLists"),
+    "sellable_products": ("inv.items", "sales.customers", "sales.invoices", "sales.priceLists", "sales.quotes"),
+    "product_uoms": ("inv.items", "sales.invoices", "sales.priceLists", "sales.quotes"),
     # Inventory
     "products": ("inv.items", "prod.items", "prod.recipes", "qa.nc"),
     "stockproducts": ("inv.items", "inv.count", "inv.movements", "inv.params"),
@@ -791,7 +837,7 @@ LOOKUP_SCREENS: Mapping[str, tuple[str, ...]] = {
     ),
     # Taxes
     "taxcodes": ("admin.taxes",),
-    "taxgroups": ("admin.taxes", "inv.items", "sales.customers"),
+    "taxgroups": ("admin.taxes", "inv.items", "sales.customers", "sales.quotes"),
     # Production
     "calendars": ("prod.calendars", "prod.resources", "prod.workcenters"),
     "work_centers": ("prod.workcenters", "prod.operations", "prod.recipes", "prod.resources", "prod.setupmatrix"),
@@ -899,6 +945,13 @@ ENDPOINT_FEATURES: Mapping[str, str] = {
     # ---- Sales v2 W2 (decision 0041 §3, §12.1): reprice is sales.pricing_advanced (Team and up); the resolver
     # itself (sales.pricing_resolve) follows its screens: on Free it answers the base price
     "sales.sales_invoice_reprice": "sales.pricing_advanced",
+    # ---- quotes 09A (wave W3): the discount approval is Automations and approvals (module.40, Team and up); reprice
+    # is sales.pricing_advanced; the settings follow the approvals (the validity days come with them)
+    "sales.quote_submit": "module.40",
+    "sales.quote_approve": "module.40",
+    "sales.quote_reject": "module.40",
+    "sales.quote_reprice": "sales.pricing_advanced",
+    "sales.lead_quotes": "sales.quotes",
     # ---- CRM assignment, scoring, web-to-lead (wave W2 task C): routes of crm.setup / crm.pipeline on crm.advanced
     "crm.assignment_settings": "crm.advanced",
     "crm.assign_run": "crm.advanced",

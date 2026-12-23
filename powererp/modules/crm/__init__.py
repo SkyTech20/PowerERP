@@ -17,6 +17,9 @@ GET / POST /api/v1/crm/leads/<no>/activities    its follow-ups / plan one {cType
                                                 dDeadline, dRemindAt, cNote}
 GET  /api/v1/crm/pipeline ?team=&salesperson=   the kanban
 GET  /api/v1/crm/reports/won ?from=&to=&team=&salesperson=   the leads won (each once), per currency
+Every lead route applies the caller's record scope (own / team / all, decision 0039 §5): the list, the kanban and the
+won report are filtered, one lead outside it is 404. The rows of the list and the cards of the kanban carry `score` and
+`iDuplicates` (the open possible duplicates of crm_data; 0 without the crm.advanced feature).
 The timelines, the related panels and the owner report: insights.py; the saved views of the pipeline: ../views
 (screen crm.pipeline, PIPELINE_VIEWS below).
 The quotes / orders wave calls c.get("crm").for_quote(no) and .mark_won(no, order_id) (no route here).
@@ -32,6 +35,7 @@ from powererp.container import Container
 from powererp.core import tenant
 from powererp.core.http import json_payload
 from powererp.core.idempotency import idempotent
+from powererp.core.record_scope import current_record_scope
 from powererp.core.security import current_can, current_username
 from powererp.core.values import text
 from powererp.modules.common.crud import register_crud_routes
@@ -136,6 +140,8 @@ def register(app: Flask, c: Container) -> None:
             lambda: current_can("crm.pipeline:close"),
         ),
     )
+    # every lead route reads through the caller's record scope (own / team / all, 0039 §5; 404 outside it)
+    leads.record_scope = lambda: current_record_scope(teams.teams_of)
     if "usage" in c:  # open leads with no customer count as contacts (decision 0041 §2.2)
         c.get("usage").register_counter("contacts", repo.open_prospects)
     c.get("activities").register_model(

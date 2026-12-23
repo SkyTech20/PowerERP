@@ -906,6 +906,103 @@ parts of decision 0039 listed under task C is still to be proposed as its own de
   `static/i18n-crm.js` (the A / B blocks; task E's duplicate block was dropped). Task C's tabs live under
   `/crm/setup`. Not tested in a browser yet (1440 / 390 px).
 
+#### Implementation notes (wave 7 = W3: quotes backend, PDF, quote screens, CRM follow-ups; integration)
+
+- **Quotes API (task A; `sales/quotes.py`, `quotes_repository.py`, `quotes_api.py`, migration 0065).** Tables
+  `sales_settings`, `record_attachments` (0039 §2.1), `sales_quotes`, `sales_quote_revisions`, `sales_quote_lines`,
+  `sales_quote_line_taxes`, `sales_quote_events` (no UPDATE for `powererp_app`), `sales_quote_links`, all under RLS.
+  Departures from §4 / §13 (the list is also at the top of `quotes.py`):
+  - The revision status "pending approval" is stored and answered as **`pending`** (not `pending_approval`).
+  - Every change is checked against the **root's** `iVersion` (body or `If-Match`); the action bodies' `revision`
+    is the revision **number** (`iRevision`); another revision than the current one answers 409
+    `revision_superseded`.
+  - Existing codes reused: negative price 422 `negative`, bounds 422 `out_of_range`, approver who wrote the revision
+    403 `self_approval` (owner / administrator may approve their own); `no_consent` is never answered (operational
+    mail). New codes: `approval_required`, `approval_stale`, `revision_superseded`, `quote_expired`,
+    `already_accepted`, `link_invalid`. The `detail` of 409 `approval_required` is the quote's largest discount, not
+    the threshold; the threshold is the revision's `dApprovalThreshold`.
+  - An edited approved revision goes back to Draft but keeps its approval and old hash: send answers 409
+    `approval_stale` while an approval is still needed. Approvals apply only when the setting is on and the plan has
+    `module.40`; Free sends as is.
+  - The quote e-mail goes through the mail service's after-commit queue (the link token is never stored); 503
+    `mail_not_configured` before anything is written. Links are `q<company>_<random>`, stored as sha-256, made only
+    with `sales.quote_links` (always in single mode) and a non-manual send. Their base address is **`ERP_PUBLIC_URL`**
+    (http(s) with a host, else 503), never the request's host: every deployment that sends quotes must set it.
+  - Extra routes: `POST /api/v1/quotes/<id>/attachments` (evidence: multipart `file` or JSON base64, 201 `{id}`;
+    permission `accept`), `GET|PUT /api/v1/sales/settings` (PUT needs `approve`),
+    `GET /api/v1/crm/leads/<no>/quotes` (permission `crm.pipeline:view`, feature `sales.quotes`, the lead through the
+    CRM's scoped `get`: 404 outside the caller's scope). `iOpportunity` is the lead **number** (`iNo`), resolved on
+    the server; never a raw id.
+  - Numbers `<branch prefix>Q-00001` (sequence `SALES_QUOTE`), quota consumed at creation (`quote_root:<id>`), never
+    given back on delete. Revise copies the stored revision (no recompute) and keeps the validity length. Expiry:
+    at accept time on the company's business day, and an hourly `sales.quotes_expiry` job.
+  - Permissions: screen `sales.quotes` (plan module `sales`), actions view, create, edit, delete, send, accept,
+    approve, reprice, print. **Submit and revise are `edit`**, reject is `approve`, decline is `accept`, the PDF is
+    `print`. No `revise` or `edit_shared_views` action (the list's saved views are private / team only for now).
+    The editor also reads `sales.customers_item` and the lookups customers, customer_terms, customer_addresses,
+    price_lists, sellable_products, product_uoms, taxgroups (the taxgroups lookup now also opens on module `sales`).
+  - Saved views of the list: `ViewScreen("sales.quotes")` declared with `views.declare(c, spec)`: the saved views
+    service is made by the CRM module (after sales), so a module registered before it is kept in the container
+    (`saved_view_screens`) and added when the service is made. Sorts: the repository's (`dCreated`, `cQuoteNo`,
+    `cCustomer`, `cStatus`); no sort on total or validity yet.
+- **The links feature `sales.quote_links` (fix round of wave 7).** The per-recipient acceptance links (§4.5) are
+  their own released feature: `sales.quote_links`, module 09, code 09A, lowest tier TEAM (`powererp/seed/registry.py`),
+  read by the send, the public `/q/<token>` pages and `lLinksFeature` of `GET /api/v1/sales/settings`. They were gated
+  by `sales.portal`, which belongs to module 11 (customer portal, unreleased until W6), so no plan ever had links.
+  `sales.portal` stays for the portal itself (invitations, buyer views). The seed adds the feature to a new database
+  but never touches a published version that already has v2 features, so **migration 0066** (data only) registers it
+  and adds it to every plan version (any status) of the tiers TEAM, BUSINESS and INDUSTRY that grants `sales.quotes`,
+  and to the `features` snapshots (trials) of those plans; no price or negotiated row is read or written.
+  **Enterprise versions are not given `sales.quote_links` automatically** (neither by the seed nor by 0066): the
+  operator adds it to the signed entitlements. The links need the feature **in write**: on a downgrade, trial end,
+  unpaid or suspended account (also during the read window) `/q/<token>` answers 404 `link_invalid`; the link rows
+  and events stay, and a link still valid works again if the feature comes back. A later feature
+  added to the registry for existing plans follows the same pattern (a data migration, not the seed).
+- **PDF (task B; `powererp/core/pdf.py`, `templates/print/`).** One renderer for every sales document:
+  `get_renderer()` by `ERP_PDF` = `weasyprint` (default) | `fake` (the tests; `tests/conftest.py` sets it); any other
+  value is a ValueError on the first PDF (not checked at start yet). `ERP_PDF_PAPER` (letter | A4) is the default
+  paper (no company setting yet: a follow-up with a migration); `ERP_PDF_REQUIRE_REAL=1` (CI) fails the real-render
+  tests instead of skipping them. WeasyPrint fetches only `data:` URIs (no file, no network). The context shape is
+  the docstring of `pdf.py` (company, doc, customer, lines, totals, terms, acceptance, paper; statement entries and
+  aging). Departures from §4.6: the draft watermark is in the **document's language only** (BROUILLON or DRAFT, not
+  both); the CI real render runs on the runner with the same apt libraries (Pango, HarfBuzz, DejaVu), not in the
+  Docker image. The image grows about 68 MB. `GET /api/sales-invoices/<no>/print?format=pdf` returns the invoice /
+  credit PDF (not stored); `format=html` or none is the HTML print; another value 422 `invalid_choice/format`;
+  503 `pdf_unavailable` without WeasyPrint. The invoice PDF formats amounts in the invoice currency; the HTML print
+  still shows "$".
+  - Integration: the quotes render through `get_renderer()` (a `pdf_renderer` in the container wins, for tests);
+    task A's minimal `pdf.py` (and its `default_renderer`) was replaced by task B's.
+- **Quote screens (task C; `screens/quotes.js`, `quote-editor.js`, `i18n-quotes.js`, help `sales.quotes`).** Menu
+  Sales > Quotes (`/sales/quotes`, plan module `sales` like the server's screen), list, editor, revision bar, approval
+  panel, send / accept / decline dialogs, events. The screen never computes a tax (`POST /quotes/calc`, 400 ms).
+  Aligned at the integration with task A: status `pending`, revise needs `edit`, evidence upload to
+  `/api/v1/quotes/<id>/attachments`, events `{cKind, cActor, dAt, detail{}}` (only a `detail.reason` is shown), the
+  "held" threshold from `dApprovalThreshold`, the approval state read from the stored revision on load. `api()` takes
+  `opts.headers` (Idempotency-Key) and `formDialog` a `type: "file"` field. Not tested in a browser yet.
+- **CRM follow-ups (task D).** The older lead routes (list, kanban, won report, item, timeline, messages, activities,
+  stage, convert, win, lose, restore) now apply the record scope (own / team / all): outside it 404, the lists
+  filtered in SQL. This **replaces** the wave 6 line "the existing lead routes still ignore the record scope".
+  Writes answer the lead without the scope check (a rep may hand a lead to a colleague), and so do `mark_won` and
+  the web-to-lead form (`LeadService.find_unscoped`). `iDuplicates` is on lead rows and kanban cards (gated by
+  `crm.advanced`; always in single mode). The count and the lead form's list (`GET .../leads/<no>/duplicates`) apply
+  the caller's record scope to the other lead of each pair (the same pairs in both); the list of a lead outside the
+  scope is 404. The review screen `/api/v1/crm/duplicates?kind=lead` (a manager's) still filters leads by branch only. The lead
+  form has "Create quote" (`POST /api/v1/quotes {iOpportunity, cCustomer}` with no lines, then the editor) and a
+  Quotes block (`GET .../leads/<no>/quotes`). The roles screen has a record-scope select and a preset picker.
+- **Role presets (§12.2, `auth/roles.py`).** Rep: own CRM (pipeline view / create / edit / convert / close,
+  activities all) and quotes view, create, edit, send, accept, print, convert (`convert` is an action of
+  the `sales.quotes` screen ahead of its route, which comes with the orders, W4); **no delete**
+  (not in the matrix), no approve, no reprice. Manager: pipeline without delete, activities all, every quote action.
+  Finance: pipeline view, quotes view and print. Marketing: pipeline view.
+- **Quote PDF totals.** Each tax line of the totals is one table row (`tr.tax`: the label, its rate and, on a second
+  line, the registration number; the amount on the label's first line, `vertical-align: baseline`), FR and EN; a
+  real-render test reads the layout text (`tests/test_pdf.py`, run where WeasyPrint is installed).
+- **Tests and checks.** `tests/test_quotes.py`, `tests/test_pdf.py`, `tests/test_crm_scope.py`,
+  `tests/unit/test_auth_role_presets.py`, `tests/js/quotes.test.mjs` (in the node list of CONTRIBUTING.md and CI).
+  `tests/test_entitlements.py` now expects the taxgroups lookup to open on module `sales` too. With `pytest -n auto`
+  on a PostgreSQL with `max_locks_per_transaction` = 64, the per-worker data reset can fail with "out of shared
+  memory" when other runs share the server; raise it to 128 on the test server if it shows.
+
 ## Rejected alternatives
 - Keep 0039's single quotes / orders table: revisions, per-revision acceptance and unique conversion need a
   quote root, revisions and a separate order.

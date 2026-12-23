@@ -135,12 +135,16 @@ def areas() -> list[Area]:
             "CRM",
             "The leads and opportunities (one record: converting a lead keeps its number, history and follow-ups), "
             "their pipeline, and the CRM lists (*CRM*; plan module `crm`). A won stage wins an opportunity; losing "
-            "one needs a reason; an opportunity is won once, whatever the number of orders.",
+            "one needs a reason; an opportunity is won once, whatever the number of orders. Every lead route applies the "
+            "caller's record scope (own / team / all of its role, decision 0039 §5): lists, the kanban and the won "
+            "report hold only the leads in it, and one lead outside it answers 404 `not_found` (never 403).",
             [
                 Op(
                     "GET /api/v1/crm/leads",
                     "List leads and opportunities",
-                    "Filtered and paged in the database (header `X-Total-Count`), without the follow-up.",
+                    "Filtered and paged in the database (header `X-Total-Count`), without the follow-up, within the "
+                    "caller's record scope. Each row has `score` and `iDuplicates` (its open possible duplicates; 0 "
+                    "without the plan feature `crm.advanced`).",
                     params=(
                         P("type", "lead or opportunity.", enum=("lead", "opportunity")),
                         P("team", "A sales team."),
@@ -158,7 +162,7 @@ def areas() -> list[Area]:
                         P("page", "Page (1 by default).", type="integer"),
                         P("size", "Rows per page (25 by default, 200 at most).", type="integer"),
                     ),
-                    response={"total": 1, "page": 1, "size": 25, "items": [LEAD_EXAMPLE]},
+                    response={"total": 1, "page": 1, "size": 25, "items": [{**LEAD_EXAMPLE, "iDuplicates": 1}]},
                     errors=(
                         "422 invalid_choice/type",
                         "422 invalid_choice/status",
@@ -337,7 +341,8 @@ def areas() -> list[Area]:
                     "GET /api/v1/crm/pipeline",
                     "Pipeline (kanban)",
                     "The stages of a team (all when no team) with their open opportunities as light cards, the count "
-                    "and the expected and weighted revenue per currency of each stage.",
+                    "and the expected and weighted revenue per currency of each stage (the caller's record scope). A "
+                    "card has `score` and `iDuplicates`.",
                     params=(P("team", "A sales team."), P("salesperson", "A user name.")),
                 ),
                 Op(

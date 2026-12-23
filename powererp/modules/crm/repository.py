@@ -3,8 +3,8 @@
 The API names are those of powererp/schemas.py (LEAD, LEAD_EXTRA); the columns follow the naming of the TableSpec
 tables (column_name: cPartnerName -> partner_name) but for the timestamps (dCreated -> created_at...). Every
 statement is filtered by the tenant's company and the caller's branches (a lead with no branch is the whole
-company's, 0039 §1), then by the record scope given by the service (`scope`, 0039 §5: own / team / all; none yet:
-every lead the branches allow).
+company's, 0039 §1); the list, the kanban and the won report take the caller's record scope from the service (0039 §5:
+own / team / all); get() does not (the service checks one lead with scope.allows: 404).
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from powererp import database
 from powererp import schemas as S
 from powererp.core import tenant
 from powererp.core.errors import AppError
+from powererp.core.record_scope import EVERYTHING, RecordScope
 from powererp.models.crm import crm_leads, crm_leads_tags
 from powererp.models.master import column_name
 
@@ -149,11 +150,13 @@ class LeadRepository:
         q = select(self.t.c.branch_id).where(*tenant.scope(self.t), self.t.c.id == lead_id)
         return database.current().execute(q).scalar()
 
-    def search(self, filters: Mapping[str, Any], page: int, size: int, sort: str) -> tuple[int, list[Row]]:
+    def search(
+        self, filters: Mapping[str, Any], page: int, size: int, sort: str, scope: RecordScope = EVERYTHING
+    ) -> tuple[int, list[Row]]:
         """(total, rows of the page). filters: type, team, stage, salesperson, status, active (bool), q (text),
-        tag."""
+        tag; scope: the caller's record scope."""
         t = self.t
-        conds = self._where()
+        conds = [*self._where(), *scope.where(t.c.salesperson, t.c.team)]
         for f in ("type", "team", "stage", "salesperson", "status"):
             if filters.get(f):
                 conds.append(func.lower(t.c[f]) == str(filters[f]).lower())
@@ -183,10 +186,16 @@ class LeadRepository:
             r["tags"] = tags[r["id"]]
         return total, rows
 
-    def board(self, team: str, salesperson: str) -> list[Row]:
-        """The open, active opportunities of the kanban (a team, a salesperson: "" = all)."""
+    def board(self, team: str, salesperson: str, scope: RecordScope = EVERYTHING) -> list[Row]:
+        """The open, active opportunities of the kanban (a team, a salesperson: "" = all) in the record scope."""
         t = self.t
-        conds = [*self._where(), t.c.type == "opportunity", t.c.status == "open", t.c.active.is_(True)]
+        conds = [
+            *self._where(),
+            *scope.where(t.c.salesperson, t.c.team),
+            t.c.type == "opportunity",
+            t.c.status == "open",
+            t.c.active.is_(True),
+        ]
         if team:
             conds.append(func.lower(t.c.team) == team.lower())
         if salesperson:
@@ -194,10 +203,13 @@ class LeadRepository:
         q = select(t).where(*conds).order_by(t.c.priority.desc(), t.c.no)
         return [self._row(m) for m in database.current().execute(q).mappings()]
 
-    def won(self, start: datetime | None, end: datetime | None, team: str, salesperson: str) -> list[Row]:
-        """Count and expected revenue of the leads won in [start, end), per currency: each lead once."""
+    def won(
+        self, start: datetime | None, end: datetime | None, team: str, salesperson: str, scope: RecordScope = EVERYTHING
+    ) -> list[Row]:
+        """Count and expected revenue of the leads won in [start, end), per currency: each lead once (in the record
+        scope)."""
         t = self.t
-        conds = [*self._where(), t.c.status == "won"]
+        conds = [*self._where(), *scope.where(t.c.salesperson, t.c.team), t.c.status == "won"]
         if start is not None:
             conds.append(t.c.closed_at >= start)
         if end is not None:

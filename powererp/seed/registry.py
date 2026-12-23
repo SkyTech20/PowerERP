@@ -378,6 +378,15 @@ NAMED_FEATURES: tuple[FeatureSeed, ...] = (
         technical=("sales",),
     ),
     FeatureSeed("sales.quotes", "09", "Quotes", "Soumissions", FREE, code="09A", technical=("quotes",)),
+    FeatureSeed(
+        "sales.quote_links",
+        "09",
+        "Quote acceptance links",
+        "Liens d'acceptation des soumissions",
+        TEAM,
+        code="09A",
+        technical=("quotes",),
+    ),  # per-recipient links of a sent quote (0041 §4.5); released apart from the portal (11)
     FeatureSeed("sales.orders", "09", "Sales orders", "Commandes clients", TEAM, code="09B", technical=("quotes",)),
     FeatureSeed(
         "sales.reservations",

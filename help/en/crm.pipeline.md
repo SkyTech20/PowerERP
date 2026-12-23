@@ -249,3 +249,13 @@ What goes with this lead: its customer (with a link to the customer's file when 
 ## Possible duplicates {#crm.pipeline.duplicates}
 
 Other leads that look like this one (same e-mail, phone or a close name). Click the badge to see them, and a name to open it.
+
+The list and the kanban show the same badge on a lead that has possible duplicates still to review (plans with the advanced CRM).
+
+## Create a quote {#crm.pipeline.createQuote}
+
+On an open opportunity with a customer, when your role creates quotes (Sales > Quotes): makes a draft quote for the customer, linked to the opportunity, and opens it. Without a customer, choose one and save first. On the Free plan a quote counts in the 10 quotes of the month when it is saved for the first time.
+
+## Quotes {#crm.pipeline.quotes}
+
+The quotes made from this opportunity, newest first: their number, status and total. Click a number to open the quote. The list is hidden when your role does not open the quotes.

@@ -13,13 +13,18 @@ won (probability 100), leaving it reopens. Losing needs a reason (always, 0041 �
 status change locks the row first and checks the status on what it read (decision 0003): 409 invalid_status. Winning
 by an order happens once (iWonOrder): a second order changes nothing. The changes of the tracked fields are written
 on the record's chatter (a "tracking" message).
+Record scope (decision 0039 §5, powererp/core/record_scope.py): every route of a lead reads through the caller's scope
+(`record_scope`, set by the module: own / team / all): the list, the kanban and the won report are filtered in SQL, one
+lead outside it answers 404 not_found (never 403). What the service reads back after its own write (the answer of a
+create, of a change that hands the lead to someone else) and the system's calls (mark_won by an order, an activity done,
+the labels) do not go through it.
 """
 
 from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -27,6 +32,7 @@ from typing import Any
 from powererp import schemas as S
 from powererp.core import clock
 from powererp.core.errors import AppError, NotFound
+from powererp.core.record_scope import EVERYTHING, RecordScope
 from powererp.core.values import business_tz, text
 from powererp.modules.common.crud import CrudService
 from powererp.modules.common.forms import RecordForm, Row
@@ -218,6 +224,10 @@ class LeadService:
         # it); after_create: what runs on a new lead (the assignment rules)
         self.scorer: Callable[[Row], int | None] | None = None
         self.after_create: list[Callable[[Row], None]] = []
+        # the caller's record scope (own / team / all; the module sets current_record_scope with the CRM teams)
+        self.record_scope: Callable[[], RecordScope] = lambda: EVERYTHING
+        # the number of open possible duplicates of leads by their ids (crm_data sets it; {} without the feature)
+        self.duplicate_counts: Callable[[Sequence[int]], dict[int, int]] | None = None
 
     # ------------------------------------------------------------ views
     def view(self, row: Row, full: bool = True) -> Row:
@@ -241,11 +251,33 @@ class LeadService:
             "dProbability": row["dProbability"],
             "dExpectedClose": row["dExpectedClose"],
             "tags": row.get("tags", []),
+            "score": int(row.get("score") or 0),
+            "iDuplicates": int(row.get("iDuplicates") or 0),
         }
 
-    def get(self, no: int, lock: bool = False) -> Row:
+    def _with_duplicates(self, rows: list[Row]) -> list[Row]:
+        """iDuplicates on each row: its open possible duplicates (0 without crm_data or its feature)."""
+        counts = self.duplicate_counts([int(r["id"]) for r in rows]) if self.duplicate_counts and rows else {}
+        for r in rows:
+            r["iDuplicates"] = int(counts.get(int(r["id"]), 0))
+        return rows
+
+    def _find(self, no: int, lock: bool = False) -> Row:
+        """The lead, whatever the caller's record scope (404 when unknown or outside the caller's branches)."""
         row = self.repo.get(no, lock=lock)
         if row is None:
+            raise NotFound()
+        return row
+
+    def find_unscoped(self, no: int) -> Row:
+        """The lead without the record scope, for the module's own writes (the web form's new lead, which the
+        assignment may give to someone outside the scope of the browser's session)."""
+        return self._find(no)
+
+    def get(self, no: int, lock: bool = False) -> Row:
+        """The lead through the caller's record scope: 404 outside it, so its existence does not leak."""
+        row = self._find(no, lock=lock)
+        if not self.record_scope().allows(row["cSalesperson"], row["cTeam"]):
             raise NotFound()
         return row
 
@@ -277,8 +309,9 @@ class LeadService:
             raise AppError("invalid_choice", "type")
         if filters["status"] and filters["status"] not in S.LEAD_STATUSES:
             raise AppError("invalid_choice", "status")
-        total, rows = self.repo.search(filters, page, size, sort)
-        return {"total": total, "page": page, "size": size, "items": [self.view(r, full=False) for r in rows]}
+        total, rows = self.repo.search(filters, page, size, sort, scope=self.record_scope())
+        items = [self.view(r, full=False) for r in self._with_duplicates(rows)]
+        return {"total": total, "page": page, "size": size, "items": items}
 
     # ------------------------------------------------------------ checks shared by create / update / convert
     def _team(self, row: Row) -> Row | None:
@@ -390,7 +423,7 @@ class LeadService:
         if changes:
             self.repo.update(before["id"], changes)
             self.records.track(MODEL, before["id"], before, after, TRACKED)
-        return self.get(after["iNo"])
+        return self._find(after["iNo"])  # a change may hand it to someone outside the caller's scope
 
     # ------------------------------------------------------------ create, update, delete
     def create(self, payload: Mapping[str, Any], created_by: str | None = None) -> Row:
@@ -446,10 +479,10 @@ class LeadService:
         self._score(row)
         self.repo.insert(row)
         if self.after_create:
-            created = self.get(row["iNo"])
+            created = self._find(row["iNo"])
             for hook in self.after_create:
                 hook(created)
-        return self.item(row["iNo"])
+        return self.view(self._find(row["iNo"]))  # the caller may have given it to someone else
 
     def update(self, no: int, payload: Mapping[str, Any]) -> Row:
         """Change an open lead (locked; 409 invalid_status once won or lost: restore it first). A stage sent moves it
@@ -571,8 +604,8 @@ class LeadService:
         """An order confirmed from the opportunity `no` (the quotes / orders wave, 0041 §2.5): locks the lead; when it
         is already won it changes nothing and returns "already_won" (an opportunity is won once, whatever the number
         of orders); else it is won by that order (iWonOrder; a lost one too: the order is the evidence) and returns
-        "won". 404 not_found when there is no such lead."""
-        before = self.get(no, lock=True)
+        "won". 404 not_found when there is no such lead (not the caller's record scope: the order is the evidence)."""
+        before = self._find(no, lock=True)
         if before["cStatus"] == "won":
             return "already_won"
         after = copy.deepcopy(before)
@@ -668,7 +701,7 @@ class LeadService:
     def pipeline(self, team: str, salesperson: str) -> dict[str, Any]:
         """The stages of the team (folded flag, won flag) with their open opportunities (light cards), the count and
         the expected and weighted revenue per currency of each stage."""
-        cards = self.repo.board(team, salesperson)
+        cards = self._with_duplicates(self.repo.board(team, salesperson, scope=self.record_scope()))
         stages = self.stages.of_team(team) if team else [r for r in self.stages.repo.all(lines=False) if r["lActive"]]
         out = []
         for st in stages:
@@ -704,7 +737,7 @@ class LeadService:
         start_day, end_day = day_in(args.get("from"), "from"), day_in(args.get("to"), "to")
         start = datetime.combine(start_day, time.min, tz) if start_day else None
         end = datetime.combine(end_day + timedelta(days=1), time.min, tz) if end_day else None
-        rows = self.repo.won(start, end, text(args.get("team")), text(args.get("salesperson")))
+        rows = self.repo.won(start, end, text(args.get("team")), text(args.get("salesperson")), self.record_scope())
         return {
             "count": sum(int(r["n"]) for r in rows),
             "byCurrency": [

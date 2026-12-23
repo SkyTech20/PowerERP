@@ -8,6 +8,7 @@ from . import (
     quality,  # noqa: F401  (lot status, nonconformances)
     records,  # noqa: F401  (generic chatter and activities of any record; decision 0039 §2.1-2.2, wave V2)
     sales,  # noqa: F401  (company profile, customers)
+    sales_quotes,  # noqa: F401  (quotes 09A with revisions, events, links, sales settings; decision 0041 §4, wave W3)
     stock,  # noqa: F401  (stock balances)
     views,  # noqa: F401  (saved views of the list screens; decision 0041 §2.3, wave W2 task B)
 )

@@ -69,6 +69,7 @@ UNRELEASED = {
 # the sub-features whose tier is not their module's (0040 §2, 0041 §12.1)
 FEATURE_TIER = {
     "sales.orders": "TEAM",
+    "sales.quote_links": "TEAM",  # the acceptance links of a sent quote (0041 §4.5, migration 0066)
     "crm.advanced": "TEAM",
     "sales.pricing_advanced": "TEAM",
     "sales.recurring_invoices": "TEAM",

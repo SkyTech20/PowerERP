@@ -421,11 +421,17 @@ def areas() -> list[Area]:
                 Op(
                     "GET /api/sales-invoices/<int:no>/print",
                     "Print a sales invoice",
-                    "The invoice as an HTML page ready to print (company profile, logo, customer, lines, taxes).",
+                    "The invoice as an HTML page ready to print (company profile, logo, customer, lines, taxes). With "
+                    "`format=pdf`: the same invoice as a PDF (`application/pdf`, shared print templates, decision 0041 "
+                    "§4.6; a draft carries the DRAFT / BROUILLON watermark; not stored).",
                     path_params=NO,
-                    params=(P("lang", "Language (the invoice's by default).", enum=("fr", "en")),),
+                    params=(
+                        P("lang", "Language (the invoice's by default).", enum=("fr", "en")),
+                        P("format", "html (default): the page to print; pdf: a PDF file.", enum=("html", "pdf")),
+                    ),
                     media="text/html",
-                    response_description="The HTML page.",
+                    response_description="The HTML page (`format=pdf`: the PDF, `application/pdf`).",
+                    errors=("422 invalid_choice/format", "503 pdf_unavailable"),
                 ),
             ],
             examples=sales,

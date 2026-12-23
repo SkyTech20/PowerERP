@@ -17,9 +17,13 @@ Price resolver v2 (decision 0041 §3, P2): customer lists and tier lists (lookup
 V3: /api/sales-invoices (drafts: GET/POST, GET/PUT/DELETE /<no>; a posted one is 409),
     POST /api/sales-invoices/calc (and /<no>/calc): the draft calculated without saving it (prices, taxes, totals).
 V4: POST /api/sales-invoices/<no>/check (what posting would do: problems, stock taken), POST /<no>/post.
-V5: GET /api/sales-invoices/<no>/print?lang=fr|en: the invoice to print (HTML), in its language by default.
+V5: GET /api/sales-invoices/<no>/print?lang=fr|en: the invoice to print (HTML), in its language by default;
+    &format=pdf: the same invoice as a PDF (powererp/core/pdf.py, decision 0041 §4.6; 503 pdf_unavailable without
+    WeasyPrint).
 V6: credit notes: sales invoices of cType "credit"; POST /api/sales-invoices/<no>/credit makes one from a posted
     invoice (every line still creditable); then saved, checked, posted and printed like an invoice.
+Quotes 09A (decision 0041 §4, wave W3): /api/v1/quotes and the public buyer link /q/<token> (quotes_api.py; the
+    rules in quotes.py, the tables in quotes_repository.py).
 Sales v2 W0 (decision 0041 §7, §11): /api/v1/currencies and /api/v1/payment-terms (money.py); the invoices round the
     tax of each line (calc.py), carry cCurrency, dDueDate (set when posted) and iVersion: GET / PUT of a draft answer
     its ETag, and PUT, DELETE and POST .../post take If-Match (or iVersion in the body): 409 stale_version.
@@ -37,7 +41,7 @@ from flask import Blueprint, Flask, Response, jsonify, render_template, request
 from powererp import config
 from powererp import schemas as S
 from powererp.container import Container
-from powererp.core import capabilities, tenant
+from powererp.core import capabilities, pdf, tenant
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import if_match, json_payload, versioned
 from powererp.core.idempotency import idempotent
@@ -48,7 +52,7 @@ from powererp.modules.common.crud import register_crud_routes
 from powererp.modules.common.registry import label_lookup
 from powererp.store import ci, store
 
-from . import printing
+from . import printing, quotes_api
 from .company import CompanyProfileService
 from .customers import CustomerService
 from .customers_repository import CustomerStore
@@ -199,6 +203,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         return jsonify(company.view())
 
     _register_invoices(bp, c, customers, pricing, seed.get("sales_invoices", []))
+    quotes_api.register(bp, c)  # quotes 09A (decision 0041 §4, wave W3): quotes_api.py, quotes.py
 
     lookups = c.get("lookups")
     lookups.register("customers", customers.lookup)  # the caller's record scope
@@ -323,6 +328,18 @@ def _register_invoices(
         lang = (request.args.get("lang") or inv.get("cLang") or "fr").lower()
         ctx = printing.context(inv, company, customer, ship_to, codes, lang)
         ctx["logo"] = c.get("company_profile").logo_url()
+        fmt = (request.args.get("format") or "html").strip().lower()
+        if fmt == "pdf":  # decision 0041 §4.6: the shared print templates, rendered by the PDF renderer (not stored)
+            doc = printing.pdf_context(inv, ctx)
+            body = pdf.get_renderer().render(doc["doc"]["kind"], doc, ctx["lang"])
+            name = pdf.file_name(doc["doc"]["kind"], ctx["number"])
+            return Response(
+                body,
+                mimetype="application/pdf",
+                headers={"Content-Disposition": f'inline; filename="{name}.pdf"', "Cache-Control": "no-store"},
+            )
+        if fmt != "html":
+            raise AppError("invalid_choice", "format", detail="html, pdf")
         return render_template("sales_invoice.html", **ctx)
 
     @bp.route("/api/sales-invoices/<int:no>/check", methods=["POST"])

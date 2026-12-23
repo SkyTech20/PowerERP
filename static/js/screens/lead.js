@@ -9,7 +9,9 @@
      timeline (notes, e-mails, field changes, activities, the changes of the audit log: GET .../history), paged.
    - Wave W2 task B: the related panel (GET .../related: customer, contacts, other open opportunities, activities,
      invoices), the score badge (task C, when the lead carries one) and the possible duplicates (task A,
-     GET .../duplicates; hidden when the route answers nothing or an error). */
+     GET .../duplicates; hidden when the route answers nothing or an error).
+   - Wave 7 task D: "Create quote" on an open opportunity (POST /api/v1/quotes, then the quote editor) and the quotes of
+     the opportunity in the related panel (GET .../quotes; hidden on 404 / 403): crm-quotes.js. */
 import { $, $$, CURRENCIES, api, enc, esc, fmtDateTime, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
@@ -22,6 +24,7 @@ import {
   stateBadge, statusBadgeCrm, typeLabel,
 } from "./crm-common.js";
 import { formDialog } from "./crm-dialog.js";
+import { QUOTES, canCreateQuote, createQuote, loadQuotes as fetchQuotes, quotesBlockHtml } from "./crm-quotes.js";
 import { duplicateItems, duplicatesHtml, historyItemHtml, relatedHtml, scoreBadge } from "./crm-views.js";
 
 const LANGS = ["fr", "en"];
@@ -46,6 +49,8 @@ export function leadView(no, params) {
   let timeline = null, tlNext = "", tlError = null, tlMore = false;
   let related = null, relError = null; // the related panel
   let dups = []; // the possible duplicates (task A's route; [] when it is not there or fails)
+  let quotes = { items: null, hidden: true, error: null }; // the quotes of the opportunity (hidden until loaded)
+  let quoting = false; // a "Create quote" in flight
   let error = null, formError = "", fieldErrors = {};
   let busy = false;
   const live = navGuard();
@@ -68,6 +73,10 @@ export function leadView(no, params) {
   const loadRelated = async () => {
     try { related = await api(`${API}leads/${no}/related`); relError = null; } catch (e) { relError = e; }
   };
+  const loadQuotes = async () => {
+    if (!can(QUOTES, "view")) { quotes = { items: [], hidden: true, error: null }; return; }
+    quotes = await fetchQuotes(no);
+  };
   const loadDups = async () => {
     try { dups = duplicateItems(await api(`${API}leads/${no}/duplicates`)).filter((d) => String(d.iNo ?? d.no) !== String(no)); } catch (e) { dups = []; }
   };
@@ -85,7 +94,7 @@ export function leadView(no, params) {
         m = lead ? JSON.parse(JSON.stringify(lead)) : blank(params || new URLSearchParams());
         if (isNew && m.cType === "opportunity" && !m.cTeam && lk.crm_teams.length) m.cTeam = lk.crm_teams[0].code;
         await Promise.all([m.cType === "opportunity" ? loadStages(m.cTeam) : null, isNew ? null : loadActs(), isNew ? null : loadTimeline(false),
-          isNew ? null : loadRelated(), isNew ? null : loadDups()]);
+          isNew ? null : loadRelated(), isNew ? null : loadDups(), isNew ? null : loadQuotes()]);
         error = null;
       } catch (e) {
         if (!live()) return false;
@@ -110,6 +119,7 @@ export function leadView(no, params) {
       const sub = isNew ? "" : `#${saved.iNo} · ${typeLabel(saved.cType)}`;
       const head = pageHead(title, sub, helpButtonOf(PIPELINE)
         + `<a class="btn" href="#${LEAD_ROUTE}">${icon("arrow-left", 16)} ${esc(t("crm.lead.back"))}</a>`
+        + (!isNew && canCreateQuote(saved, can) ? `<button type="button" class="btn" id="crmQuote" data-help-f="createQuote" ${quoting ? "disabled" : ""}>${icon("file", 16)} ${esc(t("crm.quote.create"))}</button>` : "")
         + btn("convert", "", "arrow-right") + btn("win", "primary", "check") + btn("lose", "danger", "x") + btn("restore", "", "rotate") + btn("delete", "danger", "trash"));
       const state = isNew ? "" : `<div class="crm-state">${statusBadgeCrm(saved.cStatus)}${saved.lActive ? "" : ` <span class="badge off">${esc(t("crm.list.archivedOne"))}</span>`}
         ${saved.cStatus === "lost" ? `<span class="muted">${esc(t("crm.lead.lostBecause", { r: lookupLabel(lk.crm_lost_reasons, saved.cLostReason) }))}${saved.cCloseNote ? " — " + esc(saved.cCloseNote) : ""}</span>` : ""}
@@ -186,6 +196,7 @@ export function leadView(no, params) {
       if (relError) body = `<div class="crm-error" role="alert"><p>${esc(crmErrorText(relError))}</p><button type="button" class="btn small" id="crmRelRetry">${esc(t("crm.retry"))}</button></div>`;
       else if (!related) body = `<p class="muted" role="status">${esc(t("common.loading"))}</p>`;
       else body = relatedHtml(related, { canCustomers: can("sales.customers"), canInvoices: can("sales.invoices") });
+      body += quotesBlockHtml(quotes);
       return `<div class="card crm-related" data-help-f="related"><div class="card-head"><h2>${esc(t("crm.rel.title"))}</h2></div><div class="card-body">${body}</div></div>`;
     },
     actsHtml() {
@@ -277,7 +288,7 @@ export function leadView(no, params) {
       m = JSON.parse(JSON.stringify(lead));
       formError = "";
       fieldErrors = {};
-      await Promise.all([m.cType === "opportunity" ? loadStages(m.cTeam) : null, loadActs(), loadTimeline(false), loadRelated()]);
+      await Promise.all([m.cType === "opportunity" ? loadStages(m.cTeam) : null, loadActs(), loadTimeline(false), loadRelated(), loadQuotes()]);
       if (live()) this.render();
     },
     async run(action, body) {
@@ -339,6 +350,8 @@ export function leadView(no, params) {
       }));
       $$("[data-act]").forEach((b) => b.addEventListener("click", () => this.action(b.dataset.act)));
       if ($("#crmActsRetry")) $("#crmActsRetry").addEventListener("click", async () => { acts = null; actsError = null; this.render(); await loadActs(); if (live()) this.render(); });
+      if ($("#crmQuote")) $("#crmQuote").addEventListener("click", () => this.quote());
+      if ($("#crmQuotesRetry")) $("#crmQuotesRetry").addEventListener("click", async () => { quotes = { items: null, hidden: false, error: null }; this.render(); await loadQuotes(); if (live()) this.render(); });
       if ($("#crmRelRetry")) $("#crmRelRetry").addEventListener("click", async () => { related = null; relError = null; this.render(); await loadRelated(); if (live()) this.render(); });
       if ($("#crmTlRetry")) $("#crmTlRetry").addEventListener("click", async () => { timeline = null; tlError = null; this.render(); await loadTimeline(false); if (live()) this.render(); });
       if ($("#crmTlMore")) $("#crmTlMore").addEventListener("click", async () => {
@@ -393,6 +406,31 @@ export function leadView(no, params) {
           if (live()) await this.refresh(await api(`${API}leads/${no}`));
         } catch (e) { if (live()) toast(crmErrorText(e), "error"); }
       }));
+    },
+    // a draft quote for the customer of the opportunity, then its editor (the saved customer: save a new one first)
+    async quote() {
+      if (quoting) return;
+      if (!saved.cCustomer) {
+        toast(t("crm.quote.needCustomer"), "error", 5000);
+        $("#crmLive").textContent = t("crm.quote.needCustomer");
+        const f = $("#f_cCustomer");
+        if (f) f.focus();
+        return;
+      }
+      quoting = true;
+      if ($("#crmQuote")) $("#crmQuote").disabled = true;
+      try {
+        const href = await createQuote(saved);
+        if (!live()) return;
+        toast(t("crm.quote.created"), "success");
+        location.hash = href;
+      } catch (e) {
+        if (!live()) return;
+        toast(crmErrorText(e), "error", 5000);
+        if ($("#crmQuote")) { $("#crmQuote").disabled = false; $("#crmQuote").focus(); }
+      } finally {
+        quoting = false;
+      }
     },
     async action(a) {
       if (a === "win") { try { await this.run("win"); } catch (e) { /* shown */ } return; }

@@ -1,0 +1,38 @@
+{#- The PDF of a customer statement: the open documents (entries) with their balance, the aging of the balance and the
+    total due (totals.total). -#}
+{% extends "base.html" %}
+{% block meta %}
+  {% if doc.number %}<tr><td>{{ t.number_statement }}</td><td><b>{{ doc.number }}</b></td></tr>{% endif %}
+  <tr><td>{{ t.asOf }}</td><td>{{ doc.date | date(lang) }}</td></tr>
+  {% if customer.code %}<tr><td>{{ t.customer }}</td><td>{{ customer.code }}</td></tr>{% endif %}
+  {% if salesperson %}<tr><td>{{ t.salesperson }}</td><td>{{ salesperson }}</td></tr>{% endif %}
+{% endblock %}
+{% block body %}
+<table class="lines">
+  <thead><tr>
+    <th>{{ t.entryDate }}</th><th>{{ t.entryType }}</th><th>{{ t.entryNumber }}</th><th>{{ t.reference }}</th>
+    <th>{{ t.dueDate }}</th><th class="num">{{ t.entryAmount }}</th><th class="num">{{ t.entryBalance }}</th>
+  </tr></thead>
+  <tbody>
+  {% for e in entries %}
+    <tr>
+      <td>{{ e.date | date(lang) }}</td><td>{{ t['type_' ~ e.type] or e.type }}</td><td>{{ e.number }}</td>
+      <td>{{ e.reference }}</td><td>{{ e.dueDate | date(lang) }}</td>
+      <td class="num">{{ e.amount }}</td><td class="num">{{ e.balance }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="muted">{{ t.noEntries }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if aging %}
+<h3 style="margin-top: 12pt">{{ t.aging }}</h3>
+<table class="lines">
+  <thead><tr>{% for a in aging %}<th class="num">{{ a.label or t['aging_' ~ a.key] }}</th>{% endfor %}</tr></thead>
+  <tbody><tr>{% for a in aging %}<td class="num">{{ a.amount }}</td>{% endfor %}</tr></tbody>
+</table>
+{% endif %}
+{% endblock %}
+{% block totals %}
+  <tr class="grand"><td>{{ t.balance }}</td><td class="num">{{ totals.total }}</td></tr>
+{% endblock %}

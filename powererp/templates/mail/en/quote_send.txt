@@ -1,0 +1,12 @@
+Subject: Quote $number from $company
+
+Hello $contact,
+
+Please find attached our quote $number, for a total of $total, valid until $valid_until.
+
+$message
+
+$link
+
+Thank you for your business,
+$company

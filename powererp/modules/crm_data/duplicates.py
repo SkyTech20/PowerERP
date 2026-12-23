@@ -28,9 +28,10 @@ from typing import Any
 from powererp import schemas as S
 from powererp.core import clock
 from powererp.core.errors import AppError, NotFound
+from powererp.core.record_scope import EVERYTHING, RecordScope
 from powererp.core.values import text
 
-from .repository import CUSTOMER_MODEL, DuplicateRepository, MergeRepository
+from .repository import CUSTOMER_MODEL, DuplicateRepository, MergeRepository, ScopeWhere
 
 Row = dict[str, Any]
 KINDS = ("customer", "lead")
@@ -59,11 +60,28 @@ def _shown(value: Any) -> Any:
 
 
 class DuplicateService:
-    def __init__(self, repo: DuplicateRepository, customers: Any, username: Callable[[], str]) -> None:
-        """customers: the CustomerService (its record scope)."""
+    def __init__(
+        self,
+        repo: DuplicateRepository,
+        customers: Any,
+        username: Callable[[], str],
+        lead_scope: Callable[[], RecordScope] | None = None,
+    ) -> None:
+        """customers: the CustomerService (its record scope); lead_scope: the caller's record scope on the leads (the
+        CRM's LeadService.record_scope; none: every lead of the caller's branches)."""
         self.repo = repo
         self.customers = customers
         self.username = username
+        self.lead_scope = lead_scope or (lambda: EVERYTHING)
+
+    def _lead_where(self) -> ScopeWhere | None:
+        scope = self.lead_scope()
+        return None if scope.is_all else scope.where
+
+    def lead_counts(self, ids: Iterable[int]) -> dict[int, int]:
+        """The iDuplicates badge of the lead list and kanban: the open pairs whose other lead is inside the caller's
+        record scope (the same pairs the lead form's list shows, of_lead)."""
+        return self.repo.lead_counts(list(ids), self._lead_where())
 
     def page(self, args: Mapping[str, str]) -> Row:
         kind = text(args.get("kind")) or "customer"
@@ -119,8 +137,9 @@ class DuplicateService:
 
     def of_lead(self, no: int) -> Row:
         """The open possible duplicates of a lead (the lead form's list, wave 6): {items: [{iNo, cName, cEmail,
-        dScore, reasons}]}; 404 when the lead is unknown or outside the caller's branches."""
-        items = self.repo.lead_pairs(no)
+        dScore, reasons}]}; 404 when the lead is unknown or outside the caller's branches or record scope; the other
+        leads outside that scope are left out (the badge, lead_counts, counts the same pairs)."""
+        items = self.repo.lead_pairs(no, self._lead_where())
         if items is None:
             raise NotFound()
         return {"items": items}

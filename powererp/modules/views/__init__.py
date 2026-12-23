@@ -286,6 +286,20 @@ class SavedViewService:
         database.current().execute(delete(t).where(*tenant.scope(t), t.c.id == view_id))
 
 
+PENDING = "saved_view_screens"
+
+
+def declare(c: Container, spec: ViewScreen) -> None:
+    """A module's list screen takes saved views. The service is made by the CRM module (register below, with its
+    teams); a module registered before it (sales: the quotes) is kept in the container and added when it is made."""
+    if "saved_views" in c:
+        c.get("saved_views").register_screen(spec)
+    elif PENDING in c:
+        c.get(PENDING).append(spec)
+    else:
+        c.register(PENDING, [spec])
+
+
 def register(
     app: Flask, c: Container, teams_of: TeamsOf | None = None, team_exists: Callable[[str], bool] | None = None
 ) -> SavedViewService:
@@ -293,6 +307,8 @@ def register(
     if "saved_views" in c:
         return c.get("saved_views")  # type: ignore[no-any-return]
     service = c.register("saved_views", SavedViewService(teams_of, team_exists))
+    for spec in c.get(PENDING) if PENDING in c else ():  # the screens of the modules registered before (declare)
+        service.register_screen(spec)
     bp = Blueprint("views", __name__)
 
     @bp.route("/api/v1/saved-views", methods=["GET"])

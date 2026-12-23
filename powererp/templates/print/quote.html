@@ -1,0 +1,18 @@
+{#- The PDF of a quote revision (decision 0041 §4.6): number "<cQuoteNo>-R<n>", in the revision's language. -#}
+{% extends "base.html" %}
+{% from "_lines.html" import lines_table %}
+{% block meta %}
+  <tr><td>{{ t.number_quote }}</td><td><b>{{ doc.number }}</b></td></tr>
+  {% if doc.revision %}<tr><td>{{ t.revision }}</td><td>{{ doc.revision }}</td></tr>{% endif %}
+  <tr><td>{{ t.date }}</td><td>{{ doc.date | date(lang) }}</td></tr>
+  {% if doc.validUntil %}<tr><td>{{ t.validUntil }}</td><td>{{ doc.validUntil | date(lang) }}</td></tr>{% endif %}
+  {% if doc.reference %}<tr><td>{{ t.reference }}</td><td>{{ doc.reference }}</td></tr>{% endif %}
+  {% if customer.code %}<tr><td>{{ t.customer }}</td><td>{{ customer.code }}</td></tr>{% endif %}
+  {% if salesperson %}<tr><td>{{ t.salesperson }}</td><td>{{ salesperson }}</td></tr>{% endif %}
+{% endblock %}
+{% block body %}{{ lines_table(lines, t, hasDiscount, showLineTaxes) }}{% endblock %}
+{% block after %}
+{% if acceptance.url %}
+<div class="acceptance">{{ t.acceptance }}<br>{{ acceptance.url }}</div>
+{% endif %}
+{% endblock %}

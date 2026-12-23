@@ -8,8 +8,11 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# pg_dump 16 (same major version as the PostgreSQL server) for Administration > Backups
+# pg_dump 16 (same major version as the PostgreSQL server) for Administration > Backups; the libraries WeasyPrint
+# needs to make the PDF of the sales documents (Pango, HarfBuzz) and one font family with the French accents
+# (DejaVu), powererp/core/pdf.py, decision 0041 §4.6. No recommended packages: the image stays small.
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core \
  && install -d /usr/share/postgresql-common/pgdg \
  && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
  && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \

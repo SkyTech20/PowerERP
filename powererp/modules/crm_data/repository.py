@@ -429,13 +429,21 @@ class DuplicateRepository:
             items.append(row)
         return total, items
 
-    def lead_pairs(self, no: int) -> list[Row] | None:
+    def lead_pairs(self, no: int, scope: ScopeWhere | None = None) -> list[Row] | None:
         """The open pairs of a lead (by its number), as the other lead of each: [{iNo, cName, cEmail, dScore,
-        reasons}], best first, only the leads the caller's branches allow; None when the lead is unknown or outside
-        those branches."""
+        reasons}], best first, only the leads the caller's branches and record scope (`scope`) allow; None when the
+        lead is unknown or outside them."""
         t, leads = self.t, crm_leads
         s = database.current()
-        lead_id = s.scalar(select(leads.c.id).where(*tenant.scope(leads), *_lead_branches(leads), leads.c.no == no))
+        scoped = scope or (lambda _salesperson, _team: [])
+        lead_id = s.scalar(
+            select(leads.c.id).where(
+                *tenant.scope(leads),
+                *_lead_branches(leads),
+                *scoped(leads.c.salesperson, leads.c.team),
+                leads.c.no == no,
+            )
+        )
         if lead_id is None:
             return None
         other = aliased(leads, name="o")
@@ -447,6 +455,7 @@ class DuplicateRepository:
                 *tenant.scope(t),
                 *tenant.scope(other),
                 *_lead_branches(other),
+                *scoped(other.c.salesperson, other.c.team),
                 t.c.kind == "lead",
                 t.c.status == "open",
                 or_(t.c.record_a == lead_id, t.c.record_b == lead_id),
@@ -464,6 +473,34 @@ class DuplicateRepository:
             }
             for m in s.execute(q).mappings()
         ]
+
+    def lead_counts(self, ids: Sequence[int], scope: ScopeWhere | None = None) -> dict[int, int]:
+        """{lead id: the number of its open pairs whose other lead the caller's branches and record scope (`scope`)
+        allow} (the iDuplicates badge of the lead list and the kanban; the leads with none are left out)."""
+        if not ids:
+            return {}
+        t, other = self.t, aliased(crm_leads, name="o")
+        wanted = [int(i) for i in ids]
+        counts: dict[int, int] = {}
+        s = database.current()
+        for mine, theirs in ((t.c.record_a, t.c.record_b), (t.c.record_b, t.c.record_a)):
+            q = (
+                select(mine, func.count())
+                .select_from(t.join(other, and_(other.c.id == theirs, other.c.company_id == t.c.company_id)))
+                .where(
+                    *tenant.scope(t),
+                    *tenant.scope(other),
+                    *_lead_branches(other),
+                    *(scope(other.c.salesperson, other.c.team) if scope is not None else ()),
+                    t.c.kind == "lead",
+                    t.c.status == "open",
+                    mine.in_(wanted),
+                )
+                .group_by(mine)
+            )
+            for lead_id, n in s.execute(q).all():
+                counts[int(lead_id)] = counts.get(int(lead_id), 0) + int(n)
+        return counts
 
     def sides(self, kind: str, ids: Sequence[int]) -> dict[int, Row]:
         """{id: {code / no, salesperson, team}} of the records of a pair (leads: those the caller's branches allow)."""

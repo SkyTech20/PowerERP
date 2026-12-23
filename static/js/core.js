@@ -175,7 +175,8 @@ export async function api(path, opts) {
   const res = await fetch(API + path, {
     method: opts.method || "GET",
     // X-Requested-With: the server refuses a change sent with the session cookie without it (CSRF)
-    headers: Object.assign({ "X-Requested-With": "PowerERP" }, contextHeaders(sent), opts.body ? { "Content-Type": "application/json" } : {}),
+    // opts.headers: the extra headers of a call (Idempotency-Key of the POST actions, decision 0042)
+    headers: Object.assign({ "X-Requested-With": "PowerERP" }, contextHeaders(sent), opts.body ? { "Content-Type": "application/json" } : {}, opts.headers || {}),
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   let data = null;

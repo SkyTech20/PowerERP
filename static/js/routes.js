@@ -30,7 +30,7 @@ export const MENU = [
   { k: "ap", icon: "card", items: [{ k: "ap.suppliers", route: "/suppliers", plan: "master" }, { k: "ap.invoices", route: "/invoices" }, { k: "ap.ppv", route: "/ap/price-variances" }, "ap.payments", "ap.chequeRun", "ap.recurring", "ap.aging"] },
   { k: "pur", icon: "cart", items: [{ k: "pur.po", route: "/po" }, { k: "pur.receptions", route: "/receptions" }, "pur.requisitions", "pur.returns", "pur.pricelists"] },
   { k: "ar", icon: "wallet", items: ["ar.invoices", "ar.receipts", "ar.credits", "ar.collections"] },
-  { k: "sales", icon: "trend", items: [{ k: "sales.customers", route: "/sales/customers", plan: "master" }, { k: "sales.priceLists", route: "/sales/price-lists" }, { k: "sales.invoices", route: "/sales/invoices" }, "sales.quotes", "sales.orders", "sales.shipping", "sales.commissions"] },
+  { k: "sales", icon: "trend", items: [{ k: "sales.customers", route: "/sales/customers", plan: "master" }, { k: "sales.priceLists", route: "/sales/price-lists" }, { k: "sales.quotes", route: "/sales/quotes" }, { k: "sales.invoices", route: "/sales/invoices" }, "sales.orders", "sales.shipping", "sales.commissions"] },
   { k: "inv", icon: "box", items: [
     { k: "inv.items", route: "/inv/items", plan: "master" }, { k: "inv.stock", route: "/inv/stock" }, { k: "inv.movements", route: "/inv/movements" },
     { k: "inv.replenishment", route: "/inv/replenishment" }, { k: "inv.count", route: "/inv/counts" }, { k: "inv.valuation", route: "/inv/valuation" },
@@ -168,6 +168,7 @@ export function canOpen(path) {
   if (parts.join("/") === "crm/import") return can("crm.import");
   if (parts.join("/") === "crm/duplicates") return can("crm.duplicates");
   if (parts.join("/") === "crm/report") return can("crm.report");
+  if (parts.slice(0, 2).join("/") === "sales/quotes") return can("sales.quotes"); // the list, a quote (decision 0041 §4)
   const hit = routeOf(parts.join("/"));
   return !hit || canOn(RES[hit.key]);
 }
@@ -188,6 +189,7 @@ export function activeMenuRoute(path) {
   if (path === "/crm/pipeline" || path.startsWith("/crm/pipeline/")) return "/crm/pipeline";
   if (path === "/crm/activities") return "/crm/activities";
   if (path === "/crm/import" || path === "/crm/duplicates" || path === "/crm/report") return path;
+  if (path === "/sales/quotes" || path.startsWith("/sales/quotes/")) return "/sales/quotes";
   const hit = routeOf(path);
   if (!hit) return path;
   const R = RES[hit.key];

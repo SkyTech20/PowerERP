@@ -45,6 +45,22 @@ Short code in capitals, with digits, `-` or `_` (up to 30 characters, for exampl
 
 New role only. The role starts with the permissions of the role chosen, and you change what differs before saving. *— start empty —* starts with no permission.
 
+### Start from a preset {#admin.roles.cPreset}
+
+New role only. The roles of the sales team come ready: **Sales representative** (sees its own records: its customers, leads and quotes, creates, sends and records the acceptance of its quotes, never approves), **Sales manager** (its teams' records, plus the CRM import, duplicates and merge, the shared views, the owner report, and the approval of quotes), **Finance** (all records, the invoices), **Marketing** (all records, read only) and **Owner** (everything). Choosing one fills the permissions, the records seen and the descriptions not typed yet; you change what differs before saving. A preset or *Copy from role*, not both.
+
+### Records seen {#admin.roles.cRecordScope}
+
+Which sales and CRM records (customers, leads and opportunities, quotes) the users of the role see:
+
+| Records seen | What the user sees |
+|---|---|
+| Own | The records whose salesperson is the user, and those of nobody. |
+| Team | The same, plus the records of the sales teams the user leads or is a member of. |
+| All | Every record of the company (and of the branches the user may open). |
+
+A record outside it is answered as *not found*, in lists, forms and reports. The administrator role always sees all. A new role starts with **Own**; the roles that existed before always see all.
+
 ### Description (French) {#admin.roles.cDescFR}
 
 Description in French. Required.
@@ -101,6 +117,15 @@ Opens the actions of the screen one by one (*Actions on …*). The level shows *
 | Release | Production > Production orders | Release an order, put it back to draft, cancel, complete, reopen and close it. |
 | Shop floor | Production > Production orders | Issue the materials, give them back and report the production (stock movements). |
 | Create PO | Inventory > Replenishment | Make purchase orders from the replenishment suggestions. |
+| Convert | CRM > Pipeline | Qualify a lead into an opportunity. |
+| Close | CRM > Pipeline | Mark won or lost, restore; move into or out of a won stage. |
+| Shared views | CRM > Pipeline | Save a view of the pipeline shared with a team or the company. |
+| Merge | CRM > Duplicates | Merge customers that are the same. |
+| Approve | Sales > Quotes | Approve or reject a quote whose discount needs an approval. |
+| Send | Sales > Quotes | Send a quote to the customer (e-mail or marked sent by hand). |
+| Record acceptance | Sales > Quotes | Record that the customer accepted or declined a revision, with its evidence. |
+| Revise | Sales > Quotes | Make a new revision of a sent quote. |
+| Reprice | Sales > Quotes | Put the current prices back on the lines of a draft. |
 
 ## Users {#admin.roles.users}
 

@@ -386,6 +386,47 @@ ROUTES = {
     "/api/sales-invoices/<int:no>/print": R({"no": Row("sales_invoices", "no", missing=ONLY_NO)}),
     "/api/sales-invoices/calc": R(),
     "/api/v1/sales-invoices/<int:no>/reprice": R({"no": Row("sales_invoices", "no", missing=ONLY_NO)}),
+    # ---- quotes 09A (wave W3, task A): B's quote id answers 404 (record_attachments / revisions follow their root);
+    # the actions that require an Idempotency-Key answer 422 required/Idempotency-Key first (the sweep sends none)
+    "/api/v1/quotes": R(body={"cCustomer": ONLY}),
+    "/api/v1/quotes/calc": R(body={"cCustomer": ONLY}),
+    "/api/v1/quotes/<int:quote_id>": R({"quote_id": Id("sales_quotes")}, body={"iVersion": 1}),
+    "/api/v1/quotes/<int:quote_id>/accept": R(
+        {"quote_id": Id("sales_quotes")},
+        body={"revision": 1, "acceptedBy": "x", "evidenceNote": "x"},
+        b_write=(404, 422),
+    ),
+    "/api/v1/quotes/<int:quote_id>/approve": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "iVersion": 1}, b_write=(404, 422)
+    ),
+    "/api/v1/quotes/<int:quote_id>/attachments": R(
+        {"quote_id": Id("sales_quotes")}, body={"filename": "x.txt", "contentBase64": "eA=="}
+    ),
+    "/api/v1/quotes/<int:quote_id>/decline": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "reason": "x"}, b_write=(404, 422)
+    ),
+    "/api/v1/quotes/<int:quote_id>/events": R({"quote_id": Id("sales_quotes")}),
+    "/api/v1/quotes/<int:quote_id>/reject": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "reason": "x", "iVersion": 1}, b_write=(404, 422)
+    ),
+    "/api/v1/quotes/<int:quote_id>/reprice": R({"quote_id": Id("sales_quotes")}, body={"confirm": False}),
+    "/api/v1/quotes/<int:quote_id>/revise": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "iVersion": 1}, b_write=(404, 422)
+    ),
+    "/api/v1/quotes/<int:quote_id>/revisions": R({"quote_id": Id("sales_quotes")}),
+    "/api/v1/quotes/<int:quote_id>/revisions/<int:number>/pdf": R({"quote_id": Id("sales_quotes"), "number": Lit(1)}),
+    "/api/v1/quotes/<int:quote_id>/send": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "iVersion": 1, "manual": True}, b_write=(404, 422)
+    ),
+    "/api/v1/quotes/<int:quote_id>/submit": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "iVersion": 1}, b_write=(404, 422)
+    ),
+    "/api/v1/sales/settings": R(body={"iQuoteValidityDays": 30}),
+    "/api/v1/crm/leads/<int:no>/quotes": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
+    # the public link: the token names its company; an unknown token answers 404 link_invalid (HTML / JSON)
+    "/q/<token>": R({"token": Lit("q1_unknown")}),
+    "/q/<token>/accept": R({"token": Lit("q1_unknown")}, body={"typedName": "x", "acceptTerms": True}),
+    "/q/<token>/decline": R({"token": Lit("q1_unknown")}, body={"reason": "x"}),
     # ---- production
     "/api/calendars": R(body={"cCode": ONLY}),
     "/api/calendars/<path:key>": R({"key": Row("calendars", "code")}),

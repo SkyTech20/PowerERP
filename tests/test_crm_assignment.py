@@ -547,3 +547,26 @@ def test_web_form_tenant_isolation(admin, admin_b, anon, tenants):
     assert _post(anon, forged, key="forged").status_code == 404
     # A's settings never show B's
     assert _ok(admin.get(f"{API}/settings/web-form"))["cToken"] == token_a
+
+
+def test_web_form_posted_from_a_scoped_session_still_creates_and_finishes(admin, login, team):
+    """The public form posted by a browser that also holds the session of a user with record scope "own": the
+    assignment gives the lead to a team member, outside that user's scope; the answer is still 201 and the
+    submission is finished (the web form reads the new lead without the record scope: LeadService.find_unscoped)."""
+    from sqlalchemy import update
+
+    from powererp.models import Role, User
+
+    token = _enable(admin, cTeam="DIRECT")["cToken"]
+    _rules(admin)
+    rep = login(EDIT)
+    name = _username(rep)
+    with database.session_scope() as s:
+        role_id = s.scalar(select(User.role_id).where(User.username == name))
+        s.execute(update(Role).where(Role.id == role_id).values(record_scope="own"))
+    r = _post(rep, token, key="scoped-1", cEmail="scoped@example.com")
+    assert r.status_code == 201 and r.get_json()["ok"] is True, r.get_json()
+    leads = _web_leads(admin, "scoped@example.com")
+    assert len(leads) == 1 and leads[0]["cSalesperson"] == team[0] != name
+    assert ("k:scoped-1", "created") in [(k, o) for k, _h, o in _submissions()]
+    assert _web_leads(rep, "scoped@example.com") == []  # the rep's own scope does not see it

@@ -45,6 +45,22 @@ Code court en majuscules, avec des chiffres, `-` ou `_` (jusqu'à 30 caractères
 
 Nouveau rôle seulement. Le rôle commence avec les permissions du rôle choisi, et vous changez ce qui diffère avant d'enregistrer. *— partir de zéro —* commence sans aucune permission.
 
+### Partir d'un modèle {#admin.roles.cPreset}
+
+Nouveau rôle seulement. Les rôles de l'équipe de vente sont prêts : **Représentant des ventes** (voit ses propres dossiers : ses clients, pistes et soumissions; crée, envoie et enregistre l'acceptation de ses soumissions, n'approuve jamais), **Directeur des ventes** (les dossiers de ses équipes, plus l'import GRC, les doublons et la fusion, les vues partagées, le rapport par responsable et l'approbation des soumissions), **Finances** (tous les dossiers, les factures), **Marketing** (tous les dossiers, en lecture) et **Propriétaire** (tout). En choisir un remplit les permissions, les dossiers visibles et les descriptions pas encore saisies; vous changez ce qui diffère avant d'enregistrer. Un modèle ou *Copier d'un rôle*, pas les deux.
+
+### Dossiers visibles {#admin.roles.cRecordScope}
+
+Les dossiers de ventes et de GRC (clients, pistes et opportunités, soumissions) que voient les utilisateurs du rôle :
+
+| Dossiers visibles | Ce que voit l'utilisateur |
+|---|---|
+| Les siens | Les dossiers dont il est le représentant, et ceux de personne. |
+| Équipe | Les mêmes, plus les dossiers des équipes de vente qu'il dirige ou dont il est membre. |
+| Tous | Tous les dossiers de l'entreprise (et des succursales qu'il peut ouvrir). |
+
+Un dossier hors de cette portée répond *introuvable*, dans les listes, les fiches et les rapports. Le rôle administrateur voit toujours tout. Un nouveau rôle commence avec **Les siens**; les rôles qui existaient avant voient tout.
+
 ### Description (français) {#admin.roles.cDescFR}
 
 Description en français. Obligatoire.
@@ -101,6 +117,15 @@ Ouvre les actions de l'écran une à une (*Actions sur …*). Le niveau affiche 
 | Lancer | Production > Ordres de fabrication | Lancer un ordre, le remettre en brouillon, l'annuler, le terminer, le rouvrir et le fermer. |
 | Atelier | Production > Ordres de fabrication | Sortir les matières, les retourner et déclarer la production (mouvements de stock). |
 | Créer commande | Inventaire > Réapprovisionnement | Faire des bons de commande à partir des propositions de réapprovisionnement. |
+| Convertir | GRC > Pipeline | Qualifier une piste en opportunité. |
+| Fermer | GRC > Pipeline | Marquer gagnée ou perdue, restaurer; entrer dans une étape gagnée ou en sortir. |
+| Vues partagées | GRC > Pipeline | Enregistrer une vue du pipeline partagée avec une équipe ou l'entreprise. |
+| Fusionner | GRC > Doublons | Fusionner des clients qui sont les mêmes. |
+| Approuver | Ventes > Soumissions | Approuver ou refuser une soumission dont l'escompte demande une approbation. |
+| Envoyer | Ventes > Soumissions | Envoyer une soumission au client (courriel ou marquée envoyée à la main). |
+| Enregistrer l'acceptation | Ventes > Soumissions | Enregistrer que le client a accepté ou refusé une révision, avec sa preuve. |
+| Réviser | Ventes > Soumissions | Faire une nouvelle révision d'une soumission envoyée. |
+| Recalculer les prix | Ventes > Soumissions | Remettre les prix actuels sur les lignes d'un brouillon. |
 
 ## Utilisateurs {#admin.roles.users}
 

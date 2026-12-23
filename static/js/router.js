@@ -15,6 +15,8 @@ import { mailView } from "./screens/mail.js";
 import { onboardingView } from "./screens/onboarding.js";
 import { planView } from "./screens/plan.js";
 import { privacyView } from "./screens/privacy.js";
+import { quoteEditorView } from "./screens/quote-editor.js";
+import { quotesListView } from "./screens/quotes.js";
 import { ppvView } from "./screens/ppv.js";
 import { pipelineView } from "./screens/pipeline.js";
 import { crmAutomationView } from "./screens/crm-setup.js";
@@ -118,6 +120,13 @@ export function resolve(path) {
   if (parts.join("/") === "crm/import") return can("crm.import") ? crmImportView() : dashboardView();
   if (parts.join("/") === "crm/duplicates") return can("crm.duplicates") ? crmDuplicatesView() : dashboardView();
   if (parts.join("/") === "crm/report") return can("crm.report") ? crmReportView() : dashboardView();
+  // Sales > Quotes (decision 0041 §4): the list, a quote, a new one (?customer=&opportunity=&contact=: from a lead)
+  if (parts[0] === "sales" && parts[1] === "quotes") {
+    if (!can("sales.quotes")) return dashboardView();
+    if (parts.length === 2) return quotesListView();
+    if (parts[2] === "new" && parts.length === 3) return can("sales.quotes", "create") ? quoteEditorView(null, params) : quotesListView();
+    return /^\d+$/.test(parts[2]) && parts.length === 3 ? quoteEditorView(Number(parts[2]), params) : dashboardView();
+  }
   if (parts[0] === "admin" && parts[1] === "roles") {
     if (!isAdmin()) return dashboardView();
     if (parts.length === 2) return rolesListView();

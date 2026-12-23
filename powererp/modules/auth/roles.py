@@ -113,8 +113,20 @@ def _sales_screens(*actions_of: tuple[str, tuple[str, ...]]) -> list[str]:
 
 ALL_ACTIONS = ("*",)
 VIEW = ("view",)
-# The role presets of docs/decisions/0041 section 12.2 (the screens of today; quotes, orders, payments, portal and
-# marketing add theirs when they exist). key -> (FR, EN, record scope, permissions)
+# The CRM of a sales rep (0041 §12.2 "full on own; no merge"): its leads (no delete: a manager's or the owner's) and its
+# follow-ups; the record scope keeps it to its own.
+REP_CRM = (
+    ("crm.pipeline", ("view", "create", "edit", "convert", "close")),
+    ("crm.activities", ALL_ACTIONS),
+)
+# The quotes (0041 §4 and §12.2, wave 7; screen sales.quotes): a rep creates, edits (submit and revise are "edit"),
+# sends and records the acceptance of its quotes, prints them and converts them (the action exists ahead of its route,
+# which comes with the orders, W4). No delete (not in the §12.2 matrix) and no approve / reprice: the discount approval
+# is the manager's (a rep never approves).
+REP_QUOTES = ("view", "create", "edit", "send", "accept", "print", "convert")
+# The role presets of docs/decisions/0041 section 12.2 (the screens of today; orders, payments, portal and marketing
+# add theirs when they exist: a line naming a screen that does not exist yet is ignored). key -> (FR, EN, record
+# scope, permissions)
 PRESETS: dict[str, tuple[str, str, str, Any]] = {
     "rep": (
         "Représentant des ventes",
@@ -125,6 +137,8 @@ PRESETS: dict[str, tuple[str, str, str, Any]] = {
             ("sales.priceLists", VIEW),
             ("sales.invoices", VIEW),
             ("inv.items", VIEW),
+            *REP_CRM,
+            ("sales.quotes", REP_QUOTES),
         ),
     ),
     "manager": (
@@ -141,8 +155,11 @@ PRESETS: dict[str, tuple[str, str, str, Any]] = {
             # pipeline it saves them on) and the owner report
             ("crm.import", ALL_ACTIONS),
             ("crm.duplicates", ALL_ACTIONS),
-            ("crm.pipeline", ("view", "edit_shared_views")),
+            ("crm.pipeline", ("view", "create", "edit", "convert", "close", "edit_shared_views")),
+            ("crm.activities", ALL_ACTIONS),
             ("crm.report", VIEW),
+            # the quotes of the team: + approve (the discount threshold) and reprice (wave 7)
+            ("sales.quotes", ALL_ACTIONS),
         ),
     ),
     "finance": (
@@ -154,9 +171,16 @@ PRESETS: dict[str, tuple[str, str, str, Any]] = {
             ("sales.priceLists", VIEW),
             ("sales.invoices", ALL_ACTIONS),
             ("inv.items", VIEW),
+            ("crm.pipeline", VIEW),
+            ("sales.quotes", ("view", "print")),
         ),
     ),
-    "marketing": ("Marketing", "Marketing", "all", lambda: _sales_screens(("sales.customers", VIEW))),
+    "marketing": (
+        "Marketing",
+        "Marketing",
+        "all",
+        lambda: _sales_screens(("sales.customers", VIEW), ("crm.pipeline", VIEW)),
+    ),
     "owner": ("Propriétaire", "Owner", "all", lambda: P.all_permissions()),
 }
 

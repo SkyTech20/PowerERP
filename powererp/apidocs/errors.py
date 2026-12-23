@@ -78,7 +78,11 @@ ERRORS: dict[str, tuple[int, str]] = {
         "`[{policy, version}]` to accept; 422 with `field` `accepted` when an invitation does not accept them).",
     ),
     "agent_no_password": (403, "An Agent Key sent a `password` field: a key never sets or changes a password."),
-    "self_approval": (403, "The person who submitted a recipe cannot approve it."),
+    "self_approval": (
+        403,
+        "The person who submitted a recipe, or wrote a quote revision, cannot approve it (the account owner and the "
+        "administrators may approve their own quotes).",
+    ),
     "too_many_attempts": (
         429,
         "Too many failed sign-ins (or wrong Agent Keys) from this address: wait `ERP_LOGIN_IP_MINUTES` minutes "
@@ -204,6 +208,11 @@ ERRORS: dict[str, tuple[int, str]] = {
     ),
     "captcha_failed": (422, "The captcha (Cloudflare Turnstile) token is missing or refused."),
     "captcha_unavailable": (503, "The captcha service did not answer: try again (fail closed)."),
+    "pdf_unavailable": (
+        503,
+        "This server cannot make PDFs (WeasyPrint or its system libraries, Pango, are missing): the HTML print still "
+        "works (decision 0041 §4.6).",
+    ),
     # the sign-up, the onboarding and the account data (decisions 0038 §4-§5, 0040 §10)
     "signup_closed": (403, "The sign-up is closed: a single-client server, or `ERP_SIGNUP=0`."),
     "policies_not_published": (
@@ -393,6 +402,24 @@ ERRORS: dict[str, tuple[int, str]] = {
         "The texts still have placeholders in brackets (`detail`: the list); publish again with "
         "`confirmPlaceholders: true` to keep them.",
     ),
+    # quotes 09A (decision 0041 §4, wave W3)
+    "approval_required": (
+        409,
+        "The revision has a discount above the approval threshold (`detail`: its largest discount %): submit it and "
+        "have it approved before sending.",
+    ),
+    "approval_stale": (
+        409,
+        "The revision was approved, then its lines, prices, discounts, currency or terms changed: submit it again.",
+    ),
+    "revision_superseded": (
+        409,
+        "The revision is not the current one of the quote (`detail`: the current revision): it cannot be accepted, "
+        "declined or changed.",
+    ),
+    "quote_expired": (409, "The validity of the revision is over (`detail`: its last valid day): revise the quote."),
+    "already_accepted": (409, "Another revision of the quote is accepted already (`detail`: its number)."),
+    "link_invalid": (404, "The quote link is unknown, revoked or no longer open (one answer for all)."),
     # CRM (decisions 0039 / 0041, wave V2)
     "stage_not_in_team": (
         422,

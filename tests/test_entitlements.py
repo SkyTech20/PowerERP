@@ -153,10 +153,12 @@ def test_a_view_sent_as_post_stays_a_view_and_powerware_is_ap():
     assert ("master", "view") in reads and ("pur", "view") in reads and ("ap", "view") in reads
     assert P.modules_needed("powerware.ap_create_po", "POST", {}) == [("ap", "create")]
     assert P.modules_needed("powerware.get_po_details", "GET", {}) == [("ap", "view")]
+    # admin.taxes, inv.items, sales.customers (master) and the quote editor (sales.quotes, wave 7: module sales)
     assert P.modules_needed(P.LOOKUP_ENDPOINT, "GET", {"kind": "taxgroups"}) == [
         ("master", "view"),
         ("master", "view"),
         ("master", "view"),
+        ("sales", "view"),
     ]
     assert P.modules_needed(P.LOOKUP_ENDPOINT, "GET", {"kind": "roles"}) is None
     assert P.modules_needed("auth.users_collection", "POST", {}) is None  # the account area

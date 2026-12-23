@@ -249,3 +249,13 @@ Ce qui va avec cette piste : son client (avec un lien vers la fiche du client qu
 ## Doublons possibles {#crm.pipeline.duplicates}
 
 D'autres pistes qui ressemblent à celle-ci (même courriel, même téléphone ou un nom proche). Cliquez le badge pour les voir, et un nom pour l'ouvrir.
+
+La liste et le kanban montrent le même badge sur une piste qui a des doublons possibles encore à examiner (forfaits avec la GRC avancée).
+
+## Créer une soumission {#crm.pipeline.createQuote}
+
+Sur une opportunité ouverte avec un client, quand votre rôle crée des soumissions (Ventes > Soumissions) : fait une soumission brouillon pour le client, liée à l'opportunité, et l'ouvre. Sans client, choisissez-en un et enregistrez d'abord. Avec le forfait gratuit, une soumission compte dans les 10 soumissions du mois quand elle est enregistrée la première fois.
+
+## Soumissions {#crm.pipeline.quotes}
+
+Les soumissions faites à partir de cette opportunité, la plus récente d'abord : leur numéro, statut et total. Cliquez un numéro pour ouvrir la soumission. La liste est masquée quand votre rôle n'ouvre pas les soumissions.

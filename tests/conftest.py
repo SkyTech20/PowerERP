@@ -217,6 +217,7 @@ os.environ.update(
         "ERP_API_KEY": API_KEY,
         "ERP_SECRET_KEY": "test-secret",
         "BACKUP_SCHEDULER": "0",  # tests run the backups themselves
+        "ERP_PDF": "fake",  # core/pdf.py: no WeasyPrint in the tests (test_pdf.py renders the real one itself)
     }
 )
 os.environ.pop("ERP_COOKIE_SECURE", None)

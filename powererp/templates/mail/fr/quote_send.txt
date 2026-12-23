@@ -1,0 +1,12 @@
+Subject: Soumission $number de $company
+
+Bonjour $contact,
+
+Veuillez trouver ci-jointe notre soumission $number, d'un total de $total, valide jusqu'au $valid_until.
+
+$message
+
+$link
+
+Merci de votre confiance,
+$company

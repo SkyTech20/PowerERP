@@ -5,7 +5,7 @@
 import { esc, t } from "../core.js";
 import { crmErrorText } from "./crm-common.js";
 
-// fields: [{ id, label, type: text | date | datetime-local | textarea | select | checkbox, value, options: [[v, label]],
+// fields: [{ id, label, type: text | date | datetime-local | textarea | select | checkbox | file, value, options: [[v, label]],
 //   required, help }]. submit(values) -> a promise: resolved, the dialog closes and formDialog resolves its value;
 //   rejected with an API error, the error is shown (under its field when the answer names one). Cancel: null.
 export function formDialog({ title, text = "", fields = [], ok = t("common.save"), danger = false, submit }) {
@@ -21,6 +21,7 @@ export function formDialog({ title, text = "", fields = [], ok = t("common.save"
       if (f.type === "checkbox") return `<div class="field span-4"><label class="check"><input type="checkbox" id="${id}" ${f.value ? "checked" : ""} ${desc}> ${esc(f.label)}</label>${help}<span class="err" id="${id}_e"></span></div>`;
       let el;
       if (f.type === "textarea") el = `<textarea id="${id}" rows="3" ${desc}${req}>${esc(f.value || "")}</textarea>`;
+      else if (f.type === "file") el = `<input type="file" id="${id}" ${f.accept ? `accept="${esc(f.accept)}"` : ""} ${desc}${req}>`; // values: the File, or null
       else if (f.type === "select") el = `<select id="${id}" ${desc}${req}>${(f.options || []).map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(f.value ?? "") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
       else el = `<input type="${["date", "datetime-local"].includes(f.type) ? f.type : "text"}" id="${id}" value="${esc(f.value || "")}" autocomplete="off" ${desc}${req}>`;
       return `<div class="field span-4"><label for="${id}">${esc(f.label)}${f.required ? ' <span class="req" aria-hidden="true">*</span>' : ""}</label>${el}${help}<span class="err" id="${id}_e"></span></div>`;
@@ -79,8 +80,8 @@ export function formDialog({ title, text = "", fields = [], ok = t("common.save"
       const values = {};
       for (const f of fields) {
         const el = host.querySelector("#" + fid(f));
-        values[f.id] = f.type === "checkbox" ? el.checked : el.value.trim();
-        if (f.required && values[f.id] === "") { showError(t("err.required"), f); return; }
+        values[f.id] = f.type === "checkbox" ? el.checked : f.type === "file" ? (el.files && el.files[0]) || null : el.value.trim();
+        if (f.required && (values[f.id] === "" || values[f.id] === null)) { showError(t("err.required"), f); return; }
       }
       if (!submit) { finish(values); return; }
       busy = true;

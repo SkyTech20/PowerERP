@@ -319,7 +319,7 @@ class WebFormService:
             },
             created_by=SOURCE,
         )
-        self.repo.finish(claim, "created", int(self.leads.get(int(lead["iNo"]))["id"]))
+        self.repo.finish(claim, "created", int(self.leads.find_unscoped(int(lead["iNo"]))["id"]))
         return {"ok": True, "message": answers["ok"]}, 201
 
     def _ip_hash(self, company_id: int, ip: str) -> str:

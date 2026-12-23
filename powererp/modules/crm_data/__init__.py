@@ -23,12 +23,14 @@ chatter), usage (the contacts limit), audit.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from flask import Blueprint, Flask, jsonify, request
 
+from powererp import config
 from powererp.container import Container
-from powererp.core import tenant
+from powererp.core import capabilities, tenant
 from powererp.core.errors import AppError
 from powererp.core.http import json_payload
 from powererp.core.idempotency import idempotent
@@ -40,6 +42,8 @@ from .imports import ImportService, decode_content
 from .repository import DuplicateRepository, ImportRepository, MergeRepository
 
 __all__ = ["DuplicateService", "ImportService", "MergeService", "register"]
+
+FEATURE = "crm.advanced"  # the plan feature of the duplicates (decision 0041 §12.1)
 
 
 def _upload() -> tuple[str, str, bytes]:
@@ -64,7 +68,20 @@ def register(app: Flask, c: Container) -> None:
     imports = c.register(
         "crm_imports", ImportService(imports_repo, dup_repo, merge_repo, customers, c.get("crm"), refs)
     )
-    duplicates = c.register("crm_duplicates", DuplicateService(dup_repo, customers, current_username))
+    crm = c.get("crm")
+    duplicates = c.register(
+        "crm_duplicates",
+        DuplicateService(dup_repo, customers, current_username, lead_scope=lambda: crm.record_scope()),
+    )
+
+    def lead_duplicate_counts(ids: Sequence[int]) -> dict[int, int]:
+        """The iDuplicates of the CRM's lead list and kanban: only with the plan's crm.advanced (always in single
+        tenant mode), counted inside the caller's record scope like the lead form's list."""
+        if config.is_saas() and not capabilities.allows(tenant.company_id(), FEATURE, "view"):
+            return {}
+        return duplicates.lead_counts(ids)
+
+    crm.duplicate_counts = lead_duplicate_counts
 
     def audit(event: str, record: str, before: dict, after: dict) -> None:
         c.get("audit").record(

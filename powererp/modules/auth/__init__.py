@@ -252,7 +252,7 @@ def same_origin() -> bool:
 def guard():
     """Access control of every request (see the table at the top)."""
     path = request.path
-    if request.method == "OPTIONS" or path in permissions.OPEN_PATHS or path.startswith("/assets/"):
+    if request.method == "OPTIONS" or permissions.is_open_path(path) or path.startswith("/assets/"):
         return None
     if path.startswith(PW_PREFIX):
         # SkyAI calls these without a session, with the API key; closed when no key is set (unless opted out)

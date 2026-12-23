@@ -23,6 +23,7 @@ from . import (
     legal,
     powerware,
     production,
+    quotes,  # wave W3 task A
     sales,
     trial,
 )
@@ -40,6 +41,7 @@ def areas() -> list[Area]:
         *legal.areas(),
         *finance.areas(),
         *sales.areas(),
+        *quotes.areas(),  # wave W3 task A
         *crm.areas(),
         *crm_data.areas(),
         *crm_insights.areas(),  # wave W2 task B
