@@ -47,7 +47,7 @@ jobs:
 
       # the screen definitions (static/js/resources) and the shared front-end helpers, checked without a browser
       - name: Run front-end checks
-        run: node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs tests/js/saas.test.mjs tests/js/platform.test.mjs tests/js/crm.test.mjs tests/js/capabilities.test.mjs tests/js/onboarding.test.mjs tests/js/trial.test.mjs
+        run: node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs tests/js/saas.test.mjs tests/js/platform.test.mjs tests/js/crm.test.mjs tests/js/capabilities.test.mjs tests/js/onboarding.test.mjs tests/js/trial.test.mjs tests/js/crm-import.test.mjs
 
   pytest:
     runs-on: ubuntu-latest

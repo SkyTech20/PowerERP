@@ -84,6 +84,7 @@ COMPANY_ERRORS = (
     "422 invalid_choice/timezone",
     "409 duplicate/code",
     "409 limit_reached/max_companies",
+    "409 limit_reached/seats",
 )
 BRANCH_BODY = obj(
     {
@@ -158,7 +159,10 @@ def areas() -> list[Area]:
                     "POST /api/companies",
                     "Create a company",
                     "A new company of the account, with its main branch (of the company's code) (not counted against "
-                    "`max_branches`). Its master data starts empty: it is never shared with the other companies.",
+                    "`max_branches`). Its master data starts empty: it is never shared with the other companies. "
+                    "Online service: an active company starts on the Free plan, and the users of the account who work "
+                    "in every company take a seat there at once: over its `limit.seats`, 409 `limit_reached`/`seats` "
+                    "(detail `{limit, used}`; nothing is created).",
                     status=201,
                     body=COMPANY_BODY,
                     request={k: v for k, v in COMPANY.items() if k != "id"},
@@ -169,7 +173,8 @@ def areas() -> list[Area]:
                 Op(
                     "PUT /api/companies/<int:company_id>",
                     "Change a company",
-                    "A field not sent keeps its value. Reactivating counts as creating (`max_companies`). The last "
+                    "A field not sent keeps its value. Reactivating counts as creating (`max_companies`, and the seats "
+                    "of the users of every company: 409 `limit_reached`/`seats`). The last "
                     "active company of the account cannot be deactivated (409 `in_use`/`active`, detail "
                     "`last_company`).",
                     body=COMPANY_BODY,

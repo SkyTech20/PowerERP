@@ -230,8 +230,22 @@ Les suivis de la piste : appels, rencontres, tâches, chacun avec son échéance
 
 ## Historique {#crm.pipeline.timeline}
 
-Ce qui s'est passé, le plus récent d'abord : les notes, les modifications des champs principaux (étape, responsable, revenu, probabilité, statut…), les activités faites avec leur compte rendu. **Plus ancien** montre la page suivante.
+Ce qui s'est passé, le plus récent d'abord : les notes, les courriels, les modifications des champs principaux (étape, responsable, revenu, probabilité, statut…), les activités avec leur compte rendu, et qui l'a créée, modifiée, déplacée, qualifiée, gagnée, perdue ou restaurée (selon le journal d'audit). **Plus ancien** montre la page suivante.
 
 ## Note {#crm.pipeline.note}
 
 Écrivez une note interne et cliquez **Publier** : elle s'ajoute à l'historique avec votre nom et l'heure.
+
+## Vues enregistrées {#crm.pipeline.views}
+
+Une vue garde les filtres, le tri et les colonnes de la liste (sur le kanban : l'équipe et **Tout le monde / Les miennes**) sous un nom. Choisissez-la dans **Vue** pour les remettre d'un coup. **Enregistrer la vue** garde ce qui est à l'écran maintenant (on y choisit les colonnes de la liste) ; **Mettre à jour** écrit l'écran actuel dans la vue choisie ; la corbeille la supprime. **Ouvrir le pipeline avec cette vue** en fait la vue d'ouverture du pipeline la première fois.
+
+Une vue est à vous seulement. Un utilisateur dont le rôle a **Vues partagées** (Administration > Rôles, Pipeline) peut **partager** une vue avec toute l'entreprise ou avec les membres d'une équipe de vente ; les autres la voient sous *Vues de l'entreprise* ou *Vues de mes équipes* et ne peuvent pas la changer.
+
+## En lien {#crm.pipeline.related}
+
+Ce qui va avec cette piste : son client (avec un lien vers la fiche du client quand votre rôle l'ouvre), les contacts du client (le principal d'abord), les autres opportunités ouvertes du client avec leur valeur et leur valeur pondérée **par devise** (pour un prospect : les opportunités ouvertes du même courriel), les activités ouvertes et en retard, et les factures du client quand votre rôle ouvre **Factures de vente**.
+
+## Doublons possibles {#crm.pipeline.duplicates}
+
+D'autres pistes qui ressemblent à celle-ci (même courriel, même téléphone ou un nom proche). Cliquez le badge pour les voir, et un nom pour l'ouvrir.

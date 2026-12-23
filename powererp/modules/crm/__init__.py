@@ -17,13 +17,17 @@ GET / POST /api/v1/crm/leads/<no>/activities    its follow-ups / plan one {cType
                                                 dDeadline, dRemindAt, cNote}
 GET  /api/v1/crm/pipeline ?team=&salesperson=   the kanban
 GET  /api/v1/crm/reports/won ?from=&to=&team=&salesperson=   the leads won (each once), per currency
+The timelines, the related panels and the owner report: insights.py; the saved views of the pipeline: ../views
+(screen crm.pipeline, PIPELINE_VIEWS below).
 The quotes / orders wave calls c.get("crm").for_quote(no) and .mark_won(no, order_id) (no route here).
+Assignment, scoring and web-to-lead (wave W2, task C; feature crm.advanced): automation.py.
 """
 
 from __future__ import annotations
 
 from flask import Blueprint, Flask, jsonify, request
 
+from powererp import schemas as S
 from powererp.container import Container
 from powererp.core import tenant
 from powererp.core.http import json_payload
@@ -34,8 +38,12 @@ from powererp.modules.common.crud import register_crud_routes
 from powererp.modules.common.registry import label_lookup
 from powererp.store import store
 
+from .. import views as saved_views
 from ..records import RecordModel
 from ..records import user_exists as _user_exists
+from . import insights
+from .automation import register_automation
+from .repository import SORTS as LEAD_SORTS
 from .repository import LeadRepository
 from .service import (
     MODEL,
@@ -51,6 +59,39 @@ __all__ = ["LeadService", "register"]
 
 DESC = ("cDescFR",), ("cDescEN", "cDescFR")
 SEARCH = ("cCode", "cDescFR", "cDescEN")
+# ---- wave W2 task B: what a saved view of the pipeline (kanban and list) may hold (decision 0041 §2.3)
+PIPELINE_VIEWS = saved_views.ViewScreen(
+    "crm.pipeline",
+    filters={
+        "mode": ("board", "list"),
+        "type": S.LEAD_TYPES,
+        "team": None,
+        "stage": None,
+        "salesperson": None,
+        "status": S.LEAD_STATUSES,
+        "active": ("true", "false", True, False),
+        "tag": None,
+        "q": None,
+    },
+    sorts=(*LEAD_SORTS, *(f"-{k}" for k in LEAD_SORTS)),
+    columns=(
+        "iNo",
+        "cName",
+        "cType",
+        "cTeam",
+        "cStage",
+        "cSalesperson",
+        "cCustomer",
+        "dExpectedRevenue",
+        "dProbability",
+        "dExpectedClose",
+        "cPriority",
+        "cSource",
+        "dCreated",
+        "cStatus",
+    ),
+)
+# ---- end task B
 
 
 def register(app: Flask, c: Container) -> None:
@@ -195,7 +236,13 @@ def register(app: Flask, c: Container) -> None:
     def crm_won_report():
         return jsonify(leads.won_report(request.args))
 
+    register_automation(bp, c, leads, teams, sources)
     app.register_blueprint(bp)
+    # ---- wave W2 task B: timelines, related panels, owner report; saved views of the pipeline
+    insights.register(app, c, leads, repo, teams)
+    views = saved_views.register(app, c, teams.teams_of, lambda code: teams.find(code) is not None)
+    views.register_screen(PIPELINE_VIEWS)
+    # ---- end task B
     lookups = c.get("lookups")
     for kind, service in (
         ("crm_teams", teams),

@@ -126,9 +126,16 @@ SCREENS: tuple[Screen, ...] = (
         plan="master",
         crud=("sales.customers",),
         routes={"sales.customer_duplicates": "view", "sales.customer_next_code": "create"},
-        reads=("sales.price_of",),
+        reads=("sales.price_of", "sales.pricing_resolve"),
     ),
-    Screen("sales.priceLists", "sales", plan="sales", crud=("sales.price_lists",), routes={"sales.price_of": "view"}),
+    # the price resolver v2 (decision 0041 §3): GET /api/v1/pricing/resolve, read by every sales document screen
+    Screen(
+        "sales.priceLists",
+        "sales",
+        plan="sales",
+        crud=("sales.price_lists",),
+        routes={"sales.price_of": "view", "sales.pricing_resolve": "view"},
+    ),
     Screen(
         "sales.invoices",
         "sales",
@@ -142,8 +149,10 @@ SCREENS: tuple[Screen, ...] = (
             "sales.sales_invoice_post": "post",
             "sales.sales_invoice_credit": "credit",
             "sales.sales_invoice_print": "print",
+            # decision 0041 §3: a draft priced again (feature sales.pricing_advanced, ENDPOINT_FEATURES)
+            "sales.sales_invoice_reprice": "edit",
         },
-        reads=("sales.price_of",),
+        reads=("sales.price_of", "sales.pricing_resolve"),
     ),
     # Inventory
     # cost: sees the costs and margins of the products (decision 0041 §3, QA-23; migration 0055 gave it to the roles
@@ -323,7 +332,8 @@ SCREENS: tuple[Screen, ...] = (
         "crm.pipeline",  # the leads and opportunities: list, kanban, form, chatter, follow-ups
         "crm",
         plan="crm",
-        actions=(*CRUD, "convert", "close"),
+        # edit_shared_views: save a view of the pipeline shared with the company or a team (0041 §2.3, W2 task B)
+        actions=(*CRUD, "convert", "close", "edit_shared_views"),
         routes={
             "crm.leads_list": "view",
             "crm.leads_create": "create",
@@ -339,6 +349,14 @@ SCREENS: tuple[Screen, ...] = (
             "crm.lead_activity_create": "edit",
             "crm.crm_pipeline": "view",
             "crm.crm_won_report": "view",
+            # ---- wave W2 task B: the timelines and related panels of a lead and of a customer
+            "crm_insights.lead_history": "view",
+            "crm_insights.lead_related": "view",
+            "crm_insights.customer_timeline": "view",
+            "crm_insights.customer_summary": "view",
+            # ---- end task B
+            "crm_data.lead_duplicates": "view",  # the lead form's possible duplicates (wave 6; crm.advanced)
+            "crm.lead_assign": "edit",  # manual reassignment (wave W2 task C; feature crm.advanced)
         },
     ),
     Screen(
@@ -366,7 +384,46 @@ SCREENS: tuple[Screen, ...] = (
             "crm.utm_campaigns",
             "records.activity_types",
         ),
+        # assignment, scoring and web form settings (wave W2 task C; feature crm.advanced, ENDPOINT_FEATURES)
+        routes={
+            "crm.assignment_settings": "crud",
+            "crm.assign_run": "edit",
+            "crm.scoring_settings": "crud",
+            "crm.scoring_recompute": "edit",
+            "crm.web_form_settings": "crud",
+            "crm.web_form_token": "edit",
+        },
     ),
+    # ---- CRM import, duplicates and merge (decision 0041 §2.4, wave W2 task A; feature crm.advanced) ----
+    Screen(
+        "crm.import",  # the import wizard: customers, contacts, leads from CSV / Excel
+        "crm",
+        plan="crm",
+        actions=("view", "create"),
+        routes={
+            "crm_data.imports_list": "view",
+            "crm_data.import_item": "view",
+            "crm_data.import_create": "create",
+            "crm_data.import_preview": "create",
+            "crm_data.import_confirm": "create",
+        },
+    ),
+    Screen(
+        "crm.duplicates",  # the possible duplicates to review, the merge of customers
+        "crm",
+        plan="crm",
+        actions=("view", "edit", "merge"),
+        routes={
+            "crm_data.duplicates_list": "view",
+            "crm_data.merge_preview": "view",
+            "crm_data.duplicates_scan": "edit",
+            "crm_data.duplicate_dismiss": "edit",
+            "crm_data.customers_merge": "merge",
+        },
+    ),
+    # ---- wave W2 task B: the owner report (0041 §2.5; feature crm.advanced, "CRM reports" of §12.1)
+    Screen("crm.report", "crm", plan="crm", actions=("view",), routes={"crm_insights.owner_report": "view"}),
+    # ---- end task B
     # ---- end CRM ----
     # Reports
     Screen("rep.scor", "rep", plan="rep", actions=("view",), routes={"reports.kpi_scor": "view"}),
@@ -405,6 +462,8 @@ OPEN_PATHS = frozenset(
         "/api/auth/invite/accept",
         "/api/legal/terms",
         "/api/legal/privacy",
+        # the public web-to-lead form of a company (its token in the body; decision 0039 §2.4, wave W2 task C)
+        "/api/v1/public/crm/web-leads",
         # the public pages (static/signup.html, served by the signup module; task C, decision 0040 §10)
         "/signup",
         "/signup/verify",
@@ -457,6 +516,7 @@ OPEN_ENDPOINTS = frozenset(
         "signup.resend",
         "signup.verify",
         "signup.page",
+        "crm.web_lead_submit",  # the public web-to-lead form (OPEN_PATHS; checks its company's plan itself)
         "auth.password_reset",
         "auth.password_reset_confirm",
         "auth.invite_accept",
@@ -470,6 +530,13 @@ OPEN_ENDPOINTS = frozenset(
         # what the company's plan opens (docs/decisions/0040 §7): the menu reads it
         "capabilities.account_capabilities",
         "trial.trial_status",  # GET /api/account/trial: the trial banner of every user (decision 0040 §5)
+        "trial.account_owner",  # GET /api/account/owner: who owns the account (0040 §16, wave 6)
+        # ---- wave W2 task B: the saved views of the list screens (decision 0041 §2.3): the view permission of the
+        # screen named and its plan feature are checked by the service (powererp/modules/views), per screen
+        "views.saved_views_list",
+        "views.saved_views_create",
+        "views.saved_view_item",
+        # ---- end task B
     }
 )
 
@@ -503,9 +570,10 @@ SAAS_PLATFORM_ENDPOINTS = frozenset(
     {"backup.backup_settings", "backup.backup_settings_save", "backup.backup_file", "backup.backup_run"}
 )
 
-# The owner's actions on the company's plan (decision 0040 §4-§5): start the Business trial, choose who keeps a seat.
-# An account administrator signed in (a person: an Agent Key and ERP_API_KEY get 403); open with no plan.
-TRIAL_OWNER_ENDPOINTS = frozenset({"trial.trial_start", "trial.account_seats"})
+# The owner's actions on the company's plan (decision 0040 §4-§5): start the Business trial, choose who keeps a seat,
+# hand the account over (0040 §16, wave 6). An account administrator signed in (a person: an Agent Key and
+# ERP_API_KEY get 403); open with no plan. The service then checks the caller is the owner (403 forbidden/owner).
+TRIAL_OWNER_ENDPOINTS = frozenset({"trial.trial_start", "trial.account_seats", "trial.account_owner_transfer"})
 
 # The administrator role only.
 ADMIN_ENDPOINTS = frozenset(
@@ -686,6 +754,7 @@ LOOKUP_SCREENS: Mapping[str, tuple[str, ...]] = {
     "customer_terms": ("sales.customers", "sales.invoices"),
     "customer_addresses": ("sales.customers", "sales.invoices"),
     "price_lists": ("sales.priceLists", "sales.customers"),
+    "tier_lists": ("sales.priceLists", "sales.customers"),  # decision 0041 §3: the lists of kind tier
     "sellable_products": ("inv.items", "sales.customers", "sales.invoices", "sales.priceLists"),
     "product_uoms": ("inv.items", "sales.invoices", "sales.priceLists"),
     # Inventory
@@ -740,7 +809,8 @@ LOOKUP_SCREENS: Mapping[str, tuple[str, ...]] = {
     "lot_products": ("qa.lots",),
     "lot_choices": ("qa.lots", "qa.nc"),
     # ---- CRM (wave V2) ----
-    "crm_teams": ("crm.teams", "crm.pipeline"),
+    # crm.report: the owner report (W2 task B); crm.setup: the teams of the assignment rules and web form (W2 task C)
+    "crm_teams": ("crm.teams", "crm.pipeline", "crm.report", "crm.setup"),
     "crm_stages": ("crm.teams", "crm.pipeline"),
     "crm_tags": ("crm.setup", "crm.pipeline"),
     "crm_lost_reasons": ("crm.setup", "crm.pipeline"),
@@ -795,6 +865,9 @@ SCREEN_FEATURES: Mapping[str, str] = {
     "crm.activities": "crm.basic",
     "crm.teams": "crm.basic",
     "crm.setup": "crm.basic",
+    "crm.import": "crm.advanced",  # W2 task A: import, duplicates, merge (0041 §12.1)
+    "crm.duplicates": "crm.advanced",
+    "crm.report": "crm.advanced",  # wave W2 task B: the owner report
     # ---- end CRM ----
     "rep.scor": "module.39",
     "admin.taxes": "module.03",
@@ -823,7 +896,40 @@ ENDPOINT_FEATURES: Mapping[str, str] = {
     "system.demo": "module.01",
     "system.reset": "module.01",
     "system.clear": "module.01",
+    # ---- Sales v2 W2 (decision 0041 §3, §12.1): reprice is sales.pricing_advanced (Team and up); the resolver
+    # itself (sales.pricing_resolve) follows its screens: on Free it answers the base price
+    "sales.sales_invoice_reprice": "sales.pricing_advanced",
+    # ---- CRM assignment, scoring, web-to-lead (wave W2 task C): routes of crm.setup / crm.pipeline on crm.advanced
+    "crm.assignment_settings": "crm.advanced",
+    "crm.assign_run": "crm.advanced",
+    "crm.lead_assign": "crm.advanced",
+    "crm.scoring_settings": "crm.advanced",
+    "crm.scoring_recompute": "crm.advanced",
+    "crm.web_form_settings": "crm.advanced",
+    "crm.web_form_token": "crm.advanced",
 }
+# The feature of the routes whose endpoint starts with one of these (decision 0041 §12.1), when ENDPOINT_FEATURES
+# has no line of their own; the first prefix that matches wins. The CRM routes of wave W2 (wave 6), by their real
+# blueprints: crm_data (task A: import, duplicates, merge) is crm.advanced; crm_insights (task B) is crm.basic (the
+# lead history / related panel, the customer timeline / summary) except the owner report, crm.advanced. The saved
+# views (views.*) are OPEN_ENDPOINTS: their service checks the screen's permission and feature. Task C's routes
+# have their own ENDPOINT_FEATURES lines. The screen's permission is still given by SCREENS.
+ENDPOINT_FEATURE_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("crm_data.", "crm.advanced"),
+    ("crm_insights.owner_report", "crm.advanced"),
+    ("crm_insights.", "crm.basic"),
+)
+
+
+def endpoint_feature(endpoint: str) -> str | None:
+    """The feature of a route whose feature is not its screen's: its ENDPOINT_FEATURES line, else the first
+    ENDPOINT_FEATURE_PREFIXES prefix it starts with; None: its screen's."""
+    found = ENDPOINT_FEATURES.get(endpoint)
+    if found is not None:
+        return found
+    return next((feature for prefix, feature in ENDPOINT_FEATURE_PREFIXES if endpoint.startswith(prefix)), None)
+
+
 POWERWARE_FEATURE = "module.41"  # the /cgi-bin/ feeds SkyAI calls: External API and integrations (0040 §2)
 
 
@@ -980,7 +1086,7 @@ def features_needed(endpoint: str, method: str, args: Mapping[str, str]) -> list
     needed = required(endpoint, method, args)
     if needed is None:
         return []
-    override = ENDPOINT_FEATURES.get(endpoint)
+    override = endpoint_feature(endpoint)
     out: list[Need] = []
     for perm in needed:
         screen, action = perm.split(":", 1)

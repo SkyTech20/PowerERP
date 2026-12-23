@@ -6,11 +6,11 @@ Les forfaits du compte sur le service en ligne : ce qu'ils ouvrent, leurs prix, 
 
 ## Forfait de l'entreprise et essai gratuit {#account.plan.trial}
 
-Le forfait de l'entreprise courante : *Gratuit* ou l'*Essai* du forfait Opérations, avec la fin de l'essai, ses exécutions IA et les places utilisées. Au forfait Gratuit, un administrateur du compte peut démarrer un **essai gratuit de 30 jours du forfait Opérations**, une fois par entreprise et sans carte (10 places, 2 entrepôts, agents A1 à A6, 30 exécutions IA pour tout l'essai). Une bannière compte les jours et donne un conseil le 7e jour et un rappel les 23e et 28e jours (aussi envoyés par courriel). Sans forfait payant à la fin, l'entreprise revient au Gratuit : les données restent, les fonctions hors du Gratuit passent en lecture et exportation seulement, et les places au-delà de la limite du Gratuit sont suspendues.
+Le forfait de l'entreprise courante : *Gratuit* ou l'*Essai* du forfait Opérations, avec la fin de l'essai, ses exécutions IA et les places utilisées. Au forfait Gratuit, le **propriétaire du compte** (la personne qui s'est inscrite, ou celle à qui il a cédé le compte; les autres voient son nom) peut démarrer un **essai gratuit de 30 jours du forfait Opérations**, une fois par entreprise et sans carte (10 places, 2 entrepôts, agents A1 à A6, 30 exécutions IA pour tout l'essai). Une bannière compte les jours et donne un conseil le 7e jour et un rappel les 23e et 28e jours (aussi envoyés par courriel). Sans forfait payant à la fin, l'entreprise revient au Gratuit : les données restent, les fonctions hors du Gratuit passent en lecture et exportation seulement, et les places au-delà de la limite du Gratuit sont suspendues.
 
 ## Places {#account.plan.seats}
 
-Affiché quand des membres de l'entreprise ont une place suspendue. Un membre suspendu ne peut plus se connecter; ses données et son historique sont conservés, et il revient quand l'entreprise paie de nouveau. Le propriétaire du compte garde toujours sa place; tant qu'il n'a pas choisi, les membres connectés le plus récemment gardent les autres places.
+Affiché quand des membres de l'entreprise ont une place suspendue. Un membre suspendu ne peut plus se connecter; ses données et son historique sont conservés, et il revient quand l'entreprise paie de nouveau. Le propriétaire du compte garde toujours sa place et est le seul à choisir qui garde les autres (un autre administrateur consulte la liste); tant qu'il n'a pas choisi, les membres connectés le plus récemment gardent les autres places. Un autre administrateur ne peut pas désactiver, rétrograder ni supprimer le propriétaire : celui-ci cède d'abord le compte à un autre administrateur actif.
 
 ### Garde une place {#account.plan.keepUserIds}
 

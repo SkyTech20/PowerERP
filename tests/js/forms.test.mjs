@@ -902,3 +902,12 @@ test("API keys (decision 0034): what an agent sent is shown escaped, never as HT
     assert.ok(I18N.en[k] && I18N.fr[k], k);
   }
 });
+
+test("an error code with its own text for a field: owner_protected on email / password, in EN and FR", async () => {
+  const { errorMessage } = await import(pathToFileURL(join(STATIC, "js", "screens", "form.js")).href);
+  for (const k of ["err.owner_protected.email", "err.owner_protected.password"]) assert.ok(I18N.en[k] && I18N.fr[k], k);
+  const own = errorMessage("owner_protected", "email");
+  assert.notEqual(own, errorMessage("owner_protected", "role")); // role has no own text: the code's text
+  assert.equal(errorMessage("owner_protected", "role"), errorMessage("owner_protected"));
+  assert.equal(errorMessage("no_such_code_xyz"), errorMessage("no_such_code_abc")); // the generic text
+});

@@ -34,6 +34,7 @@ from powererp.models import (
     UserCompany,
 )
 from powererp.models.billing import LIVE_TIER_STATUSES
+from powererp.modules.auth.service import NO_PASSWORD
 
 Row = dict[str, Any]
 SUBS = cast(Table, AccountSubscription.__table__)
@@ -237,8 +238,10 @@ class TrialRepository:
 
     # ------------------------------------------------------------ seats
     def owner_id(self, account_id: int) -> int | None:
-        """The owner of the account: its oldest active user with an administrator role (the one who signed up)."""
-        q = (
+        """The owner of the account (0040 §16, wave 6): accounts.owner_user_id while it is an active user of the
+        account with an active administrator role; else (not stored yet, or that user is gone) its oldest active user
+        with an administrator role (the one who signed up), as before the column."""
+        admin = (
             select(User.id)
             .join(Role, Role.id == User.role_id)
             .where(
@@ -248,10 +251,53 @@ class TrialRepository:
                 Role.is_admin.is_(True),
                 Role.active.is_(True),
             )
-            .order_by(User.id)
-            .limit(1)
         )
-        return cast("int | None", self._s().scalar(q))
+        stored = admin.join(Account, Account.owner_user_id == User.id).where(Account.id == account_id)
+        found = self._s().scalar(stored)
+        if found is not None:
+            return int(found)
+        return cast("int | None", self._s().scalar(admin.order_by(User.id).limit(1)))
+
+    def lock_account(self, account_id: int) -> bool:
+        """The account row, locked until the end of the transaction (two owner transfers run one after the other)."""
+        q = select(Account.id).where(Account.id == account_id).with_for_update()
+        return self._s().execute(q).first() is not None
+
+    def owner_candidate(self, account_id: int, user_id: int) -> Row | None:
+        """A user of the account (None: another account's, deleted or unknown) with whether it may own the account:
+        active, an active administrator role, and a password it signs in with (not an invitation still open)."""
+        q = (
+            select(
+                User.id,
+                User.username,
+                User.name,
+                User.active,
+                User.password_hash,
+                Role.is_admin,
+                Role.active.label("role_active"),
+            )
+            .join(Role, Role.id == User.role_id)
+            .where(User.id == user_id, User.account_id == account_id, User.deleted_at.is_(None))
+        )
+        r = self._s().execute(q).first()
+        if r is None:
+            return None
+        row = _row(r)
+        pw = str(row.pop("password_hash") or "")
+        row["eligible"] = bool(
+            row["active"] and row.pop("is_admin") and row.pop("role_active") and pw and not pw.startswith(NO_PASSWORD)
+        )
+        return row
+
+    def set_owner(self, account_id: int, user_id: int) -> None:
+        self._s().execute(update(Account).where(Account.id == account_id).values(owner_user_id=user_id))
+
+    def user_brief(self, user_id: int | None) -> Row | None:
+        """{userId, name} of a user (the owner shown on My plan), None when there is none."""
+        if user_id is None:
+            return None
+        r = self._s().execute(select(User.id, User.name, User.username).where(User.id == user_id)).first()
+        return {"userId": int(r.id), "name": r.name or r.username} if r is not None else None
 
     def members(self, account_id: int, company_id: int) -> list[Row]:
         """The internal members of the company: active users of the account that work in every company or have a row

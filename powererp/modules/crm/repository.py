@@ -105,6 +105,7 @@ class LeadRepository:
         row = {f: _out(k, m[COLUMNS[f]]) for f, k in FIELDS.items()}
         row["id"] = m["id"]
         row["branchId"] = m["branch_id"]
+        row["score"] = int(m["score"] or 0)  # 0-100, the scoring rules (scoring.py)
         return row
 
     @staticmethod
@@ -113,6 +114,8 @@ class LeadRepository:
         out = {COLUMNS[f]: _in(k, row[f], f) for f, k in FIELDS.items() if f in row}
         if "branchId" in row:
             out["branch_id"] = row["branchId"]
+        if "score" in row:
+            out["score"] = max(0, min(100, int(row["score"] or 0)))
         return out
 
     def _tags(self, ids: Sequence[int]) -> dict[int, list[Row]]:
@@ -272,6 +275,18 @@ class LeadRepository:
         return int(
             database.current().scalar(select(func.count()).select_from(self.t).where(*tenant.scope(self.t))) or 0
         )
+
+    def open_batch(self, after_id: int, size: int) -> list[Row]:
+        """The open, active leads of the company whose id is above `after_id`, in id order (at most `size`): the
+        scoring's recompute of every lead."""
+        t = self.t
+        q = (
+            select(t)
+            .where(*tenant.scope(t), t.c.status == "open", t.c.active.is_(True), t.c.id > after_id)
+            .order_by(t.c.id)
+            .limit(size)
+        )
+        return [self._row(m) for m in database.current().execute(q).mappings()]
 
     def open_prospects(self) -> int:
         """The open, active leads of the company that have no customer: what the Free plan's limit `limit.contacts`

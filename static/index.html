@@ -74,7 +74,7 @@
       </header>
 
       <main class="content">
-        <div class="demo-banner"><span class="accent-dot" aria-hidden="true"></span><span data-i18n="app.demoBanner"></span></div>
+        <div class="demo-banner" hidden><span class="accent-dot" aria-hidden="true"></span><span data-i18n="app.demoBanner"></span></div>
         <div class="alert account-banner" id="accountBanner" role="status" hidden></div>
         <div id="view"></div>
       </main>
@@ -108,6 +108,7 @@
         <div class="field"><label for="loginPass" data-i18n="auth.password"></label><input type="password" id="loginPass" autocomplete="current-password"></div>
         <div class="login-error" id="loginError" hidden></div>
         <button type="submit" class="btn primary login-submit" data-i18n="auth.signIn"></button>
+        <p class="login-signup" id="loginSignup" hidden><span data-i18n="auth.noAccount"></span> <a href="signup" data-i18n="auth.createAccount"></a></p>
       </form>
       <p class="login-foot"><span data-i18n="app.tagline"></span> · © 2026 SkyTNT</p>
     </section>

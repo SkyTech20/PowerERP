@@ -56,6 +56,8 @@ const U = await load("helpui.js");
 const C = await load("screens/crm-common.js");
 const P = await load("screens/pipeline.js");
 const A = await load("screens/activities.js");
+const V = await load("screens/crm-views.js");
+const R = await load("screens/crm-report.js");
 const { resolve } = await load("router.js");
 
 const I = window.ERP_I18N;
@@ -83,7 +85,8 @@ const BOARD = {
 };
 
 // ------------------------------------------------------------------ texts
-const NEW_FILES = ["screens/crm-common.js", "screens/crm-dialog.js", "screens/pipeline.js", "screens/lead.js", "screens/activities.js", "resources/crm.js"];
+const NEW_FILES = ["screens/crm-common.js", "screens/crm-dialog.js", "screens/pipeline.js", "screens/lead.js", "screens/activities.js", "resources/crm.js",
+  "screens/crm-views.js", "screens/crm-report.js"];
 test("every text of the CRM screens exists in French and English", () => {
   const missing = [];
   for (const f of NEW_FILES) {
@@ -106,6 +109,12 @@ test("every text of the CRM screens exists in French and English", () => {
     ...Object.values(TABSETS.crmteams).concat(Object.values(TABSETS.crmsetup)).map(([, l]) => l),
     // the labels of the fields a change is tracked for (powererp/modules/crm/service.py TRACKED)
     ...["cType", "cStage", "cStatus", "cTeam", "cSalesperson", "cCustomer", "dExpectedRevenue", "dProbability", "dExpectedClose", "cLostReason"].map((f) => `crm.lead.${f}`),
+    // wave W2 task B: the saved views, the history, the owner report
+    ...V.LIST_COLUMNS.map(([, l]) => l), ...["mine", "team", "company"].map((g) => `crm.views.group.${g}`),
+    ...["create", "edit", "delete", "stage", "convert", "win", "lose", "restore", "close"].map((o) => `crm.hist.op.${o}`),
+    ...["draft", "posted"].map((s) => `crm.hist.doc.status.${s}`), ...["own", "team"].map((s) => `crm.report.scope.${s}`),
+    ...["owner", "currency", "openCount", "dOpen", "dWeighted", "wonCount", "dWon", "lostCount", "dLost", "overdue"].map((c) => `crm.report.col.${c}`),
+    "menu.crm.report", "rl.act.edit_shared_views",
   ];
   for (const k of dyn) for (const l of ["fr", "en"]) if (!(k in I[l])) missing.push(`${l} ${k}`);
   assert.deepEqual(missing, []);
@@ -294,7 +303,7 @@ test("the lead form: read only once lost, the loss reason shown, the next action
     if (url.includes("lookups/")) return { status: 200, data: [] };
     if (url.endsWith("api/v1/crm/leads/12")) return { status: 200, data: lead };
     if (url.includes("leads/12/activities")) return { status: 200, data: { items: acts } };
-    if (url.includes("leads/12/timeline")) return { status: 200, data: { items: [{ type: "message", cKind: "tracking", cAuthor: "boss", dCreated: "2026-12-02T10:00:00-05:00", cBody: "", changes: [{ cField: "cStatus", cLabelKey: "crm.lead.cStatus", cOld: "open", cNew: "lost" }] }, { type: "message", cKind: "note", cAuthor: "boss", dCreated: "2026-12-01T10:00:00-05:00", cBody: "a &lt;b&gt;<br>line 2", changes: [] }], next: "x" } };
+    if (url.includes("leads/12/history")) return { status: 200, data: { items: [{ type: "message", cKind: "tracking", cAuthor: "boss", dCreated: "2026-12-02T10:00:00-05:00", cBody: "", changes: [{ cField: "cStatus", cLabelKey: "crm.lead.cStatus", cOld: "open", cNew: "lost" }] }, { type: "message", cKind: "note", cAuthor: "boss", dCreated: "2026-12-01T10:00:00-05:00", cBody: "a &lt;b&gt;<br>line 2", changes: [] }], next: "x" } };
     if (url.includes("v1/crm/pipeline")) return { status: 200, data: { stages: STAGES } };
     return { status: 200, data: {} };
   };
@@ -413,8 +422,9 @@ test("the four CRM entries are screens now: open with the crm module, locked wit
 
 test("sales teams and CRM setup are tab sets of generic lists on the /api/v1 masters", () => {
   assert.deepEqual(TABSETS.crmteams.map(([k]) => k), ["crmteams", "crmstages"]);
-  assert.deepEqual(TABSETS.crmsetup.map(([k]) => k), ["crmtags", "crmlost", "utmsources", "utmmediums", "utmcampaigns", "acttypes"]);
-  const api = Object.fromEntries([...TABSETS.crmteams, ...TABSETS.crmsetup].map(([k]) => [k, RES[k].api]));
+  // the last three tabs are the hand-written settings of task C (wave W2): no list, see the test below
+  assert.deepEqual(TABSETS.crmsetup.map(([k]) => k), ["crmtags", "crmlost", "utmsources", "utmmediums", "utmcampaigns", "acttypes", "crmassign", "crmscoring", "crmwebform"]);
+  const api = Object.fromEntries([...TABSETS.crmteams, ...TABSETS.crmsetup].filter(([k]) => !RES[k].screen).map(([k]) => [k, RES[k].api]));
   assert.deepEqual(api, { crmteams: "v1/crm/teams", crmstages: "v1/crm/stages", crmtags: "v1/crm/tags", crmlost: "v1/crm/lost-reasons", utmsources: "v1/utm/sources",
     utmmediums: "v1/utm/mediums", utmcampaigns: "v1/utm/campaigns", acttypes: "v1/activity-types" });
   assert.equal(U.screenOf(RES.crmstages), "crm.teams");
@@ -427,9 +437,243 @@ test("sales teams and CRM setup are tab sets of generic lists on the /api/v1 mas
 });
 
 test("the CRM help pages exist in both languages with the same codes", () => {
-  for (const s of ["crm.pipeline", "crm.activities", "crm.teams", "crm.setup"]) {
+  for (const s of ["crm.pipeline", "crm.activities", "crm.teams", "crm.setup", "crm.report"]) {
     const codes = (l) => [...readFileSync(join(ROOT, "help", l, s + ".md"), "utf-8").matchAll(/\{#([^}\s]+)\}\s*$/gm)].map((m) => m[1]);
     assert.deepEqual(codes("fr"), codes("en"), s);
     assert.ok(codes("en").includes("crm.pipeline.close") || s !== "crm.pipeline");
   }
+});
+
+// ------------------------------------------------------------------ wave W2 task B: saved views, history, related, report
+test("a saved view keeps the list's filters, sort and columns, or the kanban's team and owner, and puts them back", () => {
+  const lf = { type: "opportunity", team: "DIRECT", stage: "", salesperson: "", status: "open", active: "true", tag: "", q: "plant", sort: "-dExpectedRevenue", page: 3, size: 25 };
+  const body = V.viewBody("list", lf, { team: "X", salesperson: "" }, ["cStage", "bogus", "dExpectedRevenue"]);
+  assert.deepEqual(body, { filters: { mode: "list", type: "opportunity", team: "DIRECT", status: "open", active: "true", q: "plant" }, sort: "-dExpectedRevenue",
+    columns: ["iNo", "cName", "cStage", "dExpectedRevenue"] });
+  assert.deepEqual(V.viewBody("board", lf, { team: "DIRECT", salesperson: "mbenali" }, []), { filters: { mode: "board", team: "DIRECT", salesperson: "mbenali" }, sort: "", columns: [] });
+  const into = { type: "lead", team: "", stage: "NEW", salesperson: "x", status: "", active: "false", tag: "T", q: "old", sort: "iNo", page: 4 };
+  assert.equal(V.applyView({ filters: { mode: "list", team: "DIRECT", q: "plant" }, sort: "cName" }, into, {}), "list");
+  assert.deepEqual(into, { type: "", team: "DIRECT", stage: "", salesperson: "", status: "", active: "true", tag: "", q: "plant", sort: "cName", page: 1 });
+  const board = { team: "A", salesperson: "x" };
+  assert.equal(V.applyView({ filters: { mode: "board", team: "DIRECT" } }, into, board), "board");
+  assert.deepEqual(board, { team: "DIRECT", salesperson: "" });
+  assert.deepEqual(V.viewColumns([]), V.DEFAULT_COLUMNS);
+  // the dialog's values make the body; a user without the sharing right sends no shared / team
+  const fields = V.viewDialogFields({ mode: "list", columns: ["cStage"] });
+  assert.ok(!fields.some((f) => f.id === "shared"));
+  assert.equal(fields.find((f) => f.id === "col_cStage").value, true);
+  assert.equal(fields.find((f) => f.id === "col_cType").value, false);
+  assert.ok(V.viewDialogFields({ mode: "board", canShare: true, teams: [{ code: "DIRECT" }] }).some((f) => f.id === "team"));
+  assert.ok(!V.viewDialogFields({ mode: "board" }).some((f) => f.id.startsWith("col_")));
+  const p = V.viewPayload({ name: " Big ", isDefault: true, shared: true, team: "DIRECT", col_cStage: true }, "list", lf, {});
+  assert.equal(p.name, "Big");
+  assert.equal(p.screen, "crm.pipeline");
+  assert.deepEqual(p.columns, ["iNo", "cName", "cStage"]);
+  assert.equal(p.team, "DIRECT");
+  assert.equal(V.viewPayload({ name: "x", shared: false, team: "DIRECT" }, "list", lf, {}).team, "");
+});
+
+test("the views selector: grouped mine / team / company, the default one, the buttons by right, the error with a retry", () => {
+  const views = [
+    { id: 1, name: "Mine", mine: true, shared: false, team: "", isDefault: false, filters: { mode: "list" } },
+    { id: 2, name: "Team <A>", mine: false, shared: true, team: "DIRECT", isDefault: true, filters: { mode: "list" } },
+    { id: 3, name: "All", mine: false, shared: true, team: "", isDefault: true, filters: { mode: "list" } },
+    { id: 4, name: "Board", mine: true, shared: false, team: "", isDefault: false, filters: { mode: "board" } },
+  ];
+  assert.equal(V.defaultView(views).id, 2, "the team's default before the company's");
+  assert.equal(V.defaultView([{ ...views[0], isDefault: true }, views[1]]).id, 1, "mine first");
+  assert.equal(V.defaultView([]), null);
+  const g = V.groupViews(views, "list");
+  assert.deepEqual([g.mine.map((v) => v.id), g.team.map((v) => v.id), g.company.map((v) => v.id)], [[1], [2], [3]]);
+  let html = V.viewsBarHtml({ views, mode: "list", current: views[1], canShare: false });
+  assert.match(html, /<optgroup label="My views"><option value="1" >Mine<\/option>/);
+  assert.match(html, /<option value="2" selected>Team &lt;A&gt; \(default\)/);
+  assert.doesNotMatch(html, /value="4"/, "a kanban view is not offered in the list");
+  assert.doesNotMatch(html, /crmViewUpdate/, "a shared view without the right: no update / delete");
+  html = V.viewsBarHtml({ views, mode: "list", current: views[1], canShare: true });
+  assert.match(html, /id="crmViewDelete" aria-label="Delete the view Team &lt;A&gt;"/);
+  assert.match(V.viewsBarHtml({ views, mode: "list", current: views[0] }), /id="crmViewUpdate"/);
+  assert.match(V.viewsBarHtml({ views: null, mode: "list" }), /Loading/);
+  assert.match(V.viewsBarHtml({ views: [], mode: "list", error: { code: "generic" } }), /id="crmViewsRetry"/);
+});
+
+test("the list draws the columns of the saved view, and the score and duplicate badges only when the lead has them", async () => {
+  S.setUser(REP);
+  P.viewState.columns = ["iNo", "cName", "cSource"];
+  Object.assign(P.listFilters, { type: "", team: "", stage: "", salesperson: "", status: "", tag: "", q: "", page: 1 });
+  const items = [{ iNo: 9, cName: "Deal", cPartnerName: "", cType: "lead", cSource: "WEB", iScore: 82, iDuplicates: 2, cStatus: "open", lActive: true },
+    { iNo: 10, cName: "Other", cPartnerName: "", cType: "lead", cSource: "", cStatus: "open", lActive: true }];
+  answer = (url) => (url.includes("v1/crm/leads?") ? { status: 200, data: { total: 2, page: 1, size: 25, items } } : { status: 200, data: { items: [] } });
+  const v = resolve("/crm/pipeline?view=list");
+  await v.load(); v.render();
+  const html = view();
+  assert.match(html, /<th class="" scope="col">Source<\/th>/);
+  assert.doesNotMatch(html, /scope="col">Stage</);
+  assert.match(html, /crm-score-high"[^>]*>Score 82</);
+  assert.match(html, /crm-dup">2 possible duplicate\(s\)</);
+  assert.equal((html.match(/class="badge crm-score /g) || []).length, 1, "no badge on a lead without a score");
+  P.viewState.columns = null;
+  assert.equal(V.scoreOf({ dScore: "41.5" }), 41.5);
+  assert.equal(V.scoreBadge({}), "");
+  assert.equal(V.duplicatesOf({ duplicates: [{}, {}] }), 2);
+  assert.equal(V.duplicateBadge(0), "");
+  assert.match(V.duplicatesHtml([{ iNo: 4, cName: "Twin <co>", cEmail: "a@b.c" }]), /href="#\/crm\/pipeline\/4">Twin &lt;co&gt;<\/a>/);
+  assert.deepEqual(V.duplicateItems({ items: [1] }), [1]);
+  assert.deepEqual(V.duplicateItems(null), []);
+});
+
+test("the lead form: the history's audit and document items, the related panel, the duplicates; the panel's error has a retry", async () => {
+  S.setUser({ ...MANAGER, permissions: [...ALL, "sales.invoices:view"] });
+  const lead = { iNo: 21, cType: "opportunity", cName: "Plant", cStatus: "open", lActive: true, cTeam: "DIRECT", cStage: "NEW", cSalesperson: "boss", cPriority: "1",
+    tags: [], dProbability: "10", lProbabilityManual: false, dAutoProbability: "10", iWonOrder: 0, cCurrency: "CAD", iScore: 35, nextActivity: null };
+  const related = {
+    customer: { cCode: "LAURIER", cName: "Hôtel Laurier", cEmail: "info@laurier.ca", cPhone: "418", lCreditHold: false },
+    contacts: [{ cName: "Ann <A>", cEmail: "ann@laurier.ca", cPhone: "", cMobile: "", cTitle: "Buyer", lPrimary: true }],
+    opportunities: { count: 1, byCurrency: [{ cCurrency: "CAD", dRevenue: "1000.00", dWeighted: "100.00" }], items: [{ iNo: 22, cName: "Second", dExpectedRevenue: "1000", cCurrency: "CAD", cSalesperson: "boss" }] },
+    activities: { open: 2, overdue: 1 },
+    invoices: { count: 1, byCurrency: [{ cCurrency: "CAD", posted: 1, drafts: 0, dInvoiced: "500.00" }], items: [{ iNo: 3, cInvoiceNo: "F-1", cDocType: "invoice", cStatus: "posted", dTotal: "500", cCurrency: "CAD" }] },
+  };
+  let relFails = false;
+  answer = (url) => {
+    if (url.includes("lookups/")) return { status: 200, data: [] };
+    if (url.endsWith("api/v1/crm/leads/21")) return { status: 200, data: lead };
+    if (url.includes("leads/21/activities")) return { status: 200, data: { items: [] } };
+    if (url.includes("leads/21/history")) return { status: 200, data: { items: [
+      { type: "audit", cOp: "win", cEvent: "close", cAuthor: "boss", dCreated: "2026-12-03T10:00:00-05:00" },
+      { type: "document", iNo: 3, cInvoiceNo: "F-1", cDocType: "invoice", cStatus: "posted", dTotal: "500", cCurrency: "CAD", dCreated: "2026-12-02T10:00:00-05:00" },
+    ], next: "" } };
+    if (url.includes("leads/21/related")) return relFails ? { status: 500, data: { error: "generic" } } : { status: 200, data: related };
+    if (url.includes("leads/21/duplicates")) return { status: 200, data: { items: [{ iNo: 21, cName: "Plant" }, { iNo: 30, cName: "Plant bis" }] } };
+    if (url.includes("v1/crm/pipeline")) return { status: 200, data: { stages: STAGES } };
+    return { status: 200, data: {} };
+  };
+  let v = resolve("/crm/pipeline/21");
+  assert.ok(await v.load());
+  v.render();
+  let html = view();
+  assert.match(html, /Marked won/);
+  assert.match(html, /href="#\/sales\/invoices\/3">Invoice F-1 · posted/);
+  assert.match(html, /data-help-f="related"/);
+  assert.match(html, /Hôtel Laurier/);
+  assert.match(html, /<b>Ann &lt;A&gt;<\/b> <span class="badge">Primary/);
+  assert.match(html, /href="mailto:ann@laurier.ca"/);
+  assert.match(html, /href="#\/crm\/pipeline\/22">Second/);
+  assert.match(html, /1 overdue/);
+  assert.match(html, /crm-score-low"[^>]*>Score 35/);
+  assert.match(html, /1 possible duplicate\(s\)/, "the lead itself is not its own duplicate");
+  assert.match(html, /href="#\/crm\/pipeline\/30">Plant bis/);
+  relFails = true;
+  v = resolve("/crm/pipeline/21");
+  await v.load(); v.render();
+  assert.match(view(), /id="crmRelRetry"/);
+  // a prospect: the opportunities of the same e-mail; no invoices block without the right
+  const p = V.relatedHtml({ customer: null, contacts: [], opportunities: { count: 0, items: [], byCurrency: [] }, activities: { open: 0, overdue: 0 } });
+  assert.match(p, /A prospect/);
+  assert.match(p, /same e-mail/);
+  assert.doesNotMatch(p, /Invoices/);
+});
+
+test("the owner report: one row per owner and currency, the totals, the empty state, the query and the error", async () => {
+  const report = {
+    from: "2026-10-01", to: "2026-12-31", scope: "own",
+    owners: [
+      { cSalesperson: "boss", overdue: 2, byCurrency: [
+        { cCurrency: "CAD", openCount: 2, dOpen: "3000.00", dWeighted: "900.00", wonCount: 1, dWon: "500.00", lostCount: 0, dLost: "0.00" },
+        { cCurrency: "USD", openCount: 1, dOpen: "100.00", dWeighted: "10.00", wonCount: 0, dWon: "0.00", lostCount: 1, dLost: "40.00" }] },
+      { cSalesperson: "", overdue: 0, byCurrency: [{ cCurrency: "CAD", openCount: 1, dOpen: "10.00", dWeighted: "1.00", wonCount: 0, dWon: "0.00", lostCount: 0, dLost: "0.00" }] },
+    ],
+    totals: [{ cCurrency: "CAD", openCount: 3, dOpen: "3010.00", dWeighted: "901.00", wonCount: 1, dWon: "500.00", lostCount: 0, dLost: "0.00" },
+      { cCurrency: "USD", openCount: 1, dOpen: "100.00", dWeighted: "10.00", wonCount: 0, dWon: "0.00", lostCount: 1, dLost: "40.00" }],
+  };
+  const rows = V.reportRows(report);
+  assert.deepEqual(rows.map((r) => [r.owner, r.first, r.line.cCurrency]), [["boss", true, "CAD"], ["boss", false, "USD"], ["", true, "CAD"]]);
+  const html = R.reportTableHtml(report);
+  assert.match(html, /data-owner="boss">boss<\/a>/);
+  assert.match(html, /\(no owner\)/);
+  assert.match(html, /<tfoot>.*Total/s);
+  assert.match(html, /data-label="Overdue activities"><span class="badge crm-due-overdue">2</);
+  assert.match(R.reportTableHtml({ owners: [], totals: [] }), /No lead for these filters/);
+  assert.match(R.reportKpisHtml(report), /Open pipeline \(USD\)/);
+  assert.equal(R.reportKpisHtml({ totals: [] }), "");
+  assert.equal(V.reportQuery({ from: "2026-10-01", to: "", team: "A B", salesperson: "" }), "from=2026-10-01&team=A%20B");
+  assert.deepEqual(R.quarterOf(new Date(2026, 10, 15)), { from: "2026-10-01", to: "2026-12-31" });
+  assert.deepEqual(R.quarterOf(new Date(2027, 1, 2)), { from: "2027-01-01", to: "2027-03-31" });
+  S.setUser({ ...MANAGER, permissions: [...ALL, "crm.report:view"] });
+  answer = (url) => (url.includes("reports/owners") ? { status: 200, data: report } : { status: 200, data: [] });
+  const v = R.crmReportView();
+  await v.load(); v.render();
+  assert.match(view(), /<h1>Pipeline by owner<\/h1>/);
+  assert.match(view(), /You see your leads and the leads nobody owns/);
+  assert.match(view(), /for="crmRepFrom"/);
+  assert.ok(sent.some((s) => s.url.includes("v1/crm/reports/owners?from=")));
+  answer = () => ({ status: 500, data: { error: "generic" } });
+  await v.load(); v.render();
+  assert.match(view(), /id="crmRetry"/);
+});
+
+// ------------------------------------------------------------------ assignment, scoring, web form (wave W2 task C)
+test("the assignment, scoring and web form tabs of the CRM setup are hand-written screens of crm.setup", async () => {
+  const A = await load("screens/crm-setup.js");
+  for (const [k, route] of [["crmassign", "/crm/setup/assignment"], ["crmscoring", "/crm/setup/scoring"], ["crmwebform", "/crm/setup/web-form"]]) {
+    assert.equal(RES[k].route, route);
+    assert.equal(RES[k].screen, "crm-automation");
+    assert.equal(routes.routeOf(route).key, k);
+    assert.equal(U.screenOf(RES[k]), "crm.setup");
+    assert.equal(U.helpBase(RES[k]), "crm.setup." + k);
+  }
+  assert.equal(routes.activeMenuRoute("/crm/setup/web-form"), "/crm/setup");
+  assert.equal(A.FEATURE, "crm.advanced");
+  assert.ok(A.PLAN_CODES.includes("upgrade_required"));
+});
+
+test("the rules of the CRM setup: move, change kind, the highest score, the body sent", async () => {
+  const A = await load("screens/crm-setup.js");
+  const rows = [{ n: 1 }, { n: 2 }, { n: 3 }];
+  assert.deepEqual(A.moveRow(rows, 0, 1).map((r) => r.n), [2, 1, 3]);
+  assert.deepEqual(A.moveRow(rows, 2, -1).map((r) => r.n), [1, 3, 2]);
+  assert.equal(A.moveRow(rows, 0, -1), rows); // already first: unchanged
+  assert.equal(A.moveRow(rows, 2, 1), rows);
+  assert.deepEqual(A.rekind({ cKind: "field", cField: "cEmail", iPoints: 15 }, "recency"), { cKind: "recency", iDays: 7, iPoints: 15 });
+  assert.deepEqual(A.blankScoreRule("value"), { cKind: "value", iPoints: 10, dMin: "10000" });
+  assert.deepEqual(A.blankScoreRule("source"), { cKind: "source", iPoints: 10, cValue: "" });
+  assert.deepEqual(A.blankAssignRule(), { cKind: "territory", cValue: "", cTeam: "", cUser: "" });
+  assert.equal(A.maxScore([{ iPoints: 60 }, { iPoints: "70" }, { iPoints: -20 }]), 100); // negative points never raise it; kept at 100
+  assert.equal(A.maxScore([{ iPoints: 10 }, { iPoints: "15" }]), 25);
+  assert.equal(A.maxScore([]), 0);
+  assert.equal(A.clampScore(-5), 0);
+  assert.deepEqual(A.scoreRulesOut([
+    { cKind: "recency", iDays: "14", iPoints: "20", cField: "cEmail" },
+    { cKind: "value", dMin: 5000, iPoints: "5" },
+    { cKind: "field", cField: "cPhone", iPoints: "10", cValue: "x" },
+    { cKind: "territory", cValue: "QC,ON", iPoints: "-5" },
+  ]), [
+    { cKind: "recency", iPoints: 20, iDays: 14 },
+    { cKind: "value", iPoints: 5, dMin: "5000" },
+    { cKind: "field", iPoints: 10, cField: "cPhone" },
+    { cKind: "territory", iPoints: -5, cValue: "QC,ON" },
+  ]);
+  assert.match(A.ruleText({ cKind: "recency", iDays: 7 }), /7/);
+  assert.match(A.ruleText({ cKind: "value", dMin: "1000" }), /≥ 1000/);
+});
+
+test("the texts of the CRM automation screen exist in both languages", () => {
+  const src = readFileSync(join(STATIC, "js", "screens", "crm-setup.js"), "utf-8");
+  const keys = new Set([...src.matchAll(/t\("((?:crm\.auto|crm\.tab)\.[A-Za-z.]*[A-Za-z])"/g)].map((m) => m[1]));
+  for (const k of ["territory", "source", "value", "recency", "field"]) keys.add("crm.auto.kind." + k);
+  for (const k of ["cValue.source", "cValue.territory", "web.snippetFR", "web.snippetEN", "web.newTokenDone", "saved"]) keys.add("crm.auto." + k);
+  for (const k of ["crm.tab.assign", "crm.tab.scoring", "crm.tab.webForm"]) keys.add(k);
+  const missing = [...keys].flatMap((k) => ["fr", "en"].filter((l) => !(k in window.ERP_I18N[l])).map((l) => `${l} ${k}`));
+  assert.deepEqual(missing, []);
+  assert.ok(keys.size > 40);
+});
+
+test("CRM setup read-only roles still copy the snippet; the error field is escaped; the CRM dialog uses card-actions", () => {
+  const src = readFileSync(join(STATIC, "js", "screens", "crm-setup.js"), "utf-8");
+  const copy = src.indexOf('$$("[data-copy]")');
+  const roReturn = src.indexOf("if (ro) return;");
+  assert.ok(copy > 0 && roReturn > 0 && copy < roReturn, "Copy is wired before the read-only return");
+  assert.match(src, /CSS\.escape\(String\(err\.field\)\)/);
+  const dialog = readFileSync(join(STATIC, "js", "screens", "crm-dialog.js"), "utf-8");
+  assert.doesNotMatch(dialog, /form-bar/);
+  assert.match(dialog, /class="card-actions"/);
 });

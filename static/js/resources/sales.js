@@ -13,9 +13,13 @@ const unitsOf = (m, ln) => ({ product: (ln && ln.cProduct) || "" });
 export const LANGS = ["fr", "en"];
 const price = (v) => (v === "" || v == null ? "" : new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(num(v)));
 
-// The price rule that gave a price / a discount, in words
+// The price rule that gave a price / a discount, in words (decision 0041 §3: customer list, tier list, base price;
+// "price_list" / "product": the names of the invoice lines saved before)
+export const PRICE_KINDS = ["customer", "tier"];
 export function priceSource(r) {
-  if (r.cPriceSource === "price_list") return t("sales.check.fromList", { l: r.cPriceList, q: r.dMinQty, u: r.cUOM });
+  if (r.cPriceSource === "customer_list" || r.cPriceSource === "price_list") return t("sales.check.fromList", { l: r.cPriceList, q: r.dMinQty, u: r.cUOM });
+  if (r.cPriceSource === "tier_list") return t("sales.check.fromTier", { l: r.cPriceList, q: r.dMinQty, u: r.cUOM });
+  if ((r.warnings || []).includes("no_price_in_currency")) return t("sales.check.noPriceInCurrency", { c: r.cCurrency || "" });
   return t(r.cPriceList ? "sales.check.notInList" : "sales.check.listPrice", { l: r.cPriceList });
 }
 export function discountSource(r) {
@@ -105,6 +109,7 @@ Object.assign(RES, {
         { f: "cTaxExemptNo", l: "sales.f.cTaxExemptNo", help: "sales.f.cTaxExemptNo.help" },
         { f: "cTermCode", l: "f.cTermCode", lookup: "customer_terms", free: true, fill: "cTermDesc" }, { f: "cTermDesc", l: "f.cTermDesc" },
         { f: "cPriceList", l: "sales.f.cPriceList", lookup: "price_lists", help: "sales.f.cPriceList.help" },
+        { f: "cTierList", l: "sales.f.cTierList", lookup: "tier_lists", help: "sales.f.cTierList.help" },
         { f: "dDiscountPct", l: "sales.f.dDiscountPct", type: "number", help: "sales.f.dDiscountPct.help" },
         { f: "cWarehouse", l: "sales.f.cWarehouse", lookup: "warehouses", help: "sales.f.cWarehouse.help" },
         { f: "cNotes", l: "sales.f.cNotes", type: "textarea", span: 4 },
@@ -138,11 +143,13 @@ Object.assign(RES, {
     one: "sales.pl.one", newTitle: "sales.pl.new", id: (r) => r.cCode, label: (r) => `${r.cCode} — ${dl(r, "cDesc")}`, sort: "cCode",
     columns: [
       { f: "cCode", l: "f.cCode" }, { f: "cDescFR", l: "f.cDescription", wrap: true, fmt: (v, r) => esc(dl(r, "cDesc")) },
+      { f: "cKind", l: "sales.pl.cKind", fmt: (v) => esc(t("sales.pl.kind." + (v || "customer"))) }, { f: "cCurrency", l: "sales.pl.cCurrency" },
       { f: "dStartDate", l: "sales.f.dStartDate" }, { f: "dEndDate", l: "sales.f.dEndDate" },
       { f: "iProducts", l: "sales.pl.products", n: true }, { f: "iCustomers", l: "sales.pl.customers", n: true },
       { f: "lActive", l: "opt.active", fmt: yesNo },
     ],
-    defaults: () => ({ lActive: true, lines: [], discounts: [] }),
+    filters: [{ f: "cKind", l: "sales.pl.cKind", options: PRICE_KINDS.map((k) => [k, "sales.pl.kind." + k]) }],
+    defaults: () => ({ lActive: true, cKind: "customer", cCurrency: "", lines: [], discounts: [] }),
     formTabs: [["gen", "common.general"], ["prices", "sales.pl.tab.prices"], ["disc", "sales.pl.tab.discounts"]],
     sections: [
       { tab: "gen", t: "common.general", help: "sales.pl.help", fields: [
@@ -150,6 +157,8 @@ Object.assign(RES, {
         { f: "dStartDate", l: "sales.f.dStartDate", type: "date", help: "sales.f.dStartDate.help" },
         { f: "dEndDate", l: "sales.f.dEndDate", type: "date" },
         { f: "lActive", l: "opt.active", type: "check" },
+        { f: "cKind", l: "sales.pl.cKind", type: "select", options: opts("sales.pl.kind.", PRICE_KINDS), help: "sales.pl.cKind.help" },
+        { f: "cCurrency", l: "sales.pl.cCurrency", help: "sales.pl.cCurrency.help" },
         { f: "cDescFR", l: "f.cDescFR", req: true, span: 2 }, { f: "cDescEN", l: "f.cDescEN", span: 2 },
         { f: "cNotes", l: "sales.f.cNotes", type: "textarea", span: 4 },
       ] },
@@ -162,8 +171,10 @@ Object.assign(RES, {
           { f: "dMinQty", l: "sales.f.dMinQty", w: "w-sm", n: true },
           { f: "dPrice", l: "sales.f.dPrice", w: "w-sm", n: true },
           { f: "dDiscountPct", l: "sales.f.dLineDiscountPct", w: "w-sm", n: true },
+          { f: "dStartDate", l: "sales.f.dStartDate", w: "w-md", type: "date" },
+          { f: "dEndDate", l: "sales.f.dEndDate", w: "w-md", type: "date" },
         ],
-      newLine: () => ({ cProduct: "", cUOM: "", dMinQty: "0", dPrice: "", dDiscountPct: "" }),
+      newLine: () => ({ cProduct: "", cUOM: "", dMinQty: "0", dPrice: "", dDiscountPct: "", dStartDate: "", dEndDate: "" }),
     },
     grids: [
       { key: "discounts", tab: "disc", title: "sales.pl.tab.discounts", help: "sales.pl.discounts.help",
@@ -234,6 +245,13 @@ const invoiceStock = {
   },
 };
 
+// Reprice (decision 0041 §3): what is on the screen saved first, then priced again at that version
+export async function repriceDraft(m, ctx) {
+  const saved = await api(ctx.path, { method: "PUT", body: m });
+  const res = await api(`v1/${ctx.path}/reprice`, { method: "POST", body: { confirm: true, iVersion: saved.iVersion } });
+  return res.invoice;
+}
+
 const saveThen = async (m, ctx, step) => {
   const saved = await api(ctx.path, { method: "PUT", body: m });
   const res = await api(ctx.path + "/" + step, { method: "POST" });
@@ -299,6 +317,9 @@ Object.assign(RES, {
           location.hash = `#/sales/invoices/${cn.iNo}`;
           return null;
         } },
+      // decision 0041 §3: the draft priced again with today's lists (manual prices kept), only when asked
+      { id: "reprice", l: "sales.reprice", perm: "edit", show: (m, isNew) => !isNew && m.cStatus === "draft" && !isCredit(m), confirm: "sales.reprice.confirm", done: "sales.reprice.done",
+        run: (m, ctx) => repriceDraft(m, ctx) },
       { id: "check", l: "sales.post.check", show: (m, isNew) => !isNew && m.cStatus === "draft",
         run: (m, ctx) => saveThen(m, ctx, "check") },
       { id: "post", l: "sales.post.post", perm: "post", show: (m, isNew) => !isNew && m.cStatus === "draft", confirm: "sales.post.confirm", done: "sales.post.done",

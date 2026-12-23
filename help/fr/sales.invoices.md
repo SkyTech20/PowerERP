@@ -99,7 +99,7 @@ Remplie avec l'unité de vente du produit. La liste ne montre que les unités du
 
 ### Prix unitaire {#sales.invoices.lines.dPrice}
 
-Le prix du client : celui de sa liste de prix, sinon le Prix 1 du produit. Un prix tapé à la main est conservé. Changer le produit, la quantité ou l'unité reprend le prix du client.
+Le prix du client à la date de la facture et dans sa devise : celui de sa propre liste de prix, sinon de sa liste par paliers, sinon le prix de base du produit (Prix 1) (voir [Comment le prix est trouvé](#sales.priceLists.order)). Un prix tapé à la main est conservé. Changer le produit, la quantité ou l'unité reprend le prix du client. Un produit dont le prix de base est dans une autre devise n'a pas de prix : saisissez-le.
 
 ### Escompte % {#sales.invoices.lines.dDiscountPct}
 
@@ -157,6 +157,10 @@ Affiche *Prête à comptabiliser* ou *À corriger avant de comptabiliser*, avec 
 ### Comptabiliser {#sales.invoices.post}
 
 Demande une confirmation, vérifie de nouveau et comptabilise. Si quelque chose échoue, rien ne sort du stock. Après la comptabilisation, la facture est en lecture seule et *Stock sorti* montre le coût de chaque ligne.
+
+### Recalculer les prix {#sales.invoices.reprice}
+
+Brouillons seulement (pas une note de crédit). Après une confirmation, enregistre le brouillon et recalcule le prix de ses lignes avec les listes de prix valides à sa date : utile quand une liste de prix a changé après la création du brouillon. Les prix tapés à la main sont conservés. Une facture comptabilisée ne change jamais. Forfaits Équipe et plus.
 
 ### Imprimer {#sales.invoices.print}
 

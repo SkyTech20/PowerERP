@@ -214,6 +214,10 @@ class LeadService:
         self.username = username
         self.can_close = can_close
         self.form = RecordForm(S.LEAD, {"cType": "", "cConsent": "none", "cPriority": "0"})
+        # the automation of wave W2 (task C, assign.py / scoring.py): scorer(row) -> the lead's score (None: leave
+        # it); after_create: what runs on a new lead (the assignment rules)
+        self.scorer: Callable[[Row], int | None] | None = None
+        self.after_create: list[Callable[[Row], None]] = []
 
     # ------------------------------------------------------------ views
     def view(self, row: Row, full: bool = True) -> Row:
@@ -372,7 +376,13 @@ class LeadService:
         """An open, active lead with no customer: a contact of the plan's limit (decision 0041 §2.2)."""
         return row.get("cStatus") == "open" and bool(row.get("lActive")) and not row.get("cCustomer")
 
+    def _score(self, row: Row) -> None:
+        score = self.scorer(row) if self.scorer is not None else None
+        if score is not None:
+            row["score"] = score
+
     def _save(self, before: Row, after: Row) -> Row:
+        self._score(after)
         limit = self.refs.get("contacts_limit")
         if limit is not None and self._prospect(after) and not self._prospect(before):
             limit(1)  # the customer cleared, a lost one restored, a won one reopened: one more contact (409)
@@ -383,8 +393,9 @@ class LeadService:
         return self.get(after["iNo"])
 
     # ------------------------------------------------------------ create, update, delete
-    def create(self, payload: Mapping[str, Any]) -> Row:
-        """A lead or an opportunity (cType; default: a lead, an opportunity when its team does not use leads)."""
+    def create(self, payload: Mapping[str, Any], created_by: str | None = None) -> Row:
+        """A lead or an opportunity (cType; default: a lead, an opportunity when its team does not use leads).
+        created_by: who made it when not the caller (the public web form: "web")."""
         row = self.form.apply(self.form.blank(), dict(payload))
         row["tags"] = payload.get("tags") if isinstance(payload.get("tags"), list) else []
         if not row["cName"]:
@@ -406,7 +417,7 @@ class LeadService:
                 "lProbabilityManual": bool(row["dProbability"]),
                 "dAutoProbability": "",
                 "dCreated": now,
-                "cCreatedBy": self.username(),
+                "cCreatedBy": created_by or self.username(),
                 "dAssigned": now if row["cSalesperson"] else None,
                 "dConverted": now if row["cType"] == "opportunity" else None,
                 "dStageChanged": None,
@@ -431,7 +442,13 @@ class LeadService:
         self._enter_stage(row, stage, now)
         row["iNo"] = self.numbering.next(SEQUENCE)
         row["branchId"] = None
+        row["score"] = 0
+        self._score(row)
         self.repo.insert(row)
+        if self.after_create:
+            created = self.get(row["iNo"])
+            for hook in self.after_create:
+                hook(created)
         return self.item(row["iNo"])
 
     def update(self, no: int, payload: Mapping[str, Any]) -> Row:
@@ -620,8 +637,14 @@ class LeadService:
         return self.activities.create(MODEL, int(row["id"]), payload)
 
     def activity_done(self, lead_id: int) -> None:
-        """An activity of the lead was done: its dLastActivity."""
-        self.repo.update(lead_id, {"dLastActivity": clock.utcnow()})
+        """An activity of the lead was done: its dLastActivity (and its score, the recency rule)."""
+        changes: Row = {"dLastActivity": clock.utcnow()}
+        row = self.repo.by_ids([lead_id]).get(lead_id)
+        if row is not None and self.scorer is not None:
+            score = self.scorer({**row, **changes})
+            if score is not None:
+                changes["score"] = score
+        self.repo.update(lead_id, changes)
 
     def labels(self, ids: list[int]) -> dict[int, Row]:
         return {

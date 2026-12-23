@@ -21,7 +21,7 @@ from sqlalchemy import and_, delete, exists, false, func, insert, literal, or_, 
 from powererp import database
 from powererp.store import Store, Where, ci
 
-from .normalize import normalize_email, normalize_name
+from .normalize import normalize_business_no, normalize_email, normalize_name, normalize_phone
 
 Row = dict[str, Any]
 
@@ -88,6 +88,8 @@ class CustomerStore(Store):
                     "cCurrency": r.get("cCurrency") or currency,
                     "cEmailNorm": normalize_email(r.get("cEmail")),
                     "cNameNorm": normalize_name(r.get("cName")),
+                    "cPhoneNorm": normalize_phone(r.get("cPhone")),
+                    "cBusinessNoNorm": normalize_business_no(r.get("cBusinessNo")),
                     CONTACTS: [upgrade_contact(c) for c in r.get(CONTACTS) or []],
                 }
                 for r in rows

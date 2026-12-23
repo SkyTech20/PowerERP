@@ -336,3 +336,65 @@ test("every screen of a module, swept: read-only lets only view, locked nothing,
     for (const R of account) assert.equal(routes.canOn(R, "view"), true, R.route); // no plan needed
   }
 });
+
+// ------------------------------------------------------------------ wave 6 (task E): login link, demo banner, layout
+test("the login page links to the sign-up only when the online service's sign-up is open", async () => {
+  const SL = await load("signup-link.js");
+  assert.equal(SL.signupOpen({ signup: true }), true);
+  for (const cfg of [{ signup: false }, {}, null, { signup: "true" }]) assert.equal(SL.signupOpen(cfg), false);
+  const link = el("#loginSignup");
+  link.hidden = true;
+  assert.equal(await SL.showSignupLink(async () => ({ signup: true, turnstileSiteKey: "", langs: ["fr", "en"] })), true);
+  assert.equal(link.hidden, false);
+  assert.equal(await SL.showSignupLink(async () => ({ signup: false })), false); // a single-client server
+  assert.equal(link.hidden, true);
+  assert.equal(await SL.showSignupLink(async () => { throw new Error("offline"); }), false);
+  assert.equal(link.hidden, true);
+  // the default asks GET api/public/config, without the login redirect of a 401
+  sent.length = 0;
+  answer = (url) => (url.includes("public/config") ? { status: 200, data: { signup: true } } : { status: 200, data: {} });
+  assert.equal(await SL.showSignupLink(), true);
+  assert.ok(sent.some((x) => x.url.endsWith("api/public/config")));
+  answer = () => ({ status: 200, data: {} });
+  const html = readFileSync(join(STATIC, "index.html"), "utf-8");
+  assert.match(html, /<p class="login-signup" id="loginSignup" hidden>.*href="signup" data-i18n="auth.createAccount"/);
+  for (const l of ["en", "fr"]) for (const k of ["auth.noAccount", "auth.createAccount"]) assert.ok(window.ERP_I18N[l][k], `${l} ${k}`);
+});
+
+test("the Demo ERP banner shows only while the current company holds the demo dataset", () => {
+  assert.equal(ctx.demoBannerShown(null), false); // logged out
+  assert.equal(ctx.demoBannerShown(SINGLE), true); // a server that does not say: as before
+  assert.equal(ctx.demoBannerShown({ ...SAAS, demoData: true }), true);
+  assert.equal(ctx.demoBannerShown({ ...SAAS, demoData: false }), false); // a customer's data, the operator's company
+  const banner = el(".demo-banner");
+  try {
+    S.setUser({ ...SAAS, demoData: false });
+    ctx.renderContextBar();
+    assert.equal(banner.hidden, true);
+    S.setUser({ ...SAAS, demoData: true });
+    ctx.renderContextBar();
+    assert.equal(banner.hidden, false);
+  } finally {
+    S.setUser(SINGLE);
+  }
+  const css = readFileSync(join(STATIC, "styles.css"), "utf-8");
+  assert.match(css, /\.demo-banner\[hidden\] \{ display: none; \}/); // display: flex would win over the attribute
+  assert.match(readFileSync(join(STATIC, "index.html"), "utf-8"), /<div class="demo-banner" hidden>/); // no flash
+});
+
+test("every form: a button after the fields gets a gap, a pill keeps its width, no empty band atop a card", () => {
+  const css = readFileSync(join(STATIC, "styles.css"), "utf-8");
+  assert.match(css, /:is\(\.form-grid, \.field, \.table-wrap\) \+ :is\(\.btn, \.form-actions\) \{ margin-top: 16px; \}/);
+  assert.match(css, /\.form-actions \{[^}]*margin-top: 16px;/);
+  assert.match(css, /\.field > \.badge \{ align-self: flex-start; \}/);
+  assert.match(css, /\.card-body > :first-child \{ margin-top: 0; \}/);
+});
+
+test("Administration > Mail: the test card is inside the form, Save at its end (no Save bar between cards)", () => {
+  const src = readFileSync(join(STATIC, "js", "screens", "mail.js"), "utf-8");
+  const card = src.indexOf('id="mailTestCard"');
+  const save = src.indexOf('id="mailSave"');
+  const end = src.indexOf("</form>");
+  assert.ok(card > 0 && card < save && save < end, "test card, then Save, then the end of the form");
+  assert.match(src, /\$\("#mailTo"\)\.addEventListener\("keydown"/);
+});

@@ -137,6 +137,12 @@ PRESETS: dict[str, tuple[str, str, str, Any]] = {
             ("sales.invoices", VIEW),
             ("inv.items", VIEW),
             ("inv.stock", VIEW),
+            # the CRM data of the team (wave 6): import, duplicates and merge, the pipeline's shared views (with the
+            # pipeline it saves them on) and the owner report
+            ("crm.import", ALL_ACTIONS),
+            ("crm.duplicates", ALL_ACTIONS),
+            ("crm.pipeline", ("view", "edit_shared_views")),
+            ("crm.report", VIEW),
         ),
     ),
     "finance": (

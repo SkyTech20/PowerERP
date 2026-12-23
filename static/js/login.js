@@ -3,6 +3,7 @@ import { $, I18N, api, lang, setApiContext, setLangValue, setUnauthorizedHandler
 import { applyStaticI18n, closeNav, renderSidebar, resetNavGroups } from "./menu.js";
 import { closeHelpPanel } from "./helpui.js";
 import { forgetApiDocs } from "./screens/apidocs.js";
+import { showSignupLink } from "./signup-link.js";
 import { route } from "./router.js";
 import { clearLookups, nextNav, setUser, setView, user, view } from "./state.js";
 import { clearListState } from "./views.js";
@@ -85,3 +86,4 @@ $("#logoutBtn").addEventListener("click", async () => {
 export function setLangPicked(v) { langPicked = v; }
 
 setUnauthorizedHandler(showLogin);
+showSignupLink(); // "Create an account" when the online service's sign-up is open

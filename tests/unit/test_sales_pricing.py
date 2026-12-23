@@ -71,7 +71,7 @@ def test_no_category_discount_in_a_loop(world):
     lists.create({"cCode": "l1", "cDescFR": "L1", "discounts": [{"cCategory": "sub", "dDiscountPct": "1"}]})
     lists.update(["L1"], {"discounts": []})
     p = resolver.price("C1", "P1")
-    assert (p["cPriceSource"], p["cDiscountSource"], p["dNetPrice"]) == ("product", "customer", "9.80")
+    assert (p["cPriceSource"], p["cDiscountSource"], p["dNetPrice"]) == ("base", "customer", "9.80")
 
 
 def test_validity():

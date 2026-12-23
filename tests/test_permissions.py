@@ -296,6 +296,8 @@ SCREEN_FILES = {
     "pipeline.js": "crm.pipeline",
     "lead.js": "crm.pipeline",
     "activities.js": "crm.activities",
+    "crm-report.js": "crm.report",  # wave W2 task B
+    "crm-setup.js": "crm.setup",
 }
 LOOKUP_CALL = re.compile(r"""(?:lookups/|lookupRows\(")([a-z_0-9]+)""")
 

@@ -1,7 +1,8 @@
 /* PowerERP: Administration > Mail (decision 0038 §3): how a company sends its e-mails. Without its own server they
    go through the platform's sender ("Company via PowerERP", replies to the company's address, a daily cap); with
    its own SMTP server, through it. The IMAP mailbox is kept for later (CRM). Passwords are never sent back by the
-   server (hasSmtpPassword / hasImapPassword): left empty they are kept, "Remove" clears them. */
+   server (hasSmtpPassword / hasImapPassword): left empty they are kept, "Remove" clears them. The "send a test" card
+   is inside the form, above Save at its end (as Platform > Settings). */
 import { $, $$, api, enc, esc, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
@@ -75,12 +76,12 @@ export function mailView(companyId) {
         <div class="card"><div class="card-head"><h2>${esc(t("mail.imap"))}</h2></div><div class="card-body">
           <p class="help">${esc(t("mail.imapHelp"))}</p>
           <div class="form-grid">${IMAP.map((x) => inputHtml(x, s, false)).join("")}${passwordHtml("imapPassword", s.hasImapPassword, false)}</div></div></div>
-        <div class="form-bar"><span class="form-bar-gap"></span><button type="submit" class="btn primary" id="mailSave" ${busy ? "disabled" : ""}>${icon("check", 16)} ${esc(t("common.save"))}</button></div>
-        </form>
-        <div class="card"><div class="card-head"><h2>${esc(t("mail.test"))}</h2></div><div class="card-body">
+        <div class="card" id="mailTestCard"><div class="card-head"><h2>${esc(t("mail.test"))}</h2></div><div class="card-body">
           <p class="help">${esc(t("mail.testHelp"))}</p>
           <div class="form-grid"><div class="field span-2"><label for="mailTo">${esc(t("mail.testTo"))}</label><input type="email" id="mailTo" data-help-f="testTo" autocomplete="email"></div></div>
-          <button type="button" class="btn" id="mailTest">${esc(t("mail.testSend"))}</button></div></div>`;
+          <div class="form-actions"><button type="button" class="btn" id="mailTest">${esc(t("mail.testSend"))}</button></div></div></div>
+        <div class="form-bar"><span class="form-bar-gap"></span><button type="submit" class="btn primary" id="mailSave" ${busy ? "disabled" : ""}>${icon("check", 16)} ${esc(t("common.save"))}</button></div>
+        </form>`;
       decorateScreen(SCREEN);
       const pick = $("#mailCompany");
       if (pick) pick.addEventListener("change", async () => {
@@ -108,6 +109,8 @@ export function mailView(companyId) {
           if (el) el.focus();
         }
       });
+      // Enter in the test address sends the test, not the form (the test card is inside it, above Save)
+      $("#mailTo").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#mailTest").click(); } });
       $("#mailTest").addEventListener("click", async () => {
         const to = $("#mailTo").value.trim();
         if (!to) { toast(t("err.form"), "error"); $("#mailTo").focus(); return; }

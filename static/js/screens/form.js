@@ -11,6 +11,14 @@ import { listRoute, pageHead, tabLabel } from "../views.js";
 // Where a successful Save goes (docs/decisions/0022): back to the list (home: the list, or the parent of a child),
 // like Cancel and Delete; a resource whose next step exists only once created (stayAfterCreate: post, release,
 // print, its Locations tab...) opens the new record's form after Create, and an edit of it goes back to the list.
+// The text of an error code: "err.<code>.<field>" when that field has its own text (e.g. owner_protected on email),
+// else "err.<code>", else the generic text
+export function errorMessage(code, field) {
+  const own = field ? `err.${code}.${field}` : "";
+  if (own && t(own) !== own) return t(own);
+  return t("err." + code) !== "err." + code ? t("err." + code) : t("err.generic");
+}
+
 export function afterSave(R, isNew) {
   return isNew && R.stayAfterCreate ? "record" : "home";
 }
@@ -284,7 +292,7 @@ export function formView(key, id) {
     const ro = locked || (typeof fd.readonly === "function" ? fd.readonly(model) : fd.readonly) || (fd.key && !isNew);
     const required = !locked && (fd.req || (fd.reqNew && isNew));
     const label = `<label for="f-${fd.f}">${esc(t(fd.l))}${required ? '<span class="req">*</span>' : ""}</label>`;
-    const err = errors[fd.f] ? `<span class="err">${esc(t("err." + errors[fd.f]))}</span>` : "";
+    const err = errors[fd.f] ? `<span class="err">${esc(errorMessage(errors[fd.f], fd.f))}</span>` : "";
     const help = fd.help ? `<span class="help">${esc(t(fd.help))}</span>` : "";
     // a field the lines need first is marked (no error: nothing is blocked)
     const need = needsNow() && R.needsFirst.f === fd.f;
@@ -1008,7 +1016,7 @@ export function formView(key, id) {
       if (P.cols.some((c) => c.sub && c.f === line.f)) openOf(e.field).add(line.i);
     }
     if (e.field) { errors[e.field] = e.code; render(); }
-    let msg = t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic");
+    let msg = errorMessage(e.code, e.field);
     if (e.detail) msg += " (" + e.detail + ")";
     toast(msg, "error");
   }

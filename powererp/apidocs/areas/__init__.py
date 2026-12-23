@@ -15,6 +15,9 @@ from . import (
     billing,
     companies,
     crm,
+    crm_automation,
+    crm_data,
+    crm_insights,  # wave W2 task B
     finance,
     inventory,
     legal,
@@ -38,6 +41,9 @@ def areas() -> list[Area]:
         *finance.areas(),
         *sales.areas(),
         *crm.areas(),
+        *crm_data.areas(),
+        *crm_insights.areas(),  # wave W2 task B
+        *crm_automation.areas(),
         *inventory.areas(),
         *production.areas(),
         *powerware.areas(),

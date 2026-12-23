@@ -666,6 +666,56 @@ Departures from the sections above and choices made while building; later tasks 
   as configured (sign-up, invite, reset answer no 503), and the start-up logs a warning that no mail is sent. Unset
   or any other `ERP_ENV` (production): ignored in SaaS, as before. A company's own server still sends itself.
 
+**Wave 6 (task E): the stored owner, the seats of a company added, demo follow-ups (migration 0063)**
+- **Owner stored:** `accounts.owner_user_id` (migration 0063; down_revision 0062 after the wave 6 integration), set by the sign-up verification
+  and backfilled with the account's oldest active user with an active administrator role. **No foreign key** on
+  purpose: users already reference accounts and a cycle would break `Base.metadata.sorted_tables` (purge, exports,
+  company copy, the tests' snapshot). `TrialRepository.owner_id` reads the stored owner while it is an active
+  administrator of the account, else (null, or that user is gone) the oldest active administrator, as before.
+- **Owner-only actions** (`trial.service.owner_only`, 403 `forbidden`/`owner`): start the trial, choose the seats,
+  hand the account over. `GET /api/account/owner` (every user: `{owner: {userId, name}, isOwner}`) and
+  `POST /api/account/owner {userId}` (the owner, a person: `TRIAL_OWNER_ENDPOINTS`): the target must be an active
+  user of the account with an active administrator role and a usable password (422 `invalid_value`/`userId`, detail
+  `not_admin` / `already_owner`; 422 `unknown_ref` for another account's or an unknown user). The account row is
+  locked, then the caller is checked as the owner again. Audited in the request's transaction: security event
+  `owner_transferred`, details `{from, to}`. The previous owner stays an administrator. `GET /api/account/trial`
+  also answers `owner` and `isOwner`. SaaS only (404 on a single-client server).
+- **Owner protection** (SaaS only; `UserService(owner=...)` wired to the container's `"owners"`): the owner cannot be
+  switched off (409 `owner_protected`/`active`), lose the administrator role (409 `owner_protected`/`role`) or be
+  deleted (409 `owner_protected`), whoever asks, the owner included: the owner hands the account over first. Checked
+  after `last_admin` (that answer is unchanged). Not covered: a change of the ADMIN role itself (the role's
+  `is_admin` is fixed for ADMIN).
+- **A company added** (`POST /api/companies`, or `PUT` reactivating one; SaaS only): it starts on Free when it has
+  no live tier (`TrialService.start_free`, event `free_started` with `{"after": "company_added"}`: section 4 "each
+  extra company starts on Free"), then `capabilities.check_limit(company, "seats", adding=0)` in its tenant: the
+  users of every company (`all_companies`, active) count there at once; over `limit.seats`, 409 `limit_reached`/
+  `seats` (detail `{limit, used}`) and the request rolls back (no company).
+- **"Demo ERP" banner:** `GET /api/auth/me` answers `demoData` (account module): always true on a single-client
+  server (as before); in SaaS true only for a company whose onboarding first session was the demo
+  (`companies.first_session = 'demo'`). A SaaS customer's own data and the platform operator's company show no
+  banner. The System settings reset of a SaaS company does not set it (not tracked).
+- **Screens:** My plan shows Start trial and the seat choice to the owner only (`isOwner`), the owner's name to the
+  others; the login page shows "Create an account" (`/signup`) when `GET /api/public/config` answers `signup: true`
+  (`static/js/signup-link.js`). Layout (decision 0032): `styles.css` gives a gap to a button or `.form-actions` row
+  after `.form-grid` / `.field` / `.table-wrap` in every form, keeps a `.badge` in a field at its own width, and drops
+  the margin of the first / last child of `.card-body`; Platform > Settings puts its mail sender fields two a row and
+  its test card inside the form above Save. Not done: the transfer has no screen yet (API only).
+
+**Integration (wave 6)**
+- Migration chain: 0058 -> 0059 -> 0060 -> 0061 -> 0062 -> 0063, one head (0063 now revises 0062, not 0058);
+  upgrade / downgrade base / upgrade and `alembic check` pass on a scratch database.
+- `permissions.ENDPOINT_FEATURE_PREFIXES` names the real CRM blueprints of wave 6 (see 0041 §15, wave 6 notes).
+- `tests/js/crm-import.test.mjs` joined the node list of `CONTRIBUTING.md` and the CI; `tests/js/help.test.mjs`
+  `PENDING` is empty again (the CRM import, duplicates and report pages exist).
+- Review follow-ups done (wave 6 fixes): `UserService.update` / `delete` lock the account row (SaaS) before the
+  owner check, so a transfer runs before or after, never in between; only the owner changes the owner's e-mail or
+  password (409 `owner_protected`/`email`, `owner_protected`/`password`; an Agent Key is never the owner; the owner's
+  own change and its "forgot password" stay open); a company added with no Free plan in the catalog is created
+  without a tier row (the account's 0038 limits apply to it, `capabilities`: no tier) instead of 409
+  `trial_unavailable`; the company mail screen has its test card inside the form and Save at its end.
+- Still open: the demo banner follows `first_session`, not the data (the operator's company never shows it):
+  confirm with the client.
+
 ## Rejected alternatives
 - **Keep 0038's a-la-carte, account-scoped, no-free model:** replaced by the client's v2 spec (answer 1).
 - **Subscription per account covering all its companies:** the spec bills per company; one tier per company keeps

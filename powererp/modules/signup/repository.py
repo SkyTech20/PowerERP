@@ -150,7 +150,7 @@ class SignupRepository:
     # ---------------------------------------------------------------- the verification
     def create_owner(self, req: SignupRequest, values: Row, now: datetime) -> Row:
         """Account, company (onboarding at its first step), main branch, roles ADMIN / USER, the owner (verified,
-        every company, membership with an active seat) and the company's Free subscription with its event
+        every company, membership with an active seat, stored as accounts.owner_user_id) and the company's Free subscription with its event
         free_started. Returns {account_id, company_id, branch_id, user_id}. values: company_name, province, timezone,
         lang, branch_name, name, email, marketing (bool)."""
         s = self._s()
@@ -197,6 +197,7 @@ class SignupRepository:
         )
         s.add(user)
         s.flush()
+        account.owner_user_id = user.id  # the stored owner (0040 §16, wave 6): trial, seats, owner transfer
         s.add(
             UserCompany(
                 account_id=account.id,

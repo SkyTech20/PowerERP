@@ -30,7 +30,7 @@ export function formDialog({ title, text = "", fields = [], ok = t("common.save"
         <div class="card-head"><h2 id="crmdTitle">${esc(title)}</h2></div>
         <div class="card-body">${text ? `<p class="help">${esc(text)}</p>` : ""}<div class="form-grid">${fields.map(input).join("")}</div>
           <div class="alert error" id="crmdError" role="alert" hidden></div></div>
-        <div class="form-bar"><span class="form-bar-gap"></span><button type="button" class="btn" data-crmd-cancel>${esc(t("common.cancel"))}</button>
+        <div class="card-actions"><span class="card-actions-gap"></span><button type="button" class="btn" data-crmd-cancel>${esc(t("common.cancel"))}</button>
           <button type="submit" class="btn ${danger ? "danger" : "primary"}" id="crmdOk">${esc(ok)}</button></div></form>`;
     document.body.appendChild(host);
     const form = host.querySelector("form");

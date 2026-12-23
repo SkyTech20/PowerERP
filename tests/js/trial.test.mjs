@@ -52,7 +52,7 @@ test("the seats kept: the members checked and the owner always; the count with i
 test("the cards: nothing on a single-client server; Start trial for the administrator; the seat choice after the trial", () => {
   assert.equal(T.trialCards({}, day), "");
   S.setUser(ADMIN);
-  const free = { plan: "FREE", planName: "Free", kind: "tier", status: "active", trialAvailable: true, trial: null, seats: { limit: 1, used: 1, suspended: 0, ownerId: 1, members: [] } };
+  const free = { plan: "FREE", planName: "Free", kind: "tier", status: "active", trialAvailable: true, trial: null, isOwner: true, seats: { limit: 1, used: 1, suspended: 0, ownerId: 1, members: [] } };
   assert.match(T.trialCards(free, day), /id="trialStart"/);
   assert.doesNotMatch(T.trialCards({ ...free, trialAvailable: false }, day), /trialStart/);
   assert.doesNotMatch(T.trialCards(free, day), /seatsCard/); // nobody suspended: no choice to make
@@ -70,4 +70,39 @@ test("the cards: nothing on a single-client server; Start trial for the administ
   assert.match(html, /value="8"(?![^>]*checked)/);
   S.setUser({ ...ADMIN, isAdmin: false, role: "USER" });
   assert.doesNotMatch(T.trialCards(after, day), /seatsCard|trialStart/);
+});
+
+// Wave 6 (task E): only the owner of the account starts the trial and chooses the seats; the others see who it is
+test("Start trial and the seat choice are the owner's; another administrator sees who the owner is", () => {
+  const owner = { userId: 1, name: "Ana Tremblay" };
+  const free = { plan: "FREE", planName: "Free", kind: "tier", status: "active", trialAvailable: true, trial: null, owner, isOwner: true, seats: { limit: 1, used: 1, suspended: 0, ownerId: 1, members: [] } };
+  S.setUser(ADMIN);
+  assert.equal(T.isOwner(free), true);
+  assert.equal(T.isOwner({ ...free, isOwner: false }), false);
+  assert.equal(T.isOwner({ ...free, isOwner: undefined }), false); // the server says it, or it is not the owner
+  assert.equal(T.ownerText(free), "Owner of the account: Ana Tremblay.");
+  assert.equal(T.ownerText({ ...free, owner: null }), "");
+  assert.match(T.trialCards(free, day), /id="trialStart"/);
+  assert.doesNotMatch(T.trialCards(free, day), /id="trialOwner"/); // the owner is not told about itself
+  const other = { ...free, isOwner: false };
+  const html = T.trialCards(other, day);
+  assert.doesNotMatch(html, /trialStart/);
+  assert.match(html, /Only the owner of the account, Ana Tremblay, can start the free 30-day Business trial\./);
+  assert.match(html, /id="trialOwner">Owner of the account: Ana Tremblay\./);
+  const after = {
+    ...other, trialAvailable: false, trial: { ...TRIAL.trial, status: "expired", endedAt: "2027-01-21T15:04:00Z" }, readOnlyReason: "trial_expired", readOnlyUntil: "2028-01-21T15:04:00Z",
+    seats: { limit: 1, used: 1, suspended: 1, choiceNeeded: true, ownerId: 1, members: [
+      { userId: 1, name: "Ana Tremblay", owner: true, seatState: "active", lastLogin: "2027-01-20T10:00:00Z" },
+      { userId: 8, name: "Luc", owner: false, seatState: "suspended", lastLogin: null },
+    ] },
+  };
+  const seats = T.trialCards(after, day);
+  assert.match(seats, /id="seatsCard"/); // the list stays readable
+  assert.doesNotMatch(seats, /seat-keep|seatsSave/); // no check box, no Save
+  assert.match(seats, /Only the owner of the account, Ana Tremblay, chooses who keeps a seat\./);
+  assert.match(seats, /The owner of the account, Ana Tremblay, chooses who keeps one/);
+  const mine = T.trialCards({ ...after, isOwner: true }, day);
+  assert.match(mine, /class="seat-keep"/);
+  assert.match(mine, /<div class="form-actions"><button type="button" class="btn primary" id="seatsSave">/);
+  for (const l of ["en", "fr"]) for (const k of ["trial.ownerIs", "trial.offerOwnerOnly", "trial.chooseSeatsOwner", "trial.seatsOwnerOnly", "trial.seatsOwnerOnlyAnon"]) assert.ok(window.ERP_I18N[l][k], `${l} ${k}`);
 });

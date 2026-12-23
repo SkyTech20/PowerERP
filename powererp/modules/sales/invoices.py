@@ -99,6 +99,23 @@ def _net(price: Any, discount: Any) -> Decimal:
     return calc.net_price(price, discount)
 
 
+def _unchanged_price(stored: Row | None, ln: Row, sent: Decimal) -> bool:
+    """The price of a line sent back as it was saved: the stored line at its place has the same product, unit and
+    quantity, a price from the resolver (not typed, not empty) and that same price. Such a line is not "manual"
+    (decision 0041 §3: a saved price does not move, and only a price the user changed is kept out of a reprice). A
+    new quantity is a new pricing (another break may apply): the old source and rule no longer say where it comes
+    from."""
+    if not stored:
+        return False
+    source = text(stored.get("cPriceSource"))
+    if source in ("", "manual") or not text(stored.get("dPrice")):
+        return False
+    same_item = text(stored.get("cProduct")).upper() == text(ln.get("cProduct")).upper()
+    same_uom = text(stored.get("cUOM")).upper() == text(ln.get("cUOM")).upper()
+    same_qty = text(stored.get("dQty")) != "" and to_decimal(stored["dQty"]) == to_decimal(ln.get("dQty"))
+    return same_item and same_uom and same_qty and to_decimal(stored["dPrice"]) == sent
+
+
 class SalesInvoiceService:
     def __init__(
         self,
@@ -205,10 +222,18 @@ class SalesInvoiceService:
         )
         return inv
 
-    def calc(self, inv: Row, strict: bool = True, shown: Sequence[int] | None = None) -> Row:
+    def calc(
+        self,
+        inv: Row,
+        strict: bool = True,
+        shown: Sequence[int] | None = None,
+        stored: Sequence[Row] | None = None,
+    ) -> Row:
         """Check the draft and fill in everything calculated (see the module's docstring). Changes inv in place.
         strict=False (the preview): a tax rate missing is listed in inv["warnings"] instead of an error.
-        shown (_shown()): the screen's number of each line, used in the errors; None: their place in inv."""
+        shown (_shown()): the screen's number of each line, used in the errors; None: their place in inv.
+        stored: the lines as saved before this change (same positions), so a price sent back unchanged keeps the
+        source the resolver gave it (_line); None: a new draft, every price is compared with the resolver."""
         lines = inv.get("lines", [])
         if shown is None or len(shown) != len(lines):
             shown = list(range(1, len(lines) + 1))
@@ -227,8 +252,10 @@ class SalesInvoiceService:
         group = self.refs["tax_groups"].find(inv["cTaxGroup"]) if inv["cTaxGroup"] else None
         invoice_taxable = group is None or group.get("cTreatment") == "taxable"
         products = {}
-        for ln, n in zip(lines, shown, strict=True):
-            self._line(inv, customer, ln, n, invoice_taxable, products)
+        before = list(stored or [])
+        for i, (ln, n) in enumerate(zip(lines, shown, strict=True)):
+            prev = before[i] if i < len(before) else None
+            self._line(inv, customer, ln, n, invoice_taxable, products, strict, prev)
         self._fill_accounts(inv, products)
         self._check_accounts(inv, strict, shown)
         return self._totals(inv, inv["dDate"], strict)
@@ -254,7 +281,7 @@ class SalesInvoiceService:
         """The taxes of each line rounded, summed per tax group and code (at tax_date; calc.py, decision 0041 §7.2),
         and the totals, to the decimals of the invoice's currency."""
         decimals = self._decimals(inv)
-        warnings: list[str] = []
+        warnings: list[str] = list(inv.pop("_price_warnings", []))  # the lines without a price (_line, preview)
         rates: dict[str, list[calc.TaxRate]] = {}
         for code in sorted({ln["cTaxGroup"] for ln in inv.get("lines", []) if ln["cTaxGroup"]}):
             found = self.refs["tax_calculator"].rates(code, tax_date, strict=strict)
@@ -349,9 +376,22 @@ class SalesInvoiceService:
         return dict(customer)
 
     def _line(
-        self, inv: Row, customer: Row, ln: Row, n: int, invoice_taxable: bool, products: dict[str, Row] | None = None
+        self,
+        inv: Row,
+        customer: Row,
+        ln: Row,
+        n: int,
+        invoice_taxable: bool,
+        products: dict[str, Row] | None = None,
+        strict: bool = True,
+        stored: Row | None = None,
     ) -> None:
-        """One line checked and priced; n: its number on the screen (the error details)."""
+        """One line checked and priced; n: its number on the screen (the error details). A line the resolver cannot
+        price (no price in the invoice's currency, decision 0041 §3) needs a typed price: 422 required on a save, a
+        warning in the preview (strict=False). A price sent that is the resolver's price today takes its source and
+        rule now. Otherwise it is "manual" unless the user left it as saved: the stored line at this place (same
+        product, unit and quantity) had a price from the resolver and the price sent is that same price, it keeps its
+        source and rule even if the resolver gives another price today (prices only move with reprice)."""
         where = f"line {n}"
         prod = self.refs["products"].find(ln["cProduct"])
         if prod is None:
@@ -368,18 +408,33 @@ class SalesInvoiceService:
             en = inv["cLang"] == "en" and prod.get("cDescEN")
             ln["cDescription"] = en or prod.get("cDescFR", "")
         try:
-            p = self.refs["pricing"].price(customer["cCode"], prod["cCode"], ln["dQty"], ln["cUOM"], inv["dDate"])
+            p = self.refs["pricing"].price(
+                customer["cCode"], prod["cCode"], ln["dQty"], ln["cUOM"], inv["dDate"], inv.get("cCurrency") or None
+            )
         except AppError as e:
             raise AppError(e.code, "lines", detail=f"{where}: {e.detail or e.field}") from None
         ln["cUOM"] = p["cUOM"]
         if text(ln["dPrice"]):
             if to_decimal(ln["dPrice"]) < 0:
                 raise AppError("negative", "lines", detail=f"{where}: dPrice")
-            manual = to_decimal(unit_cost(ln["dPrice"])) != to_decimal(p["dPrice"])
-            ln["cPriceSource"] = "manual" if manual else p["cPriceSource"]
+            sent = to_decimal(unit_cost(ln["dPrice"]))
+            if text(p["dPrice"]) and sent == to_decimal(p["dPrice"]):
+                # the resolver's price today: its source and rule now (a stored source may be stale)
+                ln["cPriceSource"], ln["cPriceRule"] = p["cPriceSource"], p.get("cPriceRule", "")
+            elif stored is not None and _unchanged_price(stored, ln, sent):
+                ln["cPriceSource"] = text(stored.get("cPriceSource"))
+                ln["cPriceRule"] = text(stored.get("cPriceRule"))
+            else:
+                ln["cPriceSource"], ln["cPriceRule"] = "manual", ""
             ln["dPrice"] = unit_cost(ln["dPrice"])
+        elif not text(p["dPrice"]):  # no price in the invoice's currency: it must be typed
+            if strict:
+                raise AppError("required", "lines", detail=f"{where}: dPrice")
+            inv.setdefault("_price_warnings", []).append(f"{where}: {', '.join(p.get('warnings') or [])}")
+            ln["dPrice"], ln["cPriceSource"], ln["cPriceRule"] = "", "", ""  # still empty: typed on the screen
         else:
             ln["dPrice"], ln["cPriceSource"] = p["dPrice"], p["cPriceSource"]
+            ln["cPriceRule"] = p.get("cPriceRule", "")
         if not text(ln["dDiscountPct"]):
             ln["dDiscountPct"] = p["dDiscountPct"] or "0"
         if not 0 <= to_decimal(ln["dDiscountPct"]) <= 100:
@@ -555,7 +610,8 @@ class SalesInvoiceService:
         """The draft calculated from a payload, without saving it (the screen shows the prices and taxes); a tax
         rate missing is a warning here (inv["warnings"]), an error when it is saved or posted."""
         inv = copy.deepcopy(self.draft(no)) if no else self.blank()
-        return self.calc(self._apply(inv, payload), strict=False, shown=self._shown(payload))
+        stored = copy.deepcopy(inv.get("lines") or [])
+        return self.calc(self._apply(inv, payload), strict=False, shown=self._shown(payload), stored=stored)
 
     # ---------------------------------------------------------- write
     def create(self, payload: Row) -> Row:
@@ -572,10 +628,60 @@ class SalesInvoiceService:
         sent = versioning.expected(payload, if_match)
         current = self.draft(no, lock=True)  # a post running at the same time: wait, then see it posted
         versioning.check(current, sent)
-        inv = self.calc(self._apply(copy.deepcopy(current), payload), shown=self._shown(payload))
+        inv = self.calc(
+            self._apply(copy.deepcopy(current), payload),
+            shown=self._shown(payload),
+            stored=current.get("lines") or [],
+        )
         versioning.bump(inv)
         self.repo.update(inv, [current["iNo"]])
         return inv
+
+    def reprice(self, no: int, payload: Row, if_match: str | None = None) -> Row:
+        """Price the lines of a draft invoice again through the resolver (decision 0041 §3); never automatic.
+        {"confirm": false} (default): the before / after of each line and the totals, nothing saved.
+        {"confirm": true, "iVersion": n} (or If-Match): applied and saved (version required, 409 stale_version).
+        Lines with a manual price are kept unless their number (1-based) is in "lines". Only a draft invoice:
+        409 invalid_state (detail: its status, or "credit" for a credit note, priced from its invoice)."""
+        confirm = payload.get("confirm") is True or text(payload.get("confirm")).lower() == "true"
+        only = payload.get("lines") or []
+        if not isinstance(only, list) or not all(isinstance(n, int) and not isinstance(n, bool) for n in only):
+            raise AppError("invalid_value", "lines")
+        sent = versioning.expected(payload, if_match)
+        current = self.repo.get_for_update(no) if confirm else self.repo.get(no)
+        if current is None:
+            raise NotFound()
+        if current["cStatus"] != "draft":
+            raise AppError("invalid_state", "cStatus", status=409, detail=current["cStatus"])
+        if current.get("cType") == "credit":
+            raise AppError("invalid_state", "cType", status=409, detail="credit")
+        versioning.check(current, sent, required=confirm)
+        inv = copy.deepcopy(current)
+        self._header(inv)
+        changes = self.refs["pricing"].reprice(
+            inv.get("lines", []), inv["cCustomer"], inv["dDate"], inv["cCurrency"], only
+        )
+        for ln, ch in zip(inv.get("lines", []), changes, strict=True):
+            if ch["lRepriced"]:
+                ln["dPrice"], ln["dDiscountPct"] = ch["after"]["dPrice"], ch["after"]["dDiscountPct"]
+        before_total = current.get("dTotal", "")
+        self.calc(inv, strict=confirm, stored=current.get("lines") or [])
+        out = {
+            "iNo": current["iNo"],
+            "confirmed": confirm,
+            "lines": changes,
+            "dTotalBefore": before_total,
+            "dTotalAfter": inv["dTotal"],
+            "cCurrency": inv["cCurrency"],
+        }
+        if not confirm:
+            out["iVersion"] = versioning.current(current)
+            return out
+        versioning.bump(inv)
+        self.repo.update(inv, [current["iNo"]])
+        out["iVersion"] = inv["iVersion"]
+        out["invoice"] = inv
+        return out
 
     def delete(self, no: int, if_match: str | None = None) -> None:
         sent = versioning.expected(None, if_match)
@@ -594,7 +700,7 @@ class SalesInvoiceService:
         problems: list[Row] = []
         allocations: list[Row] = []
         try:
-            self.calc(inv)
+            self.calc(inv, stored=copy.deepcopy(inv.get("lines") or []))  # the stored prices keep their source
         except AppError as e:
             problems.append(self._problem(e))
         if not problems:

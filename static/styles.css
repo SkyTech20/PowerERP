@@ -192,6 +192,8 @@ body.logged-out .layout { display: none; }
   display: flex; align-items: center; gap: 10px; margin: 0 0 20px; padding: 8px 12px; font-size: 12px;
   background: var(--surface); color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius);
 }
+/* only while the current company holds the demo dataset (context.js demoBannerShown) */
+.demo-banner[hidden] { display: none; }
 
 /* ---------- Sidebar ---------- */
 .sidebar {
@@ -326,6 +328,8 @@ body.logged-out .layout { display: none; }
 .login-submit { justify-content: center; height: 46px; font-size: 15px; font-weight: 600; }
 .login-error { color: var(--danger); font-size: 13px; }
 .login-foot { margin: 0; text-align: center; font-size: 12px; color: var(--muted); }
+.login-signup { margin: 0; text-align: center; font-size: 14px; color: var(--muted); }
+.login-signup a { font-weight: 600; }
 @media (max-width: 900px) {
   .login-aside { display: none; }
   .login-mark { display: block; }
@@ -366,6 +370,9 @@ body.logged-out .layout { display: none; }
   content: ""; width: 4px; height: 16px; border-radius: 2px; background: var(--primary); flex-shrink: 0;
 }
 .card-body { padding: 18px; }
+/* no empty band at the top of a card (a description paragraph first) nor at its bottom */
+.card-body > :first-child { margin-top: 0; }
+.card-body > :last-child { margin-bottom: 0; }
 .warn-card { border-color: var(--warning-line); background: var(--warning-soft); color: var(--warning); }
 
 /* ---------- Tabs: the active one in the brand color over the accent line ---------- */
@@ -438,6 +445,12 @@ table.grid td.wrap { white-space: normal; min-width: 220px; }
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .field.span-2 { grid-column: span 2; }
 .field.span-4 { grid-column: 1 / -1; }
+/* a status pill in a field keeps its own width (it never stretches over the columns of the field) */
+.field > .badge { align-self: flex-start; }
+/* Buttons never stick to the fields above them, in every form: a button or a row of buttons (.form-actions) after
+   the grid of fields, a field or a table gets a gap */
+.form-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+:is(.form-grid, .field, .table-wrap) + :is(.btn, .form-actions) { margin-top: 16px; }
 .field label { font-size: 12px; font-weight: 600; color: var(--text-2); }
 .field label .req { color: var(--danger); margin-left: 2px; }
 .field .help { font-size: 11px; color: var(--muted); }
@@ -646,6 +659,9 @@ table.grid.lines td[data-amount] { padding: 11px 14px 5px 6px; }
   background: var(--surface); border-top: 1px solid var(--border);
 }
 .form-bar-gap { flex: 1; }
+/* the buttons of one card (Apply, Confirm, Merge...): under its body, inside its edges, never sticky (one .form-bar a page) */
+.card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--border); }
+.card-actions-gap { flex: 1; }
 @media (max-width: 760px) { .form-bar { padding-top: 10px; padding-bottom: 10px; } }
 /* the toasts above the bar, not over Save */
 body:has(.form-bar) .toast-host { bottom: calc(var(--form-bar-h) + 16px); }
@@ -1130,6 +1146,9 @@ tr.pv-open td { background: var(--primary-soft); }
   /* the sticky bar of a form: its buttons share the width */
   .form-bar .btn { flex: 1 1 0; justify-content: center; min-height: 42px; }
   .form-bar-gap { display: none; }
+  .card-actions { padding: 10px 14px; }
+  .card-actions .btn { flex: 1 1 auto; justify-content: center; min-height: 42px; }
+  .card-actions-gap { display: none; }
 
   /* document lines (0031) as cards: the label above each input, the delete button in the corner, the accounting row
      of the line under its card; the desktop grid is unchanged */
@@ -1298,6 +1317,27 @@ table.pf-prices tr.pf-inactive td { opacity: .6; }
 table.grid.crm-table .crm-wrap { white-space: normal; min-width: 180px; }
 table.grid.crm-table tr.crm-overdue td, .crm-acts li.crm-overdue { background: var(--danger-soft); }
 table.grid.crm-table tr.crm-overdue td:first-child { box-shadow: inset 3px 0 0 var(--danger-strong); }
+/* CRM setup: assignment, scoring and web form (wave W2 task C, screens/crm-setup.js) */
+.crm-auto .card + .card { margin-top: 16px; }
+.crm-auto h3 { margin: 20px 0 4px; font-size: 14px; font-weight: 600; }
+.crm-auto .card-body > .help { margin: 0 0 14px; font-size: 12.5px; color: var(--muted); }
+.crm-auto .field .check { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-size: 13px; }
+.crm-auto-rules { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.crm-auto-rules > .empty { padding: 14px; border: 1px dashed var(--border); border-radius: var(--radius); }
+.crm-auto-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: end; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.crm-auto-n { align-self: center; font-weight: 600; color: var(--muted); text-align: center; }
+.crm-auto-tools { display: flex; gap: 4px; }
+.crm-auto-icon { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; }
+.crm-auto-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.crm-auto-code { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; width: 100%; }
+.crm-auto-warn { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--warning); border-radius: var(--radius); background: var(--warning-soft); color: var(--text); }
+.crm-auto-plan { display: flex; gap: 12px; align-items: flex-start; }
+.crm-auto-plan p { margin: 0 0 8px; }
+@media (max-width: 640px) {
+  .crm-auto-row { grid-template-columns: minmax(0, 1fr); }
+  .crm-auto-n { text-align: left; }
+  .crm-auto-tools { justify-content: flex-end; }
+}
 .crm-state { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: -6px 0 12px; font-size: 13px; }
 .crm-stagebar { margin: 0 0 16px; overflow-x: auto; }
 .crm-stagebar ol { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; }
@@ -1362,3 +1402,38 @@ table.grid.crm-table tr.crm-overdue td:first-child { box-shadow: inset 3px 0 0 v
 .onb-choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; }
 .onb-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 .onb-reco h3 { margin: 4px 0; }
+/* ---- wave W2 task B: saved views (pipeline), related panel and history items (lead form), owner report ---- */
+.crm-views { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.crm-views select { width: auto; max-width: 240px; }
+.crm-card-badges { display: flex; gap: 4px; flex-wrap: wrap; }
+.badge.crm-score-high { background: var(--success-soft); color: var(--success); }
+.badge.crm-score-mid { background: var(--warning-soft); color: var(--warning); }
+.badge.crm-score-low { background: var(--neutral-soft); color: var(--neutral); }
+.badge.crm-dup { background: var(--warning-soft); color: var(--warning); }
+table.grid.crm-table .badge.crm-score, table.grid.crm-table .badge.crm-dup { margin: 4px 4px 0 0; }
+.crm-dups summary { cursor: pointer; list-style: none; display: inline-flex; }
+.crm-dups summary::-webkit-details-marker { display: none; }
+.crm-dups summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; border-radius: var(--radius); }
+.crm-dups ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.crm-related .crm-rel-block + .crm-rel-block, .crm-related .crm-rel-block + p, .crm-related p + .crm-rel-block { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+.crm-related h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; display: flex; gap: 6px; align-items: center; }
+.crm-related h3 .count { font-weight: 400; color: var(--muted); }
+.crm-related p { margin: 0 0 4px; font-size: 13px; overflow-wrap: anywhere; }
+.crm-rel-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.crm-rel-list li { overflow-wrap: anywhere; }
+.crm-tl-audit, .crm-tl-document { color: var(--text-2); }
+.crm-rep-filters { margin-bottom: 14px; }
+.crm-rep-filters .form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; align-items: end; }
+.crm-rep-filters .help { margin: 10px 0 0; }
+.kpis.crm-rep-kpis { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+table.grid.crm-report-table tr.crm-rep-more td { border-top: 0; }
+table.grid.crm-report-table tfoot td { font-weight: 600; background: var(--surface-2, transparent); }
+@media (max-width: 760px) {
+  .crm-views, .crm-views label { width: 100%; }
+  .crm-views select { width: 100%; max-width: none; }
+  .crm-views .btn { min-height: 40px; }
+  .crm-rep-filters .form-grid { grid-template-columns: 1fr; }
+  .kpis.crm-rep-kpis { grid-template-columns: 1fr; }
+  table.grid.crm-report-table tr.crm-rep-more td:first-child { display: none; }
+}
+/* ---- end task B ---- */

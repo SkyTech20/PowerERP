@@ -34,6 +34,7 @@ from .modules import (
     catalog,
     companies,
     crm,
+    crm_data,
     inventory,
     ledger,
     legal,
@@ -200,6 +201,7 @@ def _register_modules(app: Flask, c: Container, demo: DemoData) -> None:
     sales.register(app, c, demo.sales)  # customers and company profile (V1)
     records.register(app, c)  # the chatter and the activities of any record (decision 0039 §2.1-2.2, wave V2)
     crm.register(app, c)  # leads, opportunities, pipeline, CRM masters (decisions 0039 / 0041, wave V2)
+    crm_data.register(app, c)  # CRM import, duplicates review and customer merge (decision 0041 §2.4, W2)
     reports.register(app, c)  # the supply chain indicators (step 7 of the SCOR / ISO plan)
     c.get("lifecycle").use_seed(demo.story)  # the tables after the story of the scenario (data/maple/story.json)
 

@@ -67,9 +67,13 @@ def normalize_logo(data_url: str) -> str:
 
 
 class CompanyProfileService:
-    def __init__(self, repo: Store, tax_codes: Callable[[], list[Row]]):
+    def __init__(
+        self, repo: Store, tax_codes: Callable[[], list[Row]], price_lists: Callable[[str], Row | None] | None = None
+    ):
+        """price_lists: the finder of the price lists (the default tier list, decision 0041 §3)."""
         self.repo = repo
         self.tax_codes = tax_codes
+        self.price_lists = price_lists
         self.form = RecordForm(S.COMPANY_PROFILE, S.DEFAULTS["company_profile"])
 
     def get(self) -> Row:
@@ -99,6 +103,16 @@ class CompanyProfileService:
         row["iCustomerDigits"] = row.get("iCustomerDigits") or S.CUSTOMER_DIGITS
         if not 1 <= row["iCustomerDigits"] <= 10:
             raise AppError("out_of_range", "iCustomerDigits", detail="1-10")
+        # the tier list of the customers without one (decision 0041 §3): a list of kind tier, or none
+        tier = text(row.get("cDefaultTierList")).strip()
+        row["cDefaultTierList"] = tier
+        if tier and self.price_lists is not None:
+            plist = self.price_lists(tier)
+            if plist is None:
+                raise AppError("unknown_ref", "cDefaultTierList")
+            if (plist.get("cKind") or "customer") != "tier":
+                raise AppError("invalid_choice", "cDefaultTierList", detail="tier")
+            row["cDefaultTierList"] = plist["cCode"]
         self._write(row, current is not None)
         return row
 

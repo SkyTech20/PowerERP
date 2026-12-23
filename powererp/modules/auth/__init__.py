@@ -543,7 +543,7 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
         if request.method == "DELETE":
             users.delete(user_id, _current_user_id())
             return jsonify({"ok": True})
-        row = users.update(user_id, json_payload(), by_agent=current_agent() is not None)
+        row = users.update(user_id, json_payload(), by_agent=current_agent() is not None, me_id=_current_user_id())
         if user_id == _current_user_id():  # own password changed here: this session goes on
             _keep_session_after_commit(user_id, int(users.get(user_id)["session_version"]))
         return jsonify(row)
@@ -663,7 +663,12 @@ def register(app: Flask, c: Container) -> None:
     auth = c.register(
         "auth", AuthService(repo, security, failures, client_ip, mailer=mailer, links=public_page, optional=optional)
     )
-    users = c.register("users", UserService(repo, limits, mailer, public_page, current_username))
+
+    def owner_of(account_id: int) -> int | None:
+        """The owner of the account (the trial module, registered later: "owners"); None on a single-client server."""
+        return c.get("owners").owner_of(account_id) if "owners" in c else None
+
+    users = c.register("users", UserService(repo, limits, mailer, public_page, current_username, owner_of))
     roles = c.register("roles", RoleService(current_username))
     routes_only = app.config.get("ROUTES_ONLY")  # factory.routes_app: the routes only, no database
     app.config.update(

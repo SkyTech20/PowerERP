@@ -17,6 +17,10 @@ import { planView } from "./screens/plan.js";
 import { privacyView } from "./screens/privacy.js";
 import { ppvView } from "./screens/ppv.js";
 import { pipelineView } from "./screens/pipeline.js";
+import { crmAutomationView } from "./screens/crm-setup.js";
+import { crmImportView } from "./screens/crm-import.js";
+import { crmDuplicatesView } from "./screens/crm-duplicates.js";
+import { crmReportView } from "./screens/crm-report.js";
 import { dashboardView } from "./screens/dashboard.js";
 import { formView } from "./screens/form.js";
 import { helpView } from "./screens/help.js";
@@ -110,6 +114,10 @@ export function resolve(path) {
     return /^\d+$/.test(parts[2]) && parts.length === 3 ? leadView(Number(parts[2]), params) : dashboardView();
   }
   if (parts.join("/") === "crm/activities") return can("crm.activities") ? activitiesView() : dashboardView();
+  // CRM wave 6 (decision 0041 §2.4, §2.5): the import wizard, the duplicates to review, the pipeline by owner
+  if (parts.join("/") === "crm/import") return can("crm.import") ? crmImportView() : dashboardView();
+  if (parts.join("/") === "crm/duplicates") return can("crm.duplicates") ? crmDuplicatesView() : dashboardView();
+  if (parts.join("/") === "crm/report") return can("crm.report") ? crmReportView() : dashboardView();
   if (parts[0] === "admin" && parts[1] === "roles") {
     if (!isAdmin()) return dashboardView();
     if (parts.length === 2) return rolesListView();
@@ -119,6 +127,7 @@ export function resolve(path) {
   if (!hit) return dashboardView();
   const R = RES[hit.key];
   if ((R.admin && !isAdmin()) || !canOn(R)) return dashboardView(); // a screen the role may not open
+  if (R.screen === "crm-automation") return hit.rest.length ? dashboardView() : crmAutomationView(hit.key); // CRM setup tabs (task C)
   if (!hit.rest.length) return listView(hit.key);
   if (hit.rest[0] === "new" && !R.noNew) return canOn(R, "create") ? formView(hit.key, null) : listView(hit.key);
   return formView(hit.key, hit.rest.join("/"));

@@ -23,7 +23,7 @@ def test_quantity_breaks_and_category_discount(client):
     p = price(client, "HOTEL-LAURIER", "TUBE-T8", "10")
     assert (p["cPriceList"], p["cPriceSource"], p["dPrice"], p["dListPrice"]) == (
         "HORECA",
-        "price_list",
+        "customer_list",
         "15.75",
         "17.50",
     )
@@ -46,13 +46,13 @@ def test_parent_category_line_discount_and_list_price(client):
     p = price(client, "MAPLE-FOODS", "TON-26A")  # a discount of 0 on the line: a net price
     assert (p["dPrice"], p["cDiscountSource"], p["dDiscountPct"], p["dNetPrice"]) == ("155.00", "line", "0", "155.00")
     p = price(client, "MAPLE-FOODS", "EXT-5LB")  # not in its list, no discount for SEC
-    assert (p["cPriceSource"], p["dPrice"], p["cDiscountSource"], p["dNetPrice"]) == ("product", "99.00", "", "99.00")
+    assert (p["cPriceSource"], p["dPrice"], p["cDiscountSource"], p["dNetPrice"]) == ("base", "99.00", "", "99.00")
     p = price(client, "", "EXT-5LB")  # no customer: the list price
     assert (p["cCustomer"], p["cPriceList"], p["dNetPrice"]) == ("", "", "99.00")
 
 
 def test_validity_and_inactive_list(client):
-    assert price(client, "MAPLE-FOODS", "MON-27Q", day="2028-01-05")["cPriceSource"] == "product"  # DIST ended
+    assert price(client, "MAPLE-FOODS", "MON-27Q", day="2028-01-05")["cPriceSource"] == "base"  # DIST ended
     assert price(client, "MAPLE-FOODS", "MON-27Q", day="2025-12-31")["cPriceList"] == ""
     client.put("/api/price-lists/DIST", json={"lActive": False})
     assert price(client, "MAPLE-FOODS", "MON-27Q")["dPrice"] == "429.00"
@@ -97,7 +97,7 @@ def test_price_list_rules(client):
     assert err(lines=[{"cProduct": "CLAV-SF", "dPrice": "1", "dDiscountPct": "101"}]) == ("out_of_range", "lines")
     assert err(lines=[{"cProduct": "CLAV-SF", "dPrice": "1", "cUOM": "KG"}]) == ("no_conversion", "lines")
     two = [{"cProduct": "CLAV-SF", "dPrice": "1"}, {"cProduct": "clav-sf", "dPrice": "2", "dMinQty": "0"}]
-    assert err(lines=two) == ("duplicate", "lines")
+    assert err(lines=two) == ("price_overlap", "lines")
     client.put("/api/products/CLAV-SF", json={"lSellable": False})
     assert err(lines=[{"cProduct": "CLAV-SF", "dPrice": "1"}]) == ("not_sellable", "lines")
     assert err(discounts=[{"cCategory": "NOPE", "dDiscountPct": "1"}]) == ("unknown_ref", "discounts")

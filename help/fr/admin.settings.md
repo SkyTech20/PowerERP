@@ -77,6 +77,10 @@ La devise de l'entreprise, un code de 3 lettres (CAD par défaut). Les coûts et
 
 De combien, en pour cent, le prix unitaire d'une ligne de facture fournisseur peut différer du prix de sa ligne de bon de commande (rapprochement à trois). Au-delà, la facture s'enregistre avec un avertissement mais ne peut pas être comptabilisée. De 0 à 100 ; 2 par défaut.
 
+### Liste par paliers par défaut {#admin.settings.cDefaultTierList}
+
+Le code de la liste de prix de type *Paliers* (**Ventes > Listes de prix**) qui donne les paliers de quantité des clients sans *Liste par paliers* propre. Vide : aucune.
+
 ### Note de facture (français) {#admin.settings.cInvoiceNoteFR}
 
 Texte au bas de la facture pour les clients francophones (par exemple les conditions de paiement, les coordonnées bancaires, un remerciement).

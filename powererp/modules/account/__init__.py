@@ -13,7 +13,9 @@ company's data and the closing of the account. Open with no plan and while the a
 Jobs: "account.exports" (every minute: builds the queued exports, removes the expired files) and "account.purge"
 (daily: the closing and inactive accounts, the notices). GET /api/auth/me gets "onboarding": the step of the current
 company while its wizard is not done, for an administrator in the online service (null otherwise): the screens open
-#/onboarding then.
+#/onboarding then. It also gets "demoData": whether the current company holds the demo dataset, for the "Demo ERP"
+banner (a single-client server: always, as before; the online service: the company whose first session was the demo,
+not a customer's own data nor the platform operator's company).
 """
 
 from __future__ import annotations
@@ -113,7 +115,16 @@ def register(app: Flask, c: Container) -> None:
         row = repo.company(t.company_id) if t is not None else None
         return {"onboarding": OnboardingService.pending_step(row)}
 
+    def me_demo(user: dict[str, Any]) -> dict[str, Any]:
+        """GET /api/auth/me: {"demoData": bool}, the "Demo ERP" banner of the screens (decision 0040 §16, wave 6)."""
+        if not config.is_saas():
+            return {"demoData": True}
+        t = tenant.peek()
+        row = repo.company(t.company_id) if t is not None else None
+        return {"demoData": bool(row is not None and row.get("first_session") == "demo")}
+
     c.get("me_parts").append(me_onboarding)
+    c.get("me_parts").append(me_demo)
     app.register_blueprint(_blueprint(onboarding, exports, closure))
     if not app.config.get("ROUTES_ONLY"):
         jobs = c.get("jobs")

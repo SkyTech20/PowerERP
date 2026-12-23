@@ -166,7 +166,10 @@ def areas() -> list[Area]:
                     "Changes the fields sent (the user name cannot change). Sending `password` sets a new password "
                     "and ends the user's sessions; an Agent Key cannot send one. The last active administrator cannot "
                     "lose the administrator role. `allCompanies` / `companies` as on creation (left out: kept); a new "
-                    "`email` must be verified again; reactivating a user counts in `max_users`.",
+                    "`email` must be verified again; reactivating a user counts in `max_users`. Online service: the "
+                    "owner of the account cannot be switched off (409 `owner_protected`/`active`) nor lose the "
+                    "administrator role (409 `owner_protected`/`role`): it hands the account over first; only the owner "
+                    "changes the owner's e-mail or password (409 `owner_protected`/`email`, `owner_protected`/`password`).",
                     body=obj(
                         {
                             "name": "string",
@@ -188,6 +191,10 @@ def areas() -> list[Area]:
                         "422 password_weak/password",
                         "403 agent_no_password/password",
                         "409 last_admin/role",
+                        "409 owner_protected/role",
+                        "409 owner_protected/active",
+                        "409 owner_protected/email",
+                        "409 owner_protected/password",
                         "409 limit_reached/max_users",
                     ),
                 ),
@@ -196,8 +203,10 @@ def areas() -> list[Area]:
                     "Delete a user",
                     "Deletes the user. Refused for oneself and for the last active administrator. A user who "
                     "accepted the terms or the privacy policy is kept as evidence, marked deleted (it can no longer "
-                    "sign in; its user name and e-mail can be used again).",
-                    errors=("409 self_delete", "409 last_admin"),
+                    "sign in; its user name and e-mail can be used again). Online service: the owner of the account "
+                    "is never deleted (409 `owner_protected`): the owner hands the account over first "
+                    "(`POST /api/account/owner`).",
+                    errors=("409 self_delete", "409 last_admin", "409 owner_protected"),
                 ),
                 Op(
                     "POST /api/users/<int:user_id>/unlock",

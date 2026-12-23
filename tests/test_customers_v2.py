@@ -192,6 +192,20 @@ def test_role_presets_and_record_scope_of_roles(admin):
     ]
     assert "sales.customers:delete" not in presets["rep"]["permissions"]
     assert "sales.invoices:post" in presets["finance"]["permissions"]
+    # the manager runs the CRM data of its team (wave 6): import, duplicates and merge, shared views, owner report
+    for perm in (
+        "crm.import:view",
+        "crm.import:create",
+        "crm.duplicates:view",
+        "crm.duplicates:edit",
+        "crm.duplicates:merge",
+        "crm.pipeline:view",
+        "crm.pipeline:edit_shared_views",
+        "crm.report:view",
+    ):
+        assert perm in presets["manager"]["permissions"], perm
+    assert "crm.pipeline:delete" not in presets["manager"]["permissions"]
+    assert not any(p.startswith(("crm.import", "crm.duplicates")) for p in presets["rep"]["permissions"])
     roles = {r["cCode"]: r for r in admin.get("/api/roles").get_json()["items"]}
     assert roles["ADMIN"]["cRecordScope"] == "all" and roles["USER"]["cRecordScope"] == "all"  # migrated: all
     new = admin.post("/api/roles", json={"cCode": "PLAIN", "cDescFR": "Simple"}).get_json()

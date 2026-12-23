@@ -165,7 +165,10 @@ def test_the_registry_holds_the_categories_modules_and_features():
 
 
 def permissions_features():
-    return set(P.SCREEN_FEATURES.values()) | set(P.MENU_FEATURES.values()) | set(P.ENDPOINT_FEATURES.values())
+    prefixes = {feature for _prefix, feature in P.ENDPOINT_FEATURE_PREFIXES}
+    return (
+        set(P.SCREEN_FEATURES.values()) | set(P.MENU_FEATURES.values()) | set(P.ENDPOINT_FEATURES.values()) | prefixes
+    )
 
 
 def test_every_screen_has_a_seeded_feature():

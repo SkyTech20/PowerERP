@@ -77,6 +77,10 @@ The company's currency, a code of 3 letters (CAD by default). The costs and the 
 
 How far, in percent, the unit price of a supplier invoice line may differ from the price of its purchase order line (3-way match). Beyond it the invoice is saved with a warning but cannot be posted. From 0 to 100; 2 by default.
 
+### Default tier list {#admin.settings.cDefaultTierList}
+
+The code of the price list of kind *Tier* (**Sales > Price lists**) that gives the quantity tiers of the customers without a *Tier list* of their own. Empty: none.
+
 ### Invoice note (French) {#admin.settings.cInvoiceNoteFR}
 
 Text at the bottom of the invoice for French-speaking customers (for example payment conditions, bank details, thanks).

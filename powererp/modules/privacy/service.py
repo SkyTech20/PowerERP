@@ -81,6 +81,11 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("crm_leads", "created_by"),
     ("crm_leads", "closed_by"),
     ("crm_teams_members", "user"),
+    # CRM import and duplicates (0041 §2.4, W2 task A): who uploaded an import, who decided a pair
+    ("import_jobs", "created_by"),
+    ("crm_duplicate_candidates", "decided_by"),
+    ("saved_views", "created_by"),  # wave W2 task B
+    ("crm_settings", "updated_by"),  # the CRM automation settings (wave W2 task C)
     ("role_history", "username"),
     ("lot_status", "user"),
     ("lot_status_history", "user"),
@@ -118,7 +123,9 @@ DOC_KEYS = {
     "company_mail_settings": "company_id::text",
     "activities": "res_model || ' ' || res_id::text",
     "crm_leads": "no::text",
+    "saved_views": "screen || ' ' || name",
     "crm_teams_members": "(SELECT code FROM crm_teams WHERE crm_teams.id = crm_teams_members.parent_id)",
+    "crm_settings": "'crm'",
     "lot_status": "product || ' / ' || lot",
     "nonconformances": "no::text",
     "policy_versions": "policy || ' ' || version::text || ' ' || locale",

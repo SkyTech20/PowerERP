@@ -129,8 +129,15 @@ export function bannerOf() {
   return null;
 }
 
+// The "Demo ERP" banner: only while the current company holds the demo dataset (GET /api/auth/me `demoData`; a
+// server that does not send it, single-client, keeps it as before). Not for a SaaS customer's own data nor the
+// platform operator's company.
+export const demoBannerShown = (u) => !!u && u.demoData !== false;
+
 // Drawn with the sidebar (each navigation, a language change, a new user)
 export function renderContextBar() {
+  const demo = $(".demo-banner");
+  if (demo) demo.hidden = !demoBannerShown(user);
   const host = $("#ctxBar");
   if (host) {
     const label = user ? contextLabel() : "";

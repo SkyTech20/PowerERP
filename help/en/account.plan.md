@@ -6,11 +6,11 @@ The plans of the account on the online service: what they open, their prices, th
 
 ## Plan of the company and free trial {#account.plan.trial}
 
-The plan of the current company: *Free* or the *Trial* of the Business plan, with the end of the trial, its AI runs and the seats used. On the Free plan, an administrator of the account can start a **free 30-day Business trial**, once per company and without a card (10 seats, 2 warehouses, agents A1 to A6, 30 AI runs for the whole trial). A banner counts down the days and gives a tip on day 7 and a reminder on days 23 and 28 (also sent by e-mail). Without a paid plan at the end, the company goes back to Free: the data stays, the features outside Free become read and export only, and the seats over the Free limit are suspended.
+The plan of the current company: *Free* or the *Trial* of the Business plan, with the end of the trial, its AI runs and the seats used. On the Free plan, the **owner of the account** (the person who signed up, or whom the owner handed the account to; the others see the owner's name) can start a **free 30-day Business trial**, once per company and without a card (10 seats, 2 warehouses, agents A1 to A6, 30 AI runs for the whole trial). A banner counts down the days and gives a tip on day 7 and a reminder on days 23 and 28 (also sent by e-mail). Without a paid plan at the end, the company goes back to Free: the data stays, the features outside Free become read and export only, and the seats over the Free limit are suspended.
 
 ## Seats {#account.plan.seats}
 
-Shown when members of the company have a suspended seat. A suspended member cannot sign in; their data and history are kept, and they come back when the company pays again. The owner of the account always keeps a seat; until the owner chooses, the members who signed in most recently keep the other seats.
+Shown when members of the company have a suspended seat. A suspended member cannot sign in; their data and history are kept, and they come back when the company pays again. The owner of the account always keeps a seat and is the only one who chooses who keeps the others (another administrator reads the list); until the owner chooses, the members who signed in most recently keep the other seats. The owner cannot be switched off, demoted or deleted by another administrator: the owner hands the account to another active administrator first.
 
 ### Keeps a seat {#account.plan.keepUserIds}
 

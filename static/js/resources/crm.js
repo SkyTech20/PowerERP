@@ -11,7 +11,9 @@ import { descCol, dl, opts } from "./inventory.js";
 Object.assign(TABSETS, {
   crmteams: [["crmteams", "crm.tab.teams"], ["crmstages", "crm.tab.stages"]],
   crmsetup: [["crmtags", "crm.tab.tags"], ["crmlost", "crm.tab.lost"], ["utmsources", "crm.tab.sources"], ["utmmediums", "crm.tab.mediums"],
-    ["utmcampaigns", "crm.tab.campaigns"], ["acttypes", "crm.tab.actTypes"]],
+    ["utmcampaigns", "crm.tab.campaigns"], ["acttypes", "crm.tab.actTypes"],
+    // assignment, scoring and web form (wave W2 task C): hand-written tabs (screens/crm-setup.js, R.screen)
+    ["crmassign", "crm.tab.assign"], ["crmscoring", "crm.tab.scoring"], ["crmwebform", "crm.tab.webForm"]],
 });
 
 export const ACTIVITY_CATEGORIES = ["todo", "call", "meeting", "email", "deadline", "upload"];
@@ -94,6 +96,10 @@ Object.assign(RES, {
       { f: "lActive", l: "opt.active", type: "check" }, ...descFields,
     ] }],
   }),
+  // CRM automation (wave W2 task C): settings screens, not lists (router.js: R.screen opens screens/crm-setup.js)
+  crmassign: { route: "/crm/setup/assignment", tabset: "crmsetup", title: "crm.setup.title", sub: "crm.setup.subtitle", screen: "crm-automation", noNew: true },
+  crmscoring: { route: "/crm/setup/scoring", tabset: "crmsetup", title: "crm.setup.title", sub: "crm.setup.subtitle", screen: "crm-automation", noNew: true },
+  crmwebform: { route: "/crm/setup/web-form", tabset: "crmsetup", title: "crm.setup.title", sub: "crm.setup.subtitle", screen: "crm-automation", noNew: true },
   crmlost: codeList("crmlost", "v1/crm/lost-reasons", "/crm/setup/lost-reasons", "crm.lost.one"),
   utmsources: codeList("utmsources", "v1/utm/sources", "/crm/setup/sources", "crm.source.one"),
   utmmediums: codeList("utmmediums", "v1/utm/mediums", "/crm/setup/mediums", "crm.medium.one"),

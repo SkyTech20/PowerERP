@@ -6,7 +6,10 @@
    - The actions: convert a lead into an opportunity, won, lost (a loss reason is always required, 0041 §2.1),
      restore, delete. A won or lost one is read only until restored.
    - The next action and the follow-ups (activities: due date, reminder, assignee; done / cancelled are kept), and the
-     timeline (notes, field changes, activities done), paged. */
+     timeline (notes, e-mails, field changes, activities, the changes of the audit log: GET .../history), paged.
+   - Wave W2 task B: the related panel (GET .../related: customer, contacts, other open opportunities, activities,
+     invoices), the score badge (task C, when the lead carries one) and the possible duplicates (task A,
+     GET .../duplicates; hidden when the route answers nothing or an error). */
 import { $, $$, CURRENCIES, api, enc, esc, fmtDateTime, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
@@ -19,6 +22,7 @@ import {
   stateBadge, statusBadgeCrm, typeLabel,
 } from "./crm-common.js";
 import { formDialog } from "./crm-dialog.js";
+import { duplicateItems, duplicatesHtml, historyItemHtml, relatedHtml, scoreBadge } from "./crm-views.js";
 
 const LANGS = ["fr", "en"];
 // The customers lookup is open to the screens listed in permissions.LOOKUP_SCREENS["customers"]; until crm.pipeline is
@@ -40,6 +44,8 @@ export function leadView(no, params) {
   let stages = []; // the stages of its team (the kanban answer: lWon, lFold)
   let acts = null, actsError = null; // its follow-ups
   let timeline = null, tlNext = "", tlError = null, tlMore = false;
+  let related = null, relError = null; // the related panel
+  let dups = []; // the possible duplicates (task A's route; [] when it is not there or fails)
   let error = null, formError = "", fieldErrors = {};
   let busy = false;
   const live = navGuard();
@@ -53,11 +59,17 @@ export function leadView(no, params) {
   };
   const loadTimeline = async (more) => {
     try {
-      const r = await api(`${API}leads/${no}/timeline?limit=20${more && tlNext ? "&before=" + enc(tlNext) : ""}`);
+      const r = await api(`${API}leads/${no}/history?limit=20${more && tlNext ? "&before=" + enc(tlNext) : ""}`);
       timeline = more && timeline ? [...timeline, ...r.items] : r.items;
       tlNext = r.next || "";
       tlError = null;
     } catch (e) { tlError = e; }
+  };
+  const loadRelated = async () => {
+    try { related = await api(`${API}leads/${no}/related`); relError = null; } catch (e) { relError = e; }
+  };
+  const loadDups = async () => {
+    try { dups = duplicateItems(await api(`${API}leads/${no}/duplicates`)).filter((d) => String(d.iNo ?? d.no) !== String(no)); } catch (e) { dups = []; }
   };
   return {
     async load() {
@@ -72,7 +84,8 @@ export function leadView(no, params) {
         saved = lead;
         m = lead ? JSON.parse(JSON.stringify(lead)) : blank(params || new URLSearchParams());
         if (isNew && m.cType === "opportunity" && !m.cTeam && lk.crm_teams.length) m.cTeam = lk.crm_teams[0].code;
-        await Promise.all([m.cType === "opportunity" ? loadStages(m.cTeam) : null, isNew ? null : loadActs(), isNew ? null : loadTimeline(false)]);
+        await Promise.all([m.cType === "opportunity" ? loadStages(m.cTeam) : null, isNew ? null : loadActs(), isNew ? null : loadTimeline(false),
+          isNew ? null : loadRelated(), isNew ? null : loadDups()]);
         error = null;
       } catch (e) {
         if (!live()) return false;
@@ -101,10 +114,10 @@ export function leadView(no, params) {
       const state = isNew ? "" : `<div class="crm-state">${statusBadgeCrm(saved.cStatus)}${saved.lActive ? "" : ` <span class="badge off">${esc(t("crm.list.archivedOne"))}</span>`}
         ${saved.cStatus === "lost" ? `<span class="muted">${esc(t("crm.lead.lostBecause", { r: lookupLabel(lk.crm_lost_reasons, saved.cLostReason) }))}${saved.cCloseNote ? " — " + esc(saved.cCloseNote) : ""}</span>` : ""}
         ${saved.cStatus !== "open" && saved.dClosed ? `<span class="muted">${esc(t("crm.lead.closedOn", { d: fmtDateTime(saved.dClosed), u: saved.cClosedBy || "" }))}</span>` : ""}
-        ${saved.iWonOrder ? `<span class="muted">${esc(t("crm.lead.wonByOrder"))}</span>` : ""}</div>`;
+        ${saved.iWonOrder ? `<span class="muted">${esc(t("crm.lead.wonByOrder"))}</span>` : ""}${scoreBadge(saved)}${duplicatesHtml(dups)}</div>`;
       $("#view").innerHTML = head + state + this.stageBar() + `<div class="crm-layout">
         <div class="crm-main">${this.formHtml(ro)}</div>
-        ${isNew ? "" : `<aside class="crm-side">${this.nextHtml()}${this.actsHtml()}${this.timelineHtml()}</aside>`}</div>
+        ${isNew ? "" : `<aside class="crm-side">${this.nextHtml()}${this.relatedCardHtml()}${this.actsHtml()}${this.timelineHtml()}</aside>`}</div>
         <div class="sr-only" id="crmLive" aria-live="polite"></div>`;
       decorateScreen(PIPELINE);
       this.bind();
@@ -168,6 +181,13 @@ export function leadView(no, params) {
         ${n ? `<p>${stateBadge(n.cState)} <b>${esc(lookupLabel(lk.activity_types, n.cType) || t("crm.act.activity"))}</b> · ${esc(n.dDeadline)}</p>` : `<p class="muted">${esc(t("crm.lead.noNext"))}</p>`}
         ${may("edit") ? `<button type="button" class="btn small primary" id="crmPlan">${icon("plus", 14)} ${esc(t("crm.act.plan"))}</button>` : ""}</div></div>`;
     },
+    relatedCardHtml() {
+      let body;
+      if (relError) body = `<div class="crm-error" role="alert"><p>${esc(crmErrorText(relError))}</p><button type="button" class="btn small" id="crmRelRetry">${esc(t("crm.retry"))}</button></div>`;
+      else if (!related) body = `<p class="muted" role="status">${esc(t("common.loading"))}</p>`;
+      else body = relatedHtml(related, { canCustomers: can("sales.customers"), canInvoices: can("sales.invoices") });
+      return `<div class="card crm-related" data-help-f="related"><div class="card-head"><h2>${esc(t("crm.rel.title"))}</h2></div><div class="card-body">${body}</div></div>`;
+    },
     actsHtml() {
       const me = user ? user.username : "";
       let body;
@@ -193,6 +213,7 @@ export function leadView(no, params) {
       else if (!timeline.length) list = `<p class="muted">${esc(t("crm.tl.none"))}</p>`;
       else {
         list = `<ol class="crm-timeline">${timeline.map((it) => {
+          if (it.type === "audit" || it.type === "document") return historyItemHtml(it);
           if (it.type === "activity") {
             return `<li><div class="crm-tl-head">${icon("timer", 14)} <b>${esc(t("crm.tl.activity"))}</b> ${stateBadge(it.cState)} <span class="muted">${esc(fmtDateTime(it.dCreated))} · ${esc(it.cCreatedBy)}</span></div><div>${esc(it.cSummary)}</div></li>`;
           }
@@ -256,7 +277,7 @@ export function leadView(no, params) {
       m = JSON.parse(JSON.stringify(lead));
       formError = "";
       fieldErrors = {};
-      await Promise.all([m.cType === "opportunity" ? loadStages(m.cTeam) : null, loadActs(), loadTimeline(false)]);
+      await Promise.all([m.cType === "opportunity" ? loadStages(m.cTeam) : null, loadActs(), loadTimeline(false), loadRelated()]);
       if (live()) this.render();
     },
     async run(action, body) {
@@ -318,6 +339,7 @@ export function leadView(no, params) {
       }));
       $$("[data-act]").forEach((b) => b.addEventListener("click", () => this.action(b.dataset.act)));
       if ($("#crmActsRetry")) $("#crmActsRetry").addEventListener("click", async () => { acts = null; actsError = null; this.render(); await loadActs(); if (live()) this.render(); });
+      if ($("#crmRelRetry")) $("#crmRelRetry").addEventListener("click", async () => { related = null; relError = null; this.render(); await loadRelated(); if (live()) this.render(); });
       if ($("#crmTlRetry")) $("#crmTlRetry").addEventListener("click", async () => { timeline = null; tlError = null; this.render(); await loadTimeline(false); if (live()) this.render(); });
       if ($("#crmTlMore")) $("#crmTlMore").addEventListener("click", async () => {
         tlMore = true; this.render();

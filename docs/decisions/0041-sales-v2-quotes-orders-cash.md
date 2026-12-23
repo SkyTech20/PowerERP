@@ -811,6 +811,101 @@ Departures from this decision and choices made while building; later tasks follo
   notes).
 - Nobody has opened the CRM screens in a browser yet (1440 / 390 px, FR / EN).
 
+#### Implementation notes (wave W2, task P2: price resolver v2 and reprice; migration 0062)
+Departures from this decision and choices made while building; later tasks follow them.
+
+- One resolver: `container.get("pricing")` (`powererp/modules/sales/pricing.py`). `price(customer, item, qty, uom,
+  on, currency)` answers the V2 fields plus `cCurrency`, `cPriceRule`, `iPriceLine`, `warnings`; `reprice(lines,
+  customer, on, currency, only)` answers the per-line before / after without changing anything (the document applies
+  `after` to the lines marked `lRepriced` and saves with its version). Quotes (W3) and orders (W4) call both; sales
+  invoices already do (`POST /api/v1/sales-invoices/<no>/reprice`; `/quotes/<id>/reprice` follows the same body).
+- Sources renamed as §3 says: `customer_list`, `tier_list`, `base`, `manual`. Invoice lines saved before keep
+  `price_list` / `product` (the screens read both). `cPriceRule` is stored on invoice lines (`price_rule`); the
+  invoice grid does not show it (no room at 1280 px); the quote editor should.
+- "Customer overrides" are the customer's own list (kind `customer`); there is no per-customer override table.
+  Existing lists became kind `customer`, currency = the company's. A list keeps its kind while customers use it (422
+  `invalid_choice/cKind`); `customers.cPriceList` must be a `customer` list, `cTierList` / `cDefaultTierList` a `tier`
+  list (422 `invalid_choice`). Lookups `price_lists` (customer kind) and `tier_lists`.
+- `dMinQty` keeps its default 0 (= from any quantity), not 1. List-level dates (`dStartDate` / `dEndDate` of the
+  list) are kept and apply with the line dates. Dates are days of the company's time zone (`values.today()` on
+  `core/clock.py`); the document date wins when given.
+- Discounts: the winning line's, else the category's in the customer list then in the tier list, else the
+  customer's. A product whose base currency (`products.cCurrency`, the company's when empty) is not the document's
+  has no price: the save is 422 `required/lines` (detail `line n: dPrice`), the preview warns `no_price_in_currency`;
+  its minimum price is not checked.
+- Plan gate: the resolver uses steps 1-2 only when `sales.pricing_advanced` is writable (Team+; read mode falls back
+  to base); `/api/v1/pricing/resolve` follows its screens (base price always); reprice is `sales.pricing_advanced`
+  (`ENDPOINT_FEATURES`), permission `sales.invoices:edit`. Reprice of a posted invoice or a credit note: 409
+  `invalid_state` (detail `posted` / `credit`).
+- `permissions.ENDPOINT_FEATURE_PREFIXES` (new) gives the CRM routes of W2 their feature by endpoint prefix
+  (`crm.import*`, `crm.duplicate*`, `crm.merge*`, `crm.assignment*`, `crm.scoring*`, `crm.webform*`,
+  `crm.web_to_lead*`, `crm.report*` -> `crm.advanced`; `crm.views*`, `crm.saved_view*`, `records.saved_view*`,
+  `crm.timeline*`, `crm.customer_timeline*`, `crm.customer_summary*`, `crm.related*` -> `crm.basic`). The screen
+  permissions of those routes still go in `SCREENS`. **Replaced at the wave 6 integration** (below): the prefixes
+  are now the real blueprints'.
+
+#### Implementation notes (wave 6 = W2: CRM import / duplicates / merge, saved views / history / report, assignment / scoring / web-to-lead; integration)
+Departures from this decision and choices made while building; later tasks follow them. A supersession of the
+parts of decision 0039 listed under task C is still to be proposed as its own decision (0039 is Accepted).
+
+- **Migrations, one chain:** 0058 -> 0059 (CRM import, duplicates, merge) -> 0060 (saved views) -> 0061 (assignment,
+  scoring, web form) -> 0062 (price resolver v2) -> 0063 (account owner, 0040 §16). Every new table has RLS through
+  0050's `enable_rls()`.
+- **Endpoint features** (`permissions.ENDPOINT_FEATURE_PREFIXES`, first match wins): `crm_data.*` -> `crm.advanced`;
+  `crm_insights.owner_report` -> `crm.advanced`; other `crm_insights.*` -> `crm.basic`. Task C's routes have their
+  own `ENDPOINT_FEATURES` lines. The saved views (`views.*`) are `OPEN_ENDPOINTS`: the service checks
+  `<screen>:view` and the screen's feature for the screen named.
+- **Task A (import, duplicates, merge; `powererp/modules/crm_data`).** Routes differ from §13:
+  `GET|POST /api/v1/imports` (kind in the body; multipart or JSON base64), `GET /api/v1/imports/<id>`,
+  `POST /api/v1/imports/<id>/preview {mapping}`, `POST /api/v1/imports/<id>/confirm`;
+  `GET /api/v1/crm/duplicates?kind=customer|lead&status=` (the form warning keeps `GET /api/v1/customers/duplicates`),
+  `POST /api/v1/crm/duplicates/scan`, `POST /api/v1/crm/duplicates/<id>/dismiss`,
+  `GET /api/v1/customers/<code>/merge-preview?others=`, `POST /api/v1/customers/merge {master, others[],
+  fields{field: code of the customer whose value is kept}, versions{code: iVersion}}` (versions required, 409
+  `stale_version`). Added at the integration: `GET /api/v1/crm/leads/<no>/duplicates` -> `{items: [{iNo, cName,
+  cEmail, dScore, reasons}]}` (the open pairs of a lead, the other side; caller's branches; permission
+  `crm.pipeline:view`, feature `crm.advanced`), read by the lead form.
+  - The import runs in the request's transaction with a savepoint per row (not batches of 500); 5 MB / 10,000 rows.
+    The Free contacts limit is all-or-nothing at confirm (409 `limit_reached/contacts`, detail with `fit`).
+    "raison sociale" maps to the legal name. Duplicates are flagged (trigram >= 0.6, e-mail, phone, NEQ), never merged.
+  - Merge: the master keeps its code and id; the others are archived with `merged_into`, their external id cleared;
+    children move by SQL; issued invoices stay. `crm_data` reads and writes the tables of customers, leads, records
+    and draft invoices through the models (a merge is cross-module by nature): an exception to "through the
+    container" to confirm with the architect. `tenant.branch_scope(t, shared=True)` is the "no branch or my
+    branches" rule.
+  - Not done: editing a merged customer is not blocked; no lead merge (pairs of leads can only be dismissed); no
+    `cBusinessNo` on the customer form. Role presets done in the wave 6 fixes: the manager preset
+    (`auth/roles.py` PRESETS, in code, no migration) has `crm.import:*`, `crm.duplicates:*` (merge included),
+    `crm.pipeline:view` + `edit_shared_views` and `crm.report:view`. The cross-module merge is recorded in 0043 §4.
+- **Task B (saved views, history, related panel, owner report).** `saved_views` table (private, team or company;
+  `GET|POST /api/v1/saved-views?screen=`, `PUT|DELETE /api/v1/saved-views/<id>`), generic
+  `powererp/modules/views` (`ViewScreen` per screen; the pipeline registers its filters, sorts, columns).
+  `GET /api/v1/crm/leads/<no>/history` (messages + activities + audit, cursor `iso|rank|id`),
+  `GET /api/v1/crm/leads/<no>/related`, `GET /api/v1/customers/<code>/timeline|summary`,
+  `GET /api/v1/crm/reports/owners?from=&to=&team=&salesperson=` (screen `crm.report`, `#/crm/report`, feature
+  `crm.advanced`). The existing lead routes (list, item, pipeline, timeline) still ignore the record scope; the new
+  ones apply it. Quotes / orders join the related panel through `insights.register_related(name, fn)`.
+  - Badges, wired at the integration: the score badge reads `score` (task C always sends it) and is hidden at 0
+    (no rule scored the lead); the lead form lists `GET .../leads/<no>/duplicates` (task A). The list / kanban
+    duplicate badge reads `iDuplicates` on the lead rows, which no endpoint sends yet: hidden.
+- **Task C (assignment, scoring, web-to-lead; `crm/automation.py`, `assign.py`, `scoring.py`, `capture.py`).**
+  Settings under `/api/v1/crm/settings/{assignment,scoring,web-form}`, `POST /api/v1/crm/assign`,
+  `POST /api/v1/crm/leads/<no>/assign`, `POST /api/v1/crm/scoring/recompute`,
+  `POST /api/v1/crm/settings/web-form/token`, public `POST|OPTIONS /api/v1/public/crm/web-leads`. Departures from
+  0039: the token `wf_<company>_<random>` is a plain public identifier in the body (not an `X-Capture-Key` header
+  stored as sha-256); CORS `*` (no allowed origins); no signed form timestamp; Turnstile through the container's
+  `captcha` (0039 had it out of scope); the form answers 404 when off or the plan lacks `crm.advanced`, and 200
+  `{ok:false}` when contacts are full (owner told once per 24 h). Assignment: first matching rule wins (territory /
+  source), a rule's user beats the team's round robin (alphabetical, locked cursor per team), capacity = leads of
+  the last 30 days; only on create and "Assign now" (no 15-minute scheduler). Scoring is rule based (<= 50 rules,
+  0..100, `crm_leads.score`), not naive Bayes, and does not change `dProbability`. Review follow-ups: hash the IP
+  with an HMAC / daily salt, count failed captcha / 422 posts in the limits, check the idempotency key before the
+  captcha, reserve the `web` user name.
+- **Screens and menu:** CRM menu adds `crm.report` (`/crm/report`), `crm.import` (`/crm/import`), `crm.duplicates`
+  (`/crm/duplicates`), wired in `router.js`, `canOpen` and `activeMenuRoute`; the menu texts are in
+  `static/i18n-crm.js` (the A / B blocks; task E's duplicate block was dropped). Task C's tabs live under
+  `/crm/setup`. Not tested in a browser yet (1440 / 390 px).
+
 ## Rejected alternatives
 - Keep 0039's single quotes / orders table: revisions, per-revision acceptance and unique conversion need a
   quote root, revisions and a separate order.
