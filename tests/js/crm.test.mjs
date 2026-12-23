@@ -807,3 +807,80 @@ test("roles: a preset fills the permissions, the scope and the descriptions; the
   for (const a of ["merge", "send", "accept", "revise", "reprice", "approve"]) for (const l of ["fr", "en"]) assert.ok(`rl.act.${a}` in I[l], `${l} rl.act.${a}`);
   for (const k of ["rl.scope", "rl.scope.own", "rl.scope.team", "rl.scope.all", "rl.scope.help", "rl.preset", "rl.presetNone", "rl.presetHelp"]) for (const l of ["fr", "en"]) assert.ok(k in I[l], `${l} ${k}`);
 });
+
+// ------------------------------------------------------------------ wave 8 (UI report B)
+const ST8 = await load("stamp.js");
+const D8 = await load("screens/crm-dialog.js");
+const inLang8 = async (l, fn) => { const was = core.lang; core.setLangValue(l); try { return await fn(); } finally { core.setLangValue(was); } };
+
+test("B-07: a probability is written in the UI's language, never raw", async () => {
+  assert.equal(C.probText("10.00"), "10 %");
+  assert.equal(C.probText("12.5"), "12.5 %");
+  assert.equal(C.probText(""), "");
+  await inLang8("fr", () => {
+    assert.equal(C.probText("10.00"), "10\u00a0%");
+    assert.equal(C.probText("12.5"), "12,5\u00a0%");
+  });
+  // the history: "Probability (%): — → 10", not "10.00"
+  assert.equal(C.changeText({ cField: "dProbability", cLabelKey: "crm.lead.dProbability", cOld: "", cNew: "10.00" }).to, "10");
+  const stage = RES.crmstages.columns.find((c) => c.f === "dDefaultProbability");
+  assert.equal(stage.fmt("30.00"), "30 %");
+});
+
+test("B-21: the history names the stage (and the other codes of a master) when the screen knows it", () => {
+  const names = { cStage: (v) => ({ NEW: "New", QUAL: "Qualified" })[v] || "" };
+  assert.deepEqual(C.changeText({ cField: "cStage", cLabelKey: "crm.lead.cStage", cOld: "NEW", cNew: "QUAL" }, names), { label: "Stage", from: "New", to: "Qualified" });
+  assert.equal(C.changeText({ cField: "cStage", cLabelKey: "crm.lead.cStage", cOld: "", cNew: "GONE" }, names).to, "GONE", "an unknown code stays");
+});
+
+test("B-06: the CRM history shows a moment as the quotes do (the company's wall clock)", () => {
+  const at = "2026-12-23T06:18:00-05:00";
+  const html = V.historyItemHtml({ type: "audit", cOp: "create", dCreated: at, cAuthor: "ui-b" });
+  assert.ok(html.includes(ST8.fmtStamp(at)), html);
+  assert.ok(!html.includes(core.fmtDateTime(at)) || core.fmtDateTime(at) === ST8.fmtStamp(at));
+});
+
+test("B-12: the filters of the pipeline list and the history write the colon of the UI's language", async () => {
+  assert.equal(C.colon(), ":");
+  await inLang8("fr", () => assert.equal(C.colon(), "\u00a0:"));
+});
+
+test("B-18: in the Save view dialog, 'Shared with' is enabled only while the view is shared", async () => {
+  const fields = V.viewDialogFields({ mode: "board", canShare: true, teams: [{ code: "EAST", label: "East team" }] });
+  assert.equal(fields.find((f) => f.id === "team").enabledBy, "shared");
+  const shared = el("#crmd_shared"), team = el("#crmd_team");
+  shared.checked = false;
+  team.disabled = false;
+  const open = D8.formDialog({ title: "t", fields });
+  assert.equal(team.disabled, true);
+  shared.checked = true;
+  shared.on.change();
+  assert.equal(team.disabled, false);
+  el("#crmd_name").value = "Mine";
+  el("form").on.submit({ preventDefault() {} });
+  await open;
+});
+
+test("B-14: confirmDialog answers true on OK and false on cancel, without the browser's confirm()", async () => {
+  const ok = D8.confirmDialog({ title: "Delete", text: "Sure?" });
+  await el("form").on.submit({ preventDefault() {} });
+  assert.equal(await ok, true);
+});
+
+test("confirmDialog closes as cancelled when the user leaves the screen (no action on a screen left behind)", async () => {
+  const listeners = {};
+  const add = globalThis.window.addEventListener;
+  const remove = globalThis.window.removeEventListener;
+  globalThis.window.addEventListener = (type, fn) => { listeners[type] = fn; };
+  globalThis.window.removeEventListener = (type, fn) => { if (listeners[type] === fn) delete listeners[type]; };
+  try {
+    const answer = D8.confirmDialog({ title: "Delete", text: "Sure?", danger: true });
+    assert.equal(typeof listeners.hashchange, "function");
+    listeners.hashchange();
+    assert.equal(await answer, false);
+    assert.equal(listeners.hashchange, undefined);
+  } finally {
+    globalThis.window.addEventListener = add;
+    globalThis.window.removeEventListener = remove;
+  }
+});

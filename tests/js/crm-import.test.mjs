@@ -123,7 +123,10 @@ test("the import screen: the upload step, the preview (nothing written), the con
   assert.match(html, /<select id="impMap0" data-col="ID externe"/);
   assert.match(html, /<option value="cName" selected>Name \*<\/option>/);
   assert.match(html, /Boulangerie &lt;BST&gt;/);
-  assert.match(html, /Created and flagged: looks like C0012/);
+  // the preview says what will happen (B-19), and step 1 keeps its title
+  assert.match(html, /Will be created and flagged: looks like C0012/);
+  assert.doesNotMatch(html, /Created and flagged/);
+  assert.match(html, /<h2>1\. The file<\/h2>/);
   assert.match(html, /id="impConfirm" >/, "3 rows to write: the confirm is open");
   assert.match(html, /Import 3 rows/);
   // the confirm refused by the plan's limit: nothing written, how many fit

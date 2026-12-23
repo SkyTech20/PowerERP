@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+from conftest import demo_data
 from conftest import role as _role  # the login fixture (a user of a role with given permissions) is in conftest.py
 
 from powererp.core import permissions as P
@@ -93,9 +94,8 @@ def test_role_sees_only_its_screens(login):
     assert c.get("/api/summary").status_code == 200
     assert c.get("/api/company").status_code == 200
     # administrator only
-    for url in ("/api/users", "/api/admin/backup", "/api/demo"):
+    for url in ("/api/users", "/api/admin/backup"):
         assert c.get(url).status_code == 403, url
-    assert c.post("/api/reset").status_code == 403
 
 
 def test_read_needed_by_another_screen(login):
@@ -228,10 +228,10 @@ def test_copy_role_and_admin_role_is_fixed(admin):
     assert admin.delete("/api/roles/ADMIN").status_code == 409
 
 
-def test_demo_reset_puts_the_example_roles_back(admin):
+def test_demo_reset_puts_the_example_roles_back(app, admin):
     admin.put("/api/roles/SALES", json={"permissions": []})
     assert admin.get("/api/roles/SALES").get_json()["permissions"] == []
-    assert admin.post("/api/reset").status_code == 200
+    demo_data(app)
     assert "sales.invoices:view" in admin.get("/api/roles/SALES").get_json()["permissions"]
     last = admin.get("/api/roles/SALES/history").get_json()[0]
     assert last["cChange"] == "demo" and "sales.invoices:view" in last["details"]["added"]

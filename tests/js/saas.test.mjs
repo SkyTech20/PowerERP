@@ -128,7 +128,7 @@ test("errors: a limit of the plans is shown as used / limit; the policy gate cal
   assert.equal(core.detailText("module_requires", { module: "ap", requires: "pur" }), "ap → pur");
   assert.equal(core.detailText("x", "12"), "12");
   answer = () => ({ status: 409, data: { error: "limit_reached", field: "max_branches", detail: { limit: 1, used: 1 } } });
-  await assert.rejects(core.api("branches", { method: "POST", body: {} }), (e) => e.detail === "1 / 1" && e.info.limit === 1 && e.field === "max_branches");
+  await assert.rejects(core.api("branches", { method: "POST", body: {} }), (e) => e.detail === core.t("plan.limit.max_branches") + ": 1 / 1" && e.info.limit === 1 && e.field === "max_branches");
   let got = null;
   core.setPolicyRequiredHandler((d) => { got = d; });
   answer = () => ({ status: 403, data: { error: "policy_acceptance_required", detail: [{ policy: "terms", version: 3 }] } });
@@ -158,6 +158,9 @@ test("menu: open, read only (plan ended) and locked (Available in plan X) entrie
   assert.equal(routes.planRoute("ap"), "/account/plan?module=ap");
   assert.deepEqual(S.plansFor("ap"), [{ code: "AP", name: "Payables" }]);
   S.setUser({ ...SAAS, platform: true });
+  // the backups are the platform's in SaaS (decision 0044): the operator opens them under Platform, never under Administration
+  assert.equal(routes.itemState(item("platform.backups")), "open");
+  assert.equal(routes.itemState(item("admin.backups")), "hidden");
   assert.equal(routes.itemState(item("platform.plans")), "open");
 });
 

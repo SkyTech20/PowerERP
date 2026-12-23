@@ -3,7 +3,7 @@
 import { RES } from "./registry.js";
 import {
   allowed, can, entitledOn, entryAccess, featureOfScreen, hasContext, hasPlans, isAdmin, isPlatform, isSaas, noBranch, noPlan,
-  setScreenPlans,
+  PLATFORM_HOME, platformShell, setScreenPlans,
 } from "./state.js";
 import { TABSETS, listRoute } from "./views.js";
 
@@ -18,6 +18,7 @@ import { TABSETS, listRoute } from "./views.js";
 //                    off: "placeholder" draws it, without one, as a disabled entry (as before)
 //   plans: true      only with a server that sells plans (/api/auth/me gives `modules`)
 //   single: true     only on a single-client server (ERP_TENANCY=single): e.g. the backups, platform-wide in SaaS
+//   saas: true       only on the online service (the operator's Backups, under Platform: decision 0044)
 //   soon: true       a screen whose server permissions exist (powererp/core/permissions.py SCREENS) but whose page
 //                    is not built yet: drawn as a disabled entry, like a plain string, never opened (its route is
 //                    the one the screen will take; drop `soon` when the screen lands)
@@ -64,6 +65,7 @@ export const MENU = [
   { k: "platform", icon: "settings", platform: true, items: [
     { k: "platform.plans", route: "/platform/plans", platform: true, plan: null }, { k: "platform.accounts", route: "/platform/accounts", platform: true, plan: null },
     { k: "platform.policies", route: "/platform/policies", platform: true, plan: null }, { k: "platform.settings", route: "/platform/settings", platform: true, plan: null },
+    { k: "platform.backups", route: "/platform/backups", platform: true, saas: true, plan: null },
   ] },
 ];
 
@@ -77,8 +79,10 @@ export const planOf = (i) => (PLAN_OF.has(i) ? PLAN_OF.get(i) : null);
 // state.can() checks the plans of a screen too (the hand-written screens ask can("inv.stock")…)
 setScreenPlans(Object.fromEntries([...PLAN_OF].filter(([i, p]) => i.k && p).map(([i, p]) => [i.k, p])));
 
-// Is the entry part of this server (tenancy, plans, operator)?
-const present = (i) => !(i.ctx && !hasContext()) && !(i.plans && !hasPlans()) && !(i.single && isSaas()) && !(i.platform && !isPlatform());
+// Is the entry part of this server (tenancy, plans, operator)? The operator's platform shell has the Platform
+// entries only (the client modules and Administration are the clients').
+const present = (i) => !(i.ctx && !hasContext()) && !(i.plans && !hasPlans()) && !(i.single && isSaas()) && !(i.saas && !isSaas()) && !(i.platform && !isPlatform())
+  && !(platformShell() && !i.platform);
 // May the user's role open the entry (its plans aside)?
 const roleAllows = (i, action = "view") => (i.platform ? isPlatform() : i.admin ? isAdmin() : allowed(i.k, action));
 // What the menu draws for an entry:
@@ -99,8 +103,18 @@ export function itemState(i) {
 }
 // Where a locked entry sends to (My plan on it): its feature when the server names one, else its 0038 module
 export const lockTarget = (i) => (i && (featureOfScreen(i.k) || planOf(i))) || null;
-// A top entry (Dashboard, My plan, Help): My plan only with plans; no dashboard while the account has no plan
-export const topShown = (m) => !(m.plans && !hasPlans()) && !(m.k === "dashboard" && (noPlan() || noBranch()));
+// A top entry (Dashboard, My plan, Help): My plan only with plans; no dashboard while the account has no plan; the
+// operator's platform shell: Help only
+export const topShown = (m) => (platformShell() ? m.k === "help"
+  : !(m.plans && !hasPlans()) && !(m.k === "dashboard" && (noPlan() || noBranch())));
+// The operator's platform shell: where a path goes instead (null: it stays). Open: the Platform screens, My account
+// (#/account: the password) and Help; anything else (the dashboard, My plan, a client screen) opens the console.
+export function platformRedirect(path) {
+  if (!platformShell()) return null;
+  const parts = String(path || "").split("?")[0].split("/").filter(Boolean);
+  if (parts[0] === "platform" || parts[0] === "help" || (parts[0] === "account" && parts.length === 1)) return null;
+  return PLATFORM_HOME;
+}
 // Menu items the user may open (a read-only one too)
 export const usable = (i) => ["open", "read"].includes(itemState(i));
 

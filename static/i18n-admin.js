@@ -378,6 +378,7 @@
     "usr.resendInvite": "Resend invitation",
     "usr.resendInviteConfirm": "Send a new invitation to this user's e-mail address? The links sent before will stop working.",
     "usr.inviteSent": "A new invitation was sent.",
+    "usr.invited": "Invitation sent.",
     "err.already_verified": "This user's e-mail is already verified: they can sign in (a forgotten password is reset from the sign-in page).",
     "err.password_set": "This user already has a password: they sign in with their user name. Set a new password in the form instead of sending an invitation.",
   });
@@ -740,7 +741,7 @@
     "mail.username": "Nom d'utilisateur",
     "mail.password": "Mot de passe",
     "mail.passwordKept": "Enregistré : laissez vide pour le conserver",
-    "mail.passwordNone": "Aucun enregistré",
+    "mail.passwordNone": "Rien d'enregistré",
     "mail.passwordRemove": "Retirer le mot de passe enregistré",
     "mail.saved": "Paramètres de courriel enregistrés.",
     "mail.test": "Envoyer un essai",
@@ -759,6 +760,7 @@
     "usr.resendInvite": "Renvoyer l'invitation",
     "usr.resendInviteConfirm": "Envoyer une nouvelle invitation à l'adresse courriel de cet utilisateur ? Les liens envoyés avant ne fonctionneront plus.",
     "usr.inviteSent": "Une nouvelle invitation a été envoyée.",
+    "usr.invited": "Invitation envoyée.",
     "err.already_verified": "L'adresse courriel de cet utilisateur est déjà vérifiée : il peut se connecter (un mot de passe oublié se réinitialise depuis la page de connexion).",
     "err.password_set": "Cet utilisateur a déjà un mot de passe : il se connecte avec son nom d'utilisateur. Définissez un nouveau mot de passe dans le formulaire au lieu d'envoyer une invitation.",
   });

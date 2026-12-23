@@ -161,6 +161,31 @@ test("the router loads the operator screens only for an operator, and draws them
   assert.ok(!sent.some((s) => s.url.includes("api/platform/")));
 });
 
+test("a company administrator of the online service opening #/admin/backups gets the dashboard, not a 403", async () => {
+  const backupCalls = () => sent.filter((s) => s.url.includes("api/admin/backup"));
+  answer = () => ({ status: 200, data: {} });
+  try {
+    for (const path of ["/admin/backups", "/platform/backups"]) {
+      S.setUser({ ...OPERATOR, platform: false }); // a company administrator (isAdmin), SaaS
+      sent.length = 0;
+      await resolve(path).load().catch(() => {});
+      assert.deepEqual(backupCalls(), [], path); // the dashboard: GET summary, never the backups
+      assert.ok(sent.some((s) => s.url.includes("api/summary")), path);
+    }
+    // the platform operator opens them under Platform; a single-client server's administrator under Administration
+    S.setUser({ ...OPERATOR });
+    sent.length = 0;
+    await resolve("/platform/backups").load().catch(() => {});
+    assert.equal(backupCalls().length, 1);
+    S.setUser({ ...OPERATOR, platform: false, tenancy: "single" });
+    sent.length = 0;
+    await resolve("/admin/backups").load().catch(() => {});
+    assert.equal(backupCalls().length, 1);
+  } finally {
+    S.setUser(null);
+  }
+});
+
 // ------------------------------------------------------------------ plans
 test("planBody: codes in capitals, money with 2 decimals, a saved price keeps its id, limits typed only", () => {
   const body = plans.planBody({

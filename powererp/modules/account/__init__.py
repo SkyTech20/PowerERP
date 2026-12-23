@@ -4,6 +4,7 @@ company's data and the closing of the account. Open with no plan and while the a
 
   GET  /api/account/onboarding               the step, the answers, the plan recommendation        (administrator)
   PUT  /api/account/onboarding/<step>        the answers of a step: company, needs, plan, first_session, maestro
+                                             (plan {"choice": "trial"}: the owner's Business trial starts at once)
   GET  /api/account/exports                  the exports of the account                            (every user)
   POST /api/account/exports                  {companyId?} -> 202 {id, status: queued}               (administrator)
   GET  /api/account/exports/<id>/file        the zip, once ready (7 days)                          (administrator)
@@ -95,10 +96,22 @@ def register(app: Flask, c: Container) -> None:
                      account_id=account_id)  # fmt: skip
 
     def load_demo() -> None:
-        c.get("lifecycle").reset()
+        """The demo data into the current company, which keeps its own identity; 409 demo_needs_empty_company when
+        it already holds business data (decision 0044)."""
+        c.get("lifecycle").seed_company()
+
+    def start_trial() -> None:
+        """The plan step's "trial": the same service as POST /api/account/trial (the owner only)."""
+        from powererp.core import capabilities
+        from powererp.modules.auth import current_user
+
+        user = current_user()
+        c.get("trials").start(tenant.account_id(), tenant.company_id(), int(user["id"]) if user else None)
+        capabilities.forget()  # the company's tier changed in this request
 
     onboarding = c.register(
-        "onboarding", OnboardingService(repo, tenant.company_id, load_demo, tenant.forget, config.is_saas)
+        "onboarding",
+        OnboardingService(repo, tenant.company_id, load_demo, tenant.forget, config.is_saas, start_trial),
     )
     exports = c.register("account_exports", ExportService(repo, security, database.unit_of_work))
     closure = c.register(

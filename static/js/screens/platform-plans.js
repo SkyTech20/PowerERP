@@ -2,6 +2,7 @@
    opens, its limits and its prices. A price whose amount or period changes becomes a new price on the server (the
    accounts already subscribed keep what they bought); a price is never deleted, only deactivated. */
 import { $, $$, api, decimalText, enc, esc, lang, money, roundText, t, toast } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { navGuard } from "../state.js";
@@ -151,8 +152,8 @@ export function planFormView(id) {
       $("#view").innerHTML = pageHead(title, t("pf.plans.subtitle"), helpButtonOf(SCREEN), `<a href="${LIST}">${esc(t("menu.platform.plans"))}</a>`) + `
         <form id="pfForm" novalidate>
         <div class="card"><div class="card-head"><h2>${esc(t("pf.plans.general"))}</h2></div><div class="card-body"><div class="form-grid">
-          ${field("pf_code", t("pf.code"), p.code, 1, 'maxlength="30" autocapitalize="characters"')}
-          ${field("pf_sort", t("pf.sort"), p.sort, 1, 'inputmode="numeric"')}
+          ${field("pf_code", t("pf.code"), p.code, 2, 'maxlength="30" autocapitalize="characters"')}
+          ${field("pf_sort", t("pf.sort"), p.sort, 2, 'inputmode="numeric"')}
           ${field("pf_nameFr", t("pf.nameFr"), p.nameFr)}${field("pf_nameEn", t("pf.nameEn"), p.nameEn)}
           ${area("pf_descFr", t("pf.descFr"), p.descFr)}${area("pf_descEn", t("pf.descEn"), p.descEn)}
           <div class="field span-2">${check("pf_public", t("pf.publicLong"), p.public)}</div>
@@ -198,7 +199,8 @@ export function planFormView(id) {
       });
       const del = $("#pfDelete");
       if (del) del.addEventListener("click", async () => {
-        if (busy || !confirm(t("pf.plans.deleteSure", { code: p.code }))) return;
+        if (busy || !(await confirmDialog({ title: t("common.delete"), text: t("pf.plans.deleteSure", { code: p.code }), ok: t("common.delete"), danger: true }))) return;
+        if (busy) return; // a second click while the dialog was open
         busy = true; del.disabled = true;
         try {
           await api(`platform/plans/${enc(id)}`, { method: "DELETE" });

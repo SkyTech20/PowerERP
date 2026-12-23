@@ -22,7 +22,7 @@ Each plan of the account with its status, its price, its period and the modules 
 
 ## What your plans open {#account.plan.access}
 
-The modules open in write, the read-only ones with the day they stop being readable, and the limits of the plans: how many companies, branches, users and API keys the account uses and may have. Limits add up across the plans. Over a limit (after a plan ended), what exists keeps working; creating a new one is refused (*Your plans' limit is reached*).
+On the online service: the screens the plan of the company opens, by menu group (in write, then read only), and its limits (seats, branches, warehouses, contacts) with what is used, the same answers as the menu. Over a limit, creating one more is refused with the name of the limit (*A limit of your plan is reached: Seats 1 / 1*). Otherwise: the modules open in write, the read-only ones with the day they stop being readable, and the limits of the plans: how many companies, branches, users and API keys the account uses and may have. Limits add up across the plans. Over a limit (after a plan ended), what exists keeps working; creating a new one is refused (*Your plans' limit is reached*).
 
 ## Plans on offer {#account.plan.available}
 
@@ -40,10 +40,18 @@ A zip file with every table of a company (Excel and JSON), prepared in the backg
 
 The company whose data is exported (each company of the account has its own data).
 
+## Hand the account over {#account.plan.owner}
+
+Shown to the owner of the account only. The owner starts the trial, chooses the seats and closes the account; to change who does it, pick another active administrator who signs in with a password and **Hand the account over** (a confirmation is asked). You stay an administrator; only the new owner can hand the account back. Audited.
+
+### New owner {#account.plan.userId}
+
+An active administrator of the account who has chosen a password (an invitation not accepted yet does not count). None in the list: add one in Administration > Users first.
+
 ## Close the account {#account.plan.close}
 
 Ends every plan and schedules the deletion of all the data of the account, every company included, after the delay of the terms of service. Export your data first: this cannot be undone. A confirmation is sent by e-mail.
 
 ### Confirmation {#account.plan.confirm}
 
-Type the exact name of the account to confirm.
+**Close the account** asks for the exact name of the account (spaces and capitals aside) in a confirmation dialog; a different name is refused under the field.

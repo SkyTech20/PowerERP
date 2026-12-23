@@ -3,13 +3,14 @@
     buyer view (QuoteService.buyer_view) or None (an invalid link); error: an error code; done: accept / decline. -#}
 {%- set T = {
   "fr": {
-    "title": "Soumission", "valid": "Valide jusqu'au", "date": "Date", "ref": "Référence", "customer": "Client",
+    "colon": "\u00a0:", "title": "Soumission", "valid": "Valide jusqu'au", "date": "Date", "ref": "Référence", "customer": "Client",
     "billTo": "Facturer à", "shipTo": "Livrer à", "product": "Produit", "description": "Description", "qty": "Qté",
     "unit": "Unité", "price": "Prix", "disc": "Esc. %", "amount": "Montant", "subTotal": "Sous-total",
     "discountTotal": "Escomptes accordés", "total": "Total", "terms": "Conditions", "payment": "Paiement",
     "delivery": "Livraison", "notes": "Notes", "accept": "Accepter la soumission", "decline": "Refuser",
     "name": "Votre nom complet", "agree": "J'ai lu la soumission et j'en accepte les conditions.",
-    "reason": "Raison du refus", "switch": "English", "salesperson": "Représentant",
+    "reason": "Raison du refus", "switch": "English", "salesperson": "Représentant", "declineTitle": "Refuser la soumission",
+    "declineText": "Vous ne souhaitez pas donner suite ? Indiquez la raison du refus à votre représentant.",
     "open": "Pour accepter cette soumission, inscrivez votre nom et cochez la case.",
     "accepted": "Cette soumission a été acceptée", "declined": "Cette soumission a été refusée.",
     "superseded": "Cette version de la soumission a été remplacée par une version plus récente : demandez le nouveau lien à votre représentant.",
@@ -23,13 +24,14 @@
     "err.quote_expired:revision": "Cette soumission est expirée.", "err.already_accepted:revision": "Une autre version a déjà été acceptée."
   },
   "en": {
-    "title": "Quote", "valid": "Valid until", "date": "Date", "ref": "Reference", "customer": "Customer",
+    "colon": ":", "title": "Quote", "valid": "Valid until", "date": "Date", "ref": "Reference", "customer": "Customer",
     "billTo": "Bill to", "shipTo": "Ship to", "product": "Product", "description": "Description", "qty": "Qty",
     "unit": "Unit", "price": "Price", "disc": "Disc. %", "amount": "Amount", "subTotal": "Subtotal",
     "discountTotal": "Discounts given", "total": "Total", "terms": "Terms", "payment": "Payment",
     "delivery": "Delivery", "notes": "Notes", "accept": "Accept the quote", "decline": "Decline",
     "name": "Your full name", "agree": "I have read the quote and I accept its terms.",
-    "reason": "Reason for declining", "switch": "Français", "salesperson": "Sales representative",
+    "reason": "Reason for declining", "switch": "Français", "salesperson": "Sales representative", "declineTitle": "Decline the quote",
+    "declineText": "Not going ahead? Give your representative the reason for declining.",
     "open": "To accept this quote, type your name and tick the box.",
     "accepted": "This quote was accepted", "declined": "This quote was declined.",
     "superseded": "This version of the quote was replaced by a newer one: ask your representative for the new link.",
@@ -58,6 +60,9 @@
   body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
   main { max-width: 960px; margin: 0 auto; padding: 16px; }
   .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  .card > :first-child { margin-top: 0; }
+  .card > :last-child { margin-bottom: 0; }
+  h2 { font-size: 1.1rem; margin: 0 0 8px; }
   header.top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
   h1 { font-size: 1.35rem; margin: 0 0 4px; }
   .muted { color: var(--muted); }
@@ -81,7 +86,22 @@
   button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #f0b429; outline-offset: 2px; }
   .scroll { overflow-x: auto; }
   img.logo { max-height: 64px; max-width: 200px; }
-  @media (max-width: 600px) { th.opt, td.opt { display: none; } main { padding: 8px; } }
+  td.code { color: var(--muted); white-space: nowrap; }
+  .m-unit { display: none; }
+  /* a phone (B-03): each line is a card, every value with its label (the discount stays visible) */
+  @media (max-width: 600px) {
+    main { padding: 8px; }
+    table.lines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    table.lines, table.lines tbody, table.lines tr, table.lines td { display: block; width: 100%; }
+    table.lines tr { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; }
+    table.lines tr.section, table.lines tr.note { border: 0; padding: 4px 0; }
+    table.lines td { border: 0; padding: 2px 0; text-align: right; white-space: normal; }
+    table.lines td[data-label]::before { content: attr(data-label); float: left; color: var(--muted); padding-right: 12px; }
+    table.lines td.desc { text-align: left; font-weight: 600; }
+    table.lines td.desc::before { content: none; }
+    table.lines td.empty, table.lines td.d-unit { display: none; }
+    .m-unit { display: inline; }
+  }
 </style>
 </head>
 <body>
@@ -94,21 +114,22 @@
     <div>
       {% if d.company.logoUrl %}<img class="logo" src="{{ d.company.logoUrl }}" alt="{{ d.company.name }}">{% endif %}
       <div><strong>{{ d.company.tradeName or d.company.name }}</strong></div>
+      {% if d.company.tradeName and d.company.name != d.company.tradeName %}<div class="muted">{{ d.company.name }}</div>{% endif %}
       {% for l in d.company.address %}<div class="muted">{{ l }}</div>{% endfor %}
       {% if d.company.phone %}<div class="muted">{{ d.company.phone }}</div>{% endif %}
       {% if d.company.email %}<div class="muted">{{ d.company.email }}</div>{% endif %}
     </div>
     <div>
       <h1>{{ t.title }} {{ d.doc.number }}</h1>
-      <div>{{ t.date }} : {{ d.doc.date }}</div>
-      <div>{{ t.valid }} : {{ d.doc.validUntil }}</div>
-      {% if d.doc.reference %}<div>{{ t.ref }} : {{ d.doc.reference }}</div>{% endif %}
+      <div>{{ t.date }}{{ t.colon }} {{ d.doc.date }}</div>
+      <div>{{ t.valid }}{{ t.colon }} {{ d.doc.validUntil }}</div>
+      {% if d.doc.reference %}<div>{{ t.ref }}{{ t.colon }} {{ d.doc.reference }}</div>{% endif %}
       <div><a href="/q/{{ token|urlencode }}?lang={{ other }}" lang="{{ other }}">{{ t.switch }}</a></div>
     </div>
   </header>
 
   {% if done %}<p class="notice ok" role="status">{{ t.thanks }}</p>{% endif %}
-  {% if error %}<p class="notice bad" role="alert">{{ t.error }} : {{ t.get("err." ~ error, error) }}</p>{% endif %}
+  {% if error %}<p class="notice bad" role="alert">{{ t.error }}{{ t.colon }} {{ t.get("err." ~ error, error) }}</p>{% endif %}
   {% if v.state == "accepted" %}<p class="notice ok" role="status">{{ t.accepted }}{% if v.acceptedBy %} {{ t.by }} {{ v.acceptedBy }}{% endif %}.</p>
   {% elif v.state == "declined" %}<p class="notice">{{ t.declined }}</p>
   {% elif v.state in ("superseded", "expired", "revoked") %}<p class="notice bad" role="alert">{{ t[v.state] }}</p>{% endif %}
@@ -121,37 +142,39 @@
   </section>
 
   <section class="card scroll">
-    <table>
-      <thead><tr><th class="opt">{{ t.product }}</th><th>{{ t.description }}</th><th class="n">{{ t.qty }}</th><th class="opt">{{ t.unit }}</th><th class="n">{{ t.price }}</th><th class="n opt">{{ t.disc }}</th><th class="n">{{ t.amount }}</th></tr></thead>
+    <table class="lines">
+      <thead><tr><th>{{ t.product }}</th><th>{{ t.description }}</th><th class="n">{{ t.qty }}</th><th>{{ t.unit }}</th><th class="n">{{ t.price }}</th><th class="n">{{ t.disc }}</th><th class="n">{{ t.amount }}</th></tr></thead>
       <tbody>
       {% for l in d.lines %}
         {% if l.type in ("section", "note") %}
-          <tr class="{{ 'section' if l.type == 'section' else '' }}"><td colspan="7">{{ l.description }}</td></tr>
+          <tr class="{{ 'section' if l.type == 'section' else 'note' }}"><td class="desc" colspan="7">{{ l.description }}</td></tr>
         {% else %}
-          <tr><td class="opt">{{ l.product }}</td><td>{{ l.description }}</td><td class="n">{{ l.qty }}</td><td class="opt">{{ l.uom }}</td><td class="n">{{ l.price }}</td><td class="n opt">{{ l.discountPct }}</td><td class="n">{{ l.amount }}</td></tr>
+          <tr><td class="code{{ '' if l.product else ' empty' }}" data-label="{{ t.product }}">{{ l.product }}</td><td class="desc">{{ l.description }}</td><td class="n" data-label="{{ t.qty }}">{{ l.qty }}{% if l.uom %}<span class="m-unit"> {{ l.uom }}</span>{% endif %}</td><td class="{{ '' if l.uom else 'empty' }} d-unit" data-label="{{ t.unit }}">{{ l.uom }}</td><td class="n" data-label="{{ t.price }}">{{ l.price }}</td><td class="n{{ '' if l.discountPct and l.discountPct != '0' else ' empty' }}" data-label="{{ t.disc }}">{{ l.discountPct }}</td><td class="n" data-label="{{ t.amount }}"><strong>{{ l.amount }}</strong></td></tr>
         {% endif %}
       {% endfor %}
       </tbody>
     </table>
     <table class="totals">
+      {% if d.totals.discountTotal %}<tr class="muted"><td>{{ t.discountTotal }}</td><td class="n">{{ d.totals.discountTotal }}</td></tr>{% endif %}
       <tr><td>{{ t.subTotal }}</td><td class="n">{{ d.totals.subTotal }}</td></tr>
-      {% for x in d.totals.taxes %}<tr><td>{{ x.label }} ({{ x.rate }} %)</td><td class="n">{{ x.tax }}</td></tr>{% endfor %}
+      {% for x in d.totals.taxes %}<tr><td>{{ x.label }} ({{ x.rate }}&nbsp;%)</td><td class="n">{{ x.tax }}</td></tr>{% endfor %}
       <tr class="total"><td>{{ t.total }} ({{ d.doc.currency }})</td><td class="n">{{ d.totals.total }}</td></tr>
     </table>
   </section>
 
   {% if d.terms.paymentTerm or d.terms.deliveryTerms or d.terms.termsText or d.terms.customerNotes %}
   <section class="card">
-    <h2 style="font-size:1.1rem;margin:0 0 8px">{{ t.terms }}</h2>
-    {% if d.terms.paymentTerm %}<p><strong>{{ t.payment }} :</strong> {{ d.terms.paymentTerm }}</p>{% endif %}
-    {% if d.terms.deliveryTerms %}<p><strong>{{ t.delivery }} :</strong> {{ d.terms.deliveryTerms }}</p>{% endif %}
+    <h2>{{ t.terms }}</h2>
+    {% if d.terms.paymentTerm %}<p><strong>{{ t.payment }}{{ t.colon }}</strong> {{ d.terms.paymentTerm }}</p>{% endif %}
+    {% if d.terms.deliveryTerms %}<p><strong>{{ t.delivery }}{{ t.colon }}</strong> {{ d.terms.deliveryTerms }}</p>{% endif %}
     {% if d.terms.termsText %}<p style="white-space:pre-line">{{ d.terms.termsText }}</p>{% endif %}
-    {% if d.terms.customerNotes %}<p style="white-space:pre-line"><strong>{{ t.notes }} :</strong> {{ d.terms.customerNotes }}</p>{% endif %}
+    {% if d.terms.customerNotes %}<p style="white-space:pre-line"><strong>{{ t.notes }}{{ t.colon }}</strong> {{ d.terms.customerNotes }}</p>{% endif %}
   </section>
   {% endif %}
 
   {% if v.state == "open" and not done %}
-  <section class="card">
+  <section class="card" aria-labelledby="acceptTitle">
+    <h2 id="acceptTitle">{{ t.accept }}</h2>
     <p>{{ t.open }}</p>
     <form method="post" action="/q/{{ token }}/accept">
       <input type="hidden" name="lang" value="{{ lang }}">
@@ -160,6 +183,10 @@
       <label class="check" for="acceptTerms"><input type="checkbox" id="acceptTerms" name="acceptTerms" value="true" required> <span>{{ t.agree }}</span></label>
       <div class="actions"><button type="submit">{{ t.accept }}</button></div>
     </form>
+  </section>
+  <section class="card" aria-labelledby="declineTitle">
+    <h2 id="declineTitle">{{ t.declineTitle }}</h2>
+    <p class="muted">{{ t.declineText }}</p>
     <form method="post" action="/q/{{ token }}/decline">
       <input type="hidden" name="lang" value="{{ lang }}">
       <label for="reason">{{ t.reason }}</label>

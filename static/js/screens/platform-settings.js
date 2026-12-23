@@ -75,7 +75,7 @@ export function platformSettingsView() {
       $("#view").innerHTML = pageHead(t("pf.set.title"), t("pf.set.subtitle"), helpButtonOf(SCREEN)) + `
         <form id="psForm" novalidate>
         <div class="card"><div class="card-head"><h2>${esc(t("pf.set.delays"))}</h2></div><div class="card-body">
-          <div class="form-grid">${NUMBERS.filter(([k]) => k !== "mailDailyCap").map(num).join("")}</div></div></div>
+          <div class="form-grid">${NUMBERS.filter(([k]) => k !== "mailDailyCap").map((n) => num(n)).join("")}</div></div></div>
         <div class="card"><div class="card-head"><h2>${esc(t("pf.set.captcha"))}</h2></div><div class="card-body">
           <p class="help">${esc(t("pf.set.captchaHelp"))}</p>
           <div class="form-grid"><div class="field span-2"><label for="ps_turnstileSiteKey">${esc(t("pf.set.turnstileSiteKey"))}</label>

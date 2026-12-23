@@ -3,7 +3,8 @@ the company (companies.onboarding_step and the answers), so the wizard resumes a
 
 Steps, in order: company (name, country fixed CA, province, time zone, currency, language) -> needs (industry, staff
 range, needs, first objective: the plan recommendation reads them) -> plan (continue Free, start the trial, subscribe
-or contact sales: only the choice is kept here, nothing is bought) -> first_session (a clean workspace, or the demo
+or contact sales: nothing is bought here; "trial" starts the Business trial of the company at once, the same as Start
+trial on My plan, the owner only: 403 forbidden/owner for another administrator) -> first_session (a clean workspace, or the demo
 data loaded in this new company) -> maestro (the Maestro introduction) -> done.
 
 A step may be saved again (going back) once reached; a step not reached yet answers 409 step_not_reached (detail: the
@@ -80,15 +81,18 @@ class OnboardingService:
         load_demo: Callable[[], None],
         forget: Callable[[], None] = lambda: None,
         online: Callable[[], bool] = lambda: True,
+        start_trial: Callable[[], None] = lambda: None,
     ) -> None:
         """company_id(): the company of the request (the wizard works on it); load_demo(): the demo data loaded in
         that company; forget(): the cached time zone of the tenant is read again (a new time zone); online(): the
-        online service (config.is_saas): the wizard is saved there only."""
+        online service (config.is_saas): the wizard is saved there only; start_trial(): the Business trial of the
+        company starts (the trial service, as POST /api/account/trial: 403 forbidden/owner, 409 trial_used...)."""
         self.repo = repo
         self.company_id = company_id
         self.load_demo = load_demo
         self.forget = forget
         self.online = online
+        self.start_trial = start_trial
 
     def _company(self, lock: bool = False) -> Row:
         row = self.repo.company(self.company_id(), lock)
@@ -145,7 +149,9 @@ class OnboardingService:
         """PUT /api/account/onboarding/<step>: the answers of one step; the company moves on to the next step. 404
         step unknown or not the online service; 409 step_not_reached (detail: the current step), invalid_status (the
         wizard is done, detail "done"; the company step after the demo, detail "first_session"), already_chosen/choice
-        (the first session is chosen once; detail: the choice made); 422 required / invalid_choice / invalid_value."""
+        (the first session is chosen once; detail: the choice made), demo_needs_empty_company (the demo goes only into a
+        company with no business data, decision 0044); 422 required / invalid_choice / invalid_value; the plan step
+        with "trial": the errors of the trial (403 forbidden/owner, 409 not_free, trial_unavailable)."""
         if step not in STEPS or not self.online():
             raise AppError("not_found", status=404)
         row = self._company(lock=True)
@@ -211,7 +217,13 @@ class OnboardingService:
         }
 
     def _plan_step(self, p: Row, _row: Row) -> Row:
-        _choice(p, "choice", PLAN_CHOICES)  # kept nowhere: the plan picker does what was chosen
+        """The choice is kept nowhere: "trial" starts the trial now; subscribe / contact are done on My plan."""
+        if _choice(p, "choice", PLAN_CHOICES) == "trial":
+            try:
+                self.start_trial()
+            except AppError as e:
+                if e.code != "trial_used":  # the step saved again (going back): the trial runs already
+                    raise
         return {}
 
     def _first_session_step(self, p: Row, row: Row) -> Row:
@@ -222,8 +234,8 @@ class OnboardingService:
                 raise AppError("already_chosen", "choice", 409, detail=made)
             return {}
         if choice == "demo":
+            self.load_demo()  # first: 409 demo_needs_empty_company when the company already holds business data
             self.repo.set_demo(int(row["account_id"]))
-            self.load_demo()
         return {"first_session": choice}
 
     def _maestro_step(self, _p: Row, _row: Row) -> Row:

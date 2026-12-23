@@ -2,13 +2,15 @@
 import { $, $$, api, esc, fmtInt, money, sourceBadge, statusBadge, t } from "../core.js";
 import { icon } from "../icons.js";
 import { canOpen } from "../routes.js";
+import { platformShell } from "../state.js";
 import { pageHead } from "../views.js";
 
 // ---------- Dashboard
 export function dashboardView() {
   let data = null;
   return {
-    async load() { data = await api("summary"); },
+    // the operator's platform shell has no client figures (the router sends it to the console; never a 403)
+    async load() { data = platformShell() ? {} : await api("summary"); },
     render() {
       // ic: an icon of icons.js, in the tile beside the label (the menu's icon of the area where it can)
       const kpi = (route, ic, label, value, meta) => `<a class="card kpi" href="#${route}"><div class="kpi-head"><span class="kpi-icon">${icon(ic, 20)}</span><div class="label">${esc(label)}</div></div>

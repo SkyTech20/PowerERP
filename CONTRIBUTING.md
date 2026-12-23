@@ -52,7 +52,7 @@ api (Flask routes)  ->  service (business rules)  ->  repository (database)  -> 
 - Type hints on public functions and methods.
 - No real client data in the repository or in an image: fictitious data only in `data/demo`, `data/maple` and the
   shared `data/*.json` that are tracked (docs/decisions/0015).
-- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest -n auto`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs tests/js/saas.test.mjs tests/js/platform.test.mjs tests/js/crm.test.mjs tests/js/capabilities.test.mjs tests/js/onboarding.test.mjs tests/js/trial.test.mjs tests/js/crm-import.test.mjs tests/js/quotes.test.mjs` (the CI runs the same).
+- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest -n auto`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs tests/js/saas.test.mjs tests/js/platform.test.mjs tests/js/crm.test.mjs tests/js/capabilities.test.mjs tests/js/onboarding.test.mjs tests/js/trial.test.mjs tests/js/crm-import.test.mjs tests/js/quotes.test.mjs tests/js/account-shell.test.mjs tests/js/layout.test.mjs tests/js/saas-only.test.mjs` (the CI runs the same).
 - Tests: the API tests in `tests/` are the contract (screens, SkyAI); add unit tests in `tests/unit/` for every service.
 - Test databases (docs/decisions/0037): `-n auto` (pytest-xdist) runs the suite on every CPU; plain `python -m pytest`
   works too. Every run, and every worker of a run, gets its own database on the `TEST_DATABASE_URL` server, named
@@ -75,7 +75,7 @@ Example: a `production` area (the next one). Copy the shape of a small module su
    - `repository.py` when a plain `store("table")` is not enough (documents with lines, reports).
    - `__init__.py`: `register(app, container, seed)` builds the services, adds the routes
      (`register_crud_routes` for master files) and plugs into the registries: `references` (what blocks a delete),
-     `lookups` (select fields), `dashboard`, `lifecycle` (demo data reset). A new lookup kind is also added to
+     `lookups` (select fields), `dashboard`, `lifecycle` (start-up seed, onboarding demo, tests). A new lookup kind is also added to
      `LOOKUP_SCREENS` in `powererp/core/permissions.py` (the screens whose view may read it): without it only the
      administrators get it (tests/test_permissions.py and tests/js/forms.test.mjs check every use of a screen).
 3. **Wire it** in `powererp/factory.py` (the list of modules registered in order).

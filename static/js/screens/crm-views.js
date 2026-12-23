@@ -5,7 +5,8 @@
    - Saved views: GET / POST / PUT / DELETE /api/v1/saved-views (screen crm.pipeline): filters (mode board | list,
      type, team, stage, salesperson, status, active, tag, q), sort, columns. A shared view needs
      crm.pipeline:edit_shared_views. */
-import { enc, esc, fmtDateTime, fmtInt, money, t } from "../core.js";
+import { enc, esc, fmtInt, money, t } from "../core.js";
+import { fmtStamp } from "../stamp.js";
 import { icon } from "../icons.js";
 import { LEAD_ROUTE, PIPELINE, tOr } from "./crm-common.js";
 
@@ -105,7 +106,7 @@ export function viewDialogFields({ mode, view = null, canShare = false, teams = 
   ];
   if (canShare) {
     fields.push({ id: "shared", label: t("crm.views.shared"), type: "checkbox", value: view ? view.shared : false, help: t("crm.views.shared.help") });
-    fields.push({ id: "team", label: t("crm.views.team"), type: "select", value: view ? view.team : "",
+    fields.push({ id: "team", label: t("crm.views.team"), type: "select", value: view ? view.team : "", enabledBy: "shared",
       options: [["", t("crm.views.team.all")], ...teams.map((r) => [r.code, r.label || r.code])] });
   }
   if (mode === "list") {
@@ -167,11 +168,11 @@ export function historyItemHtml(it) {
   const rec = it.record ? ` · <a href="#${LEAD_ROUTE}/${enc(it.record.iNo)}">${esc(it.record.cName)}</a>` : "";
   if (it.type === "audit") {
     return `<li class="crm-tl-audit"><div class="crm-tl-head">${icon("sliders", 14)} <span>${esc(auditText(it))}</span>
-      <span class="muted">${esc(fmtDateTime(it.dCreated))}${by}</span></div></li>`;
+      <span class="muted">${esc(fmtStamp(it.dCreated))}${by}</span></div></li>`;
   }
   if (it.type === "document") {
     return `<li class="crm-tl-document"><div class="crm-tl-head">${icon("file", 14)} <a href="#/sales/invoices/${enc(it.iNo)}">${esc(documentText(it))}</a>
-      <span class="muted">${esc(fmtDateTime(it.dCreated))}${rec}</span></div></li>`;
+      <span class="muted">${esc(fmtStamp(it.dCreated))}${rec}</span></div></li>`;
   }
   return "";
 }

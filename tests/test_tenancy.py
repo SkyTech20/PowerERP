@@ -148,7 +148,6 @@ ROUTES = {
     "/api/help/search": R(query={"q": "product"}),
     "/api/help/toc": R(),
     "/api/permissions": R(),
-    "/api/demo": R(),
     "/api/admin/api-docs/openapi.json": R(),
     "/api/admin/api-docs/postman-collection.json": R(),
     "/api/admin/api-docs/postman-environment.json": R(),
@@ -248,8 +247,6 @@ ROUTES = {
     # ---- system
     "/api/summary": R(),
     "/api/lookups/<kind>": R({"kind": Lit("products")}, query={"all": 1}),  # every kind: test_every_lookup
-    "/api/reset": R(),
-    "/api/clear": R(),
     "/api/admin/backup": R(skip="platform-wide (whole database): T7 makes the backups platform-only"),
     "/api/admin/backup/run": R(skip="runs pg_dump of the whole database: T7 makes the backups platform-only"),
     "/api/admin/backup/files/<name>": R(skip="files of the whole database: T7 makes the backups platform-only"),

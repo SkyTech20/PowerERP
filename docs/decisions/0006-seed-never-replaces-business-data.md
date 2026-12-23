@@ -1,6 +1,6 @@
 # 0006 - The start-up never replaces business data with the demo data
 
-- **Status:** Accepted
+- **Status:** Accepted. Superseded in part by 0044 (`POST /api/reset` is gone; the seed rules stay for the start-up and `ERP_RESEED`).
 - **Date:** 2026-11-29
 - **Decided by:** user (fix all review findings), orchestrator
 

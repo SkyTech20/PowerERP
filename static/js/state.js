@@ -14,6 +14,10 @@ export const allowed = (screen, action = "view") => isAdmin() || (!!user && (use
 export const tenancy = () => (user && user.tenancy) || "single";
 export const isSaas = () => tenancy() === "saas";
 export const isPlatform = () => !!user && !!user.platform; // a platform operator (Platform menu)
+// The online service's operator gets the platform shell (UI report A-01): the Platform menu, Help and My account only;
+// no client company, module menu, dashboard nor My plan. It lands on the operator console (PLATFORM_HOME).
+export const platformShell = () => isPlatform() && isSaas();
+export const PLATFORM_HOME = "/platform/accounts";
 export const hasContext = () => !!user && Array.isArray(user.companies); // the server knows companies / branches
 export const hasPlans = () => !!user && Array.isArray(user.modules); // the server gates the modules by plan
 export const currentCompany = () => (user && user.company) || null;

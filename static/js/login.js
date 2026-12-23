@@ -3,7 +3,7 @@ import { $, I18N, api, lang, setApiContext, setLangValue, setUnauthorizedHandler
 import { applyStaticI18n, closeNav, renderSidebar, resetNavGroups } from "./menu.js";
 import { closeHelpPanel } from "./helpui.js";
 import { forgetApiDocs } from "./screens/apidocs.js";
-import { showSignupLink } from "./signup-link.js";
+import { currentLoginKind, showSignupLink } from "./signup-link.js";
 import { route } from "./router.js";
 import { clearLookups, nextNav, setUser, setView, user, view } from "./state.js";
 import { clearListState } from "./views.js";
@@ -65,11 +65,12 @@ $("#loginForm").addEventListener("submit", async (e) => {
   const err = $("#loginError");
   err.hidden = true;
   const username = $("#loginUser").value.trim(), password = $("#loginPass").value;
-  if (!username || !password) { err.textContent = t("auth.missing"); err.hidden = false; return; }
+  const byEmail = currentLoginKind() === "email"; // the online service signs in with the e-mail
+  if (!username || !password) { err.textContent = t(byEmail ? "auth.missingEmail" : "auth.missing"); err.hidden = false; return; }
   try {
     enterApp(await api("auth/login", { method: "POST", body: { username, password }, noAuthRedirect: true }));
   } catch (ex) {
-    const known = { bad_login: "auth.bad", too_many_attempts: "auth.throttled" };
+    const known = { bad_login: byEmail ? "auth.badEmail" : "auth.bad", too_many_attempts: "auth.throttled" };
     err.textContent = ex.code === "locked" ? t("auth.locked", { n: ex.detail || "15" }) : t(known[ex.code] || "err.generic");
     err.hidden = false;
     $("#loginPass").select();

@@ -57,6 +57,7 @@
   <div class="company">
     {% if company.logoUrl %}<img class="logo" src="{{ company.logoUrl }}" alt="{{ company.name }}">{% endif %}
     <h1>{{ company.name }}</h1>
+    {% if company.tradeName and company.tradeName != company.name %}<div>{{ company.tradeName }}</div>{% endif %}
     {% for l in company.address %}<div>{{ l }}</div>{% endfor %}
     <div class="muted">
       {%- set contact = [company.phone, company.email, company.website] | select | list %}

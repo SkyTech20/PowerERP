@@ -1,7 +1,7 @@
 # 0041 - Sales v2: CRM extras, catalog, quotes with revisions, orders with deliveries, invoices and cash, receivables, portal and marketing
 
 - **Status:** Accepted (2026-12-22). Supersedes in part 0039 (sections 1, 3, 5 and 6, and the rejected "hard stock reservation";
-  list in section 1) and the validation status code of 0033 (400 -> 422, section 11).
+  list in section 1) and the validation status code of 0033 (400 -> 422, section 11). Superseded in part by 0044 (the "always in single mode" rules are no longer a product target).
 - **Date:** 2026-12-22
 - **Decided by:** user (client spec v2 `docs/PowerERP-Casiano-v2.md` and the client's answers of 2026-12-22),
   backend-architect (design draft, from the audit in section 3 of `docs/PowerERP-v2-technical-assessment.md`)

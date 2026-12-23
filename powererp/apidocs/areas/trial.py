@@ -39,6 +39,7 @@ TRIAL_EX = {
     "kind": "trial",
     "status": "trialing",
     "trialAvailable": False,
+    "trialPlan": {"code": "BUSINESS", "name": "Opérations", "days": 30},
     "trial": {
         "plan": "BUSINESS",
         "planName": "Opérations",
@@ -76,7 +77,8 @@ def areas() -> list[Area]:
                     "GET /api/account/trial",
                     "Trial status",
                     "Every user: the tier of the company (`plan`, `kind` `tier` or `trial`, `status`), whether the "
-                    "owner can start a trial (`trialAvailable`), the trial when there is one (`status` `trialing`, "
+                    "owner can start a trial (`trialAvailable`) and the plan it gives (`trialPlan` `{code, name, days}`, null without "
+                    "one in the catalog), the trial when there is one (`status` `trialing`, "
                     "`expired` or `converted`; `daysLeft`, the last notice sent `d7` / `d23` / `d28` for the banner, "
                     "the trial's runs), the read / export mode after it (`readOnlyReason` `trial_expired` until "
                     "`readOnlyUntil`), the seats (their `members` and `ownerId` for an administrator only), the owner "

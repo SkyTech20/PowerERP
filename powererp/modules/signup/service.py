@@ -111,12 +111,23 @@ class SignupService:
 
     # ---------------------------------------------------------------- the open configuration
     def public_config(self) -> Row:
-        """GET /api/public/config: is the sign-up open, the Turnstile site key ("" = no captcha), the languages."""
+        """GET /api/public/config: is the sign-up open, the Turnstile site key ("" = no captcha), the languages;
+        signupReady: the policies are in effect too (before, a sign-up answers 503 policies_not_published: the pages
+        say "not open yet" and the login hides "Create an account"); login: what the sign-in asks, "email" in the
+        online service (the verified e-mail), "username" on a single-client server."""
         captcha = self.optional("captcha")
         site_key = ""
         if captcha is not None and captcha.configured():
             site_key = str(captcha.site_key())
-        return {"signup": open_for_signup(), "turnstileSiteKey": site_key, "langs": list(LANGS)}
+        legal = self.optional("legal")
+        signup = open_for_signup()
+        return {
+            "signup": signup,
+            "signupReady": signup and legal is not None and bool(legal.published()),
+            "turnstileSiteKey": site_key,
+            "langs": list(LANGS),
+            "login": "email" if config.is_saas() else "username",
+        }
 
     # ---------------------------------------------------------------- checks
     def _captcha(self, token: Any, ip: str) -> None:

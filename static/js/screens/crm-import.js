@@ -4,7 +4,8 @@
    nothing written yet; 3. the confirm writes the rows and flags the possible duplicates for review (never merged).
    An import over the plan's limit of active contacts writes nothing and says how many fit. #/crm/import
    The pure functions (no DOM) are exported for tests/js/crm-import.test.mjs. */
-import { $, $$, api, esc, fmtDateTime, fmtInt, t, toast } from "../core.js";
+import { $, $$, api, esc, fmtInt, t, toast } from "../core.js";
+import { fmtStamp } from "../stamp.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { bindPager, pagerHtml } from "../pager.js";
@@ -57,12 +58,13 @@ export function mappingErrorText(e) {
 export const writable = (counts) => (counts ? (counts.create || 0) + (counts.update || 0) + (counts.flag || 0) : 0);
 
 // The text of a row's outcome: its action, the record, the candidate it looks like or its error
-export function rowOutcome(r) {
+// done: the import was written (before it, the preview says what WILL happen, B-19)
+export function rowOutcome(r, done = true) {
   if (r.cAction === "error") {
     const field = r.cField ? fieldLabel(r.cField) : "";
     return `${tOr("err." + r.cError, r.cError)}${field ? ` (${field})` : ""}${r.cCandidate ? ` · ${r.cCandidate}` : ""}`;
   }
-  if (r.cAction === "flag") return t("crm.imp.looksLike", { c: r.cCandidate });
+  if (r.cAction === "flag") return t(done ? "crm.imp.looksLike" : "crm.imp.looksLikePreview", { c: r.cCandidate });
   if (r.cAction === "update") return t("crm.imp.updates", { c: r.cRecord });
   return r.cRecord ? t("crm.imp.created", { c: r.cRecord }) : "";
 }
@@ -116,7 +118,7 @@ export function crmImportView() {
       const th = (l) => `<th scope="col">${esc(t(l))}</th>`;
       const td = (l, v) => `<td data-label="${esc(t(l))}">${v}</td>`;
       const recent = st.jobs.length ? `<div class="table-wrap"><table class="grid crm-table"><thead><tr>${th("crm.imp.dCreated")}${th("crm.imp.file")}${th("crm.imp.kind")}${th("crm.imp.cStatus")}${th("crm.imp.result")}<th scope="col"><span class="sr-only">${esc(t("crm.imp.open"))}</span></th></tr></thead><tbody>
-        ${st.jobs.map((j) => `<tr>${td("crm.imp.dCreated", esc(fmtDateTime(j.dCreated)))}${td("crm.imp.file", esc(j.cFileName))}${td("crm.imp.kind", esc(t("crm.imp.kind." + j.cKind)))}
+        ${st.jobs.map((j) => `<tr>${td("crm.imp.dCreated", esc(fmtStamp(j.dCreated)))}${td("crm.imp.file", esc(j.cFileName))}${td("crm.imp.kind", esc(t("crm.imp.kind." + j.cKind)))}
           ${td("crm.imp.cStatus", esc(t("crm.imp.status." + j.cStatus)))}${td("crm.imp.result", ACTIONS.filter((a) => j.counts[a]).map((a) => `${badge(a)} ${esc(fmtInt(j.counts[a]))}`).join(" ") || "—")}
           <td><button type="button" class="btn small" data-job="${j.id}">${esc(t("crm.imp.open"))}</button></td></tr>`).join("")}</tbody></table></div>`
         : `<div class="empty"><p>${esc(t("crm.imp.none"))}</p></div>`;
@@ -149,7 +151,7 @@ export function crmImportView() {
       const td = (l, v, cls = "") => `<td class="${cls}" data-label="${esc(t(l))}">${v}</td>`;
       const preview = (r) => (j.columns || []).filter((col) => st.mapping[col]).slice(0, 3).map((col) => esc(r.data[col] ?? "")).filter(Boolean).join(" · ");
       const table = rows.length ? `<div class="table-wrap"><table class="grid crm-table"><thead><tr>${th("crm.imp.iRow")}${th("crm.imp.cAction")}${th("crm.imp.values")}${th("crm.imp.outcome")}</tr></thead><tbody>
-        ${rows.map((r) => `<tr class="${r.cAction === "error" ? "crm-overdue" : ""}">${td("crm.imp.iRow", esc(r.iRow))}${td("crm.imp.cAction", badge(r.cAction))}${td("crm.imp.values", preview(r) || "—", "crm-wrap")}${td("crm.imp.outcome", esc(rowOutcome(r)), "crm-wrap")}</tr>`).join("")}
+        ${rows.map((r) => `<tr class="${r.cAction === "error" ? "crm-overdue" : ""}">${td("crm.imp.iRow", esc(r.iRow))}${td("crm.imp.cAction", badge(r.cAction))}${td("crm.imp.values", preview(r) || "—", "crm-wrap")}${td("crm.imp.outcome", esc(rowOutcome(r, done)), "crm-wrap")}</tr>`).join("")}
         </tbody></table></div>${pagerHtml(st.page, Math.ceil((j.rows.total || 0) / st.size))}` : `<div class="empty"><p>${esc(t("crm.imp.noRows"))}</p></div>`;
       const n = writable(c);
       const bar = done
@@ -159,7 +161,8 @@ export function crmImportView() {
             ${editable() ? `<button type="button" class="btn primary" id="impConfirm" ${!n || problems.length || changed || st.busy ? "disabled" : ""}>${icon("check", 16)} ${esc(t("crm.imp.confirm", { n: fmtInt(n) }))}</button>` : ""}</div>`;
       const status = done ? `<div class="alert success" role="status">${esc(t("crm.imp.doneText", { n: fmtInt(n), e: fmtInt(c.error || 0) }))}</div>`
         : `<div class="alert info" role="status">${esc(t("crm.imp.dryRun"))}</div>`;
-      return `<div class="card"><div class="card-body"><p><b>${esc(j.cFileName)}</b> · ${esc(t("crm.imp.kind." + j.cKind))} · ${esc(t("common.records", { n: fmtInt(c.total || 0) }))}</p>${status}
+      // step 1 keeps its title once the file is read (B-19: the numbering does not start at 2)
+      return `<div class="card"><div class="card-head"><h2>${esc(t(done ? "crm.imp.file" : "crm.imp.step1"))}</h2></div><div class="card-body"><p><b>${esc(j.cFileName)}</b> · ${esc(t("crm.imp.kind." + j.cKind))} · ${esc(t("common.records", { n: fmtInt(c.total || 0) }))}</p>${status}
           ${st.limit ? `<div class="alert error" role="alert">${esc(st.limit)}</div>` : ""}${st.error ? `<div class="alert error" role="alert">${esc(crmErrorText(st.error))}</div>` : ""}</div></div>
         ${mapCard}<div class="kpis crm-kpis">${ACTIONS.map(kpi).join("")}</div>
         <div class="card"><div class="card-head"><h2>${esc(t("crm.imp.rows"))}</h2></div>${table}${bar}</div>`;

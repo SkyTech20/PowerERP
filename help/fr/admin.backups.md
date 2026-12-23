@@ -2,7 +2,7 @@
 
 Des copies automatiques de toute la base de données, faites sur le serveur de l'ERP avec `pg_dump` de PostgreSQL. Pour l'administrateur seulement.
 
-**Où :** **Administration > Sauvegardes**.
+**Où :** **Administration > Sauvegardes** sur un serveur à client unique; **Plateforme > Sauvegardes** sur le service en ligne, où les sauvegardes couvrent tous les comptes et seul l'opérateur de la plateforme les voit (décision 0044).
 
 ## État {#admin.backups.status}
 

@@ -1,6 +1,6 @@
 # 0020 - "Clear all data" leaves the standard units of measure and conversions
 
-- **Status:** Accepted
+- **Status:** Accepted. Superseded in part by 0044 (`POST /api/clear` and the "Clear all data" card are gone; `DataLifecycle.clear()` stays internal).
 - **Date:** 2026-11-30
 - **Decided by:** user, orchestrator
 

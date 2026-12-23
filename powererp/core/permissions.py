@@ -6,7 +6,7 @@ have "create", "edit" and "delete"; some have their own actions (post, print, cr
 
 Each API route (Flask endpoint) is classified here:
   OPEN_ENDPOINTS   any logged-in user (own account, dashboard, company header, My plan)
-  ADMIN_ENDPOINTS  the administrator role only (users, roles, backups, system settings, demo data, audit log,
+  ADMIN_ENDPOINTS  the administrator role only (users, roles, backups, system settings, audit log,
                  personal data, Agent Keys, API documentation); SESSION_ADMIN_ENDPOINTS (the Agent Keys, the backup folder and
                  files) also refuse the Agent Keys
   a screen route   the permission of that screen; CRUD routes take the action from the HTTP method
@@ -648,9 +648,6 @@ ADMIN_ENDPOINTS = frozenset(
         "backup.backup_run",
         "sales.company_save",
         "sales.company_logo_save",
-        "system.demo",
-        "system.reset",
-        "system.clear",
         "agent_keys.agent_keys_collection",
         "agent_keys.agent_key_revoke",
         "agent_keys.agent_key_activity",
@@ -749,9 +746,6 @@ ENDPOINT_MODULES: Mapping[str, str] = {
     "sales.company_logo": "master",
     "sales.company_save": "master",
     "sales.company_logo_save": "master",
-    "system.demo": "master",  # System settings
-    "system.reset": "master",
-    "system.clear": "master",
 }
 # The PowerERP web services SkyAI calls (/cgi-bin/, blueprint "powerware"): the supplier invoices
 POWERWARE_PREFIX = "powerware."
@@ -798,6 +792,7 @@ LOOKUP_SCREENS: Mapping[str, tuple[str, ...]] = {
     # the lead form picks a customer (0039)
     "customers": ("sales.customers", "sales.invoices", "crm.pipeline", "sales.quotes"),
     "customer_terms": ("sales.customers", "sales.invoices", "sales.quotes"),
+    "payment_terms": ("sales.customers", "sales.invoices", "sales.quotes"),  # the company's terms, by language
     "customer_addresses": ("sales.customers", "sales.invoices", "sales.quotes"),
     "price_lists": ("sales.priceLists", "sales.customers", "sales.quotes"),
     "tier_lists": ("sales.priceLists", "sales.customers"),  # decision 0041 §3: the lists of kind tier
@@ -939,9 +934,6 @@ ENDPOINT_FEATURES: Mapping[str, str] = {
     "sales.company_logo": "module.01",
     "sales.company_save": "module.01",
     "sales.company_logo_save": "module.01",
-    "system.demo": "module.01",
-    "system.reset": "module.01",
-    "system.clear": "module.01",
     # ---- Sales v2 W2 (decision 0041 §3, §12.1): reprice is sales.pricing_advanced (Team and up); the resolver
     # itself (sales.pricing_resolve) follows its screens: on Free it answers the base price
     "sales.sales_invoice_reprice": "sales.pricing_advanced",

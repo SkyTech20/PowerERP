@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-22). Supersedes in part 0038 (§4 "no subscription at sign-up"; §5 plans, modules, limits, no free
   module, no trial, account-scoped subscriptions, user counting, downgrade rule; the "Stripe later" parts of §5 and §7).
-  Supersedes in part 0033 (field validation errors answer **422**, not 400).
+  Supersedes in part 0033 (field validation errors answer **422**, not 400). Superseded in part by 0044 (the `ERP_TENANCY=single` behaviour is no longer a product target).
 - **Date:** 2026-12-22
 - **Decided by:** user (client: Mohamed, spec "Power ERP - Sales, QA and SaaS implementation v2", section 03 SAAS and
   acceptance cases QA-25..QA-40; answers of 2026-12-22: (1) the v2 commercial model is accepted, Stripe now and

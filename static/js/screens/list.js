@@ -62,7 +62,8 @@ export function listView(key) {
       try {
         // the lookup lists go through the lookup cache (cleared when a form opens and on logout), not onto the resource
         await Promise.all((R.filters || []).filter((f) => f.lookup && !f.options).map(async (f) => {
-          opts[f.f] = (await lookupRows(f.lookup)).map((x) => [x.code, x.code]);
+          // the name next to the code ("EAST — East team", B-28), the code alone when the row has no name
+          opts[f.f] = (await lookupRows(f.lookup)).map((x) => [x.code, x.label && x.label !== x.code ? `${x.code} — ${x.label}` : x.code]);
         }));
         r = await api(R.api + "?" + query(st.page, st.size));
       } catch (e) {
@@ -108,7 +109,7 @@ export function listView(key) {
       const sortedOnColumn = R.columns.some((c) => c.f === st.sort);
       const sortSel = `<select id="listSort" class="list-sort" aria-label="${esc(t("common.sortBy"))}">${sortedOnColumn ? "" : `<option value="" selected>${esc(t("common.sortBy"))}</option>`}${R.columns.map((c) => ["asc", "desc"].map((d) => `<option value="${esc(c.f)}:${d}" ${st.sort === c.f && st.dir === d ? "selected" : ""}>${esc(t(d === "asc" ? "common.sortAsc" : "common.sortDesc", { c: t(c.l) }))}</option>`).join("")).join("")}</select>`;
       const filters = (R.filters || []).map((f) => `<select data-filter="${f.f}" aria-label="${esc(t(f.l))}" style="width:auto">
-          <option value="">${esc(t(f.l))}: ${esc(t("common.all"))}</option>
+          <option value="">${esc(t("common.filterAll", { f: t(f.l) }))}</option>
           ${optionsOf(f).map(([v, l]) => `<option value="${esc(v)}" ${st.filters[f.f] === v ? "selected" : ""}>${esc(f.raw || !f.options ? l : t(l))}</option>`).join("")}
         </select>`).join("");
       // R.listActions: buttons of the list (e.g. add the standard conversions), next to "New"

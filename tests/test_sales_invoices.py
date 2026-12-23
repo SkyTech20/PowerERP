@@ -1,5 +1,7 @@
 """Sales API (V3): draft invoices priced for the customer, with the taxes of the place of delivery."""
 
+from conftest import demo_data
+
 DAY = "2026-11-23"
 DEMO = 3  # draft invoices of the demo data (data/sales.json)
 
@@ -138,10 +140,10 @@ def test_list_delete_and_references(client):
     assert client.delete("/api/customers/HOTEL-LAURIER").status_code == 200
 
 
-def test_reset_restarts_the_numbering(client, admin):
+def test_reset_restarts_the_numbering(app, client):
     new(client)
     new(client)
-    admin.post("/api/reset")
+    demo_data(app)
     assert client.get("/api/sales-invoices").get_json()["total"] == DEMO
     assert new(client)["iNo"] == DEMO + 1
 

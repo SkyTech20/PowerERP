@@ -2,7 +2,7 @@
 
 import threading
 
-from conftest import API_KEY
+from conftest import API_KEY, demo_data
 from sqlalchemy import text
 
 from powererp import database
@@ -30,7 +30,7 @@ def test_balance_table_follows_the_movements(client):
     assert float(total[0][0]) == before + 5
 
 
-def test_balances_match_a_replay_of_the_ledger(client, admin):
+def test_balances_match_a_replay_of_the_ledger(app, client):
     """The running balances equal the balances recalculated from every movement."""
     client.post(
         "/api/stock-movements",
@@ -40,7 +40,7 @@ def test_balances_match_a_replay_of_the_ledger(client, admin):
         "SELECT lower(product), lower(warehouse), lower(location), lower(lot), lower(serial), qty FROM stock_balances"
     )
     running = {r[:5]: float(r[5]) for r in rows}
-    admin.post("/api/reset")  # reset rebuilds the balances from the seed movements only
+    demo_data(app)  # reset rebuilds the balances from the seed movements only
     assert running  # balances exist
     rebuilt = {
         r[:5]: float(r[5])

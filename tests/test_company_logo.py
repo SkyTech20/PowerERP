@@ -5,6 +5,7 @@ import base64
 import io
 
 import pytest
+from conftest import clear_data
 from PIL import Image
 
 from powererp.core.errors import AppError
@@ -81,8 +82,8 @@ def test_upload_show_and_remove(app, admin):
     assert c.delete("/api/admin/company/logo").status_code == 403
 
 
-def test_logo_after_clear(admin):
-    admin.post("/api/clear")
+def test_logo_after_clear(app, admin):
+    clear_data(app)
     assert admin.put("/api/admin/company/logo", json={"cLogo": data_url()}).get_json()["lHasLogo"] is True
     assert admin.get("/api/company").get_json()["cName"] == ""  # set before the rest of the profile
 

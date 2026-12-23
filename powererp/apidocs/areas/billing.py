@@ -116,6 +116,19 @@ ACCOUNT_EX = {
     "branches": {"limit": 1, "used": 1},
     "users": 4,
     "subscriptions": 1,
+    "tiers": [
+        {
+            "companyId": 31,
+            "company": "Érablière Nord",
+            "planCode": "BUSINESS",
+            "planNameEn": "Business",
+            "planNameFr": "Opérations",
+            "kind": "trial",
+            "status": "trialing",
+            "endsAt": "2027-01-21T15:04:00Z",
+        }
+    ],
+    "platform": False,
     "purgeAfter": None,
 }
 SETTINGS_EX = {
@@ -426,7 +439,9 @@ def areas() -> list[Area]:
                 Op(
                     "GET /api/platform/accounts",
                     "List accounts",
-                    "The accounts by name, with their modules, branches used and allowed, users and live subscriptions.",
+                    "The accounts by name, with their modules, branches used and allowed, users and live 0038 "
+                    "subscriptions; `tiers`: the SaaS v2 plan of each company (a tier or a trial, `endsAt` for a "
+                    "trial); `platform`: the platform's own account (it holds an operator), not a client.",
                     params=(
                         P("q", "The accounts whose name contains this text."),
                         P("status", "Only this status.", enum=("active", "suspended", "closing", "closed")),

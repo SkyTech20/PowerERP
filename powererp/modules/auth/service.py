@@ -850,6 +850,8 @@ class UserService:
         raw, digest = new_token()
         s = self._s()
         account = self.repo.account(s, tenant.account_id()) or {"name": ""}
+        me = self.repo.by_username(s, self.username(), tenant.account_id()) if self.username() else None
+        inviter = (me.name if me is not None and me.name else "") or self.username()  # "Alice Tester", not "ui-a"
         out = self.mailer.prepare(
             "invite",
             row["email"],
@@ -857,7 +859,7 @@ class UserService:
             row["lang"],
             {
                 "name": row["name"],
-                "inviter": self.username(),
+                "inviter": inviter,
                 "account": account["name"],
                 "days": INVITE_DAYS,
                 "link": f"{self.links()}#invite={raw}",

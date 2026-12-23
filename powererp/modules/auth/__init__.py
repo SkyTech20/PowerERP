@@ -324,10 +324,12 @@ def _legal_gate() -> None:
     required policy is older than the one in effect gets 403 policy_acceptance_required (detail: [{policy,
     version}]) on every route but /api/auth/* (sign-in, me, sign-out, context, password, invite...), /api/health
     and the legal blueprint. The rest of the auth blueprint (users, roles, permissions) is gated like any route.
-    No version in effect: no gate."""
+    No version in effect: no gate. The platform operator is never gated (the policies are the clients' terms)."""
     user = g.get("_erp_user")
     if not user or request.blueprint == "legal" or _legal_open_path(request.path):
         return
+    if user.get("platform_role") == OPERATOR:
+        return  # the platform operator runs the service: the client terms are not theirs to accept
     legal = _optional("legal")
     pending = legal.pending(int(user["id"])) if legal is not None else []
     if pending:

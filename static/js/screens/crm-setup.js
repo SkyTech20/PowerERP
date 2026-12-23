@@ -11,6 +11,7 @@ import { canOn, planRoute } from "../routes.js";
 import { navGuard } from "../state.js";
 import { pageHead, tabsHtml } from "../views.js";
 import { API, crmErrorText, tOr } from "./crm-common.js";
+import { confirmDialog } from "./crm-dialog.js";
 
 const SCREEN = "crm.setup";
 export const FEATURE = "crm.advanced";
@@ -183,7 +184,7 @@ export function crmAutomationView(key) {
     return `${refused}<div class="card"><div class="card-head"><h2>${esc(t("crm.auto.web.title"))}</h2></div><div class="card-body">
       <p class="help">${esc(t("crm.auto.web.help"))}</p>
       <div class="form-grid">
-        <div class="field span-2">${check("web_enabled", "lEnabled", data.lEnabled, "crm.auto.web.lEnabled", ro)}</div>
+        <div class="field span-4">${check("web_enabled", "lEnabled", data.lEnabled, "crm.auto.web.lEnabled", ro)}</div>
         ${field("web_rate", "iRatePerHour", "crm.auto.web.iRatePerHour", `<input type="number" min="1" max="1000" id="web_rate" data-help-f="iRatePerHour" value="${esc(data.iRatePerHour)}"${dis}>`, 2, "crm.auto.web.iRatePerHour.help")}
         ${field("web_team", "cTeam", "crm.auto.web.cTeam", `<select id="web_team" data-help-f="cTeam"${dis}>${teamOptions(teams, data.cTeam)}</select>`, 2, "crm.auto.web.cTeam.help")}
         ${field("web_consent_fr", "cConsentFR", "crm.auto.web.cConsentFR", `<textarea id="web_consent_fr" rows="3" maxlength="1000" data-help-f="cConsentFR"${dis}>${esc(data.cConsentFR)}</textarea>`, 2)}
@@ -315,7 +316,7 @@ export function crmAutomationView(key) {
       });
       const token = $("#autoToken");
       if (token) token.addEventListener("click", async () => {
-        if (!confirm(t("crm.auto.web.newTokenConfirm"))) return;
+        if (!(await confirmDialog({ title: t("crm.confirm.title"), text: t("crm.auto.web.newTokenConfirm"), ok: t("crm.confirm.ok") }))) return;
         const out = await run(() => api(API + "settings/web-form/token", { method: "POST" }), "crm.auto.web.newTokenDone");
         if (out) { data = out; redraw("#autoToken"); }
       });

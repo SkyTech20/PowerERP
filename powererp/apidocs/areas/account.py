@@ -79,8 +79,16 @@ def areas() -> list[Area]:
                     "GET /api/public/config",
                     "Public configuration",
                     'What the public pages need: is the sign-up open, the Cloudflare Turnstile site key (`""`: no '
-                    "captcha), the languages.",
-                    response={"signup": True, "turnstileSiteKey": "", "langs": ["fr", "en"]},
+                    "captcha), the languages. `signupReady`: the terms and the privacy policy are in effect too "
+                    "(before the operator publishes them a sign-up answers 503 `policies_not_published`). `login`: "
+                    'what the sign-in asks, `"email"` in the online service, `"username"` on a single-client server.',
+                    response={
+                        "signup": True,
+                        "signupReady": True,
+                        "turnstileSiteKey": "",
+                        "langs": ["fr", "en"],
+                        "login": "email",
+                    },
                 ),
                 Op(
                     "POST /api/signup",
@@ -188,7 +196,9 @@ def areas() -> list[Area]:
                     "saved again). `company`: `{name, country: CA, province, timezone, currency, lang}`; `needs`: "
                     "`{industry, staffRange, needs: [...], firstObjective}`; `plan`: `{choice: free | trial | "
                     "subscribe | contact}` (recorded only: the plan picker does it); `first_session`: `{choice: clean "
-                    "| demo}` (demo loads the demo data in this company and marks the account as a demo; chosen once); "
+                    "| demo}` (demo loads the demo data in this company and marks the account as a demo; chosen once; only "
+                    "into a company with no business data yet, else 409 `demo_needs_empty_company`, and the company "
+                    "keeps its own name, address and tax numbers, decision 0044); "
                     "`maestro`: `{}`. Answers the state, as GET. Once the wizard is `done` (and for every company "
                     "made before the sign-up) every save answers 409 `invalid_status` (detail `done`); after the demo "
                     "first session the `company` step is closed (detail `first_session`). A signed-in person only "
@@ -202,6 +212,7 @@ def areas() -> list[Area]:
                         "409 step_not_reached/step",
                         "409 invalid_status",
                         "409 already_chosen/choice",
+                        "409 demo_needs_empty_company",
                         "422 required/needs",
                         "422 invalid_choice/needs",
                         "422 invalid_choice/province",

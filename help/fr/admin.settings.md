@@ -1,6 +1,8 @@
 # Paramètres système {#admin.settings}
 
-Le profil de l'entreprise imprimé sur les factures, les données de démonstration et l'entretien des données. Seul le rôle administrateur voit cet écran.
+Le profil de l'entreprise imprimé sur les factures et les autres documents. Seul le rôle administrateur voit cet écran.
+
+Une entreprise ne peut pas vider ses données ni recharger les données de démonstration ici : les données d'exemple se choisissent une seule fois, à la mise en route d'une nouvelle entreprise, et les sauvegardes sont faites par la plateforme PowerERP.
 
 **Où :** **Administration > Paramètres système**.
 
@@ -92,19 +94,3 @@ La même chose pour les clients anglophones.
 ### Numéros d'inscription aux taxes {#admin.settings.taxNumbers}
 
 Les numéros de TPS / TVH et de TVQ ne sont pas tapés ici. Ils viennent des codes de taxe dans **Administration > Taxes** (le numéro d'inscription de chaque taxe) et sont affichés ici seulement pour vérification.
-
-## Données de démonstration {#admin.settings.demo}
-
-### Jeu de données {#admin.settings.scenario}
-
-Les données de démonstration à charger :
-
-- *Produits de l'érable* (par défaut) : Érablière Démo inc., une usine de Saint-Georges (Beauce) qui achète le sirop d'érable en barils à trois érablières et fabrique du sirop en cannes et en bouteilles, du beurre d'érable, des bonbons d'érable et du sucre à la crème. Elle s'ouvre avec deux mois d'historique (octobre et novembre 2026) : ordres de fabrication faits et fermés, étapes des recettes enregistrées (Brix, températures de cuisson et de remplissage), factures reportées et une note de crédit, lots retenus et non-conformités. Chaque baril est un lot dont le lot du fournisseur est le numéro du baril du producteur et la date de récolte : **Production > Lots et traçabilité** suit une canne vendue jusqu'à son érablière, et **Rapports > Indicateurs de la chaîne d'approvisionnement** a une valeur pour chaque indicateur.
-- *SkyAI* (achats, sans production).
-- *Fabrication* (papier, boulangerie, métal).
-
-**↺ Réinitialiser les données** charge le jeu choisi, après une confirmation. Toutes les modifications faites depuis sont perdues. Le jeu choisi est conservé au redémarrage de l'ERP. Les rôles d'exemple SALES, PRODUCTION et WAREHOUSE sont remis comme dans la démo ; les rôles que vous avez créés ne sont pas touchés.
-
-## Vider toutes les données {#admin.settings.clear}
-
-**🗑 Vider toutes les données** supprime toutes les données, après une confirmation : comptes GL, centres de coûts, fournisseurs, produits, stock, bons de commande, réceptions, factures, production, clients et profil de l'entreprise. Les utilisateurs et les paramètres sont conservés ; les unités de mesure et leurs conversions générales reviennent à la liste standard (KG, G, LB, L, M, CM, UN, DZ, H...) : celles ajoutées à la main sont supprimées. **Réinitialiser les données** ramène la démo.

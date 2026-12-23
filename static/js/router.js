@@ -3,7 +3,7 @@ import { $, esc, t } from "./core.js";
 import { renderSidebar } from "./menu.js";
 import { RES } from "./registry.js";
 import { setContextChangedHandler, syncContext } from "./context.js";
-import { canOn, currentPath, lockedModuleOf, planRoute, redirectOf, routeOf } from "./routes.js";
+import { canOn, currentPath, lockedModuleOf, planRoute, platformRedirect, redirectOf, routeOf } from "./routes.js";
 import { accountView } from "./screens/account.js";
 import { activitiesView } from "./screens/activities.js";
 import { agentKeyActivityView, agentKeysView } from "./screens/agentkeys.js";
@@ -36,7 +36,8 @@ import { traceabilityView } from "./screens/traceability.js";
 import { roleFormView, rolesListView } from "./screens/roles.js";
 import { settingsView } from "./screens/settings.js";
 import {
-  can, hasContext, hasPlans, isAdmin, isPlatform, navGuard, navSeq, nextNav, noBranch, noPlan, setReturnTo, setView, user,
+  can, hasContext, hasPlans, isAdmin, isPlatform, isSaas, navGuard, navSeq, nextNav, noBranch, noPlan, platformShell, setReturnTo, setView,
+  user,
 } from "./state.js";
 import { listRoute, pageHead } from "./views.js";
 
@@ -81,17 +82,22 @@ export function resolve(path) {
   const [where, query] = path.split("?");
   const parts = where.split("/").filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(query || "");
+  // the operator's platform shell (UI report A-01): its home is the console; route() sends the client screens there
+  if (platformShell() && (!parts.length || parts[0] === "onboarding" || (parts[0] === "account" && parts[1] === "plan"))) return platformView("accounts", []);
   // no plan at all (decision 0038): only the account area; the home page is My plan
   if (!parts.length) return noPlan() && hasPlans() ? planView("") : noBranch() ? accountView() : dashboardView();
   if (parts[0] === "onboarding") return isAdmin() && onboardingStep() ? onboardingView(parts[1] || "") : dashboardView();
-  if (parts[0] === "account") return parts[1] === "plan" && hasPlans() ? planView(params.get("module") || "") : accountView();
+  if (parts[0] === "account") return parts[1] === "plan" && hasPlans() ? planView(params.get("module") || params.get("feature") || "") : accountView();
+  // the backups of the online service are the platform's (decision 0044): the operator's, under Platform
+  if (parts.join("/") === "platform/backups") return isPlatform() && isSaas() ? backupView() : dashboardView();
   if (parts[0] === "platform") return isPlatform() ? platformView(parts[1] || "", parts.slice(2)) : dashboardView();
   // companies (the list: the server's answer may be a page or a plain list) and the mail settings of a company
   if (parts.join("/") === "admin/companies") return hasContext() && RES.companies && canOn(RES.companies) ? companiesView() : dashboardView();
   if (parts.join("/") === "admin/branches") return hasContext() && RES.branches && canOn(RES.branches) ? branchesView() : dashboardView();
   if (parts.join("/") === "admin/mail") return hasContext() && isAdmin() ? mailView(params.get("company") || "") : dashboardView();
   if (parts[0] === "help") return helpView(parts[1] || "");
-  if (parts.join("/") === "admin/backups") return isAdmin() ? backupView() : dashboardView();
+  // a single-client server's administrator only: in SaaS a company administrator has no backup (the server answers 403)
+  if (parts.join("/") === "admin/backups") return isAdmin() && !isSaas() ? backupView() : dashboardView();
   if (parts.join("/") === "admin/audit") return isAdmin() ? auditView() : dashboardView();
   if (parts.join("/") === "admin/privacy") return isAdmin() ? privacyView() : dashboardView();
   if (parts[0] === "admin" && parts[1] === "agent-keys") {
@@ -155,6 +161,8 @@ export async function route() {
   if (locked) history.replaceState(null, "", "#" + planRoute(locked));
   const wizard = onboardingRedirect(currentPath()); // a new company: its onboarding first
   if (wizard) history.replaceState(null, "", "#" + wizard);
+  const console_ = platformRedirect(currentPath()); // the operator: the platform screens, never a client one
+  if (console_) history.replaceState(null, "", "#" + console_);
   renderSidebar();
   const v = resolve(currentPath());
   setReturnTo(null); // formView (synchronous, inside resolve) has taken it already: it never outlives one navigation

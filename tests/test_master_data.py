@@ -1,5 +1,7 @@
 """GL accounts, cost centers, suppliers, lookups and list behaviour (search, filter, sort, pages)."""
 
+from conftest import clear_data, demo_data
+
 
 def test_gl_crud(client):
     r = client.post("/api/gl-accounts", json={"cCode": "9999", "cDesc": "Test"})
@@ -88,14 +90,14 @@ def test_summary(client):
     assert s["suppliers"] > 0 and s["purchaseOrders"] > 0 and s["receptions"] > 0
 
 
-def test_reset_and_clear(client, admin):
+def test_reset_and_clear(app, client):
     # a supplier nothing uses (LUMPRO has products and POs: its delete is refused, decision M11 of the review)
     assert client.delete("/api/suppliers/LUMPRO").status_code == 409
     client.delete("/api/suppliers/TELBOR")
     assert client.get("/api/suppliers/TELBOR").status_code == 404
-    admin.post("/api/reset")
+    demo_data(app)
     assert client.get("/api/suppliers/TELBOR").status_code == 200
 
-    admin.post("/api/clear")
+    clear_data(app)
     s = client.get("/api/summary").get_json()
     assert s["suppliers"] == 0 and s["purchaseOrders"] == 0 and s["invoices"] == 0

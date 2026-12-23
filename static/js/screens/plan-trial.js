@@ -5,6 +5,7 @@
    wave 6) gets Start trial and the seat choice; the others see who the owner is. A single-client server answers {}:
    nothing is drawn. */
 import { $, $$, api, esc, t, toast } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { icon } from "../icons.js";
 import { isAdmin } from "../state.js";
 
@@ -44,6 +45,11 @@ export function ownerText(st) {
   return name ? t("trial.ownerIs", { name }) : "";
 }
 
+// The plan the trial gives, named as the server names it in the user's language (GET /api/account/trial `trialPlan`;
+// the catalog's names: Business / Opérations, decision 0040), and its days
+export const trialPlanName = (st) => (st && st.trialPlan && (st.trialPlan.name || st.trialPlan.code)) || t("trial.defaultPlan");
+export const trialDays = (st) => (st && st.trialPlan && Number(st.trialPlan.days)) || 30;
+
 // "2 / 10 seats", "4 / unlimited"
 export function seatText(seats) {
   if (!seats) return "";
@@ -66,8 +72,8 @@ function planCard(st, fmtDay) {
   const owner = ownerText(st);
   const start = st.trialAvailable
     ? isOwner(st)
-      ? `<p class="help">${esc(t("trial.offer"))}</p><button type="button" class="btn primary" id="trialStart">${icon("star", 16)} ${esc(t("trial.start"))}</button>`
-      : `<p class="help">${esc(owner ? t("trial.offerOwnerOnly", { name: st.owner.name }) : t("trial.offerAdminOnly"))}</p>`
+      ? `<p class="help">${esc(t("trial.offer", { plan: trialPlanName(st), n: trialDays(st) }))}</p><button type="button" class="btn primary" id="trialStart">${icon("star", 16)} ${esc(t("trial.start"))}</button>`
+      : `<p class="help">${esc(owner ? t("trial.offerOwnerOnly", { name: st.owner.name, plan: trialPlanName(st), n: trialDays(st) }) : t("trial.offerAdminOnly", { plan: trialPlanName(st), n: trialDays(st) }))}</p>`
     : "";
   return `<div class="card" id="trialCard"><div class="card-head"><h2>${esc(t("trial.title"))}</h2></div><div class="card-body">
     <p><b>${esc(st.planName || st.plan)}</b> ${badge}</p>
@@ -109,7 +115,8 @@ export function trialCards(st, fmtDay) {
 export function bindTrial(st, reload, live) {
   const start = $("#trialStart");
   if (start) start.addEventListener("click", async () => {
-    if (!confirm(t("trial.startSure"))) return;
+    const ok = await confirmDialog({ title: t("trial.start"), text: t("trial.startSure", { plan: trialPlanName(st), n: trialDays(st) }), ok: t("trial.start") });
+    if (!ok || !live()) return;
     start.disabled = true;
     try {
       await api("account/trial", { method: "POST", body: {} });

@@ -14,6 +14,9 @@
     "qt.stale": "Cette soumission a été modifiée par quelqu'un d'autre depuis son ouverture. Rechargez-la pour voir ses changements (vos saisies non enregistrées seront perdues).",
     "qt.held": "Retenue : un escompte dépasse {pct} %. Soumettez-la pour approbation; un gestionnaire doit l'approuver avant l'envoi.",
     "qt.deleteAsk": "Supprimer la soumission {n}? Son numéro reste utilisé.",
+    "qt.deleteTitle": "Supprimer la soumission {n}",
+    "qt.colon": "\u00a0:",
+    "qt.addr.main": "Adresse principale du client",
     "qt.reviseAsk": "Créer la révision R{next}? La révision R{n} sera remplacée et ses liens d'acceptation désactivés; son PDF reste disponible.",
     "qt.views.text": "La vue garde les filtres et le tri de la liste.",
     // list
@@ -212,6 +215,9 @@
     "qt.stale": "This quote was changed by someone else since you opened it. Reload it to see their changes (what you typed and did not save is lost).",
     "qt.held": "Held: a discount is above {pct}%. Submit it for approval; a manager must approve it before it is sent.",
     "qt.deleteAsk": "Delete quote {n}? Its number stays used.",
+    "qt.deleteTitle": "Delete quote {n}",
+    "qt.colon": ":",
+    "qt.addr.main": "Customer's main address",
     "qt.reviseAsk": "Create revision R{next}? Revision R{n} will be superseded and its acceptance links disabled; its PDF stays available.",
     "qt.views.text": "The view keeps the filters and the sort of the list.",
     // list

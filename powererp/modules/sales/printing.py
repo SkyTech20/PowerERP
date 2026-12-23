@@ -25,6 +25,8 @@ from typing import Any
 from powererp.core import pdf
 from powererp.core.values import number, round_half_up, text, unit_cost
 
+from . import calc
+
 Row = dict[str, Any]
 
 TEXTS: dict[str, dict[str, str]] = {
@@ -155,7 +157,6 @@ def context(
 ) -> Row:
     """Everything the template prints, already formatted in the language."""
     lang = lang if lang in TEXTS else "fr"
-    desc = "cDescEN" if lang == "en" else "cDescFR"
     by_line: dict[int, list[str]] = {}
     tx = TEXTS[lang]
     for a in inv.get("allocations", []):
@@ -189,7 +190,7 @@ def context(
         code = tax_codes.get(t["cTaxCode"].upper(), {})
         taxes.append(
             {
-                "label": code.get(desc) or t["cTaxCode"],
+                "label": calc.tax_label(t["cTaxCode"], lang, code),  # FR "TPS" / EN "GST" (B-08)
                 "code": t["cTaxCode"],
                 "rate": decimal(t["dRate"], lang),
                 "number": code.get("cRegistrationNo", ""),
@@ -282,7 +283,8 @@ def pdf_context(inv: Row, ctx: Row) -> Row:
             "subTotal": amount(inv.get("dSubTotal", 0)),
             "discountTotal": amount(inv["dDiscountTotal"]) if number(inv.get("dDiscountTotal")) else "",
             "taxes": [
-                {**x, "base": amount(t.get("dBase", 0)), "tax": amount(t.get("dTax", 0))}
+                # the tax by its name in the language only (B-08: "GST 5 %", never "GST (TPS)" in English)
+                {**x, "code": x["label"], "base": amount(t.get("dBase", 0)), "tax": amount(t.get("dTax", 0))}
                 for x, t in zip(ctx["taxes"], inv.get("taxes", []), strict=False)
             ],
             "taxTotal": amount(tax_total),

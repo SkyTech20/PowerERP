@@ -148,3 +148,28 @@ def document_totals(
         taxes=taxes,
         bases=bases,
     )
+
+
+# the short name of a Canadian sales tax on a document, (French, English): "TPS" / "GST", "TVQ" / "QST" ...
+SHORT_TAX_NAMES = {"gst": ("TPS", "GST"), "hst": ("TVH", "HST"), "qst": ("TVQ", "QST"), "pst": ("TVP", "PST")}
+_TAX_CODE_KINDS = {"TPS": "gst", "GST": "gst", "TVH": "hst", "HST": "hst", "TVQ": "qst", "QST": "qst"}
+_TAX_CODE_KINDS.update({"TVP": "pst", "PST": "pst"})
+
+
+def tax_label(code: Any, lang: str, row: Mapping[str, Any] | None = None) -> str:
+    """The name of a tax on a document in its language (fr / en): a known Canadian tax by its short name (FR "TPS" /
+    "TVQ", EN "GST" / "QST"), from its code (TPS, GST, TVQ, QST, TVH, HST, TVP, PST) or the tax code's kind (gst,
+    hst; pst in Quebec is the QST); any other tax by its description in the language (cDescEN / cDescFR), else
+    its code. row: the tax code's row (cKind, cJurisdiction, cDescFR, cDescEN) when known."""
+    c = str(code or "").strip()
+    r = row or {}
+    kind = _TAX_CODE_KINDS.get(c.upper(), "")
+    if not kind:
+        kind = str(r.get("cKind") or "").lower()
+        if kind == "pst" and str(r.get("cJurisdiction") or "").upper() == "QC":
+            kind = "qst"
+    en = lang == "en"
+    if kind in SHORT_TAX_NAMES:
+        return SHORT_TAX_NAMES[kind][1 if en else 0]
+    desc = (r.get("cDescEN") if en else "") or r.get("cDescFR") or ""
+    return str(desc).strip() or c

@@ -106,11 +106,13 @@
         </div>
         <div class="field"><label for="loginUser" data-i18n="auth.username"></label><input type="text" id="loginUser" autocomplete="username" autofocus></div>
         <div class="field"><label for="loginPass" data-i18n="auth.password"></label><input type="password" id="loginPass" autocomplete="current-password"></div>
+        <p class="login-forgot" id="loginForgot" hidden><a href="reset-password" data-i18n="auth.forgot"></a></p>
         <div class="login-error" id="loginError" hidden></div>
         <button type="submit" class="btn primary login-submit" data-i18n="auth.signIn"></button>
         <p class="login-signup" id="loginSignup" hidden><span data-i18n="auth.noAccount"></span> <a href="signup" data-i18n="auth.createAccount"></a></p>
       </form>
-      <p class="login-foot"><span data-i18n="app.tagline"></span> · © 2026 SkyTNT</p>
+      <p class="login-foot"><span class="login-tagline" data-i18n="app.tagline"></span> · © 2026 SkyTNT<span id="loginLegal" hidden>
+        · <a href="legal/terms" data-i18n="legal.terms"></a> · <a href="legal/privacy" data-i18n="legal.privacy"></a></span></p>
     </section>
   </div>
 

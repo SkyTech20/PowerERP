@@ -3,6 +3,7 @@
    role can start from a preset of decision 0041 §12.2 (sales rep, manager, finance, marketing, owner: GET
    /api/v1/roles/presets) or from another role. */
 import { $, $$, api, enc, esc, fmtDateTime, lang, t, toast } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { actionsOf, byScreen, levelOf, levelsOf, moduleSummary, toPermissions, toggleAction } from "../access.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
@@ -231,7 +232,11 @@ export function roleFormView(code) {
         this.keep(); role.cCopyFrom = copy.value;
         if (copy.value) role.cPreset = ""; // a preset or a role, not both (the server refuses both)
         if (copy.value) {
-          try { map = byScreen((await api("roles/" + enc(copy.value))).permissions); } catch (err) { toast(errText(err), "error"); }
+          try {
+            const from = await api("roles/" + enc(copy.value));
+            map = byScreen(from.permissions);
+            if (from.cRecordScope) role.cRecordScope = from.cRecordScope; // the records it sees too (UI report A-20)
+          } catch (err) { toast(errText(err), "error"); }
         }
         this.render();
       });
@@ -254,7 +259,8 @@ export function roleFormView(code) {
       const del = $("#rlDelete");
       if (del) del.addEventListener("click", async () => {
         if (busy) return;
-        if (!confirm(t("rl.confirmDelete", { role: role.cCode }))) return;
+        if (!(await confirmDialog({ title: t("common.delete"), text: t("rl.confirmDelete", { role: role.cCode }), ok: t("common.delete"), danger: true }))) return;
+        if (busy) return; // a second click while the dialog was open
         setBusy(true);
         try {
           await api("roles/" + enc(role.cCode), { method: "DELETE" });

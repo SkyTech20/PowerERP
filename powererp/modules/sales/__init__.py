@@ -208,6 +208,10 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     lookups = c.get("lookups")
     lookups.register("customers", customers.lookup)  # the caller's record scope
     lookups.register("customer_terms", customers.terms_lookup)
+    # the company's payment terms in the user's language (the quote editor's select, wave 8 B-11)
+    lookups.register(
+        "payment_terms", label_lookup(c.get("payment_terms"), DESC_FR, DESC_EN, keep=lambda r: r.get("lActive", True))
+    )
     lookups.register("customer_addresses", lambda args: customers.addresses_lookup(args.get("customer", "")))
     lookups.register(
         "sellable_products",

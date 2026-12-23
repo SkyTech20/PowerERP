@@ -3,7 +3,7 @@ PowerERP test setup.
 
 The app is imported once per test session, on a new PostgreSQL test database (a copy of the
 run's template, migrated once per run) and the fictitious demo dataset (data/demo/). Every test starts from the original demo data, so
-tests do not depend on each other: the demo is loaded once (POST /api/reset) and copied to
+tests do not depend on each other: the demo is loaded once (demo_data below) and copied to
 the schema test_snapshot; before each test the tables are emptied and filled again from that
 copy (a few SQL statements instead of reloading the demo through the ERP, which took most of
 the time of the suite).
@@ -403,11 +403,32 @@ class DemoSnapshot:
             con.exec_driver_sql(self.restore_sql)
 
 
+def demo_data(app, scenario=""):
+    """Load the demo data again in the default company, of another scenario when one is given (DataLifecycle.reset,
+    in one transaction). The routes POST /api/reset and POST /api/clear are gone (decision 0044): the tests call the
+    life cycle of the app's container. Returns the scenario loaded."""
+    from powererp import database
+    from powererp.container import container_of
+
+    lifecycle = container_of(app).get("lifecycle")
+    with database.unit_of_work():
+        lifecycle.reset(scenario)
+    return lifecycle.scenario
+
+
+def clear_data(app):
+    """Empty the business tables of the default company (DataLifecycle.clear; the units of measure go back to the
+    standard list, decision 0020): what POST /api/clear did before decision 0044."""
+    from powererp import database
+    from powererp.container import container_of
+
+    with database.unit_of_work():
+        container_of(app).get("lifecycle").clear()
+
+
 @pytest.fixture(scope="session")
 def demo_snapshot(app):
-    c = app.test_client()  # /api/reset is for a logged-in administrator (the API key is refused there)
-    assert c.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD}).status_code == 200
-    assert c.post("/api/reset").status_code == 200
+    demo_data(app)
     snap = DemoSnapshot(TEST_DATABASE_URL)
     snap.take()
     yield snap

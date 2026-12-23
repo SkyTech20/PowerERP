@@ -485,3 +485,84 @@ test("layout: the Save bar is the last block of the editor, after every card", a
   // the form fields sit on the 4-column grid: spans 1, 2 or 4 only
   for (const m of html.matchAll(/class="field ([^"]*)"/g)) assert.match(m[1].trim() || "span-1", /^(span-1|span-2|span-4)?\s*(invalid)?$/);
 });
+
+// ------------------------------------------------------------------ wave 8 (UI report B)
+const coreQ = await load("core.js");
+const ST = await load("stamp.js");
+const inLang = async (l, fn) => { const was = coreQ.lang; coreQ.setLangValue(l); try { return await fn(); } finally { coreQ.setLangValue(was); } };
+
+test("B-08: the taxes are named and their rates written in the UI's language", async () => {
+  const m = Q.modelOf({ ...QUOTE, revision: { ...QUOTE.revision, taxes: [{ cTaxCode: "TPS", cLabelFR: "TPS", cLabelEN: "GST", dRate: "5", dTax: "54.00" }, { cTaxCode: "TVQ", dRate: "9.975", dTax: "107.73" }] } });
+  const en = Q.totalsHtml(m);
+  assert.match(en, /GST 5 %<\/td>/);
+  assert.match(en, /QST 9\.975 %<\/td>/, "no label from the server: the short name of its code");
+  assert.doesNotMatch(en, /TPS|TVQ/);
+  await inLang("fr", () => {
+    const fr = Q.totalsHtml(m);
+    assert.match(fr, /TPS 5\u00a0%<\/td>/);
+    assert.match(fr, /TVQ 9,975\u00a0%<\/td>/);
+    assert.doesNotMatch(fr, /GST|QST/);
+  });
+  assert.equal(Q.taxName({ code: "ECO", label: "Eco fee" }), "Eco fee");
+  assert.equal(Q.rateText("abc"), "abc");
+});
+
+test("B-06: one formatter for every date-time, in the company's wall clock whatever the offset", async () => {
+  const at = "2026-12-23T06:18:00-05:00";
+  const en = ST.fmtStamp(at);
+  assert.match(en, /2026-12-23/);
+  assert.match(en, /6:18/);
+  assert.equal(ST.fmtStamp("2026-12-23T06:18:00+09:00"), en, "never moved to another zone");
+  assert.equal(ST.fmtStamp(""), "—");
+  assert.equal(ST.fmtStamp("not a date"), "not a date");
+  assert.equal(ST.fmtStamp("2026-12-23"), "2026-12-23");
+  await inLang("fr", () => assert.match(ST.fmtStamp(at), /06\sh\s18/));
+  // the quote's events and the approval show it the same way
+  assert.ok(Q.eventsHtml([{ cKind: "sent", dAt: at, cActor: "x" }]).includes(en));
+  assert.ok(Q.approvalHtml({ revision: { cApprovalStatus: "approved", cApprovedBy: "boss", dApproved: at } }).includes(en));
+});
+
+test("B-12: the list filter and the header write the colon of the UI's language", async () => {
+  assert.equal(Q.colon(), ":");
+  await inLang("fr", () => assert.equal(Q.colon(), "\u00a0:"));
+  await openEditor(REP);
+  assert.match(el("#view").innerHTML, /Salesperson: <b>mbenali<\/b>/);
+});
+
+test("B-15: an empty line is left out at the save instead of refusing the quote", async () => {
+  assert.equal(Q.isBlankLine(Q.newLine()), true);
+  assert.equal(Q.isBlankLine(Q.newLine("section")), true);
+  assert.equal(Q.isBlankLine({ ...Q.newLine(), cProduct: "P1" }), false);
+  assert.equal(Q.isBlankLine({ ...Q.newLine(), dQty: "3" }), false, "a quantity typed: kept, the server says what is missing");
+  assert.equal(Q.isBlankLine({ ...Q.newLine("note"), cDescription: "Fragile" }), false);
+  const v = await openEditor(REP, (url, method) => (method === "PUT" ? { status: 200, data: { ...QUOTE, iVersion: 4 } } : null));
+  v.state().m.lines.unshift(Q.newLine());
+  v.state().m.lines.push(Q.newLine());
+  sent.length = 0;
+  await v.save();
+  const put = callsTo(/api\/v1\/quotes\/7$/, "PUT")[0];
+  assert.equal(put.body.lines.length, 1);
+  assert.equal(put.body.lines[0].cProduct, "P100");
+});
+
+test("B-11: the payment terms of the select: the company's first, each code once, the quote's own code selected", () => {
+  const rows = Q.termRows([{ code: "N30", label: "Net 30 days" }, { code: "DUE", label: "Due on receipt" }, { code: "n30", label: "net 30 jours" }, { code: "X9", label: "Special" }], "n30");
+  assert.deepEqual(rows.map((r) => [r.code, r.label]), [["n30", "Net 30 days"], ["DUE", "Due on receipt"], ["X9", "Special"]]);
+});
+
+test("B-14: Revise and Delete ask in the app's dialog, never the browser's confirm()", async () => {
+  const native = globalThis.confirm, nativeW = window.confirm;
+  globalThis.confirm = window.confirm = () => { throw new Error("native confirm"); };
+  try {
+    const v = await openEditor(REP, null, { ...QUOTE, cStatus: "sent", revision: { ...QUOTE.revision, cStatus: "sent" } });
+    sent.length = 0;
+    const running = v.action("revise");
+    await tick();
+    assert.equal(callsTo(/revise$/, "POST").length, 0, "nothing sent before the answer");
+    await el("form").on.submit({ preventDefault() {} });
+    await running;
+    assert.equal(callsTo(/revise$/, "POST").length, 1);
+  } finally {
+    globalThis.confirm = native; window.confirm = nativeW;
+  }
+});

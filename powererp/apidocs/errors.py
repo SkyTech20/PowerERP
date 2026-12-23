@@ -221,6 +221,10 @@ ERRORS: dict[str, tuple[int, str]] = {
     ),
     "step_not_reached": (409, "The onboarding has not reached this step yet (`detail`: the current step)."),
     "already_chosen": (409, "The first session was chosen already (`detail`: the choice made); it is chosen once."),
+    "demo_needs_empty_company": (
+        409,
+        "The demo data goes only into a company that holds no business data yet (decision 0044): nothing was loaded.",
+    ),
     "expired": (410, "The file is no longer kept (an export is kept 7 days): export again."),
     "mail_failed": (400, "The mail server refused the e-mail or could not be reached (`detail`: its answer)."),
     "already_revoked": (409, "The Agent Key is already revoked."),

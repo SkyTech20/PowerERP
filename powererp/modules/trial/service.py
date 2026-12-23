@@ -511,7 +511,8 @@ class TrialService:
         notice, its runs), the read / export mode after it and the seats ({} on a single-client server). members:
         the seats with the list of the members (the account administrators); else only their counts. `owner`
         ({userId, name}) and `isOwner` (the caller `user_id` is the owner): My plan shows Start trial and the seat
-        choice to the owner only, and who the owner is to the others."""
+        choice to the owner only, and who the owner is to the others. `trialPlan` ({code, name, days}): the plan the
+        trial gives (null without one in the catalog)."""
         if not self.saas():
             return {}
         owner_id = self.repo.owner_id(account_id)
@@ -520,18 +521,32 @@ class TrialService:
         trial = self.repo.trial(company_id)
         plan = live["plan_code"] if live is not None else ((self.repo.free_plan() or {}).get("code") or "FREE")
         free = live is None or (live["kind"] == "tier" and live["tier_rank"] == 0)
-        available = (
-            trial is None
-            and free
-            and not self.repo.open_checkout(company_id, now)
-            and self.repo.trial_plan() is not None
-        )
+        offer = self.repo.trial_plan()
+        available = trial is None and free and not self.repo.open_checkout(company_id, now) and offer is not None
         out: Row = {
             "plan": plan,
             "planName": self._plan_name(live, lang) if live is not None else plan,
             "kind": live["kind"] if live is not None else "tier",
             "status": live["status"] if live is not None else "active",
             "trialAvailable": available,
+            # the plan the trial gives, named in the caller's language (the offer and its confirmation name it)
+            "trialPlan": (
+                {
+                    "code": offer["code"],
+                    "name": self._plan_name(
+                        {
+                            **offer,
+                            "plan_code": offer["code"],
+                            "plan_name_en": offer["name_en"],
+                            "plan_name_fr": offer["name_fr"],
+                        },
+                        lang,
+                    ),
+                    "days": int(offer["trial_days"]),
+                }
+                if offer is not None
+                else None
+            ),
             "trial": None,
             "readOnlyReason": None,
             "readOnlyUntil": None,

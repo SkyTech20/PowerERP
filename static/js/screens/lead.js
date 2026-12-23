@@ -12,18 +12,19 @@
      GET .../duplicates; hidden when the route answers nothing or an error).
    - Wave 7 task D: "Create quote" on an open opportunity (POST /api/v1/quotes, then the quote editor) and the quotes of
      the opportunity in the related panel (GET .../quotes; hidden on 404 / 403): crm-quotes.js. */
-import { $, $$, CURRENCIES, api, enc, esc, fmtDateTime, t, toast } from "../core.js";
+import { $, $$, CURRENCIES, api, enc, esc, t, toast } from "../core.js";
+import { fmtStamp } from "../stamp.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { lookupOptions, lookupRows } from "../lookups.js";
 import { can, navGuard, user } from "../state.js";
 import { pageHead } from "../views.js";
 import {
-  ACTIVITIES, API, CONSENTS, LEAD_ROUTE, PIPELINE, PRIORITIES, changeText, crmErrorText, descOf, isMineOverdue,
+  ACTIVITIES, API, CONSENTS, LEAD_ROUTE, PIPELINE, PRIORITIES, changeText, colon, crmErrorText, descOf, isMineOverdue,
   leadActions, leadPayload, leadProblems, localDateTime, lookupLabel, messageText, moveCheck, moveRefusalText,
   stateBadge, statusBadgeCrm, typeLabel,
 } from "./crm-common.js";
-import { formDialog } from "./crm-dialog.js";
+import { confirmDialog, formDialog } from "./crm-dialog.js";
 import { QUOTES, canCreateQuote, createQuote, loadQuotes as fetchQuotes, quotesBlockHtml } from "./crm-quotes.js";
 import { duplicateItems, duplicatesHtml, historyItemHtml, relatedHtml, scoreBadge } from "./crm-views.js";
 
@@ -123,7 +124,7 @@ export function leadView(no, params) {
         + btn("convert", "", "arrow-right") + btn("win", "primary", "check") + btn("lose", "danger", "x") + btn("restore", "", "rotate") + btn("delete", "danger", "trash"));
       const state = isNew ? "" : `<div class="crm-state">${statusBadgeCrm(saved.cStatus)}${saved.lActive ? "" : ` <span class="badge off">${esc(t("crm.list.archivedOne"))}</span>`}
         ${saved.cStatus === "lost" ? `<span class="muted">${esc(t("crm.lead.lostBecause", { r: lookupLabel(lk.crm_lost_reasons, saved.cLostReason) }))}${saved.cCloseNote ? " — " + esc(saved.cCloseNote) : ""}</span>` : ""}
-        ${saved.cStatus !== "open" && saved.dClosed ? `<span class="muted">${esc(t("crm.lead.closedOn", { d: fmtDateTime(saved.dClosed), u: saved.cClosedBy || "" }))}</span>` : ""}
+        ${saved.cStatus !== "open" && saved.dClosed ? `<span class="muted">${esc(t("crm.lead.closedOn", { d: fmtStamp(saved.dClosed), u: saved.cClosedBy || "" }))}</span>` : ""}
         ${saved.iWonOrder ? `<span class="muted">${esc(t("crm.lead.wonByOrder"))}</span>` : ""}${scoreBadge(saved)}${duplicatesHtml(dups)}</div>`;
       $("#view").innerHTML = head + state + this.stageBar() + `<div class="crm-layout">
         <div class="crm-main">${this.formHtml(ro)}</div>
@@ -149,7 +150,7 @@ export function leadView(no, params) {
       const lab = (f, req) => `<label for="f_${f}">${esc(t("crm.lead." + f))}${req ? ' <span class="req" aria-hidden="true">*</span>' : ""}</label>`;
       const text = (f, { span = 1, req = false, type = "text", mode = "" } = {}) => `<div class="field ${span === 2 ? "span-2" : span === 4 ? "span-4" : ""}">${lab(f, req)}
         <input type="${type}" id="f_${f}" data-f="${f}" value="${esc(m[f] ?? "")}" ${mode ? `inputmode="${mode}"` : ""} ${req ? 'aria-required="true"' : ""} ${ro ? "readonly" : ""} ${aria(f)} autocomplete="off">${err(f)}</div>`;
-      const select = (f, options, { span = 1, help = "" } = {}) => `<div class="field ${span === 2 ? "span-2" : ""}">${lab(f)}
+      const select = (f, options, { span = 1, help = "" } = {}) => `<div class="field ${span === 2 ? "span-2" : span === 4 ? "span-4" : ""}">${lab(f)}
         <select id="f_${f}" data-f="${f}" ${ro ? "disabled" : ""} ${aria(f)}>${options}</select>${help ? `<span class="help">${esc(help)}</span>` : ""}${err(f)}</div>`;
       const plain = (values, prefix, cur) => values.map((v) => `<option value="${esc(v)}" ${String(v) === String(cur) ? "selected" : ""}>${esc(t(prefix + v))}</option>`).join("");
       const lookup = (f, kind, opts = {}) => select(f, lookupOptions(lk[kind] || [], m[f]), opts);
@@ -165,8 +166,8 @@ export function leadView(no, params) {
       const stageField = m.cType === "opportunity" && isNew ? select("cStage", `<option value=""></option>${stageOpts}`, { help: stages.length ? "" : t("crm.lead.noStages") }) : "";
       return `<form id="crmLeadForm" novalidate>
         ${formError ? `<div class="alert error" role="alert" id="crmFormError">${esc(formError)}</div>` : ""}
-        ${section("general", `${text("cName", { span: 2, req: true })}${typeField}${select("cPriority", PRIORITIES.map((p) => `<option value="${p}" ${p === String(m.cPriority) ? "selected" : ""}>${esc(t("crm.priority.n", { n: p }))}</option>`).join(""))}
-          ${lookup("cTeam", "crm_teams")}${stageField}${text("cSalesperson")}${tags}`)}
+        ${section("general", `${text("cName", { span: 2, req: true })}${typeField}${select("cPriority", PRIORITIES.map((p) => `<option value="${p}" ${p === String(m.cPriority) ? "selected" : ""}>${esc(t("crm.priority.n", { n: p }))}</option>`).join(""), { span: typeField ? 1 : 2 })}
+          ${lookup("cTeam", "crm_teams", { span: stageField ? 1 : 2 })}${stageField}${text("cSalesperson", { span: 2 })}${tags}`)}
         ${section("customer", `${(lk.customers || []).length ? lookup("cCustomer", "customers", { span: 2, help: t("crm.lead.cCustomer.help") }) : text("cCustomer", { span: 2 })}${text("cPartnerName", { span: 2 })}
           ${text("cContactName")}${text("cTitle")}${text("cFunction")}${select("cLang", plain(LANGS, "crm.lang.", m.cLang))}
           ${text("cEmail", { type: "email", span: 2 })}${text("cPhone", { type: "tel" })}${text("cMobile", { type: "tel" })}
@@ -178,7 +179,7 @@ export function leadView(no, params) {
           ${text("dExpectedClose", { type: "date" })}`)}
         ${section("source", `${lookup("cSource", "utm_sources")}${lookup("cMedium", "utm_mediums")}${lookup("cCampaign", "utm_campaigns")}${text("cReferredBy")}`)}
         ${section("consent", `${select("cConsent", plain(CONSENTS, "crm.consent.", m.cConsent), { help: t("crm.lead.cConsent.help") })}${text("dConsentDate", { type: "date" })}
-          <div class="field"><span class="field-label-gap" aria-hidden="true">&nbsp;</span><label class="check"><input type="checkbox" id="f_lOptOut" data-f="lOptOut" ${m.lOptOut ? "checked" : ""} ${ro ? "disabled" : ""}> ${esc(t("crm.lead.lOptOut"))}</label></div>`)}
+          <div class="field span-2"><span class="field-label-gap" aria-hidden="true">&nbsp;</span><label class="check"><input type="checkbox" id="f_lOptOut" data-f="lOptOut" ${m.lOptOut ? "checked" : ""} ${ro ? "disabled" : ""}> ${esc(t("crm.lead.lOptOut"))}</label></div>`)}
         ${section("notes", `<div class="field span-4">${lab("cNotes")}<textarea id="f_cNotes" data-f="cNotes" rows="4" ${ro ? "readonly" : ""}>${esc(m.cNotes || "")}</textarea></div>`)}
         ${ro ? "" : `<div class="form-bar"><span class="form-bar-gap"></span><a class="btn" href="#${LEAD_ROUTE}">${esc(t("common.cancel"))}</a>
           <button type="submit" class="btn primary" id="crmSave" ${busy ? "disabled" : ""}>${esc(t("common.save"))}</button></div>`}
@@ -209,7 +210,7 @@ export function leadView(no, params) {
         const edit = can(ACTIVITIES, "edit");
         body = `<ul class="crm-acts">${acts.map((a) => `<li class="${isMineOverdue(a, me) ? "crm-overdue" : ""}">
           <div class="crm-act-head">${stateBadge(a.cState)} <b>${esc(a.cSummary)}</b></div>
-          <div class="muted">${esc(lookupLabel(lk.activity_types, a.cType))} · ${esc(t("crm.act.due", { d: a.dDeadline }))} · ${esc(a.cAssignedUser)}${a.dRemindAt ? ` · ${esc(t("crm.act.remind", { d: fmtDateTime(a.dRemindAt) }))}` : ""}</div>
+          <div class="muted">${esc(lookupLabel(lk.activity_types, a.cType))} · ${esc(t("crm.act.due", { d: a.dDeadline }))} · ${esc(a.cAssignedUser)}${a.dRemindAt ? ` · ${esc(t("crm.act.remind", { d: fmtStamp(a.dRemindAt) }))}` : ""}</div>
           ${a.cFeedback ? `<div class="crm-feedback">${esc(a.cFeedback)}</div>` : ""}
           ${a.cStatus === "open" && edit ? `<div class="crm-act-tools"><button type="button" class="btn small primary" data-done="${a.id}">${icon("check", 14)} ${esc(t("crm.act.done"))}</button>
             <button type="button" class="btn small" data-edit-act="${a.id}">${esc(t("crm.act.edit"))}</button>
@@ -223,15 +224,21 @@ export function leadView(no, params) {
       else if (!timeline) list = `<p class="muted" role="status">${esc(t("common.loading"))}</p>`;
       else if (!timeline.length) list = `<p class="muted">${esc(t("crm.tl.none"))}</p>`;
       else {
+        // the names of the codes of the tracked fields (B-21: "Stage: New → Qualified", not "— → NEW")
+        const stageName = (v) => { const s = stages.find((x) => x.cCode === v); return s ? descOf(s) : ""; };
+        const names = {
+          cStage: stageName, cTeam: (v) => lookupLabel(lk.crm_teams, v), cLostReason: (v) => lookupLabel(lk.crm_lost_reasons, v),
+          cSource: (v) => lookupLabel(lk.utm_sources, v), cMedium: (v) => lookupLabel(lk.utm_mediums, v), cCampaign: (v) => lookupLabel(lk.utm_campaigns, v),
+        };
         list = `<ol class="crm-timeline">${timeline.map((it) => {
           if (it.type === "audit" || it.type === "document") return historyItemHtml(it);
           if (it.type === "activity") {
-            return `<li><div class="crm-tl-head">${icon("timer", 14)} <b>${esc(t("crm.tl.activity"))}</b> ${stateBadge(it.cState)} <span class="muted">${esc(fmtDateTime(it.dCreated))} · ${esc(it.cCreatedBy)}</span></div><div>${esc(it.cSummary)}</div></li>`;
+            return `<li><div class="crm-tl-head">${icon("timer", 14)} <b>${esc(t("crm.tl.activity"))}</b> ${stateBadge(it.cState)} <span class="muted">${esc(fmtStamp(it.dCreated))} · ${esc(it.cCreatedBy)}</span></div><div>${esc(it.cSummary)}</div></li>`;
           }
-          const changes = (it.changes || []).map((c) => { const x = changeText(c); return `<li>${esc(x.label)}: ${esc(x.from)} → <b>${esc(x.to)}</b></li>`; }).join("");
+          const changes = (it.changes || []).map((c) => { const x = changeText(c, names); return `<li>${esc(x.label + colon())} ${esc(x.from)} → <b>${esc(x.to)}</b></li>`; }).join("");
           const kind = ["note", "tracking", "activity_done"].includes(it.cKind) ? it.cKind : "message";
           return `<li class="crm-tl-${esc(kind)}"><div class="crm-tl-head">${icon(kind === "note" ? "pen" : kind === "activity_done" ? "check" : "info", 14)} <b>${esc(t("crm.tl." + kind))}</b>
-            <span class="muted">${esc(fmtDateTime(it.dCreated))} · ${esc(it.cAuthor || "")}</span></div>
+            <span class="muted">${esc(fmtStamp(it.dCreated))} · ${esc(it.cAuthor || "")}</span></div>
             ${it.cBody ? `<div class="crm-tl-body">${esc(messageText(it.cBody))}</div>` : ""}${changes ? `<ul class="crm-changes">${changes}</ul>` : ""}</li>`;
         }).join("")}</ol>${tlNext ? `<button type="button" class="btn small" id="crmTlMore" ${tlMore ? "disabled" : ""}>${esc(t(tlMore ? "common.loading" : "crm.tl.more"))}</button>` : ""}
         ${tlError ? `<p class="err" role="alert">${esc(crmErrorText(tlError))}</p>` : ""}`;
@@ -400,7 +407,7 @@ export function leadView(no, params) {
       }));
       $$("[data-cancel-act]").forEach((b) => b.addEventListener("click", async () => {
         const a = actOf(b.dataset.cancelAct);
-        if (!window.confirm(t("crm.act.cancelAsk", { s: a.cSummary }))) return;
+        if (!(await confirmDialog({ title: t("crm.act.cancel"), text: t("crm.act.cancelAsk", { s: a.cSummary }), ok: t("crm.act.cancel"), danger: true }))) return;
         try {
           await api(`v1/activities/${a.id}/cancel`, { method: "POST" });
           if (live()) await this.refresh(await api(`${API}leads/${no}`));
@@ -436,7 +443,7 @@ export function leadView(no, params) {
       if (a === "win") { try { await this.run("win"); } catch (e) { /* shown */ } return; }
       if (a === "restore") { try { await this.run("restore"); } catch (e) { /* shown */ } return; }
       if (a === "delete") {
-        if (!window.confirm(t("crm.act.deleteAsk", { n: saved.cName }))) return;
+        if (!(await confirmDialog({ title: t("common.delete"), text: t("crm.act.deleteAsk", { n: saved.cName }), ok: t("common.delete"), danger: true }))) return;
         try {
           await api(`${API}leads/${no}`, { method: "DELETE" });
           if (!live()) return;

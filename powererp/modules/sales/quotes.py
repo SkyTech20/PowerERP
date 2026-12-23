@@ -53,6 +53,7 @@ from powererp import config
 from powererp import schemas as S
 from powererp.core import capabilities, clock, correlation, tenant, versioning
 from powererp.core.errors import AppError, NotFound
+from powererp.core.pdf import format_date
 from powererp.core.record_scope import RecordScope
 from powererp.core.values import business_tz, quantity, text, to_decimal, unit_cost
 
@@ -112,7 +113,6 @@ HEADER_TEXTS = {  # API field -> (column, max length)
     "cCustomerNotes": ("customer_notes", MAX_TEXT),
     "cTermsText": ("terms_text", MAX_TEXT),
 }
-TAX_LABELS = {"GST": ("TPS", "GST"), "HST": ("TVH", "HST"), "QST": ("TVQ", "QST"), "PST": ("TVP", "PST")}
 SYMBOLS = {"CAD": "$", "USD": "$", "AUD": "$", "EUR": "€", "GBP": "£"}
 
 
@@ -137,16 +137,6 @@ def number_for(value: Any, lang: str) -> str:
     d = to_decimal(value)
     s = f"{d:,.6f}".rstrip("0").rstrip(".")
     return s.replace(",", "\u00a0").replace(".", ",") if lang == "fr" else s
-
-
-def date_for(value: str, lang: str) -> str:
-    if not value:
-        return ""
-    try:
-        d = date.fromisoformat(value[:10])
-    except ValueError:
-        return value
-    return d.strftime("%d/%m/%Y") if lang == "fr" else d.strftime("%Y-%m-%d")
 
 
 def canonical_hash(data: Any) -> str:
@@ -231,13 +221,45 @@ class QuoteService:
         """refs (given by the container, see quotes_api.register): customers, products, pricing, tax_calculator,
         tax_groups, currency_decimals(code), company_currency(), numbering, username(), user(), record_scope(),
         usage(meter, request_id, **kw) or None, crm() or None, company() (the profile view), logo(), mail() or None,
-        renderer(), publish(type, payload), secret(), owner_id(account_id) or None."""
+        renderer(), publish(type, payload), secret(), owner_id(account_id) or None; optionally tax_codes() and
+        payment_terms (money.PaymentTermService: the description of a term in the quote's language)."""
         self.repo = repo
         self.refs = refs
 
     # ------------------------------------------------------------ small helpers
     def _user(self) -> str:
         return text(self.refs["username"]())
+
+    def _tax_codes(self) -> dict[str, Row]:
+        fn = self.refs.get("tax_codes")
+        return {text(t.get("cCode")).upper(): t for t in (fn() if fn is not None else [])}
+
+    def _labelled(self, taxes: Sequence[Mapping[str, Any]]) -> list[Row]:
+        """The taxes of a revision with their short name in both languages (cLabelFR "TPS" / cLabelEN "GST", B-08):
+        a revision stored before the names were kept gets them from its tax codes now."""
+        if all(t.get("cLabelFR") and t.get("cLabelEN") for t in taxes):
+            return [dict(t) for t in taxes]
+        codes = self._tax_codes()
+        out = []
+        for t in taxes:
+            row = codes.get(text(t.get("cTaxCode")).upper())
+            out.append(
+                {
+                    **t,
+                    "cLabelFR": t.get("cLabelFR") or calc.tax_label(t.get("cTaxCode"), "fr", row),
+                    "cLabelEN": t.get("cLabelEN") or calc.tax_label(t.get("cTaxCode"), "en", row),
+                }
+            )
+        return out
+
+    def _term_desc(self, code: str, lang: str) -> str:
+        """The description of a payment term in the quote's language (B-11): the company's term, else the standard
+        one ("N30": FR "Net 30 jours", EN "Net 30 days"); "" when the code has no description."""
+        terms = self.refs.get("payment_terms")
+        row = terms.term(code) if terms is not None and code else None
+        if not row:
+            return ""
+        return text(row.get("cDescEN") if lang == "en" else "") or text(row.get("cDescFR"))
 
     def _scope(self) -> RecordScope:
         return self.refs["record_scope"]()
@@ -428,7 +450,7 @@ class QuoteService:
             "dDiscountTotal": self._money(rev["discount_total"], currency),
             "dTaxTotal": self._money(rev["tax_total"], currency),
             "dTotal": self._money(rev["total"], currency),
-            "taxes": rev["taxes"] or [],
+            "taxes": self._labelled(rev["taxes"] or []),
             "dMaxDiscountPct": quantity(rev["max_discount_pct"]),
             "lApprovalRequired": needs,
             "dApprovalThreshold": quantity(threshold) if threshold is not None else "",
@@ -633,6 +655,8 @@ class QuoteService:
                     "cTaxCode": t.code,
                     "cDescFR": text(code.get("cDescFR")) or t.code,
                     "cDescEN": text(code.get("cDescEN")) or text(code.get("cDescFR")) or t.code,
+                    "cLabelFR": calc.tax_label(t.code, "fr", code),
+                    "cLabelEN": calc.tax_label(t.code, "en", code),
                     "dRate": quantity(t.rate),
                     "dBase": calc.money_text(t.base, decimals),
                     "dTax": calc.money_text(t.tax, decimals),
@@ -649,7 +673,10 @@ class QuoteService:
             "ship_to_address": self._address(ship),
             "delivery_terms": text(header.get("cDeliveryTerms"))[:500],
             "term_code": term_code,
-            "term_desc": text(header.get("cTermDesc"))
+            # the term's own description in the quote's language first (B-11: a revision whose language changed
+            # takes the term's text in the new language), else the text sent / kept, else the customer's
+            "term_desc": self._term_desc(term_code, lang)
+            or text(header.get("cTermDesc"))
             or (text(customer.get("cTermDesc")) if term_code == text(customer.get("cTermCode")) else ""),
             "price_list": text(customer.get("cPriceList")),
             "tax_group": tax_group,
@@ -721,8 +748,11 @@ class QuoteService:
         if qty is None or qty <= 0:
             raise AppError("positive", f"{f}.dQty")
         out["qty"] = Decimal(quantity(qty))
-        if not out["description"]:
-            out["description"] = text(prod.get("cDescEN") if lang == "en" else "") or text(prod.get("cDescFR"))
+        default = text(prod.get("cDescEN") if lang == "en" else "") or text(prod.get("cDescFR"))
+        # an empty description takes the product's name in the quote's language; one that is still the product's
+        # name in a language (not typed by the user) follows the quote's language when it changes (B-11)
+        if not out["description"] or out["description"] in (text(prod.get("cDescFR")), text(prod.get("cDescEN"))):
+            out["description"] = default
         try:
             p = self.refs["pricing"].price(customer["cCode"], prod["cCode"], quantity(qty), out["uom"], on, currency)
         except AppError as e:
@@ -1151,8 +1181,9 @@ class QuoteService:
                 "taxNumbers": [
                     {
                         "code": text(t.get("cTaxCode")),
-                        "labelFR": TAX_LABELS.get(text(t.get("cKind")).upper(), ("", ""))[0] or text(t.get("cTaxCode")),
-                        "labelEN": TAX_LABELS.get(text(t.get("cKind")).upper(), ("", ""))[1] or text(t.get("cTaxCode")),
+                        # the QST's kind is "pst": its name comes from its code or its jurisdiction (calc.tax_label)
+                        "labelFR": calc.tax_label(t.get("cTaxCode"), "fr", t),
+                        "labelEN": calc.tax_label(t.get("cTaxCode"), "en", t),
                         "number": text(t.get("cRegistrationNo")),
                     }
                     for t in company.get("taxNumbers", [])
@@ -1172,6 +1203,8 @@ class QuoteService:
                 "salesperson": root["salesperson"],
                 "termCode": rev["term_code"],
                 "termDesc": rev["term_desc"],
+                # the term in both languages: the buyer's page switched to the other language shows it in that one
+                "termDescs": {lg: self._term_desc(rev["term_code"], lg) for lg in S.LANGS},
                 "deliveryTerms": rev["delivery_terms"],
                 "termsText": rev["terms_text"],
                 "customerNotes": rev["customer_notes"],
@@ -1205,7 +1238,7 @@ class QuoteService:
             "totals": {
                 "subTotal": self._money(rev["sub_total"], currency),
                 "discountTotal": self._money(rev["discount_total"], currency),
-                "taxes": rev["taxes"] or [],
+                "taxes": self._labelled(rev["taxes"] or []),
                 "taxTotal": self._money(rev["tax_total"], currency),
                 "total": self._money(rev["total"], currency),
             },
@@ -1231,25 +1264,47 @@ class QuoteService:
             return [x for x in out if x]
 
         label = "labelEN" if lang == "en" else "labelFR"
-        tax_label = "cDescEN" if lang == "en" else "cDescFR"
+        short = "cLabelEN" if lang == "en" else "cLabelFR"
+        # the short name of each tax in the language (B-08: EN "GST" / "QST", FR "TPS" / "TVQ"), also for the line
+        # notes ("Taxes: GST, QST"); a snapshot frozen before the names were kept: from its code
+        names = {
+            text(t["cTaxCode"]).upper(): t.get(short) or calc.tax_label(t["cTaxCode"], lang)
+            for t in snap["totals"]["taxes"]
+        }
+
+        def tax_name(code: Any) -> str:
+            return names.get(text(code).upper()) or calc.tax_label(code, lang)
+
+        bill_to = lines_of(cu.get("billTo") or {})
+        if bill_to and bill_to[0] == cu["name"]:  # the customer's name is printed above the address (B-30)
+            bill_to = bill_to[1:]
+        ship_to = lines_of(cu.get("shipTo") or {})
+        ship_name = ship_to.pop(0) if ship_to and text((cu.get("shipTo") or {}).get("cName")) else ""
+        terms = q.get("termDescs") or {}
         return {
             "company": {
                 "name": c["name"],
                 "tradeName": c.get("tradeName", ""),
-                "address": lines_of(c.get("address") or {}),
+                # the address only: the names are printed above it, each once (the legal name when it differs)
+                "address": lines_of({k: v for k, v in (c.get("address") or {}).items() if k != "cName"}),
                 "phone": c.get("phone", ""),
                 "email": c.get("email", ""),
                 "website": c.get("website", ""),
                 "neq": c.get("neq", ""),
-                "taxNumbers": [{"code": t["code"], "label": t[label], "number": t["number"]} for t in c["taxNumbers"]],
+                # the registration numbers under the name of the tax in the language ("GST 123456789 RT0001", B-08)
+                "taxNumbers": [
+                    {"code": t.get(label) or t["code"], "label": t[label], "number": t["number"]}
+                    for t in c["taxNumbers"]
+                ],
                 "logoUrl": c.get("logo", ""),
             },
             "doc": {
                 "kind": "quote",
                 "number": f"{q['number']}-R{q['revision']}",
                 "revision": q["revision"],
-                "date": date_for(q["date"], lang),
-                "validUntil": date_for(q["validUntil"], lang),
+                # written in the language (B-30): "23 décembre 2026" / "December 23, 2026", as the invoices
+                "date": format_date(q["date"], lang),
+                "validUntil": format_date(q["validUntil"], lang),
                 "reference": q.get("reference", ""),
                 "lang": lang,
                 "currency": cur,
@@ -1258,8 +1313,9 @@ class QuoteService:
             "customer": {
                 "code": cu["code"],
                 "name": cu["name"],
-                "billTo": lines_of(cu.get("billTo") or {}),
-                "shipTo": lines_of(cu.get("shipTo") or {}),
+                "billTo": bill_to,
+                "shipTo": ship_to,
+                "shipToName": ship_name,  # the ship-to's own name above its address, not the customer's again
                 "contactName": cu.get("contactName", ""),
             },
             "salesperson": q.get("salesperson", ""),
@@ -1276,7 +1332,7 @@ class QuoteService:
                     "netPrice": m(ln["netPrice"]),
                     "amount": m(ln["amount"]),
                     "taxes": [
-                        {"code": t["code"], "rate": number_for(t["rate"], lang), "tax": m(t["tax"])}
+                        {"code": tax_name(t["code"]), "rate": number_for(t["rate"], lang), "tax": m(t["tax"])}
                         for t in ln["taxes"]
                     ],
                 }
@@ -1284,11 +1340,15 @@ class QuoteService:
             ],
             "totals": {
                 "subTotal": m(snap["totals"]["subTotal"]),
-                "discountTotal": m(snap["totals"]["discountTotal"]),
+                # no line under the subtotal for a quote without a discount
+                "discountTotal": (
+                    m(snap["totals"]["discountTotal"]) if to_decimal(snap["totals"]["discountTotal"]) else ""
+                ),
                 "taxes": [
                     {
-                        "code": t["cTaxCode"],
-                        "label": t.get(tax_label) or t["cTaxCode"],
+                        # the name in the language as its code too: "GST 5 %", never "GST (TPS)" (B-08)
+                        "code": tax_name(t["cTaxCode"]),
+                        "label": tax_name(t["cTaxCode"]),
                         "rate": number_for(t["dRate"], lang),
                         "base": m(t["dBase"]),
                         "tax": m(t["dTax"]),
@@ -1299,7 +1359,7 @@ class QuoteService:
                 "total": m(snap["totals"]["total"]),
             },
             "terms": {
-                "paymentTerm": q.get("termDesc") or q.get("termCode", ""),
+                "paymentTerm": terms.get(lang) or q.get("termDesc") or q.get("termCode", ""),
                 "deliveryTerms": q.get("deliveryTerms", ""),
                 "termsText": q.get("termsText", ""),
                 "customerNotes": q.get("customerNotes", ""),

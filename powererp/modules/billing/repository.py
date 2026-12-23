@@ -33,6 +33,7 @@ from powererp.models import (
 
 Row = dict[str, Any]
 LIVE = ("active", "past_due", "suspended")
+LIVE_TIER = ("trialing", "active", "past_due", "unpaid")  # a live tier / trial of a company (0040 §4)
 LEGACY = AccountSubscription.kind == "legacy"  # the 0038 subscriptions (see the top)
 
 
@@ -181,6 +182,44 @@ class BillingRepository:
             .group_by(AccountSubscription.account_id)
         )
         return {int(a): int(n) for a, n in rows}
+
+    def tiers(self, account_ids: list[int]) -> dict[int, list[Row]]:
+        """SaaS v2 (0040 §4): the live tier or trial of each company of these accounts, by account (the operator's
+        view of the plan of a client; the 0038 reads above see only the legacy rows)."""
+        if not account_ids:
+            return {}
+        s = AccountSubscription
+        rows = self._s().execute(
+            select(
+                s.account_id,
+                s.company_id,
+                s.plan_code,
+                s.plan_name_en,
+                s.plan_name_fr,
+                s.kind,
+                s.status,
+                s.current_period_end,
+                Company.name.label("company_name"),
+            )
+            .join(Company, Company.id == s.company_id)
+            .where(s.account_id.in_(account_ids), s.kind.in_(("tier", "trial")), s.status.in_(LIVE_TIER))
+            .order_by(s.account_id, s.company_id)
+        )
+        out: dict[int, list[Row]] = {}
+        for r in rows:
+            out.setdefault(int(r.account_id), []).append(dict(r._mapping))
+        return out
+
+    def operator_accounts(self, account_ids: list[int]) -> set[int]:
+        """The accounts of these that hold a platform operator (the platform's own account, not a client)."""
+        if not account_ids:
+            return set()
+        return {
+            int(a)
+            for a in self._s().scalars(
+                select(User.account_id).where(User.account_id.in_(account_ids), User.platform_role == "operator")
+            )
+        }
 
     def subscription(self, sub_id: int, lock: bool = False) -> Row | None:
         q = select(AccountSubscription.__table__).where(AccountSubscription.id == sub_id, LEGACY)

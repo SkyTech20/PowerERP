@@ -234,8 +234,8 @@ def _seed_or_migrate(c: Container, demo: DemoData) -> None:
     - the demo data is loaded only when every table of the demo is empty (a new database), or once for each new
       ERP_RESEED token (the token used is saved in the setting reseed_token: a variable left set re-seeds once, not
       at every start); a database holding data seeded from another dataset (ERP_DATASET / ERP_SCENARIO changed)
-      keeps it, with one warning in the log per dataset asked: System settings > Reset demo data (administrators)
-      or a new ERP_RESEED token switches;
+      keeps it, with one warning in the log per dataset asked: a new ERP_RESEED token switches (the screen's
+      Reset demo data is gone, decision 0044);
     - data of an older database kept as JSON (legacy_datasets) is moved into the tables, and only the documents
       moved are removed (seeding never drops them).
     Everything in one transaction: the seed, the move of the JSON documents and the settings."""
@@ -252,7 +252,7 @@ def _seed_or_migrate(c: Container, demo: DemoData) -> None:
                 if settings.get_setting("dataset_kept_for") != demo.name:  # once per dataset asked, not every start
                     logger.warning(
                         "PowerERP: the database holds data (seeded with %r); the dataset %r is not loaded over it. "
-                        "Use System settings > Reset demo data, or start once with ERP_RESEED=<new token>.",
+                        "Start once with ERP_RESEED=<new token> to replace it.",
                         seeded_with,
                         demo.name,
                     )

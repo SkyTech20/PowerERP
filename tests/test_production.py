@@ -1,6 +1,7 @@
 """Production API (M0): the reference lists of the shop floor, their lookups and the demo data life cycle."""
 
 import pytest
+from conftest import clear_data, demo_data
 
 LISTS = [
     ("capabilities", "CNC", 10),
@@ -46,11 +47,11 @@ def test_lookups_follow_the_language_and_skip_inactive(client):
     assert fr["BAKE"] == "Cuisson" and en["BAKE"].startswith("Baking") and "PAINT" not in fr
 
 
-def test_reset_and_clear(client, admin):
+def test_reset_and_clear(app, client):
     client.delete("/api/scrap-reasons/DIM")
-    admin.post("/api/clear")
+    clear_data(app)
     assert client.get("/api/capabilities").get_json()["total"] == 0
-    admin.post("/api/reset")
+    demo_data(app)
     assert client.get("/api/scrap-reasons/DIM").status_code == 200
 
 

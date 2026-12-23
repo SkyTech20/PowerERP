@@ -1,5 +1,7 @@
-/* PowerERP: Administration > System settings (administrators only): the company profile (with its logo) and the demo data. */
+/* PowerERP: Administration > System settings (administrators only): the company profile (with its logo). The demo data
+   and "Clear all data" cards are gone (decision 0044: SaaS only; a company never empties nor replaces its data). */
 import { $, $$, api, esc, t, toast } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { navGuard } from "../state.js";
@@ -65,35 +67,13 @@ function companyCard(company) {
 
 // ------------------------------------------------------------------ Administration > System settings
 export function settingsView() {
-  let demo = { scenario: "", scenarios: [] };
   let company = {};
-  let busy = false;
   const live = navGuard(); // false once the user has moved to another screen
   return {
-    async load() { [demo, company] = await Promise.all([api("demo"), api("company")]); },
+    async load() { company = await api("company"); },
     render() {
       if (!live()) return; // an answer that arrived once the user had moved to another screen
-      const options = demo.scenarios.map((s) => `<option value="${esc(s)}"${s === demo.scenario ? " selected" : ""}>${esc(t("dash.scenario." + s))}</option>`).join("");
-      $("#view").innerHTML = pageHead(t("sys.title"), t("sys.subtitle"), helpButtonOf(SCREEN)) + companyCard(company) + `
-        <div class="card"><div class="card-head"><h2>${esc(t("dash.scenario"))}</h2></div>
-          <div class="card-body"><div class="form-grid">
-            <div class="field span-2"><label for="demoScenario">${esc(t("sys.scenario"))}</label>
-              <select id="demoScenario" data-help-f="scenario">${options}</select><p class="help">${esc(t("sys.scenario.help"))}</p></div>
-          </div><button type="button" class="btn primary" id="resetBtn" ${busy ? "disabled" : ""}>${icon("rotate", 16)} ${esc(t("dash.reset"))}</button></div></div>
-        <div class="card"><div class="card-head"><h2>${esc(t("dash.clear"))}</h2></div>
-          <div class="card-body"><p class="help">${esc(t("sys.clear.help"))}</p>
-          <button type="button" class="btn danger" id="clearBtn" ${busy ? "disabled" : ""}>${icon("trash", 16)} ${esc(t("dash.clear"))}</button></div></div>`;
-      const run = async (path, body, done) => {
-        if (busy) return;
-        busy = true; this.render();
-        try {
-          const r = await api(path, { method: "POST", body });
-          if (r && r.scenario) demo.scenario = r.scenario;
-          toast(t(done), "success");
-          company = await api("company"); // each demo scenario has its own company profile
-        } catch (err) { toast(errorText(err), "error"); }
-        busy = false; this.render();
-      };
+      $("#view").innerHTML = pageHead(t("sys.title"), t("sys.subtitle"), helpButtonOf(SCREEN)) + companyCard(company);
       decorateScreen(SCREEN);
       $("#companyForm").addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -124,20 +104,13 @@ export function settingsView() {
       });
       const remove = $("#logoRemove");
       if (remove) remove.addEventListener("click", async () => {
-        if (!confirm(t("sys.company.logoRemoveConfirm"))) return;
+        if (!(await confirmDialog({ title: t("sys.company.logoRemove"), text: t("sys.company.logoRemoveConfirm"), ok: t("sys.company.logoRemove"), danger: true }))) return;
         try {
           company = await api("admin/company/logo", { method: "DELETE" });
           logoVersion = Date.now();
           toast(t("sys.company.logoRemoved"), "success");
           this.render();
         } catch (err) { toast(errorText(err), "error"); }
-      });
-      $("#resetBtn").addEventListener("click", () => {
-        const scenario = $("#demoScenario").value;
-        if (confirm(t("dash.resetConfirm", { s: t("dash.scenario." + scenario) }))) run("reset", { scenario }, "dash.resetDone");
-      });
-      $("#clearBtn").addEventListener("click", () => {
-        if (confirm(t("dash.clearConfirm"))) run("clear", {}, "dash.clearDone");
       });
     },
   };

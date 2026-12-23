@@ -22,11 +22,12 @@ import { icon } from "../icons.js";
 import { lookupOptions, lookupRows } from "../lookups.js";
 import { can, debouncer, navGuard } from "../state.js";
 import { pageHead } from "../views.js";
-import { formDialog } from "./crm-dialog.js";
+import { confirmDialog, formDialog } from "./crm-dialog.js";
 import { errorMessage } from "./form.js";
 import {
   LINE_TYPES, PLAN_CODES, QAPI, ROUTE, SCREEN, TEMPLATES, acceptPayload, acceptProblem, actionsOf, applyCalc, approvalHtml,
-  blankModel, calcPayload, eventsHtml, fieldPath, heldPct, isTextLine, modelOf, moveLine, newIdempotencyKey, newLine,
+  blankModel, calcPayload, colon, dropBlankLines, eventsHtml, fieldPath, heldPct, isTextLine, modelOf, moveLine, newIdempotencyKey, newLine,
+  termRows,
   planNoticeHtml, quoteAction, quoteErrorText, quoteTitle, revisionsBarHtml, savePayload, sendPayload, sendProblem,
   snapshotLines, statusBadgeQ, totalsHtml, warningsHtml,
 } from "./quotes.js";
@@ -133,10 +134,12 @@ export function quoteEditorView(id, params) {
   const view = {
     async load() {
       try {
-        const [products, taxgroups, priceLists, terms, customers] = await Promise.all([
-          lookupRows("sellable_products"), lookupRows("taxgroups"), lookupRows("price_lists"), lookupRows("customer_terms"), lookupRows("customers"),
+        const [products, taxgroups, priceLists, terms, customerTerms, customers] = await Promise.all([
+          lookupRows("sellable_products"), lookupRows("taxgroups"), lookupRows("price_lists"), lookupRows("payment_terms").catch(() => []),
+          lookupRows("customer_terms"), lookupRows("customers"),
         ]);
-        rows = { products, taxgroups, priceLists, terms, customers };
+        // the payment terms in the UI's language first (B-11), then the codes typed on customers only
+        rows = { products, taxgroups, priceLists, terms: [...terms, ...customerTerms], customers };
         if (isNew) {
           m = blankModel(params);
           if (m.cCustomer) await loadCustomer(m.cCustomer, true);
@@ -183,8 +186,8 @@ export function quoteEditorView(id, params) {
       const select = (f, list) => `<select ${inputAttrs(f)}>${lookupOptions(list, m[f])}</select>`;
       const contactOpts = [{ code: "", label: "" }, ...contacts.map((c) => ({ code: c.cUid, label: [c.cName, c.cEmail].filter(Boolean).join(" · ") }))];
       const meta = [
-        m.cSalesperson ? `${esc(t("qt.f.cSalesperson"))}: <b>${esc(m.cSalesperson)}</b>` : "",
-        m.iOpportunity ? `${esc(t("qt.f.iOpportunity"))}: ${can("crm.pipeline") ? `<a href="#/crm/pipeline/${enc(m.iOpportunity)}">#${esc(m.iOpportunity)}</a>` : "#" + esc(m.iOpportunity)}` : "",
+        m.cSalesperson ? `${esc(t("qt.f.cSalesperson") + colon())} <b>${esc(m.cSalesperson)}</b>` : "",
+        m.iOpportunity ? `${esc(t("qt.f.iOpportunity") + colon())} ${can("crm.pipeline") ? `<a href="#/crm/pipeline/${enc(m.iOpportunity)}">#${esc(m.iOpportunity)}</a>` : "#" + esc(m.iOpportunity)}` : "",
       ].filter(Boolean).join(" · ");
       const header = `<div class="card" id="qtHeader"><div class="card-head"><h2>${esc(t("qt.sec.header"))}</h2>${meta ? `<span class="help muted">${meta}</span>` : ""}</div><div class="card-body"><div class="form-grid">
         ${field("cCustomer", "qt.f.cCustomer", `<input type="text" ${inputAttrs("cCustomer")} list="qtCustomers" value="${esc(m.cCustomer)}" autocomplete="off" aria-required="true"><datalist id="qtCustomers">${rows.customers.map((r) => `<option value="${esc(r.code)}">${esc(r.label || "")}</option>`).join("")}</datalist>`, "span-2", true)}
@@ -200,7 +203,7 @@ export function quoteEditorView(id, params) {
         </div></div></div>`;
       const lines = linesCardHtml(ro);
       const terms = `<div class="card" id="qtTerms"><div class="card-head"><h2>${esc(t("qt.sec.terms"))}</h2></div><div class="card-body"><div class="form-grid">
-        ${field("cTermCode", "qt.f.cTermCode", select("cTermCode", rows.terms), "span-2")}
+        ${field("cTermCode", "qt.f.cTermCode", `<select ${inputAttrs("cTermCode")}>${lookupOptions(termRows(rows.terms, m.cTermCode), m.cTermCode)}</select>`, "span-2")}
         ${field("cDeliveryTerms", "qt.f.cDeliveryTerms", text("cDeliveryTerms"), "span-2")}
         ${field("cTermsText", "qt.f.cTermsText", area("cTermsText"), "span-4")}
         ${field("cCustomerNotes", "qt.f.cCustomerNotes", area("cCustomerNotes"), "span-2")}
@@ -310,7 +313,9 @@ export function quoteEditorView(id, params) {
     if (!m.cCustomer) return;
     lookupRows("customer_addresses", { customer: m.cCustomer }).then((list) => {
       if (!live()) return;
-      ["cBillTo", "cShipTo"].forEach((f) => { const el = $("#qt_" + f); if (el) el.innerHTML = lookupOptions(list, m[f]); });
+      // the empty choice is the customer's main address (the server fills it at the save): said, not blank (B-15)
+      const main = `<option value="">${esc(t("qt.addr.main"))}</option>`;
+      ["cBillTo", "cShipTo"].forEach((f) => { const el = $("#qt_" + f); if (el) el.innerHTML = lookupOptions(list, m[f]).replace('<option value=""></option>', main); });
     });
   }
 
@@ -417,6 +422,9 @@ export function quoteEditorView(id, params) {
       return;
     }
     calcSeq++; // a calc still out must not change the quote being saved
+    // the line nobody filled (the empty line of a new quote) is left out, not refused (B-15)
+    const kept = dropBlankLines(m.lines);
+    if (kept.length !== (m.lines || []).length) m.lines = kept;
     setBusy(true);
     try {
       const res = await api(m.id ? `${QAPI}/${enc(m.id)}` : QAPI, { method: m.id ? "PUT" : "POST", body: savePayload(m) });
@@ -436,7 +444,7 @@ export function quoteEditorView(id, params) {
     }
   }
   async function remove() {
-    if (busy || !window.confirm(t("qt.deleteAsk", { n: quoteTitle(m) }))) return;
+    if (busy || !(await confirmDialog({ title: t("qt.deleteTitle", { n: quoteTitle(m) }), text: t("qt.deleteAsk", { n: quoteTitle(m) }), ok: t("common.delete"), danger: true }))) return;
     setBusy(true);
     try {
       await api(`${QAPI}/${enc(m.id)}`, { method: "DELETE" });
@@ -463,7 +471,7 @@ export function quoteEditorView(id, params) {
   // submit / approve / revise: one click, the same key again when the previous answer never came
   async function runAction(action) {
     if (busy) return;
-    if (action === "revise" && !window.confirm(t("qt.reviseAsk", { n: m.iCurrentRevision, next: m.iCurrentRevision + 1 }))) return;
+    if (action === "revise" && !(await confirmDialog({ title: t("qt.act.revise"), text: t("qt.reviseAsk", { n: m.iCurrentRevision, next: m.iCurrentRevision + 1 }), ok: t("qt.act.revise") }))) return;
     const key = retryKeys[action] || newIdempotencyKey();
     retryKeys[action] = key;
     setBusy(true);

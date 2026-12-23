@@ -3,6 +3,7 @@ import { $, $$, api, decimalShown, enc, esc, isDecimalField, money, num, numOnly
 import { bindDatalist, bindLookup, expandSelect, lookupOptions, lookupRows, shortenSelect } from "../lookups.js";
 import { decorateHelp, helpButton } from "../helpui.js";
 import { icon } from "../icons.js";
+import { confirmDialog } from "../dialog.js";
 import { canOn } from "../routes.js";
 import { RES } from "../registry.js";
 import { clearLookups, formTab, navGuard, prefill, returnTo, setFormTab, setPrefill, setReturnTo } from "../state.js";
@@ -587,7 +588,12 @@ export function formView(key, id) {
     try { res = await fd.onPick(code, model); } catch (e) { if (live()) showError(e); return; }
     if (!live()) return;
     if (res) {
-      const done = applyFill(model, fd.f, before, res, R.lines && R.lines.typed, () => confirm(t("common.replaceLines")));
+      // lines already typed and lines coming back: the app's dialog asks first (not the browser's confirm())
+      const typed = R.lines && R.lines.typed;
+      const asks = !!(res.lines && res.lines.length && hasTyped(model.lines, typed));
+      const replace = asks ? await confirmDialog({ title: t("common.replaceLinesTitle"), text: t("common.replaceLines"), ok: t("common.replaceLinesTitle") }) : true;
+      if (!live()) return;
+      const done = applyFill(model, fd.f, before, res, typed, () => replace);
       // declined: the field is back to its value, so it is no longer an edit made during a recalculation
       if (!done.applied && pending) pending.fields.delete(fd.f);
       if (done.applied && res.lines && res.lines.length) delete subOpen.lines; // other lines: none open
@@ -769,7 +775,9 @@ export function formView(key, id) {
 
   async function runAction(a) {
     if (!a || busy) return;
-    if (a.confirm && !confirm(t(a.confirm))) return;
+    // the app's dialog, not the browser's confirm(); a second click meanwhile finds the dialog open (busy stays false)
+    if (a.confirm && !(await confirmDialog({ title: t(a.l), text: t(a.confirm), ok: t(a.l) }))) return;
+    if (busy || !live()) return;
     setBusy(true); // one request at a time: no save, delete or other action while this one is out
     try {
       const res = await a.run(model, { path: apiPath() });
@@ -1042,7 +1050,7 @@ export function formView(key, id) {
     setBusy(true);
     try {
       const saved = await api(isNew ? R.api : apiPath(), { method: isNew ? "POST" : "PUT", body: model });
-      toast(t(isNew ? "common.created" : "common.saved"), "success");
+      toast(t(isNew ? (R.createdText && R.createdText(model)) || "common.created" : "common.saved"), "success"); // createdText: e.g. "Invitation sent" (A-18)
       if (!live()) return; // saved, but the user is on another screen now: leave them there
       // busy stays on: another screen opens, a second click must not save (or create) it again
       if (afterSave(R, isNew) === "record") {
@@ -1061,7 +1069,8 @@ export function formView(key, id) {
 
   async function remove() {
     if (busy) return;
-    if (!confirm(t("common.confirmDelete"))) return;
+    if (!(await confirmDialog({ title: t("common.delete"), text: t("common.confirmDelete"), ok: t("common.delete"), danger: true }))) return;
+    if (busy || !live()) return;
     setBusy(true);
     try {
       await api(apiPath(), { method: "DELETE" });

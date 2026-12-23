@@ -14,9 +14,10 @@ import { bindPager, pagerHtml } from "../pager.js";
 import { planRoute } from "../routes.js";
 import { can, debouncer, navGuard, user } from "../state.js";
 import { pageHead } from "../views.js";
-import { formDialog } from "./crm-dialog.js";
+import { confirmDialog, formDialog } from "./crm-dialog.js";
 import { errorMessage } from "./form.js";
 import { viewsBarHtml } from "./crm-views.js";
+import { fmtStamp } from "../stamp.js";
 
 export const SCREEN = "sales.quotes";
 export const FEATURE = "sales.quotes";
@@ -41,6 +42,8 @@ export const PERMS = {
 };
 export const canDo = (what) => can(SCREEN, PERMS[what] || what);
 const tOr = (k, d) => (t(k) !== k ? t(k) : d);
+// "Label: value" in English, "Libellé : valeur" in French (B-12): the colon of the UI's language
+export const colon = () => t("qt.colon");
 
 // ------------------------------------------------------------------ API helpers
 // A new Idempotency-Key (decision 0042): one per dialog opened, or per button click; the same key is sent again when
@@ -140,10 +143,35 @@ export function modelOf(q) {
 // The totals of a revision or of a calc answer: the server's amounts, never computed here
 export function totalsOf(r) {
   const src = (r && (r.totals || r)) || {};
-  const taxes = (src.taxes || r.taxes || []).map((x) => ({ code: x.cTaxCode || x.code || x.taxCode || "", label: x.cLabel || x.label || "", rate: str(x.dRate ?? x.rate), base: str(x.dBase ?? x.base), tax: str(x.dTax ?? x.tax) }));
+  const taxes = (src.taxes || r.taxes || []).map((x) => ({ code: x.cTaxCode || x.code || x.taxCode || "", label: x.cLabel || x.label || "", labelFR: x.cLabelFR || "", labelEN: x.cLabelEN || "", rate: str(x.dRate ?? x.rate), base: str(x.dBase ?? x.base), tax: str(x.dTax ?? x.tax) }));
   const pick = (k, alt) => str(src[k] ?? src[alt] ?? "0.00");
   return { dSubTotal: pick("dSubTotal", "subTotal"), dDiscountTotal: pick("dDiscountTotal", "discountTotal"), dTaxTotal: pick("dTaxTotal", "taxTotal"), dTotal: pick("dTotal", "total"), taxes };
 }
+// A line nobody filled (B-15: the empty line of a new quote): a product / service line with no product, text, price or
+// discount (its quantity 1 or empty), or a section / note with no text. Save leaves it out instead of refusing it.
+export function isBlankLine(ln) {
+  if (!ln) return true;
+  if (isTextLine(ln)) return !str(ln.cDescription).trim();
+  return !str(ln.cProduct).trim() && !str(ln.cDescription).trim() && !str(ln.dPrice).trim() && !str(ln.dDiscountPct).trim()
+    && ["", "1"].includes(str(ln.dQty).trim());
+}
+export const dropBlankLines = (lines) => (lines || []).filter((ln) => !isBlankLine(ln));
+
+// The payment terms of the select (B-11): the company's terms (their name in the UI's language) then the codes typed on
+// customers, each code once whatever its case; the quote's own code keeps its case so that it stays selected
+export function termRows(rows, current) {
+  const cur = str(current);
+  const seen = new Set();
+  const out = [];
+  for (const r of rows || []) {
+    const k = str(r && r.code).toUpperCase();
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(cur && k === cur.toUpperCase() ? { ...r, code: cur } : r);
+  }
+  return out;
+}
+
 // The lines as sent: their sequence, their own fields (id: an existing line)
 export function linesPayload(lines) {
   return (lines || []).map((ln, i) => {
@@ -223,6 +251,20 @@ export function heldPct(e, m) {
   return Number.isFinite(n) ? fmtPct(n) : "15";
 }
 const fmtPct = (n) => new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: 2 }).format(n);
+// A tax rate in the UI's language: "9.975 %" / "9,975 %" (B-08); a text that is not a number as it is
+export function rateText(v) {
+  const n = parseFloat(String(v ?? "").replace(",", "."));
+  if (!Number.isFinite(n)) return str(v);
+  return new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: 4 }).format(n) + (lang === "fr" ? "\u00a0%" : " %");
+}
+// The name of a tax in the UI's language (B-08): the server's cLabelEN / cLabelFR ("GST" / "TPS"), else from its code
+const SHORT_TAX = { TPS: ["TPS", "GST"], GST: ["TPS", "GST"], TVQ: ["TVQ", "QST"], QST: ["TVQ", "QST"], TVH: ["TVH", "HST"], HST: ["TVH", "HST"], TVP: ["TVP", "PST"], PST: ["TVP", "PST"] };
+export function taxName(x) {
+  const own = lang === "fr" ? x.labelFR : x.labelEN;
+  if (own) return own;
+  const known = SHORT_TAX[String(x.code || "").toUpperCase()];
+  return known ? known[lang === "fr" ? 0 : 1] : x.label || x.code || "";
+}
 
 // Move a line (drag and drop, or the ↑ / ↓ buttons): a new array, the line at `from` now at `to`
 export function moveLine(lines, from, to) {
@@ -295,7 +337,7 @@ export function totalsHtml(m) {
   const tt = m.totals || emptyTotals();
   const cur = m.cCurrency || "CAD";
   const taxes = tt.taxes.length
-    ? tt.taxes.map((x) => `<tr><td>${esc(x.label || x.code)}${x.rate ? ` ${esc(x.rate)} %` : ""}</td><td class="num">${esc(money(x.tax, cur))}</td></tr>`).join("")
+    ? tt.taxes.map((x) => `<tr><td>${esc(taxName(x))}${x.rate ? ` ${esc(rateText(x.rate))}` : ""}</td><td class="num">${esc(money(x.tax, cur))}</td></tr>`).join("")
     : `<tr><td>${esc(t("qt.tot.taxes"))}</td><td class="num">${esc(money(tt.dTaxTotal, cur))}</td></tr>`;
   return `<table aria-label="${esc(t("qt.tot.title"))}">
       <tr><td>${esc(t("qt.tot.discount"))}</td><td class="num">${esc(money(tt.dDiscountTotal, cur))}</td></tr>
@@ -333,7 +375,7 @@ export function approvalHtml(m) {
   const r = m.revision || {};
   const st = r.cApprovalStatus || (m.cStatus === "pending" ? "pending" : "");
   if (!st || st === "not_required") return m.approval && m.approval.required ? `<p class="help warn">${esc(t("qt.held", { pct: heldPct(null, m) }))}</p>` : `<p class="muted">${esc(t("qt.appr.notRequired"))}</p>`;
-  const who = r.cApprovedBy ? ` · ${esc(r.cApprovedBy)}${r.dApproved ? " · " + esc(String(r.dApproved).slice(0, 16).replace("T", " ")) : ""}` : "";
+  const who = r.cApprovedBy ? ` · ${esc(r.cApprovedBy)}${r.dApproved ? " · " + esc(fmtStamp(r.dApproved)) : ""}` : "";
   return `<p><span class="badge qt-appr-${esc(st)}">${esc(tOr("qt.appr." + st, st))}</span>${who}</p>${r.cRejectReason ? `<p class="help">${esc(t("qt.appr.reason", { r: r.cRejectReason }))}</p>` : ""}`;
 }
 
@@ -353,7 +395,7 @@ export function eventsHtml(events) {
     const rev = ev.iRevision || ev.revision;
     const rec = Array.isArray(ev.recipients) && ev.recipients.length ? ev.recipients.map((x) => (typeof x === "string" ? x : x.email || x.name || x.contactUid || "")).filter(Boolean).join(", ") : "";
     return `<li><div class="crm-tl-head">${icon(kind === "sent" ? "arrow-right" : kind === "accepted" ? "check" : "timer", 14)} <b>${esc(tOr("qt.ev." + kind, kind))}</b>
-      ${rev ? `<span class="badge off">R${esc(rev)}</span>` : ""}<span class="muted">${esc(String(when).slice(0, 16).replace("T", " "))}${actor ? " · " + esc(actor) : ""}</span></div>
+      ${rev ? `<span class="badge off">R${esc(rev)}</span>` : ""}<span class="muted">${esc(fmtStamp(when))}${actor ? " · " + esc(actor) : ""}</span></div>
       ${rec ? `<div class="muted">${esc(t("qt.ev.to", { r: rec }))}</div>` : ""}${note ? `<div class="crm-tl-body">${esc(note)}</div>` : ""}</li>`;
   }).join("")}</ol>`;
 }
@@ -429,8 +471,8 @@ export function quotesListView() {
       const mine = !!f.salesperson && user && f.salesperson.toLowerCase() === String(user.username || "").toLowerCase();
       const views = viewState.off ? "" : viewsBarHtml({ views: viewState.views, mode: "list", current: viewState.current, error: viewState.error, canShare: can(SCREEN, "edit_shared_views") });
       const filters = `<div class="toolbar qt-filters">
-        <div class="search-box"><input type="search" id="qtQ" data-help-f="search" aria-label="${esc(t("qt.list.search"))}" placeholder="${esc(t("qt.list.search"))}" value="${esc(f.q)}"></div>
-        <select id="qtFStatus" data-help-f="status" aria-label="${esc(t("qt.f.cStatus"))}">${opt("", t("qt.f.cStatus") + ": " + t("common.all"), f.status)}${STATUSES.map((s) => opt(s, statusLabel(s), f.status)).join("")}</select>
+        <div class="search-box">${icon("search", 16)}<input type="search" id="qtQ" data-help-f="search" aria-label="${esc(t("qt.list.search"))}" placeholder="${esc(t("qt.list.search"))}" value="${esc(f.q)}"></div>
+        <select id="qtFStatus" data-help-f="status" aria-label="${esc(t("qt.f.cStatus"))}">${opt("", t("qt.f.cStatus") + colon() + " " + t("common.all"), f.status)}${STATUSES.map((s) => opt(s, statusLabel(s), f.status)).join("")}</select>
         <input type="text" id="qtFCustomer" data-help-f="customer" list="qtCustomerList" aria-label="${esc(t("qt.f.cCustomer"))}" placeholder="${esc(t("qt.f.cCustomer"))}" value="${esc(f.customer)}" autocomplete="off">
         <datalist id="qtCustomerList"></datalist>
         <input type="text" id="qtFSales" data-help-f="salesperson" aria-label="${esc(t("qt.f.cSalesperson"))}" placeholder="${esc(t("qt.f.cSalesperson"))}" value="${esc(f.salesperson)}" autocomplete="off">
@@ -510,7 +552,7 @@ export function quotesListView() {
       on("#crmViewUpdate", "click", () => save(viewState.current));
       on("#crmViewDelete", "click", async () => {
         const v = viewState.current;
-        if (!v || !window.confirm(t("crm.views.deleteAsk", { n: v.name }))) return;
+        if (!v || !(await confirmDialog({ title: t("crm.views.deleteOne", { n: v.name }), text: t("crm.views.deleteAsk", { n: v.name }), ok: t("common.delete"), danger: true }))) return;
         try {
           await api(`${VIEWS_API}/${v.id}`, { method: "DELETE" });
           viewState.current = null;

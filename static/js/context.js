@@ -5,7 +5,8 @@
 import { $, api, esc, setApiContext, setContextLostHandler, t, toast } from "./core.js";
 import { icon } from "./icons.js";
 import {
-  accountStatus, allowedCompanies, clearLookups, currentBranch, currentCompany, hasContext, isAdmin, noBranch, noPlan, setUser, user,
+  accountStatus, allowedCompanies, clearLookups, currentBranch, currentCompany, hasContext, isAdmin, noBranch, noPlan, platformShell,
+  setUser, user,
 } from "./state.js";
 import { clearListState } from "./views.js";
 
@@ -30,7 +31,7 @@ export const hasChoice = () => allowedCompanies().length > 1 || allowedCompanies
 // The label of the context: "Company · Branch" (the branch alone when the user has one company)
 export function contextLabel() {
   const c = currentCompany(), b = currentBranch();
-  if (!c) return "";
+  if (!c || platformShell()) return ""; // the operator works on the platform, in no client company (A-01)
   if (!b) return `${c.name || c.code} · ${t("ctx.noBranch")}`;
   return allowedCompanies().length > 1 ? `${c.name || c.code} · ${b.name || b.code}` : b.name || b.code;
 }
@@ -121,7 +122,7 @@ function openPanel() {
 
 // The banner over the screens: an account suspended or closing (read only), no plan at all
 export function bannerOf() {
-  if (!user) return null;
+  if (!user || platformShell()) return null;
   const st = accountStatus();
   if (st === "suspended" || st === "closing") return { kind: "warn", text: t("ctx.account." + st) };
   if (noBranch()) return { kind: "warn", text: t("err.no_branch") };
@@ -129,10 +130,10 @@ export function bannerOf() {
   return null;
 }
 
-// The "Demo ERP" banner: only while the current company holds the demo dataset (GET /api/auth/me `demoData`; a
-// server that does not send it, single-client, keeps it as before). Not for a SaaS customer's own data nor the
-// platform operator's company.
-export const demoBannerShown = (u) => !!u && u.demoData !== false;
+// The demo banner ("This company holds demo data"): only while the current company holds the demo dataset (GET
+// /api/auth/me `demoData`: the onboarding's example data; a server that does not send it, single-client, keeps it as
+// before). Not for a SaaS customer's own data nor the platform operator's shell (decision 0044: no restore any more).
+export const demoBannerShown = (u) => !!u && u.demoData !== false && !platformShell();
 
 // Drawn with the sidebar (each navigation, a language change, a new user)
 export function renderContextBar() {

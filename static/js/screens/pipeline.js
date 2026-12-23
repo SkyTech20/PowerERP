@@ -18,10 +18,10 @@ import { lookupRows } from "../lookups.js";
 import { bindPager, pagerHtml } from "../pager.js";
 import { can, debouncer, navGuard, user } from "../state.js";
 import { pageHead } from "../views.js";
-import { formDialog } from "./crm-dialog.js";
+import { confirmDialog, formDialog } from "./crm-dialog.js";
 import {
-  API, LEAD_ROUTE, PIPELINE, STATUSES, TYPES, crmErrorText, descOf, lookupLabel, moveCard, moveCheck, moveRefusalText,
-  neighbourStage, stars, statusBadgeCrm, totalsText, typeLabel,
+  API, LEAD_ROUTE, PIPELINE, STATUSES, TYPES, colon, crmErrorText, descOf, lookupLabel, moveCard, moveCheck, moveRefusalText,
+  neighbourStage, probText, stars, statusBadgeCrm, totalsText, typeLabel,
 } from "./crm-common.js";
 import {
   LIST_COLUMNS, VIEWS_API, applyView, defaultView, duplicateBadge, duplicatesOf, scoreBadge, viewColumns, viewDialogFields,
@@ -92,7 +92,7 @@ function bindViews(mode, reload, rerender) {
   if ($("#crmViewUpdate")) $("#crmViewUpdate").addEventListener("click", () => save(viewState.current));
   if ($("#crmViewDelete")) $("#crmViewDelete").addEventListener("click", async () => {
     const v = viewState.current;
-    if (!v || !window.confirm(t("crm.views.deleteAsk", { n: v.name }))) return;
+    if (!v || !(await confirmDialog({ title: t("crm.views.deleteOne", { n: v.name }), text: t("crm.views.deleteAsk", { n: v.name }), ok: t("common.delete"), danger: true }))) return;
     try {
       await api(`${VIEWS_API}/${v.id}`, { method: "DELETE" });
       viewState.current = null;
@@ -178,7 +178,7 @@ function boardView() {
         ${c.cPartnerName || c.cCustomer ? `<span class="crm-card-partner">${esc(c.cPartnerName || c.cCustomer)}</span>` : ""}
         ${scoreBadge(c) || duplicatesOf(c) ? `<span class="crm-card-badges">${scoreBadge(c)}${duplicateBadge(duplicatesOf(c))}</span>` : ""}
         <span class="crm-card-meta">${c.dExpectedRevenue ? `<span class="crm-money">${esc(money(c.dExpectedRevenue, c.cCurrency))}</span>` : ""}
-          ${c.dProbability !== "" && c.dProbability != null ? `<span class="muted">${esc(fmtInt(Number(c.dProbability)))} %</span>` : ""}</span>
+          ${c.dProbability !== "" && c.dProbability != null ? `<span class="muted">${esc(probText(c.dProbability))}</span>` : ""}</span>
         <span class="crm-card-foot">${stars(c.cPriority)}${c.dExpectedClose ? `<span class="muted">${esc(c.dExpectedClose)}</span>` : ""}
           ${c.cSalesperson ? `<span class="crm-owner" title="${esc(c.cSalesperson)}">${esc(c.cSalesperson)}</span>` : ""}</span></a>`;
       const column = (s) => {
@@ -189,7 +189,7 @@ function boardView() {
         return `<section class="crm-col ${folded ? "folded" : ""} ${s.lWon ? "won" : ""}" data-col="${esc(s.cCode)}" aria-label="${esc(name)}">
           <header class="crm-col-head"><div><h2>${esc(name)}${s.lWon ? ` <span class="badge crm-won">${esc(t("crm.status.won"))}</span>` : ""}</h2>
             <div class="crm-col-sum"><span class="crm-count">${esc(t("crm.pipe.count", { n: fmtInt(s.count) }))}</span>
-            ${s.totals.length && !folded ? `<span title="${esc(t("crm.pipe.weighted") + ": " + totalsText(s.totals, "dWeighted"))}">${esc(totalsText(s.totals))}</span>` : ""}</div></div>
+            ${s.totals.length && !folded ? `<span title="${esc(t("crm.pipe.weighted") + colon() + " " + totalsText(s.totals, "dWeighted"))}">${esc(totalsText(s.totals))}</span>` : ""}</div></div>
             <div class="crm-col-tools">${folded ? "" : add}${fold}</div></header>
           ${folded ? "" : `<div class="crm-col-body" data-drop="${esc(s.cCode)}">${s.cards.map((c) => cardHtml(c, s)).join("") || `<p class="crm-col-empty muted">${esc(t(s.lWon ? "crm.pipe.wonHere" : "crm.pipe.emptyStage"))}</p>`}</div>`}
         </section>`;
@@ -331,9 +331,9 @@ function leadListView() {
     render() {
       if (!live()) return;
       const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(v) === String(cur) ? "selected" : ""}>${esc(l)}</option>`;
-      const sel = (id, key, label, options) => `<select id="${id}" data-filter="${key}" data-help-f="${key}" aria-label="${esc(label)}">${opt("", label + ": " + t("common.all"), f[key])}${options}</select>`;
+      const sel = (id, key, label, options) => `<select id="${id}" data-filter="${key}" data-help-f="${key}" aria-label="${esc(label)}">${opt("", label + colon() + " " + t("common.all"), f[key])}${options}</select>`;
       const filters = `<div class="toolbar crm-filters">
-        <div class="search-box"><input type="search" id="crmQ" data-help-f="search" aria-label="${esc(t("crm.list.search"))}" placeholder="${esc(t("crm.list.search"))}" value="${esc(f.q)}"></div>
+        <div class="search-box">${icon("search", 16)}<input type="search" id="crmQ" data-help-f="search" aria-label="${esc(t("crm.list.search"))}" placeholder="${esc(t("crm.list.search"))}" value="${esc(f.q)}"></div>
         ${sel("crmFType", "type", t("crm.lead.cType"), TYPES.map((v) => opt(v, typeLabel(v), f.type)).join(""))}
         ${sel("crmFTeam", "team", t("crm.lead.cTeam"), teams.map((r) => opt(r.code, r.label || r.code, f.team)).join(""))}
         ${sel("crmFStage", "stage", t("crm.lead.cStage"), stages.map((r) => opt(r.code, r.label || r.code, f.stage)).join(""))}
@@ -363,7 +363,7 @@ function leadListView() {
           cSalesperson: (r) => esc(r.cSalesperson || "—"),
           cCustomer: (r) => esc(r.cCustomer || "—"),
           dExpectedRevenue: (r) => (r.dExpectedRevenue ? esc(money(r.dExpectedRevenue, r.cCurrency)) : ""),
-          dProbability: (r) => (r.dProbability !== "" && r.dProbability != null ? esc(r.dProbability) + " %" : ""),
+          dProbability: (r) => esc(probText(r.dProbability)),
           dExpectedClose: (r) => esc(r.dExpectedClose || ""),
           cPriority: (r) => stars(r.cPriority),
           cSource: (r) => esc(r.cSource || ""),

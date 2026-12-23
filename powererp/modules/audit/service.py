@@ -86,8 +86,6 @@ ADMIN_SCREENS = {
     "sales.company_save": "admin.settings",
     "privacy.privacy_policy": "admin.privacy",
     "privacy.privacy_retention_apply": "admin.privacy",
-    "system.reset": "admin.settings",
-    "system.clear": "admin.settings",
 }
 # Writes that are not changes of data (the language of the screens) or have their own security event
 # (an anonymization keeps its own event, without the name of the person in the path)

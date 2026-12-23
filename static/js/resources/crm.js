@@ -3,6 +3,7 @@
      pipeline (a stage of one team, or of every team when its team is empty; won, folded, default probability).
    - CRM > CRM setup (crm.setup): tags, loss reasons, the UTM sources / mediums / campaigns, the activity types. */
 import { esc, t, yesNo } from "../core.js";
+import { probText } from "../screens/crm-common.js";
 import { RES } from "../registry.js";
 import { TABSETS } from "../views.js";
 import { descCol, dl, opts } from "./inventory.js";
@@ -70,7 +71,7 @@ Object.assign(RES, {
     cardFields: ["cDescFR", "cTeam", "lWon", "dDefaultProbability"],
     columns: [
       { f: "cCode", l: "f.cCode" }, descCol("cDesc"), { f: "cTeam", l: "crm.stage.cTeam", fmt: (v) => (v ? esc(v) : `<span class="muted">${esc(t("crm.stage.everyTeam"))}</span>`) },
-      { f: "iSeq", l: "crm.f.iSeq", n: true }, { f: "dDefaultProbability", l: "crm.stage.dDefaultProbability", n: true },
+      { f: "iSeq", l: "crm.f.iSeq", n: true }, { f: "dDefaultProbability", l: "crm.stage.dDefaultProbability", n: true, fmt: (v) => esc(probText(v)) },
       { f: "lWon", l: "crm.stage.lWon", fmt: yesNo }, { f: "lFold", l: "crm.stage.lFold", fmt: yesNo }, active,
     ],
     filters: [{ f: "cTeam", l: "crm.stage.cTeam", lookup: "crm_teams" }, activeFilter],

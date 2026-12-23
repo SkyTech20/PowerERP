@@ -97,7 +97,10 @@ def _blueprint(legal: LegalService) -> Blueprint:
     # ------------------------------------------------------------ the signed-in person
     @bp.route("/api/legal/pending")
     def pending():
-        return jsonify(legal.pending(int(_person()["id"])))
+        user = _person()
+        if user.get("platform_role") == "operator":
+            return jsonify([])  # the operator is never asked to accept the client terms (the auth gate skips them)
+        return jsonify(legal.pending(int(user["id"])))
 
     @bp.route("/api/legal/accept", methods=["POST"])
     def accept():

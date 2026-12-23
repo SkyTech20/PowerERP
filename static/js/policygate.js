@@ -45,7 +45,8 @@ export function gateHtml(list, txt, error = "") {
     <div class="card-body"><p class="help">${esc(t("legal.gate.text"))}</p>
       ${error ? `<div class="alert error" role="alert">${esc(error)}</div>` : ""}
       ${sections}</div>
-    <div class="form-bar pg-bar"><button type="button" class="btn" id="pgLogout">${esc(t("auth.logout"))}</button><span class="form-bar-gap"></span>
+    <div class="card-actions pg-bar">
+      <button type="button" class="btn" id="pgLogout">${esc(t("auth.logout"))}</button><span class="card-actions-gap"></span>
       <button type="button" class="btn primary" id="pgAccept" disabled>${esc(t("legal.gate.accept"))}</button></div></div>`;
 }
 

@@ -174,3 +174,29 @@ def test_the_steps_are_the_models():
     from powererp.models.core import ONBOARDING_STEPS
 
     assert (*STEPS, DONE) == tuple(ONBOARDING_STEPS)
+
+
+def test_the_trial_choice_starts_the_trial_and_the_others_buy_nothing():
+    repo = MemoryRepo("plan")
+    started = []
+    svc = OnboardingService(repo, lambda: 7, lambda: None, start_trial=lambda: started.append(1))
+    assert svc.save("plan", {"choice": "free"})["step"] == "first_session" and started == []
+    svc.save("plan", {"choice": "subscribe"})
+    assert started == []
+    svc.save("plan", {"choice": "trial"})
+    assert started == [1]
+
+
+def test_the_trial_choice_saved_again_is_not_an_error_but_the_owner_check_is():
+    def used():
+        raise AppError("trial_used", status=409)
+
+    def not_owner():
+        raise AppError("forbidden", "owner", status=403)
+
+    svc = OnboardingService(MemoryRepo("plan"), lambda: 7, lambda: None, start_trial=used)
+    assert svc.save("plan", {"choice": "trial"})["step"] == "first_session"  # the trial runs already
+    repo = MemoryRepo("plan")
+    svc = OnboardingService(repo, lambda: 7, lambda: None, start_trial=not_owner)
+    assert code(lambda: svc.save("plan", {"choice": "trial"})) == ("forbidden", "owner")
+    assert repo.row["onboarding_step"] == "plan"  # nothing saved

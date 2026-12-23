@@ -136,6 +136,7 @@ def register(bp: Blueprint, c: Container) -> QuoteService:
         "tax_calculator": c.get("tax_calculator"),
         "tax_groups": c.get("tax_groups"),
         "tax_codes": lambda: c.get("tax_codes").list(),
+        "payment_terms": c.get("payment_terms"),  # the term's text in the quote's language (B-11)
         "currency_decimals": c.get("currencies").decimals,
         "company_currency": lambda: c.get("company_profile").get().get("cCurrency") or "CAD",
         "numbering": c.get("numbering"),

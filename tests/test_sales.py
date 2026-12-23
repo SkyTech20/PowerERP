@@ -1,5 +1,7 @@
 """Sales API (V1): customers with their ship-to addresses and contacts, and the company profile."""
 
+from conftest import clear_data
+
 NEW = {
     "cCode": "resto-1",
     "cName": "Resto Un",
@@ -102,8 +104,8 @@ def test_company_profile(app, admin):
     assert c.put("/api/admin/company", json={"cName": "Hack"}).status_code == 403
 
 
-def test_company_profile_after_clear(admin):
-    admin.post("/api/clear")
+def test_company_profile_after_clear(app, admin):
+    clear_data(app)
     me = admin.get("/api/company").get_json()
     assert me["cName"] == "" and me["cProvince"] == "QC" and me["taxNumbers"] == []
     assert admin.put("/api/admin/company", json={"cName": "Neuve"}).get_json()["cName"] == "Neuve"

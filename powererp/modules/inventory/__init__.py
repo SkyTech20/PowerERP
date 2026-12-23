@@ -393,7 +393,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
 
     c.get("dashboard").register(dashboard)
 
-    # Demo data: prepared now (memory), loaded into the tables on an empty database and on /api/reset
+    # Demo data: prepared now (memory), loaded into the tables on an empty database (start-up seed), the onboarding demo and the tests
     demo = prepare_demo(seed, {**refs, "suppliers": lambda: seed.get("_suppliers", [])})
     lifecycle = c.get("lifecycle")
     for name in ("warehouses", "locations", "products", "stock_params"):

@@ -14,7 +14,8 @@
 The context of a document (the PDF CONTEXT CONTRACT of wave 7; every amount already formatted for the language with
 `format_money`, dates ISO `YYYY-MM-DD` or already written, the template writes an ISO date in the language):
 
-    {"company": {"name", "address": [lines], "phone", "email", "website", "neq",
+    {"company": {"name" (the legal name, else the name), "tradeName" (optional: printed under it when it differs),
+                 "address": [lines, without the name], "phone", "email", "website", "neq",
                  "taxNumbers": [{"code": "GST", "number": "123456789 RT0001"}], "logoUrl": data URI or ""},
      "doc": {"kind": "quote" | "invoice" | "credit" | "statement", "number": "Q-000123-R2", "revision", "date",
              "validUntil", "dueDate", "reference", "lang", "currency", "draft": bool, "origInvoice" (credit)},

@@ -22,7 +22,7 @@ Chaque forfait du compte avec son statut, son prix, sa période et les modules q
 
 ## Ce que vos forfaits ouvrent {#account.plan.access}
 
-Les modules ouverts en écriture, ceux en lecture seule avec le jour où ils cessent d'être consultables, et les limites des forfaits : combien d'entreprises, d'établissements, d'utilisateurs et de clés d'API le compte utilise et peut avoir. Les limites s'additionnent d'un forfait à l'autre. Au-delà d'une limite (après la fin d'un forfait), ce qui existe continue de fonctionner; en créer un nouveau est refusé (*La limite de vos forfaits est atteinte*).
+Dans le service en ligne : les écrans que le forfait de l'entreprise ouvre, par groupe du menu (en écriture, puis en lecture seule), et ses limites (places, établissements, entrepôts, contacts) avec ce qui est utilisé, les mêmes réponses que le menu. Au-delà d'une limite, en créer un de plus est refusé avec le nom de la limite (*Une limite de votre forfait est atteinte : Places 1 / 1*). Sinon : les modules ouverts en écriture, ceux en lecture seule avec le jour où ils cessent d'être consultables, et les limites des forfaits : combien d'entreprises, d'établissements, d'utilisateurs et de clés d'API le compte utilise et peut avoir. Les limites s'additionnent d'un forfait à l'autre. Au-delà d'une limite (après la fin d'un forfait), ce qui existe continue de fonctionner; en créer un nouveau est refusé (*La limite de vos forfaits est atteinte*).
 
 ## Forfaits offerts {#account.plan.available}
 
@@ -40,10 +40,18 @@ Un fichier zip avec toutes les tables d'une entreprise (Excel et JSON), prépar�
 
 L'entreprise dont les données sont exportées (chaque entreprise du compte a ses propres données).
 
+## Céder le compte {#account.plan.owner}
+
+Affiché au propriétaire du compte seulement. Le propriétaire démarre l'essai, choisit les places et ferme le compte; pour changer qui le fait, choisissez un autre administrateur actif qui se connecte avec un mot de passe, puis **Céder le compte** (une confirmation est demandée). Vous restez administrateur; seul le nouveau propriétaire peut vous rendre le compte. Journalisé.
+
+### Nouveau propriétaire {#account.plan.userId}
+
+Un administrateur actif du compte qui a choisi un mot de passe (une invitation pas encore acceptée ne compte pas). Personne dans la liste : ajoutez-en un d'abord dans Administration > Utilisateurs.
+
 ## Fermer le compte {#account.plan.close}
 
 Met fin à tous les forfaits et planifie la suppression de toutes les données du compte, toutes les entreprises comprises, après le délai prévu aux conditions d'utilisation. Exportez d'abord vos données : c'est irréversible. Une confirmation est envoyée par courriel.
 
 ### Confirmation {#account.plan.confirm}
 
-Tapez le nom exact du compte pour confirmer.
+**Fermer le compte** demande le nom exact du compte (sans tenir compte des espaces et des majuscules) dans une fenêtre de confirmation; un autre nom est refusé sous le champ.

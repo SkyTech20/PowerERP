@@ -707,25 +707,6 @@ def areas() -> list[Area]:
                         LANG,
                     ),
                 ),
-                Op(
-                    "GET /api/demo",
-                    "Demo scenario",
-                    "The demo data set loaded (`scenario`) and the others that can be loaded. Administrators only.",
-                ),
-                Op(
-                    "POST /api/reset",
-                    "Reload the demo data",
-                    "**Erases every business table** and loads the demo data again; `scenario` switches to another "
-                    "data set. For demonstrations only. Administrators only.",
-                    body=obj({"scenario": "string One of GET /api/demo scenarios (optional)."}),
-                    errors=("422 invalid_choice/scenario",),
-                ),
-                Op(
-                    "POST /api/clear",
-                    "Empty the ERP",
-                    "**Erases every business table** (the units of measure go back to the standard list), for a "
-                    "demonstration that starts from a blank ERP. Administrators only.",
-                ),
             ],
             examples=admin,
         ),

@@ -224,6 +224,10 @@ CROSS_PACKAGE = {
     ("powererp.modules.usage", "invalid_value", 422): None,  # UsageService: a request id given by the code
     # the public quote link /q/<token> (decision 0041 §4.5): a page outside /api/, not in the API documentation
     ("powererp.modules.sales", "link_invalid", 404): None,
+    # DataLifecycle (decision 0044): seed_company is the onboarding's demo first session (PUT
+    # /api/account/onboarding/first_session); reset(scenario) is called by no route (start-up, tests)
+    ("powererp.modules.system", "demo_needs_empty_company", 409): "DataLifecycle.seed_company: the onboarding's demo",
+    ("powererp.modules.system", "invalid_choice", 422): None,
 }
 
 
