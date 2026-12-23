@@ -43,7 +43,7 @@ from powererp.modules.common.registry import ReferenceRegistry
 from powererp.store import Store
 
 from .customers_repository import new_uid, upgrade_contact
-from .normalize import normalize_email, normalize_name
+from .normalize import normalize_business_no, normalize_email, normalize_name, normalize_phone
 
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CURRENCY = re.compile(r"^[A-Z]{3}$")
@@ -77,7 +77,9 @@ class CustomerService(CrudService):
         self.refs = refs
         self.references = references
         references.register("tax_group", self.uses_tax_group)
-        references.register("price_list", lambda code: bool(self.using_price_list(code)))
+        references.register(
+            "price_list", lambda code: bool(self.using_price_list(code)) or bool(self.using_tier_list(code))
+        )
 
     # ---------------------------------------------------------- record scope
     def scope(self) -> RecordScope:
@@ -150,7 +152,16 @@ class CustomerService(CrudService):
     def _fill(self, row: Row, payload: Row, is_new: bool) -> Row:
         prior = copy.deepcopy(row)
         if is_new:
-            row.update({"cEmailNorm": "", "cNameNorm": "", "cMergedInto": "", "iVersion": 0})
+            row.update(
+                {
+                    "cEmailNorm": "",
+                    "cNameNorm": "",
+                    "cPhoneNorm": "",
+                    "cBusinessNoNorm": "",
+                    "cMergedInto": "",
+                    "iVersion": 0,
+                }
+            )
         if isinstance(payload.get("contacts"), list):  # the alias lInvoices of lBilling (one release)
             payload = {
                 **payload,
@@ -163,6 +174,8 @@ class CustomerService(CrudService):
         self._contact_uids(row, prior.get("contacts") or [])
         row["cEmailNorm"] = normalize_email(row["cEmail"])
         row["cNameNorm"] = normalize_name(row["cName"])
+        row["cPhoneNorm"] = normalize_phone(row["cPhone"])  # the import's duplicate detection (0041 §2.4)
+        row["cBusinessNoNorm"] = normalize_business_no(row["cBusinessNo"])
         return row
 
     @staticmethod
@@ -267,8 +280,12 @@ class CustomerService(CrudService):
         return any(r[field].upper() == code.upper() for r in self.repo.all(lines=False))
 
     def using_price_list(self, code: str) -> Codes:
-        """The customers paying the prices of a price list."""
+        """The customers paying the prices of a price list (their own list)."""
         return [r["cCode"] for r in self.repo.all(lines=False) if r["cPriceList"].upper() == code.upper()]
+
+    def using_tier_list(self, code: str) -> Codes:
+        """The customers whose quantity tiers are this list (decision 0041 §3)."""
+        return [r["cCode"] for r in self.repo.all(lines=False) if text(r.get("cTierList")).upper() == code.upper()]
 
     def uses_tax_group(self, code: str) -> bool:
         return self._uses("cTaxGroup", code) or any(
@@ -297,11 +314,15 @@ class CustomerService(CrudService):
             if wh is None:
                 raise AppError("unknown_ref", "cWarehouse")
             row["cWarehouse"] = wh["cCode"]
-        if row["cPriceList"]:
-            plist = self.refs["price_lists"](row["cPriceList"])
-            if plist is None:
-                raise AppError("unknown_ref", "cPriceList")
-            row["cPriceList"] = plist["cCode"]
+        # its own list (kind customer) and its quantity tiers (kind tier), decision 0041 §3
+        for field, kind in (("cPriceList", "customer"), ("cTierList", "tier")):
+            if row.get(field):
+                plist = self.refs["price_lists"](row[field])
+                if plist is None:
+                    raise AppError("unknown_ref", field)
+                if (plist.get("cKind") or "customer") != kind:
+                    raise AppError("invalid_choice", field, detail=kind)
+                row[field] = plist["cCode"]
         if text(row["dDiscountPct"]) and not 0 <= number(row["dDiscountPct"]) <= 100:
             raise AppError("out_of_range", "dDiscountPct", detail="0-100")
         row["cEmail"] = check_email(row["cEmail"], "cEmail")
@@ -336,6 +357,7 @@ class CustomerService(CrudService):
     def _check_v2(self, row: Row) -> None:
         """The fields of customers v2: external id, salesperson / team, credit."""
         row["cExternalId"] = row["cExternalId"].strip()
+        row["cBusinessNo"] = row["cBusinessNo"].strip()
         if row["cExternalId"]:
             finder = getattr(self.repo, "external_id_owner", None)
             owner = (

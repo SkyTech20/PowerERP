@@ -7,6 +7,9 @@ branch of another account is a 404, as if it did not exist.
 - Limits of the plans (SaaS): creating or **reactivating** a company or a branch is refused over max_companies /
   max_branches (409 limit_reached, detail {"limit", "used"}), after a lock of the account row so two creations at once
   cannot both pass. What already exists stays usable after a downgrade.
+- Seats (SaaS, decision 0040 §4 and §16 wave 6): a company added (created or reactivated) starts on Free when it has
+  no tier, and the users of the account who work in every company take a seat there at once: over its limit.seats,
+  409 limit_reached/seats (`added`, given by the module: nothing on a single-client server).
 - A company is created with its main branch, of the company's code (as the migration and the sign-up make them).
   The main branch of a company stays active and cannot be deleted (409 main_branch); another branch made main takes
   the flag over.
@@ -215,11 +218,21 @@ def _port(value: Any, field: str) -> int | None:
 
 
 class _Base:
-    def __init__(self, repo: CompanyRepository, account: Callable[[], int], limit: Limit, forget: Callable[[], None]):
+    def __init__(
+        self,
+        repo: CompanyRepository,
+        account: Callable[[], int],
+        limit: Limit,
+        forget: Callable[[], None],
+        added: Callable[[int, int], None] | None = None,
+    ):
+        """added(account_id, company_id): a company was created or reactivated (its tier, its seats: 409
+        limit_reached/seats rolls the request back)."""
         self.repo = repo
         self.account = account
         self.limit = limit
         self.forget = forget
+        self.added = added or (lambda account_id, company_id: None)
 
     def _check_limit(self, account_id: int, key: str, used: int) -> None:
         """Over the limit of the plans: 409 limit_reached (the account row is locked by the caller)."""
@@ -301,6 +314,8 @@ class CompanyService(_Base):
                 "active": True,
             },
         )
+        if values["active"]:
+            self.added(account, cid)
         self.forget()
         return self.get(cid)
 
@@ -322,6 +337,8 @@ class CompanyService(_Base):
             if self.repo.count_active_companies(account) <= 1:
                 raise AppError("in_use", "active", status=409, detail="last_company")
         self.repo.update_company(current["id"], values)
+        if values["active"] and not current["active"]:
+            self.added(account, int(current["id"]))
         if values["timezone"] != current["timezone"] or values["active"] != current["active"]:
             self.forget()
         return self.get(current["id"])

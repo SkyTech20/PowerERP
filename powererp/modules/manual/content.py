@@ -51,6 +51,7 @@ ADMIN_SCREENS = (
     "platform.accounts",
     "platform.policies",
     "platform.settings",
+    "platform.backups",  # the backups of the online service: the operator's (decision 0044)
 )
 # Administrator-only screens with no menu entry, opened by typing their address (the API documentation, #/api-docs,
 # decision 0036): their page opens from the screen's "?" but is neither in the table of contents nor in the search

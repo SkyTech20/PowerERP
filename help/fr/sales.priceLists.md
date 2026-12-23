@@ -22,6 +22,14 @@ Premier jour où la liste de prix compte. Vide : pas de début. Hors de ses date
 
 Dernier jour où la liste de prix compte. Vide : pas de fin. Ne peut pas être avant *Valide du*.
 
+### Type {#sales.priceLists.cKind}
+
+*Client* : les prix négociés d'un client (son champ *Liste de prix*), appliqués en premier. *Paliers* : des paliers de quantité communs à plusieurs clients (leur champ *Liste par paliers*, sinon la liste par paliers par défaut de l'entreprise), appliqués quand la liste propre du client n'a pas de prix. Une liste utilisée par des clients garde son type.
+
+### Devise {#sales.priceLists.cCurrency}
+
+La liste ne donne des prix qu'aux documents dans cette devise (vide : la devise de l'entreprise). Un client facturé en USD n'obtient pas les prix d'une liste en CAD.
+
 ### Actif {#sales.priceLists.lActive}
 
 Décoché : la liste de prix ne compte pas, et ses clients paient le prix de liste.
@@ -56,7 +64,7 @@ L'unité du prix. Vide : l'unité de vente du produit. La liste ne montre que le
 
 ### À partir de {#sales.priceLists.lines.dMinQty}
 
-La quantité à partir de laquelle cette ligne compte. Parmi plusieurs lignes du même produit, celle avec la plus grande quantité *À partir de* atteinte par la quantité de la facture donne le prix. Exemple : TUBE-T8 à 15,75 de 1 à 49 et à 13,95 à partir de 50. Un produit, une unité et une quantité *À partir de* ne peuvent être que sur une ligne.
+La quantité à partir de laquelle cette ligne compte. Parmi plusieurs lignes du même produit, celle avec la plus grande quantité *À partir de* atteinte par la quantité de la facture donne le prix. Exemple : TUBE-T8 à 15,75 de 1 à 49 et à 13,95 à partir de 50. Un produit, une unité et une quantité *À partir de* ne peuvent être sur plusieurs lignes que si leurs dates ne se chevauchent pas.
 
 ### Prix unitaire {#sales.priceLists.lines.dPrice}
 
@@ -65,6 +73,14 @@ Prix par unité. Obligatoire, et pas négatif.
 ### Escompte % {#sales.priceLists.lines.dDiscountPct}
 
 Escompte de cette ligne. Il remplace l'escompte de la catégorie et celui du client. Mettez 0 pour un prix net, sans aucun escompte. Vide : les autres escomptes s'appliquent.
+
+### Valide du {#sales.priceLists.lines.dStartDate}
+
+Premier jour où cette ligne compte (un jour du fuseau horaire de l'entreprise). Vide : pas de début. Pour une promotion ou un changement de prix prévu à l'avance.
+
+### Valide au {#sales.priceLists.lines.dEndDate}
+
+Dernier jour où cette ligne compte, inclus. Vide : pas de fin. Deux lignes du même produit, de la même unité et de la même quantité *À partir de* ne peuvent pas être valides le même jour : l'enregistrement est refusé et nomme les deux lignes.
 
 ## Escomptes par catégorie {#sales.priceLists.discounts}
 
@@ -80,11 +96,15 @@ Escompte pour les produits de la catégorie. Obligatoire, entre 0 et 100. Il rem
 
 ## Comment le prix est trouvé {#sales.priceLists.order}
 
-1. **Prix :** la liste de prix du client, si elle est active, valide à la date de la facture et contient le produit. Sinon, le Prix 1 du produit.
-2. **Escompte :** celui de la ligne de la liste de prix. Sinon, celui de la catégorie dans la liste de prix. Sinon, celui du client. Sinon, aucun.
+1. **Prix**, la première règle qui s'applique gagne, seulement les listes dans la devise du document, actives et valides à sa date, et les lignes valides ce jour-là dont la quantité *À partir de* est atteinte :
+   1. la liste de prix propre au client (type *Client*);
+   2. sa liste par paliers (la *Liste par paliers* du client, sinon celle par défaut de l'entreprise);
+   3. le prix de base du produit (Prix 1), quand le produit a un prix dans la devise du document; sinon la ligne n'a pas de prix et il faut le saisir.
+   Forfaits Équipe et plus; en Gratuit, seul le prix de base compte.
+2. **Escompte :** celui de la ligne de la liste de prix. Sinon, celui de la catégorie dans la liste du client, puis dans la liste par paliers. Sinon, celui du client. Sinon, aucun.
 3. **Prix net** = prix × (1 − escompte %). Sous le *Prix minimum* du produit, la facture est refusée.
 
-L'onglet **Vérifier un prix** d'un client montre ce calcul pour un produit et la règle qui s'est appliquée.
+L'onglet **Vérifier un prix** d'un client montre ce calcul pour un produit et la règle qui s'est appliquée. Chaque ligne de facture garde la règle qui a donné son prix. Une facture comptabilisée garde ses prix quoi qu'il arrive ensuite aux listes; un brouillon n'est recalculé qu'avec **Recalculer les prix**.
 
 ## Supprimer {#sales.priceLists.delete}
 

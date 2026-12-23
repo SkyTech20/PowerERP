@@ -160,11 +160,24 @@ def counts(account_id=None):
 
 # ---------------------------------------------------------------- open configuration, closed sign-up
 def test_the_public_config_says_whether_the_signup_is_open(app, anon, monkeypatch):
-    assert anon.get("/api/public/config").get_json() == {"signup": False, "turnstileSiteKey": "", "langs": ["fr", "en"]}
+    assert anon.get("/api/public/config").get_json() == {
+        "signup": False,
+        "signupReady": False,
+        "turnstileSiteKey": "",
+        "langs": ["fr", "en"],
+        "login": "username",
+    }
     monkeypatch.setenv("ERP_TENANCY", "saas")
-    assert anon.get("/api/public/config").get_json()["signup"] is True
+    cfg = anon.get("/api/public/config").get_json()
+    assert cfg["signup"] is True and cfg["login"] == "email"
+    assert cfg["signupReady"] is False  # no policy in effect yet: the operator publishes them first
     monkeypatch.setenv("ERP_SIGNUP", "0")
     assert anon.get("/api/public/config").get_json()["signup"] is False
+
+
+def test_the_signup_is_ready_once_the_policies_are_published(online, anon):
+    cfg = anon.get("/api/public/config").get_json()
+    assert cfg["signup"] is True and cfg["signupReady"] is True
 
 
 def test_a_single_client_server_has_no_signup(anon):
@@ -482,6 +495,45 @@ def test_the_demo_first_session_loads_the_demo_in_the_new_company(online):
     assert rows_of("products", cid) and rows_of("customers", cid)
     with database.session_scope() as s:
         assert s.get(Account, out["account"]["id"]).is_demo is True
+
+
+def test_the_trial_chosen_in_the_wizard_starts_the_business_trial(online, admin):
+    from test_trial import _business_plan
+
+    _business_plan()
+    c, out, _token = sign_up(online)
+    for step, payload in (
+        ("company", {"name": "Essai inc.", "province": "QC", "timezone": "America/Toronto"}),
+        ("needs", {"needs": ["quotes"], "industry": "retail", "staffRange": "2-5"}),
+    ):
+        assert c.put(f"/api/account/onboarding/{step}", json=payload).status_code == 200
+    assert c.get("/api/account/trial").get_json()["trialAvailable"] is True
+    r = c.put("/api/account/onboarding/plan", json={"choice": "trial"})
+    assert r.status_code == 200 and r.get_json()["step"] == "first_session", r.get_json()
+    trial = c.get("/api/account/trial").get_json()
+    assert trial["kind"] == "trial" and trial["trial"]["status"] == "trialing" and trial["trialAvailable"] is False
+    assert c.get("/api/account/capabilities").get_json()["subscription"]["kind"] == "trial"
+    # the step saved again (back in the wizard): the trial runs already, the step is saved, one trial only
+    assert c.put("/api/account/onboarding/plan", json={"choice": "trial"}).status_code == 200
+    subs = [r for r in rows_of("account_subscriptions", out["company"]["id"]) if r["kind"] == "trial"]
+    assert len(subs) == 1
+    # the operator sees the trial of the client (Platform > Accounts), and its own account as the platform's
+    with database.session_scope() as s:
+        s.execute(update(User).where(User.username == "admin").values(platform_role="operator"))
+    detail = admin.get(f"/api/platform/accounts/{out['account']['id']}")
+    assert detail.status_code == 200, detail.get_json()  # no policy gate for the operator
+    tiers = detail.get_json()["tiers"]
+    assert detail.get_json()["platform"] is False and [t["kind"] for t in tiers] == ["trial"]
+    assert tiers[0]["planCode"] == "BUSINESS" and tiers[0]["endsAt"] and tiers[0]["companyId"] == out["company"]["id"]
+    listed = {a["id"]: a for a in admin.get("/api/platform/accounts?size=100").get_json()["items"]}
+    assert listed[out["account"]["id"]]["tiers"][0]["kind"] == "trial"
+    assert any(a["platform"] for a in listed.values())  # the operator's own account
+
+
+def test_the_verification_mail_has_no_double_period_after_the_company_name(online, anon):
+    assert anon.post("/api/signup", json=body(companyName="Érablière Nord inc.")).status_code == 202
+    mail_text = text_of(FakeSMTP.sent[-1])
+    assert "Érablière Nord inc." in mail_text and "inc.." not in mail_text
 
 
 def test_the_existing_companies_never_see_the_wizard(app, admin, monkeypatch):

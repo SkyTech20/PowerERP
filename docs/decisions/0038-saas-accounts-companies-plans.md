@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-21). Supersedes in part 0005 (`ERP_API_KEY` is single-tenant only), 0019 (time zone
   per company / branch) and 0034 (Agent Keys belong to an account). Amended 2026-12-22 (§2: the single-tenancy
-  fallback and the resolution details of T3). Superseded in part by 0040 (sections 4, 5 and part of 7)
+  fallback and the resolution details of T3). Superseded in part by 0040 (sections 4, 5 and part of 7). Superseded in part by 0044 (§6 `ERP_TENANCY=single` is no longer a product target; its code removal is a later wave).
 - **Date:** 2026-12-21
 - **Decided by:** user (client: Mohamed, "sign up online, pay the module, start using it"; branches; plans registered
   in the app; a limit on branches; Stripe later; answers of 2026-12-21: sub-users per company, no free module,

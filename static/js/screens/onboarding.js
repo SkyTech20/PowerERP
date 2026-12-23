@@ -3,11 +3,12 @@
    while it is set). The steps are kept by the server on the company, so the wizard resumes where it stopped:
      company        name, province, time zone, currency, language (the country is Canada)
      needs          industry, staff, what the company needs, the first objective
-     plan           the plan recommended from the needs (nothing is bought here: My plan does it)
+     plan           the plan recommended from the needs (nothing is bought here: My plan does it; "trial" starts the
+                    Business trial of the company at once, the owner only)
      first_session  a clean workspace, or the demo data in this company (chosen once)
      maestro        the introduction of Maestro, then the app
    API: GET api/account/onboarding, PUT api/account/onboarding/<step>. */
-import { $, $$, api, esc, t, toast } from "../core.js";
+import { $, $$, api, esc, lang, t, toast } from "../core.js";
 import { navGuard, setUser, user } from "../state.js";
 import { pageHead } from "../views.js";
 
@@ -89,8 +90,23 @@ export function recommendationHtml(rec) {
   </div></div>`;
 }
 
-const select = (id, key, values, current, labelKey) => `<div class="field"><label for="${id}">${esc(t(key))}<span class="req">*</span></label>
-  <select id="${id}">${values.map((v) => `<option value="${esc(v)}"${v === current ? " selected" : ""}>${esc(labelKey ? label(labelKey + v, v) : v)}</option>`).join("")}</select></div>`;
+// A time zone as people read it: "Newfoundland Time — St. John's" (the browser's name of the zone, in the language),
+// never the raw "America/St_Johns" (UI report A-31); the code when the browser has no name for it
+const CITY = { St_Johns: "St. John's" };
+export function tzLabel(tz) {
+  if (!tz) return "";
+  const last = String(tz).split("/").pop();
+  const city = CITY[last] || last.replace(/_/g, " ");
+  let zone = "";
+  try {
+    const parts = new Intl.DateTimeFormat(lang === "fr" ? "fr-CA" : "en-CA", { timeZone: tz, timeZoneName: "longGeneric" }).formatToParts(new Date());
+    zone = (parts.find((p) => p.type === "timeZoneName") || {}).value || "";
+  } catch (e) { zone = ""; }
+  return zone && !zone.includes("/") ? `${zone} — ${city}` : city;
+}
+
+const select = (id, key, values, current, labelKey, show) => `<div class="field"><label for="${id}">${esc(t(key))}<span class="req">*</span></label>
+  <select id="${id}">${values.map((v) => `<option value="${esc(v)}"${v === current ? " selected" : ""}>${esc(show ? show(v) : labelKey ? label(labelKey + v, v) : v)}</option>`).join("")}</select></div>`;
 const radios = (name, values, current, prefix) => values.map((v) => `<label class="onb-choice"><input type="radio" name="${name}" value="${esc(v)}"${v === current ? " checked" : ""}>
   <span><strong>${esc(t(prefix + v))}</strong><br><span class="help">${esc(t(prefix + v + ".help"))}</span></span></label>`).join("");
 
@@ -99,10 +115,10 @@ export function stepHtml(step, s) {
   const c = s.company, ch = s.choices;
   if (step === "company") {
     return `<div class="form-grid">
-      <div class="field"><label for="onbName">${esc(t("onb.company.name"))}<span class="req">*</span></label><input id="onbName" value="${esc(c.name)}" maxlength="200"></div>
-      <div class="field"><label>${esc(t("onb.company.country"))}</label><input value="${esc(t("onb.canada"))}" disabled></div>
+      <div class="field"><label for="onbName">${esc(t("onb.company.name"))}<span class="req">*</span></label><input type="text" id="onbName" value="${esc(c.name)}" maxlength="200" autocomplete="organization"></div>
+      <div class="field"><label for="onbCountry">${esc(t("onb.company.country"))}</label><input type="text" id="onbCountry" value="${esc(t("onb.canada"))}" disabled></div>
       ${select("onbProvince", "onb.company.province", ch.provinces, c.province, "prov.")}
-      ${select("onbTimezone", "onb.company.timezone", ch.timezones, c.timezone || PROVINCE_ZONES[c.province] || "", "")}
+      ${select("onbTimezone", "onb.company.timezone", ch.timezones, c.timezone || PROVINCE_ZONES[c.province] || "", "", tzLabel)}
       ${select("onbCurrency", "onb.company.currency", ch.currencies, c.currency, "")}
       ${select("onbLang", "onb.company.lang", ch.langs, c.lang, "onb.lang.")}
     </div>`;
@@ -113,15 +129,15 @@ export function stepHtml(step, s) {
       ${select("onbIndustry", "onb.needs.industry", ["", ...ch.industries], c.industry, "onb.industry.")}
       ${select("onbStaff", "onb.needs.staff", ["", ...ch.staffRanges], c.staffRange, "onb.staff.")}
     </div>
-    <fieldset class="onb-needs"><legend>${esc(t("onb.needs.what"))}<span class="req">*</span></legend>${needs}</fieldset>
-    ${select("onbObjective", "onb.needs.objective", ["", ...ch.needs], c.firstObjective, "onb.need.")}`;
+    <fieldset class="choice-group onb-needs"><legend>${esc(t("onb.needs.what"))}<span class="req">*</span></legend>${needs}</fieldset>
+    <div class="form-grid">${select("onbObjective", "onb.needs.objective", ["", ...ch.needs], c.firstObjective, "onb.need.").replace('class="field"', 'class="field span-2"')}</div>`;
   }
   if (step === "plan") {
-    return recommendationHtml(s.recommendation) + `<fieldset><legend>${esc(t("onb.plan.how"))}</legend>${radios("onbPlan", ch.plans, "", "onb.plan.choice.")}</fieldset>`;
+    return recommendationHtml(s.recommendation) + `<fieldset class="choice-group"><legend>${esc(t("onb.plan.how"))}</legend>${radios("onbPlan", ch.plans, "", "onb.plan.choice.")}</fieldset>`;
   }
   if (step === "first_session") {
     const made = s.firstSession;
-    return (made ? `<p class="help">${esc(t("onb.first.made"))}</p>` : "") + `<fieldset><legend>${esc(t("onb.first.how"))}</legend>${radios("onbFirst", ch.firstSessions, made, "onb.first.")}</fieldset>`;
+    return (made ? `<p class="help">${esc(t("onb.first.made"))}</p>` : "") + `<fieldset class="choice-group"><legend>${esc(t("onb.first.how"))}</legend>${radios("onbFirst", ch.firstSessions, made, "onb.first.")}</fieldset>`;
   }
   return `<div class="onb-maestro"><p>${esc(t("onb.maestro.text"))}</p><ul>
     <li>${esc(t("onb.maestro.ask"))}</li><li>${esc(t("onb.maestro.do"))}</li><li>${esc(t("onb.maestro.learn"))}</li></ul></div>`;
@@ -181,6 +197,7 @@ export function onboardingView(asked) {
           const step = showing;
           s = await api(`account/onboarding/${step}`, { method: "PUT", body: bodyOf(step, v) });
           if (step === "plan") planChoice = v.choice;
+          if (step === "plan" && v.choice === "trial") toast(t("onb.plan.trialStarted"), "success"); // the server started it
           if (s.done) {
             try { setUser({ ...user, ...(await api("auth/me")) }); } catch (err) { /* the next screen asks again */ }
             toast(t("onb.welcome"), "success");

@@ -110,7 +110,7 @@
       {% if discountTotal %}<tr class="muted"><td>{{ t.discountTotal }}</td><td class="num">{{ discountTotal }}</td></tr>{% endif %}
       <tr><td>{{ t.subTotal }}</td><td class="num">{{ subTotal }}</td></tr>
       {% for x in taxes %}
-      <tr><td>{{ x.label }} ({{ x.code }}) {{ x.rate }} %{% if x.number %} <span class="muted">— {{ x.number }}</span>{% endif %}</td><td class="num">{{ x.tax }}</td></tr>
+      <tr><td>{{ x.label }} {{ x.rate }}&nbsp;%{% if x.number %} <span class="muted">— {{ x.number }}</span>{% endif %}</td><td class="num">{{ x.tax }}</td></tr>
       {% endfor %}
       <tr class="grand"><td>{{ t.total }}</td><td class="num">{{ total }}</td></tr>
     </table>

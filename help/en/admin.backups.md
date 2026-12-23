@@ -2,7 +2,7 @@
 
 Automatic copies of the whole database, made on the ERP server with PostgreSQL's `pg_dump`. For the administrator only.
 
-**Where:** **Administration > Backups**.
+**Where:** **Administration > Backups** on a single-client server; **Platform > Backups** on the online service, where the backups cover every account and only the platform operator sees them (decision 0044).
 
 ## Status {#admin.backups.status}
 

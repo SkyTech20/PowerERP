@@ -14,9 +14,10 @@ from __future__ import annotations
 from powererp.core.values import text
 
 # The names the ERP writes itself in the documents and the audit log: the start-up ("system"), the API key ("api"), the
-# Agent Keys ("agent:<name>", and "agent" for a refused key). No user may take one, and they are never a person
-# (Law 25: their trail cannot be anonymized). docs/decisions/0034
-RESERVED_USERNAMES = ("system", "api", "agent")
+# Agent Keys ("agent:<name>", and "agent" for a refused key), the CRM web form ("web": the leads it creates,
+# docs/decisions/0043). No user may take one, and they are never a person (Law 25: their trail cannot be anonymized).
+# docs/decisions/0034
+RESERVED_USERNAMES = ("system", "api", "agent", "web")
 AGENT_PREFIX = "agent:"
 
 

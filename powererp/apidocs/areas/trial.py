@@ -39,6 +39,7 @@ TRIAL_EX = {
     "kind": "trial",
     "status": "trialing",
     "trialAvailable": False,
+    "trialPlan": {"code": "BUSINESS", "name": "Opérations", "days": 30},
     "trial": {
         "plan": "BUSINESS",
         "planName": "Opérations",
@@ -53,7 +54,10 @@ TRIAL_EX = {
     "readOnlyReason": None,
     "readOnlyUntil": None,
     "seats": {**SEATS_EX, "limit": 10, "used": 2, "suspended": 0, "choiceNeeded": False},
+    "owner": {"userId": 1, "name": "Marie Tremblay"},
+    "isOwner": True,
 }
+OWNER_EX = {"owner": {"userId": 8, "name": "Luc Gagnon"}, "isOwner": False}
 SAAS_ONLY = (
     "Online service only (`ERP_TENANCY=saas`); a single-client server answers 404 `not_found` (GET /api/account/trial: "
     "`{}`). Acts on the current company of the context (`X-Company`)."
@@ -73,10 +77,13 @@ def areas() -> list[Area]:
                     "GET /api/account/trial",
                     "Trial status",
                     "Every user: the tier of the company (`plan`, `kind` `tier` or `trial`, `status`), whether the "
-                    "owner can start a trial (`trialAvailable`), the trial when there is one (`status` `trialing`, "
+                    "owner can start a trial (`trialAvailable`) and the plan it gives (`trialPlan` `{code, name, days}`, null without "
+                    "one in the catalog), the trial when there is one (`status` `trialing`, "
                     "`expired` or `converted`; `daysLeft`, the last notice sent `d7` / `d23` / `d28` for the banner, "
                     "the trial's runs), the read / export mode after it (`readOnlyReason` `trial_expired` until "
-                    "`readOnlyUntil`) and the seats (their `members` and `ownerId` for an administrator only).",
+                    "`readOnlyUntil`), the seats (their `members` and `ownerId` for an administrator only), the owner "
+                    "of the account (`owner` `{userId, name}`) and whether the caller is it (`isOwner`: only the owner "
+                    "starts the trial and chooses the seats).",
                     params=(P("lang", "Language of the plan names: `fr` (default) or `en`.", enum=("fr", "en")),),
                     response=TRIAL_EX,
                 ),
@@ -98,7 +105,13 @@ def areas() -> list[Area]:
                         "endsAt": "2027-01-21T15:04:00Z",
                         "aiRuns": {"allowance": 30, "used": 0},
                     },
-                    errors=("404 not_found", "409 trial_used", "409 not_free", "409 trial_unavailable"),
+                    errors=(
+                        "404 not_found",
+                        "403 forbidden/owner",
+                        "409 trial_used",
+                        "409 not_free",
+                        "409 trial_unavailable",
+                    ),
                 ),
                 Op(
                     "GET /api/account/seats",
@@ -123,9 +136,37 @@ def areas() -> list[Area]:
                     response=SEATS_EX,
                     errors=(
                         "404 not_found",
+                        "403 forbidden/owner",
                         "422 required/keepUserIds",
                         "422 invalid_value/keepUserIds",
                         "422 unknown_ref/keepUserIds",
+                    ),
+                ),
+                Op(
+                    "GET /api/account/owner",
+                    "Owner of the account",
+                    "Every user: who owns the account (`owner` `{userId, name}`, null when the account has no active "
+                    "administrator) and whether the caller is it (`isOwner`). The owner is stored at the sign-up "
+                    "verification; only the owner starts the trial, chooses the seats and hands the account over, and "
+                    "another administrator cannot switch the owner off, demote or delete it (409 `owner_protected`).",
+                    response=OWNER_EX,
+                    errors=("404 not_found",),
+                ),
+                Op(
+                    "POST /api/account/owner",
+                    "Hand the account over",
+                    "The owner (a person) makes another active administrator of the account, who signs in with a "
+                    "password, the owner. Audited (`owner_transferred`, from / to). The previous owner stays an "
+                    "administrator.",
+                    body=obj({"userId": {"type": "integer", "description": "the new owner"}}, ("userId",)),
+                    request={"userId": 8},
+                    response={"owner": {"userId": 8, "name": "Luc Gagnon"}, "isOwner": False},
+                    errors=(
+                        "404 not_found",
+                        "403 forbidden/owner",
+                        "422 required/userId",
+                        "422 invalid_value/userId",
+                        "422 unknown_ref/userId",
                     ),
                 ),
             ],

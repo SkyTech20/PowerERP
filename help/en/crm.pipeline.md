@@ -230,8 +230,32 @@ The follow-ups of the lead: calls, meetings, to-dos, each with its due date, its
 
 ## History {#crm.pipeline.timeline}
 
-What happened, newest first: the notes, the changes of the main fields (stage, owner, revenue, probability, status...), the activities done with their feedback. **Older** shows the next page.
+What happened, newest first: the notes, the e-mails, the changes of the main fields (stage, owner, revenue, probability, status...), the activities with their feedback, and who created, edited, moved, qualified, won, lost or restored it (from the audit log). **Older** shows the next page.
 
 ## Note {#crm.pipeline.note}
 
 Write an internal note and click **Post**: it is added to the history with your name and the time.
+
+## Saved views {#crm.pipeline.views}
+
+A view keeps the filters, the sort and the columns of the list (on the kanban: the team and **Everyone / Mine**) under a name. Choose it in **View** to put them back at once. **Save view** saves what is on the screen now (choose the columns of the list there); **Update** writes the current screen into the chosen view; the bin deletes it. **Open the pipeline with this view** makes it the view the pipeline opens with the first time.
+
+A view is yours only. A user whose role has **Shared views** (Administration > Roles, Pipeline) can **share** a view with the whole company or with the members of one sales team; the others see it under *Company views* or *My teams' views* and cannot change it.
+
+## Related {#crm.pipeline.related}
+
+What goes with this lead: its customer (with a link to the customer's file when your role opens it), the customer's contacts (the primary one first), the customer's other open opportunities with their value and weighted value **per currency** (for a prospect: the open opportunities of the same e-mail), the open and overdue activities, and the customer's invoices when your role opens **Sales invoices**.
+
+## Possible duplicates {#crm.pipeline.duplicates}
+
+Other leads that look like this one (same e-mail, phone or a close name). Click the badge to see them, and a name to open it.
+
+The list and the kanban show the same badge on a lead that has possible duplicates still to review (plans with the advanced CRM).
+
+## Create a quote {#crm.pipeline.createQuote}
+
+On an open opportunity with a customer, when your role creates quotes (Sales > Quotes): makes a draft quote for the customer, linked to the opportunity, and opens it. Without a customer, choose one and save first. On the Free plan a quote counts in the 10 quotes of the month when it is saved for the first time.
+
+## Quotes {#crm.pipeline.quotes}
+
+The quotes made from this opportunity, newest first: their number, status and total. Click a number to open the quote. The list is hidden when your role does not open the quotes.

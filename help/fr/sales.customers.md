@@ -86,7 +86,11 @@ Texte du terme de paiement imprimé sur la facture (par exemple *net 30 jours*).
 
 ### Liste de prix {#sales.customers.cPriceList}
 
-La liste de prix du client (**Ventes > Listes de prix**). Vide : le client paie le Prix 1 du produit, avec l'*Escompte %* ci-dessous.
+La liste de prix propre au client (**Ventes > Listes de prix**, type *Client*) : ses prix négociés, appliqués en premier. Vide : sa liste par paliers, puis le prix de base du produit (Prix 1), avec l'*Escompte %* ci-dessous. Forfaits Équipe et plus; en Gratuit, chaque client paie le prix de base.
+
+### Liste par paliers {#sales.customers.cTierList}
+
+Les paliers de quantité du client (une liste de prix de type *Paliers*), appliqués quand sa propre liste n'a pas de prix pour le produit. Vide : la liste par paliers par défaut de l'entreprise (**Administration > Paramètres du système**).
 
 ### Escompte % {#sales.customers.dDiscountPct}
 

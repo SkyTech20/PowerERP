@@ -59,8 +59,6 @@ def test_api_key_is_refused_on_the_administrator_routes(client):
         ("get", "/api/audit"),
         ("get", "/api/privacy/policy"),
         ("put", "/api/admin/company"),
-        ("post", "/api/reset"),
-        ("post", "/api/clear"),
     ):
         r = getattr(client, method)(url, json={}) if method != "get" else client.get(url)
         assert r.status_code == 403, (method, url, r.status_code)

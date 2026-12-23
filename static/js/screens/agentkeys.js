@@ -1,6 +1,7 @@
 /* PowerERP: Administration > API keys (the Agent Keys, docs/decisions/0034). A logged-in administrator creates a named
    key (shown once), revokes it, and reads what was done with it (its activity). */
 import { $, $$, api, enc, esc, fmtDateTime, fmtInt, localDate, onDateFilter, reloadKeepingFocus, t, toast } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { bindPager, pagerHtml } from "../pager.js";
@@ -64,7 +65,7 @@ export function agentKeysView() {
         + `<button type="button" class="btn primary" id="akNew">${icon("plus", 16)} ${esc(t("ak.new"))}</button>`) + `
         <div class="card"><div class="toolbar">
           <span class="search-box">${icon("search", 16)}<input type="search" id="akQ" data-help-f="q" placeholder="${esc(t("ak.search"))}" aria-label="${esc(t("ak.search"))}" value="${esc(st.q)}"></span>
-          <select id="akStatus" data-help-f="status" style="width:auto" aria-label="${esc(t("ak.status"))}">${opt("", t("ak.status") + ": " + t("common.all"), st.status)}${["active", "expired", "revoked"].map((s) => opt(s, t("ak.status." + s), st.status)).join("")}</select>
+          <select id="akStatus" data-help-f="status" style="width:auto" aria-label="${esc(t("ak.status"))}">${opt("", t("common.filterAll", { f: t("ak.status") }), st.status)}${["active", "expired", "revoked"].map((s) => opt(s, t("ak.status." + s), st.status)).join("")}</select>
           <span class="count">${esc(t("common.records", { n: fmtInt(data.total) }))}</span></div>
           <div class="table-wrap">${data.items.length ? `<table class="grid list-grid ak-grid"><thead><tr><th>${esc(t("ak.name"))}</th><th>${esc(t("ak.prefix"))}</th>
             <th>${esc(t("ak.status"))}</th><th>${esc(t("ak.created"))}</th><th>${esc(t("ak.expires"))}</th><th>${esc(t("ak.lastUsed"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
@@ -81,7 +82,7 @@ export function agentKeysView() {
       bindPager($("#view"), data.page, async (p) => { st.page = p; await reload(true); });
       $("#akNew").addEventListener("click", () => { dialog = "new"; this.render(); $("#akName").focus(); });
       $$("[data-revoke]").forEach((b) => b.addEventListener("click", async () => {
-        if (!confirm(t("ak.revokeConfirm", { name: b.dataset.name }))) return;
+        if (!(await confirmDialog({ title: t("ak.revoke"), text: t("ak.revokeConfirm", { name: b.dataset.name }), ok: t("ak.revoke"), danger: true }))) return;
         try {
           await api(`admin/agent-keys/${enc(b.dataset.revoke)}/revoke`, { method: "POST", body: {} });
           toast(t("ak.revoked", { name: b.dataset.name }), "success");
@@ -179,8 +180,8 @@ export function agentKeyActivityView(id) {
         <div class="card"><div class="toolbar au-filters">
           <label>${esc(t("au.from"))} <input type="date" id="akFrom" data-help-f="activity.from" value="${esc(st.from)}"></label>
           <label>${esc(t("au.to"))} <input type="date" id="akTo" data-help-f="activity.to" value="${esc(st.to)}"></label>
-          <select id="akMethod" data-help-f="activity.method" style="width:auto" aria-label="${esc(t("ak.method"))}">${opt("", t("ak.method") + ": " + t("common.all"), st.method)}${METHODS.map((m) => opt(m, m, st.method)).join("")}</select>
-          <select id="akResult" data-help-f="activity.status" style="width:auto" aria-label="${esc(t("ak.result"))}">${opt("", t("ak.result") + ": " + t("common.all"), st.status)}${STATUS_CLASSES.map((s) => opt(s, t("ak.result." + s), st.status)).join("")}</select>
+          <select id="akMethod" data-help-f="activity.method" style="width:auto" aria-label="${esc(t("ak.method"))}">${opt("", t("common.filterAll", { f: t("ak.method") }), st.method)}${METHODS.map((m) => opt(m, m, st.method)).join("")}</select>
+          <select id="akResult" data-help-f="activity.status" style="width:auto" aria-label="${esc(t("ak.result"))}">${opt("", t("common.filterAll", { f: t("ak.result") }), st.status)}${STATUS_CLASSES.map((s) => opt(s, t("ak.result." + s), st.status)).join("")}</select>
           <span class="search-box">${icon("search", 16)}<input type="search" id="akPath" data-help-f="activity.path" placeholder="${esc(t("ak.path"))}" aria-label="${esc(t("ak.path"))}" value="${esc(st.path)}"></span>
           <span class="count">${esc(t("common.records", { n: fmtInt(data.total) }))}</span></div>
           <div class="table-wrap">${data.items.length ? `<table class="grid list-grid ak-activity"><thead><tr><th>${esc(t("au.when"))}</th><th>${esc(t("ak.call"))}</th><th>${esc(t("ak.result"))}</th>

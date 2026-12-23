@@ -13,6 +13,18 @@ export function errorText(err) {
 }
 // The rows of a list answer: a page { items } or a plain list
 export const rowsOf = (r) => (Array.isArray(r) ? r : (r && r.items) || []);
+// The operator's to-do while the sign-up is closed (a fresh online service): the terms and the privacy policy have no
+// version in effect yet. policies: GET /api/platform/policies. "" once both are in effect. The policies are never
+// published for the operator: publishing is a legal act it does (Platform > Policies).
+export const unpublishedPolicies = (policies) => rowsOf(policies).filter((p) => !p.current).map((p) => p.policy);
+export function signupTodoHtml(policies, link = true) {
+  const missing = unpublishedPolicies(policies);
+  if (!missing.length) return "";
+  const names = missing.map((p) => t("legal." + p).toLowerCase()).join(", ");
+  return `<div class="alert warn" id="pfSignupTodo" role="status"><b>${esc(t("pf.todo.title"))}</b> ${esc(t("pf.todo.publish", { list: names }))}`
+    + (link ? ` <a href="#/platform/policies">${esc(t("pf.todo.open"))}</a>` : "") + "</div>";
+}
+
 // A name in the user's language, French first when the other one is empty
 export const localName = (fr, en, lang) => (lang === "fr" ? fr || en : en || fr) || "";
 

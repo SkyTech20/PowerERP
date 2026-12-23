@@ -124,7 +124,7 @@ test("the inputs of the hand-written screens and panels are documented (data-hel
   const { COMPANY_FIELDS } = await import(pathToFileURL(join(STATIC, "js", "screens", "settings.js")).href);
   const helpF = (file) => [...readFileSync(join(STATIC, "js", file), "utf-8").matchAll(/data-help-f="([A-Za-z.]+)"/g)].map((m) => m[1]);
   const codes = [
-    ...COMPANY_FIELDS.map(([f]) => `admin.settings.${f}`), "admin.settings.cLogo", "admin.settings.scenario",
+    ...COMPANY_FIELDS.map(([f]) => `admin.settings.${f}`), "admin.settings.cLogo",
     ...helpF("screens/roles.js").map((f) => `admin.roles.${f}`),
     ...helpF("resources/sales.js").map((f) => `sales.customers.${f}`),
     ...helpF("screens/backups.js").map((f) => `admin.backups.${f}`),

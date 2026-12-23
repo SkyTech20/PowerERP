@@ -659,6 +659,8 @@ COMPANY_PROFILE = {  # one row (cCode MAIN): the header of the invoices; the GST
     # the automatic customer codes (docs/decisions/0039 2.6): prefix + number on iCustomerDigits digits ("C-00001")
     "cCustomerPrefix": "s",
     "iCustomerDigits": "i",
+    # the tier price list of the customers without one of their own (decision 0041 §3; kind "tier"; empty = none)
+    "cDefaultTierList": "s",
 }
 CUSTOMER_PREFIX, CUSTOMER_DIGITS = "C-", 5  # when not set
 # ---- customers v2 (docs/decisions/0041 section 2.2)
@@ -678,9 +680,11 @@ CUSTOMER = {
     "cEmail": "s",  # where the invoices are sent
     "cTaxGroup": "s",  # taxes charged when its ship-to address has none
     "cTaxExemptNo": "s",
+    "cBusinessNo": "s",  # NEQ (Quebec enterprise number) or business number: duplicate detection (0041 §2.4)
     "cTermCode": "s",
     "cTermDesc": "s",
-    "cPriceList": "s",  # its prices (V2); empty = the list price of the products
+    "cPriceList": "s",  # its own prices (V2; a list of kind "customer"); empty = none
+    "cTierList": "s",  # its quantity tiers (decision 0041 §3; a list of kind "tier"); empty = the company's default
     "dDiscountPct": "d",  # discount on every line, unless its price list gives another one (V2)
     "cWarehouse": "s",  # warehouse its orders are shipped from
     "cNotes": "s",
@@ -700,6 +704,8 @@ CUSTOMER_EXTRA = {  # stored, read only in the API
     "cEmailNorm": "s",  # lower-case e-mail: duplicate detection
     "cNameNorm": "s",  # name without accents, punctuation and legal suffixes: duplicate detection
     "cMergedInto": "s",  # code of the master after a merge (empty = none)
+    "cPhoneNorm": "s",  # the last 10 digits of the phone: duplicate detection (0041 §2.4)
+    "cBusinessNoNorm": "s",  # the NEQ / business number in upper case, letters and digits only: duplicate detection
     "iVersion": "i",  # stale check: a PUT that sends another iVersion is 409 stale_version
 }
 CUSTOMER_ADDRESS = {  # ship-to addresses
@@ -728,6 +734,7 @@ CUSTOMER_CONTACT = {
     "lPrimary": "b",  # the main contact (one per customer)
 }
 # ---------------------------------------------------------------- sales (V2): price lists and discounts
+PRICE_LIST_KINDS = ("customer", "tier")  # decision 0041 §3: a customer's own prices / quantity tiers
 PRICE_LIST = {
     "cCode": "s",
     "cDescFR": "s",
@@ -736,6 +743,8 @@ PRICE_LIST = {
     "dEndDate": "date",
     "cNotes": "s",
     "lActive": "b",
+    "cKind": PRICE_LIST_KINDS,
+    "cCurrency": "s",  # ISO 4217: it prices only the documents in this currency (the company's when empty)
 }
 PRICE_LIST_LINE = {  # the price of a product from a quantity (quantity breaks: one line per minimum quantity)
     "cProduct": "s",
@@ -743,6 +752,8 @@ PRICE_LIST_LINE = {  # the price of a product from a quantity (quantity breaks: 
     "dMinQty": "d",
     "dPrice": "d",
     "dDiscountPct": "d",  # replaces the category / customer discount for this product
+    "dStartDate": "date",  # decision 0041 §3: the line is valid from / to (empty = open), in company time
+    "dEndDate": "date",
 }
 PRICE_LIST_DISCOUNT = {"cCategory": "s", "dDiscountPct": "d"}  # also on the subcategories
 # ---------------------------------------------------------------- sales (V3): invoices
@@ -793,7 +804,8 @@ SALES_INVOICE_LINE = {
     "dNetPrice": "d",  # calculated from here on
     "dAmount": "d",
     "cTaxGroup": "s",
-    "cPriceSource": "s",  # price_list / product / manual
+    "cPriceSource": "s",  # customer_list / tier_list / base / manual (decision 0041 §3; before: price_list / product)
+    "cPriceRule": "s",  # the rule that gave the price, shown on the line ("HORECA #3, 2026-12-01..2026-12-31, min 10")
     "iOrigLine": "i",  # a credit note: the line of the invoice it credits (0 = the first one of the product)
     "lReturn": "b",  # a credit note: the goods come back to the stock (else: a price adjustment)
     # the accounting of the line (docs/decisions/0026): empty ones are filled from the product (cGLSales, its cost
@@ -916,6 +928,7 @@ RECURRING_PLANS = ("", "monthly", "yearly")
 LEAD = {  # what a client sends (the rest: LEAD_EXTRA, set by the service)
     "cType": LEAD_TYPES,
     "cName": "s",
+    "cExternalId": "s",  # import key (0041 §2.4): unique per company ignoring case when not empty
     "cTeam": "s",
     "cStage": "s",
     "cSalesperson": "s",

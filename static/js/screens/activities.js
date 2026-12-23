@@ -3,15 +3,16 @@
    user's open activities overdue / due today / planned (a click filters on them). An overdue activity of the user is
    highlighted. Done (with a feedback) and cancelled activities are kept: the history (status Done / Cancelled). An
    activity opens its record (the lead), where new ones are planned. #/crm/activities */
-import { $, $$, api, enc, esc, fmtDateTime, fmtInt, t, toast } from "../core.js";
+import { $, $$, api, enc, esc, fmtInt, t, toast } from "../core.js";
+import { fmtStamp } from "../stamp.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { lookupRows } from "../lookups.js";
 import { bindPager, pagerHtml } from "../pager.js";
 import { can, debouncer, navGuard, user } from "../state.js";
 import { pageHead } from "../views.js";
-import { ACTIVITIES, LEAD_ROUTE, PIPELINE, crmErrorText, isMineOverdue, localDateTime, lookupLabel, messageText, stateBadge } from "./crm-common.js";
-import { formDialog } from "./crm-dialog.js";
+import { ACTIVITIES, LEAD_ROUTE, PIPELINE, colon, crmErrorText, isMineOverdue, localDateTime, lookupLabel, messageText, stateBadge } from "./crm-common.js";
+import { confirmDialog, formDialog } from "./crm-dialog.js";
 
 export const actFilters = { who: "me", user: "", status: "open", due: "", page: 1, size: 25 };
 // The query of the list: ?user= (empty: mine; * = everyone's; a name), status, due, page
@@ -59,7 +60,7 @@ export function activitiesView() {
         <select id="caWho" data-help-f="user" aria-label="${esc(t("crm.act.cAssignedUser"))}">${opt("me", t("crm.acts.mine"), f.who)}${opt("all", t("crm.acts.everyone"), f.who)}${opt("user", t("crm.acts.ofUser"), f.who)}</select>
         ${f.who === "user" ? `<input type="text" id="caUser" data-help-f="user" aria-label="${esc(t("crm.acts.userName"))}" placeholder="${esc(t("crm.acts.userName"))}" value="${esc(f.user)}" autocomplete="off">` : ""}
         <select id="caStatus" data-help-f="status" aria-label="${esc(t("crm.act.cStatus"))}">${["open", "done", "cancelled", "all"].map((s) => opt(s, t("crm.acts.status." + s), f.status)).join("")}</select>
-        <select id="caDue" data-help-f="due" aria-label="${esc(t("crm.act.dDeadline"))}">${opt("", t("crm.act.dDeadline") + ": " + t("common.all"), f.due)}${["overdue", "today", "planned"].map((d) => opt(d, t("crm.due." + d), f.due)).join("")}</select>
+        <select id="caDue" data-help-f="due" aria-label="${esc(t("crm.act.dDeadline"))}">${opt("", t("crm.act.dDeadline") + colon() + " " + t("common.all"), f.due)}${["overdue", "today", "planned"].map((d) => opt(d, t("crm.due." + d), f.due)).join("")}</select>
         <span class="count" role="status">${loading ? esc(t("common.loading")) : data ? esc(t("common.records", { n: fmtInt(data.total) })) : ""}</span></div>`;
       let body;
       if (error) body = `<div class="empty crm-error" role="alert"><p>${esc(crmErrorText(error))}</p><button type="button" class="btn primary" id="crmRetry">${icon("rotate", 16)} ${esc(t("crm.retry"))}</button></div>`;
@@ -84,8 +85,8 @@ export function activitiesView() {
             ${td("crm.act.cSummary", `<b>${esc(a.cSummary)}</b><div class="muted">${esc(lookupLabel(types, a.cType))}</div>${a.cFeedback ? `<div class="crm-feedback">${esc(a.cFeedback)}</div>` : ""}`, "crm-wrap")}
             ${td("crm.act.record", to ? `<a href="#${to}">${esc(rec)}</a>` : esc(rec), "crm-wrap")}
             ${td("crm.act.cAssignedUser", esc(a.cAssignedUser))}
-            ${td("crm.act.dRemindAt", a.dRemindAt ? esc(fmtDateTime(a.dRemindAt)) + (a.dReminded ? ` <span class="badge off">${esc(t("crm.act.reminded"))}</span>` : "") : "—")}
-            ${td("crm.act.actions", tools ? `<div class="crm-act-tools">${tools}</div>` : a.dDone ? `<span class="muted">${esc(fmtDateTime(a.dDone))} · ${esc(a.cDoneBy)}</span>` : "")}</tr>`;
+            ${td("crm.act.dRemindAt", a.dRemindAt ? esc(fmtStamp(a.dRemindAt)) + (a.dReminded ? ` <span class="badge off">${esc(t("crm.act.reminded"))}</span>` : "") : "—")}
+            ${td("crm.act.actions", tools ? `<div class="crm-act-tools">${tools}</div>` : a.dDone ? `<span class="muted">${esc(fmtStamp(a.dDone))} · ${esc(a.cDoneBy)}</span>` : "")}</tr>`;
         }).join("");
         body = `<div class="table-wrap"><table class="grid crm-table"><thead><tr>${th("crm.act.cState")}${th("crm.act.dDeadline")}${th("crm.act.cSummary")}${th("crm.act.record")}${th("crm.act.cAssignedUser")}${th("crm.act.dRemindAt")}${th("crm.act.actions")}</tr></thead>
           <tbody>${rows}</tbody></table></div>${pagerHtml(f.page, Math.ceil(data.total / f.size))}`;
@@ -144,12 +145,12 @@ export function activitiesView() {
       }));
       $$("[data-cancel]").forEach((b) => b.addEventListener("click", async () => {
         const a = find(b.dataset.cancel);
-        if (!window.confirm(t("crm.act.cancelAsk", { s: a.cSummary }))) return;
+        if (!(await confirmDialog({ title: t("crm.act.cancel"), text: t("crm.act.cancelAsk", { s: a.cSummary }), ok: t("crm.act.cancel"), danger: true }))) return;
         try { await api(`v1/activities/${a.id}/cancel`, { method: "POST" }); await after(t("crm.act.cancelled")); } catch (e) { if (live()) toast(crmErrorText(e), "error"); }
       }));
       $$("[data-del]").forEach((b) => b.addEventListener("click", async () => {
         const a = find(b.dataset.del);
-        if (!window.confirm(t("crm.act.deleteAsk", { n: a.cSummary }))) return;
+        if (!(await confirmDialog({ title: t("common.delete"), text: t("crm.act.deleteAsk", { n: a.cSummary }), ok: t("common.delete"), danger: true }))) return;
         try { await api(`v1/activities/${a.id}`, { method: "DELETE" }); await after(t("crm.act.deleted")); } catch (e) { if (live()) toast(crmErrorText(e), "error"); }
       }));
     },

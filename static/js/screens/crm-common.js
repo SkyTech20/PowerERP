@@ -9,6 +9,16 @@ export const PIPELINE = "crm.pipeline";
 export const ACTIVITIES = "crm.activities";
 export const LEAD_ROUTE = "/crm/pipeline";
 export const tOr = (k, d) => (t(k) !== k ? t(k) : d);
+// "Label: value" in English, "Libellé : valeur" in French (B-12)
+export const colon = () => t("crm.colon");
+// A number in the UI's language, up to 2 decimals ("10", "12.5" / "12,5"); "" stays ""
+export function numText(v) {
+  if (v === "" || v == null) return "";
+  const n = Number(String(v).replace(/\s/g, "").replace(",", "."));
+  return Number.isFinite(n) ? new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { maximumFractionDigits: 2 }).format(n) : String(v);
+}
+// A probability (B-07): "10 %" (fr: "10 %" with a no-break space, "12,5 %"); "" when there is none
+export const probText = (v) => (v === "" || v == null ? "" : numText(v) + (lang === "fr" ? "\u00a0%" : " %"));
 
 // The message of an error answer {error, field, detail}. A move into or out of a won stage without the close
 // permission is 403 forbidden with detail close_required: its own message, not "only administrators".
@@ -156,13 +166,17 @@ export function messageText(html) {
     .replace(/<[^>]*>/g, "")
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#(?:39|x27);/gi, "'").replace(/&amp;/g, "&");
 }
-// The label of a tracked field (cLabelKey: crm.lead.<field>) and its values (a status, a type, a priority)
-export function changeText(c) {
+// The label of a tracked field (cLabelKey: crm.lead.<field>) and its values (a status, a type, a priority, a number
+// in the UI's language). names: { <field>: (code) => its name } for the codes of a master (B-21: the stage's name,
+// not its code); a code with no name stays as it is.
+export function changeText(c, names = {}) {
   const label = tOr(c.cLabelKey, c.cField);
   const val = (v) => {
     if (v === "" || v == null) return "—";
     if (c.cField === "cStatus") return t("crm.status." + v);
     if (c.cField === "cType") return t("crm.type." + v);
+    if (/^d[A-Z]/.test(c.cField || "") && /^-?\d+(\.\d+)?$/.test(String(v))) return numText(v);
+    if (names[c.cField]) return names[c.cField](v) || v;
     return v;
   };
   return { label, from: val(c.cOld), to: val(c.cNew) };

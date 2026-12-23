@@ -1,7 +1,7 @@
 # 0041 - Sales v2: CRM extras, catalog, quotes with revisions, orders with deliveries, invoices and cash, receivables, portal and marketing
 
 - **Status:** Accepted (2026-12-22). Supersedes in part 0039 (sections 1, 3, 5 and 6, and the rejected "hard stock reservation";
-  list in section 1) and the validation status code of 0033 (400 -> 422, section 11).
+  list in section 1) and the validation status code of 0033 (400 -> 422, section 11). Superseded in part by 0044 (the "always in single mode" rules are no longer a product target).
 - **Date:** 2026-12-22
 - **Decided by:** user (client spec v2 `docs/PowerERP-Casiano-v2.md` and the client's answers of 2026-12-22),
   backend-architect (design draft, from the audit in section 3 of `docs/PowerERP-v2-technical-assessment.md`)
@@ -810,6 +810,198 @@ Departures from this decision and choices made while building; later tasks follo
 - Feature key naming: `sales.pricing_advanced` (§12.1) everywhere; 0040 §2 was corrected to match (0040 wave 5
   notes).
 - Nobody has opened the CRM screens in a browser yet (1440 / 390 px, FR / EN).
+
+#### Implementation notes (wave W2, task P2: price resolver v2 and reprice; migration 0062)
+Departures from this decision and choices made while building; later tasks follow them.
+
+- One resolver: `container.get("pricing")` (`powererp/modules/sales/pricing.py`). `price(customer, item, qty, uom,
+  on, currency)` answers the V2 fields plus `cCurrency`, `cPriceRule`, `iPriceLine`, `warnings`; `reprice(lines,
+  customer, on, currency, only)` answers the per-line before / after without changing anything (the document applies
+  `after` to the lines marked `lRepriced` and saves with its version). Quotes (W3) and orders (W4) call both; sales
+  invoices already do (`POST /api/v1/sales-invoices/<no>/reprice`; `/quotes/<id>/reprice` follows the same body).
+- Sources renamed as §3 says: `customer_list`, `tier_list`, `base`, `manual`. Invoice lines saved before keep
+  `price_list` / `product` (the screens read both). `cPriceRule` is stored on invoice lines (`price_rule`); the
+  invoice grid does not show it (no room at 1280 px); the quote editor should.
+- "Customer overrides" are the customer's own list (kind `customer`); there is no per-customer override table.
+  Existing lists became kind `customer`, currency = the company's. A list keeps its kind while customers use it (422
+  `invalid_choice/cKind`); `customers.cPriceList` must be a `customer` list, `cTierList` / `cDefaultTierList` a `tier`
+  list (422 `invalid_choice`). Lookups `price_lists` (customer kind) and `tier_lists`.
+- `dMinQty` keeps its default 0 (= from any quantity), not 1. List-level dates (`dStartDate` / `dEndDate` of the
+  list) are kept and apply with the line dates. Dates are days of the company's time zone (`values.today()` on
+  `core/clock.py`); the document date wins when given.
+- Discounts: the winning line's, else the category's in the customer list then in the tier list, else the
+  customer's. A product whose base currency (`products.cCurrency`, the company's when empty) is not the document's
+  has no price: the save is 422 `required/lines` (detail `line n: dPrice`), the preview warns `no_price_in_currency`;
+  its minimum price is not checked.
+- Plan gate: the resolver uses steps 1-2 only when `sales.pricing_advanced` is writable (Team+; read mode falls back
+  to base); `/api/v1/pricing/resolve` follows its screens (base price always); reprice is `sales.pricing_advanced`
+  (`ENDPOINT_FEATURES`), permission `sales.invoices:edit`. Reprice of a posted invoice or a credit note: 409
+  `invalid_state` (detail `posted` / `credit`).
+- `permissions.ENDPOINT_FEATURE_PREFIXES` (new) gives the CRM routes of W2 their feature by endpoint prefix
+  (`crm.import*`, `crm.duplicate*`, `crm.merge*`, `crm.assignment*`, `crm.scoring*`, `crm.webform*`,
+  `crm.web_to_lead*`, `crm.report*` -> `crm.advanced`; `crm.views*`, `crm.saved_view*`, `records.saved_view*`,
+  `crm.timeline*`, `crm.customer_timeline*`, `crm.customer_summary*`, `crm.related*` -> `crm.basic`). The screen
+  permissions of those routes still go in `SCREENS`. **Replaced at the wave 6 integration** (below): the prefixes
+  are now the real blueprints'.
+
+#### Implementation notes (wave 6 = W2: CRM import / duplicates / merge, saved views / history / report, assignment / scoring / web-to-lead; integration)
+Departures from this decision and choices made while building; later tasks follow them. A supersession of the
+parts of decision 0039 listed under task C is still to be proposed as its own decision (0039 is Accepted).
+
+- **Migrations, one chain:** 0058 -> 0059 (CRM import, duplicates, merge) -> 0060 (saved views) -> 0061 (assignment,
+  scoring, web form) -> 0062 (price resolver v2) -> 0063 (account owner, 0040 §16). Every new table has RLS through
+  0050's `enable_rls()`.
+- **Endpoint features** (`permissions.ENDPOINT_FEATURE_PREFIXES`, first match wins): `crm_data.*` -> `crm.advanced`;
+  `crm_insights.owner_report` -> `crm.advanced`; other `crm_insights.*` -> `crm.basic`. Task C's routes have their
+  own `ENDPOINT_FEATURES` lines. The saved views (`views.*`) are `OPEN_ENDPOINTS`: the service checks
+  `<screen>:view` and the screen's feature for the screen named.
+- **Task A (import, duplicates, merge; `powererp/modules/crm_data`).** Routes differ from §13:
+  `GET|POST /api/v1/imports` (kind in the body; multipart or JSON base64), `GET /api/v1/imports/<id>`,
+  `POST /api/v1/imports/<id>/preview {mapping}`, `POST /api/v1/imports/<id>/confirm`;
+  `GET /api/v1/crm/duplicates?kind=customer|lead&status=` (the form warning keeps `GET /api/v1/customers/duplicates`),
+  `POST /api/v1/crm/duplicates/scan`, `POST /api/v1/crm/duplicates/<id>/dismiss`,
+  `GET /api/v1/customers/<code>/merge-preview?others=`, `POST /api/v1/customers/merge {master, others[],
+  fields{field: code of the customer whose value is kept}, versions{code: iVersion}}` (versions required, 409
+  `stale_version`). Added at the integration: `GET /api/v1/crm/leads/<no>/duplicates` -> `{items: [{iNo, cName,
+  cEmail, dScore, reasons}]}` (the open pairs of a lead, the other side; caller's branches; permission
+  `crm.pipeline:view`, feature `crm.advanced`), read by the lead form.
+  - The import runs in the request's transaction with a savepoint per row (not batches of 500); 5 MB / 10,000 rows.
+    The Free contacts limit is all-or-nothing at confirm (409 `limit_reached/contacts`, detail with `fit`).
+    "raison sociale" maps to the legal name. Duplicates are flagged (trigram >= 0.6, e-mail, phone, NEQ), never merged.
+  - Merge: the master keeps its code and id; the others are archived with `merged_into`, their external id cleared;
+    children move by SQL; issued invoices stay. `crm_data` reads and writes the tables of customers, leads, records
+    and draft invoices through the models (a merge is cross-module by nature): an exception to "through the
+    container" to confirm with the architect. `tenant.branch_scope(t, shared=True)` is the "no branch or my
+    branches" rule.
+  - Not done: editing a merged customer is not blocked; no lead merge (pairs of leads can only be dismissed); no
+    `cBusinessNo` on the customer form. Role presets done in the wave 6 fixes: the manager preset
+    (`auth/roles.py` PRESETS, in code, no migration) has `crm.import:*`, `crm.duplicates:*` (merge included),
+    `crm.pipeline:view` + `edit_shared_views` and `crm.report:view`. The cross-module merge is recorded in 0043 §4.
+- **Task B (saved views, history, related panel, owner report).** `saved_views` table (private, team or company;
+  `GET|POST /api/v1/saved-views?screen=`, `PUT|DELETE /api/v1/saved-views/<id>`), generic
+  `powererp/modules/views` (`ViewScreen` per screen; the pipeline registers its filters, sorts, columns).
+  `GET /api/v1/crm/leads/<no>/history` (messages + activities + audit, cursor `iso|rank|id`),
+  `GET /api/v1/crm/leads/<no>/related`, `GET /api/v1/customers/<code>/timeline|summary`,
+  `GET /api/v1/crm/reports/owners?from=&to=&team=&salesperson=` (screen `crm.report`, `#/crm/report`, feature
+  `crm.advanced`). The existing lead routes (list, item, pipeline, timeline) still ignore the record scope; the new
+  ones apply it. Quotes / orders join the related panel through `insights.register_related(name, fn)`.
+  - Badges, wired at the integration: the score badge reads `score` (task C always sends it) and is hidden at 0
+    (no rule scored the lead); the lead form lists `GET .../leads/<no>/duplicates` (task A). The list / kanban
+    duplicate badge reads `iDuplicates` on the lead rows, which no endpoint sends yet: hidden.
+- **Task C (assignment, scoring, web-to-lead; `crm/automation.py`, `assign.py`, `scoring.py`, `capture.py`).**
+  Settings under `/api/v1/crm/settings/{assignment,scoring,web-form}`, `POST /api/v1/crm/assign`,
+  `POST /api/v1/crm/leads/<no>/assign`, `POST /api/v1/crm/scoring/recompute`,
+  `POST /api/v1/crm/settings/web-form/token`, public `POST|OPTIONS /api/v1/public/crm/web-leads`. Departures from
+  0039: the token `wf_<company>_<random>` is a plain public identifier in the body (not an `X-Capture-Key` header
+  stored as sha-256); CORS `*` (no allowed origins); no signed form timestamp; Turnstile through the container's
+  `captcha` (0039 had it out of scope); the form answers 404 when off or the plan lacks `crm.advanced`, and 200
+  `{ok:false}` when contacts are full (owner told once per 24 h). Assignment: first matching rule wins (territory /
+  source), a rule's user beats the team's round robin (alphabetical, locked cursor per team), capacity = leads of
+  the last 30 days; only on create and "Assign now" (no 15-minute scheduler). Scoring is rule based (<= 50 rules,
+  0..100, `crm_leads.score`), not naive Bayes, and does not change `dProbability`. Review follow-ups: hash the IP
+  with an HMAC / daily salt, count failed captcha / 422 posts in the limits, check the idempotency key before the
+  captcha, reserve the `web` user name.
+- **Screens and menu:** CRM menu adds `crm.report` (`/crm/report`), `crm.import` (`/crm/import`), `crm.duplicates`
+  (`/crm/duplicates`), wired in `router.js`, `canOpen` and `activeMenuRoute`; the menu texts are in
+  `static/i18n-crm.js` (the A / B blocks; task E's duplicate block was dropped). Task C's tabs live under
+  `/crm/setup`. Not tested in a browser yet (1440 / 390 px).
+
+#### Implementation notes (wave 7 = W3: quotes backend, PDF, quote screens, CRM follow-ups; integration)
+
+- **Quotes API (task A; `sales/quotes.py`, `quotes_repository.py`, `quotes_api.py`, migration 0065).** Tables
+  `sales_settings`, `record_attachments` (0039 §2.1), `sales_quotes`, `sales_quote_revisions`, `sales_quote_lines`,
+  `sales_quote_line_taxes`, `sales_quote_events` (no UPDATE for `powererp_app`), `sales_quote_links`, all under RLS.
+  Departures from §4 / §13 (the list is also at the top of `quotes.py`):
+  - The revision status "pending approval" is stored and answered as **`pending`** (not `pending_approval`).
+  - Every change is checked against the **root's** `iVersion` (body or `If-Match`); the action bodies' `revision`
+    is the revision **number** (`iRevision`); another revision than the current one answers 409
+    `revision_superseded`.
+  - Existing codes reused: negative price 422 `negative`, bounds 422 `out_of_range`, approver who wrote the revision
+    403 `self_approval` (owner / administrator may approve their own); `no_consent` is never answered (operational
+    mail). New codes: `approval_required`, `approval_stale`, `revision_superseded`, `quote_expired`,
+    `already_accepted`, `link_invalid`. The `detail` of 409 `approval_required` is the quote's largest discount, not
+    the threshold; the threshold is the revision's `dApprovalThreshold`.
+  - An edited approved revision goes back to Draft but keeps its approval and old hash: send answers 409
+    `approval_stale` while an approval is still needed. Approvals apply only when the setting is on and the plan has
+    `module.40`; Free sends as is.
+  - The quote e-mail goes through the mail service's after-commit queue (the link token is never stored); 503
+    `mail_not_configured` before anything is written. Links are `q<company>_<random>`, stored as sha-256, made only
+    with `sales.quote_links` (always in single mode) and a non-manual send. Their base address is **`ERP_PUBLIC_URL`**
+    (http(s) with a host, else 503), never the request's host: every deployment that sends quotes must set it.
+  - Extra routes: `POST /api/v1/quotes/<id>/attachments` (evidence: multipart `file` or JSON base64, 201 `{id}`;
+    permission `accept`), `GET|PUT /api/v1/sales/settings` (PUT needs `approve`),
+    `GET /api/v1/crm/leads/<no>/quotes` (permission `crm.pipeline:view`, feature `sales.quotes`, the lead through the
+    CRM's scoped `get`: 404 outside the caller's scope). `iOpportunity` is the lead **number** (`iNo`), resolved on
+    the server; never a raw id.
+  - Numbers `<branch prefix>Q-00001` (sequence `SALES_QUOTE`), quota consumed at creation (`quote_root:<id>`), never
+    given back on delete. Revise copies the stored revision (no recompute) and keeps the validity length. Expiry:
+    at accept time on the company's business day, and an hourly `sales.quotes_expiry` job.
+  - Permissions: screen `sales.quotes` (plan module `sales`), actions view, create, edit, delete, send, accept,
+    approve, reprice, print. **Submit and revise are `edit`**, reject is `approve`, decline is `accept`, the PDF is
+    `print`. No `revise` or `edit_shared_views` action (the list's saved views are private / team only for now).
+    The editor also reads `sales.customers_item` and the lookups customers, customer_terms, customer_addresses,
+    price_lists, sellable_products, product_uoms, taxgroups (the taxgroups lookup now also opens on module `sales`).
+  - Saved views of the list: `ViewScreen("sales.quotes")` declared with `views.declare(c, spec)`: the saved views
+    service is made by the CRM module (after sales), so a module registered before it is kept in the container
+    (`saved_view_screens`) and added when the service is made. Sorts: the repository's (`dCreated`, `cQuoteNo`,
+    `cCustomer`, `cStatus`); no sort on total or validity yet.
+- **The links feature `sales.quote_links` (fix round of wave 7).** The per-recipient acceptance links (§4.5) are
+  their own released feature: `sales.quote_links`, module 09, code 09A, lowest tier TEAM (`powererp/seed/registry.py`),
+  read by the send, the public `/q/<token>` pages and `lLinksFeature` of `GET /api/v1/sales/settings`. They were gated
+  by `sales.portal`, which belongs to module 11 (customer portal, unreleased until W6), so no plan ever had links.
+  `sales.portal` stays for the portal itself (invitations, buyer views). The seed adds the feature to a new database
+  but never touches a published version that already has v2 features, so **migration 0066** (data only) registers it
+  and adds it to every plan version (any status) of the tiers TEAM, BUSINESS and INDUSTRY that grants `sales.quotes`,
+  and to the `features` snapshots (trials) of those plans; no price or negotiated row is read or written.
+  **Enterprise versions are not given `sales.quote_links` automatically** (neither by the seed nor by 0066): the
+  operator adds it to the signed entitlements. The links need the feature **in write**: on a downgrade, trial end,
+  unpaid or suspended account (also during the read window) `/q/<token>` answers 404 `link_invalid`; the link rows
+  and events stay, and a link still valid works again if the feature comes back. A later feature
+  added to the registry for existing plans follows the same pattern (a data migration, not the seed).
+- **PDF (task B; `powererp/core/pdf.py`, `templates/print/`).** One renderer for every sales document:
+  `get_renderer()` by `ERP_PDF` = `weasyprint` (default) | `fake` (the tests; `tests/conftest.py` sets it); any other
+  value is a ValueError on the first PDF (not checked at start yet). `ERP_PDF_PAPER` (letter | A4) is the default
+  paper (no company setting yet: a follow-up with a migration); `ERP_PDF_REQUIRE_REAL=1` (CI) fails the real-render
+  tests instead of skipping them. WeasyPrint fetches only `data:` URIs (no file, no network). The context shape is
+  the docstring of `pdf.py` (company, doc, customer, lines, totals, terms, acceptance, paper; statement entries and
+  aging). Departures from §4.6: the draft watermark is in the **document's language only** (BROUILLON or DRAFT, not
+  both); the CI real render runs on the runner with the same apt libraries (Pango, HarfBuzz, DejaVu), not in the
+  Docker image. The image grows about 68 MB. `GET /api/sales-invoices/<no>/print?format=pdf` returns the invoice /
+  credit PDF (not stored); `format=html` or none is the HTML print; another value 422 `invalid_choice/format`;
+  503 `pdf_unavailable` without WeasyPrint. The invoice PDF formats amounts in the invoice currency; the HTML print
+  still shows "$".
+  - Integration: the quotes render through `get_renderer()` (a `pdf_renderer` in the container wins, for tests);
+    task A's minimal `pdf.py` (and its `default_renderer`) was replaced by task B's.
+- **Quote screens (task C; `screens/quotes.js`, `quote-editor.js`, `i18n-quotes.js`, help `sales.quotes`).** Menu
+  Sales > Quotes (`/sales/quotes`, plan module `sales` like the server's screen), list, editor, revision bar, approval
+  panel, send / accept / decline dialogs, events. The screen never computes a tax (`POST /quotes/calc`, 400 ms).
+  Aligned at the integration with task A: status `pending`, revise needs `edit`, evidence upload to
+  `/api/v1/quotes/<id>/attachments`, events `{cKind, cActor, dAt, detail{}}` (only a `detail.reason` is shown), the
+  "held" threshold from `dApprovalThreshold`, the approval state read from the stored revision on load. `api()` takes
+  `opts.headers` (Idempotency-Key) and `formDialog` a `type: "file"` field. Not tested in a browser yet.
+- **CRM follow-ups (task D).** The older lead routes (list, kanban, won report, item, timeline, messages, activities,
+  stage, convert, win, lose, restore) now apply the record scope (own / team / all): outside it 404, the lists
+  filtered in SQL. This **replaces** the wave 6 line "the existing lead routes still ignore the record scope".
+  Writes answer the lead without the scope check (a rep may hand a lead to a colleague), and so do `mark_won` and
+  the web-to-lead form (`LeadService.find_unscoped`). `iDuplicates` is on lead rows and kanban cards (gated by
+  `crm.advanced`; always in single mode). The count and the lead form's list (`GET .../leads/<no>/duplicates`) apply
+  the caller's record scope to the other lead of each pair (the same pairs in both); the list of a lead outside the
+  scope is 404. The review screen `/api/v1/crm/duplicates?kind=lead` (a manager's) still filters leads by branch only. The lead
+  form has "Create quote" (`POST /api/v1/quotes {iOpportunity, cCustomer}` with no lines, then the editor) and a
+  Quotes block (`GET .../leads/<no>/quotes`). The roles screen has a record-scope select and a preset picker.
+- **Role presets (§12.2, `auth/roles.py`).** Rep: own CRM (pipeline view / create / edit / convert / close,
+  activities all) and quotes view, create, edit, send, accept, print, convert (`convert` is an action of
+  the `sales.quotes` screen ahead of its route, which comes with the orders, W4); **no delete**
+  (not in the matrix), no approve, no reprice. Manager: pipeline without delete, activities all, every quote action.
+  Finance: pipeline view, quotes view and print. Marketing: pipeline view.
+- **Quote PDF totals.** Each tax line of the totals is one table row (`tr.tax`: the label, its rate and, on a second
+  line, the registration number; the amount on the label's first line, `vertical-align: baseline`), FR and EN; a
+  real-render test reads the layout text (`tests/test_pdf.py`, run where WeasyPrint is installed).
+- **Tests and checks.** `tests/test_quotes.py`, `tests/test_pdf.py`, `tests/test_crm_scope.py`,
+  `tests/unit/test_auth_role_presets.py`, `tests/js/quotes.test.mjs` (in the node list of CONTRIBUTING.md and CI).
+  `tests/test_entitlements.py` now expects the taxgroups lookup to open on module `sales` too. With `pytest -n auto`
+  on a PostgreSQL with `max_locks_per_transaction` = 64, the per-worker data reset can fail with "out of shared
+  memory" when other runs share the server; raise it to 128 on the test server if it shows.
 
 ## Rejected alternatives
 - Keep 0039's single quotes / orders table: revisions, per-revision acceptance and unique conversion need a

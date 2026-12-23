@@ -34,6 +34,7 @@ from .modules import (
     catalog,
     companies,
     crm,
+    crm_data,
     inventory,
     ledger,
     legal,
@@ -200,6 +201,7 @@ def _register_modules(app: Flask, c: Container, demo: DemoData) -> None:
     sales.register(app, c, demo.sales)  # customers and company profile (V1)
     records.register(app, c)  # the chatter and the activities of any record (decision 0039 §2.1-2.2, wave V2)
     crm.register(app, c)  # leads, opportunities, pipeline, CRM masters (decisions 0039 / 0041, wave V2)
+    crm_data.register(app, c)  # CRM import, duplicates review and customer merge (decision 0041 §2.4, W2)
     reports.register(app, c)  # the supply chain indicators (step 7 of the SCOR / ISO plan)
     c.get("lifecycle").use_seed(demo.story)  # the tables after the story of the scenario (data/maple/story.json)
 
@@ -232,8 +234,8 @@ def _seed_or_migrate(c: Container, demo: DemoData) -> None:
     - the demo data is loaded only when every table of the demo is empty (a new database), or once for each new
       ERP_RESEED token (the token used is saved in the setting reseed_token: a variable left set re-seeds once, not
       at every start); a database holding data seeded from another dataset (ERP_DATASET / ERP_SCENARIO changed)
-      keeps it, with one warning in the log per dataset asked: System settings > Reset demo data (administrators)
-      or a new ERP_RESEED token switches;
+      keeps it, with one warning in the log per dataset asked: a new ERP_RESEED token switches (the screen's
+      Reset demo data is gone, decision 0044);
     - data of an older database kept as JSON (legacy_datasets) is moved into the tables, and only the documents
       moved are removed (seeding never drops them).
     Everything in one transaction: the seed, the move of the JSON documents and the settings."""
@@ -250,7 +252,7 @@ def _seed_or_migrate(c: Container, demo: DemoData) -> None:
                 if settings.get_setting("dataset_kept_for") != demo.name:  # once per dataset asked, not every start
                     logger.warning(
                         "PowerERP: the database holds data (seeded with %r); the dataset %r is not loaded over it. "
-                        "Use System settings > Reset demo data, or start once with ERP_RESEED=<new token>.",
+                        "Start once with ERP_RESEED=<new token> to replace it.",
                         seeded_with,
                         demo.name,
                     )

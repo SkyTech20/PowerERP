@@ -78,7 +78,11 @@ ERRORS: dict[str, tuple[int, str]] = {
         "`[{policy, version}]` to accept; 422 with `field` `accepted` when an invitation does not accept them).",
     ),
     "agent_no_password": (403, "An Agent Key sent a `password` field: a key never sets or changes a password."),
-    "self_approval": (403, "The person who submitted a recipe cannot approve it."),
+    "self_approval": (
+        403,
+        "The person who submitted a recipe, or wrote a quote revision, cannot approve it (the account owner and the "
+        "administrators may approve their own quotes).",
+    ),
     "too_many_attempts": (
         429,
         "Too many failed sign-ins (or wrong Agent Keys) from this address: wait `ERP_LOGIN_IP_MINUTES` minutes "
@@ -144,6 +148,13 @@ ERRORS: dict[str, tuple[int, str]] = {
     "duplicate": (409, "A record with this key already exists (or a value is repeated in a list)."),
     "unknown_ref": (422, "The value names a record that does not exist (a supplier, a product, a step...)."),
     "in_use": (409, "Other records use this record: it cannot be deleted."),
+    # CRM import, duplicates and merge (decision 0041 §2.4)
+    "invalid_file": (
+        422,
+        "The import file cannot be used (`field` = file; `detail` = type: not a CSV or Excel file, unreadable, empty, "
+        "too_large: over 5 MB, too_many_rows: over 10,000 rows).",
+    ),
+    "same_customer": (422, "A customer cannot be merged into itself (`detail` = its code)."),
     # companies, branches, mail settings (decision 0038)
     "limit_reached": (
         409,
@@ -178,6 +189,12 @@ ERRORS: dict[str, tuple[int, str]] = {
     "admin_role": (409, "The administrator role cannot be changed or deleted."),
     "last_admin": (409, "The last active administrator who can sign in cannot be removed, demoted or switched off."),
     "self_delete": (409, "A user cannot delete their own account."),
+    "owner_protected": (
+        409,
+        "The owner of the account cannot be switched off, demoted or deleted, and only the owner changes its e-mail "
+        "or password (online service): the owner hands the account to another administrator first "
+        "(POST /api/account/owner).",
+    ),
     "invalid_token": (422, "The link's token is unknown, used or expired (one answer for all): ask for a new link."),
     # e-mail (decision 0038)
     "mail_not_configured": (
@@ -191,6 +208,11 @@ ERRORS: dict[str, tuple[int, str]] = {
     ),
     "captcha_failed": (422, "The captcha (Cloudflare Turnstile) token is missing or refused."),
     "captcha_unavailable": (503, "The captcha service did not answer: try again (fail closed)."),
+    "pdf_unavailable": (
+        503,
+        "This server cannot make PDFs (WeasyPrint or its system libraries, Pango, are missing): the HTML print still "
+        "works (decision 0041 §4.6).",
+    ),
     # the sign-up, the onboarding and the account data (decisions 0038 §4-§5, 0040 §10)
     "signup_closed": (403, "The sign-up is closed: a single-client server, or `ERP_SIGNUP=0`."),
     "policies_not_published": (
@@ -199,6 +221,10 @@ ERRORS: dict[str, tuple[int, str]] = {
     ),
     "step_not_reached": (409, "The onboarding has not reached this step yet (`detail`: the current step)."),
     "already_chosen": (409, "The first session was chosen already (`detail`: the choice made); it is chosen once."),
+    "demo_needs_empty_company": (
+        409,
+        "The demo data goes only into a company that holds no business data yet (decision 0044): nothing was loaded.",
+    ),
     "expired": (410, "The file is no longer kept (an export is kept 7 days): export again."),
     "mail_failed": (400, "The mail server refused the e-mail or could not be reached (`detail`: its answer)."),
     "already_revoked": (409, "The Agent Key is already revoked."),
@@ -259,6 +285,18 @@ ERRORS: dict[str, tuple[int, str]] = {
         "current version. Read it again, then send the change again.",
     ),
     "not_posted": (409, "The document is not posted yet."),
+    # prices (decision 0041 §3)
+    "price_overlap": (
+        422,
+        "Two lines of a price list for the same product, unit and minimum quantity are valid on a same day: `detail` "
+        "names the lines.",
+    ),
+    "ambiguous_price": (
+        422,
+        "Two lines of one price list give a price for the same product, unit and minimum quantity on that day (saved "
+        "before the overlap check): fix the list.",
+    ),
+    "invalid_state": (409, "The document is not in a status that allows this action: `detail` is its status."),
     "supplier_mismatch": (422, "The purchase order belongs to another supplier."),
     "unknown_reception": (422, "A line names a reception that does not exist."),
     "reception_supplier": (422, "The reception belongs to another supplier."),
@@ -368,12 +406,37 @@ ERRORS: dict[str, tuple[int, str]] = {
         "The texts still have placeholders in brackets (`detail`: the list); publish again with "
         "`confirmPlaceholders: true` to keep them.",
     ),
+    # quotes 09A (decision 0041 §4, wave W3)
+    "approval_required": (
+        409,
+        "The revision has a discount above the approval threshold (`detail`: its largest discount %): submit it and "
+        "have it approved before sending.",
+    ),
+    "approval_stale": (
+        409,
+        "The revision was approved, then its lines, prices, discounts, currency or terms changed: submit it again.",
+    ),
+    "revision_superseded": (
+        409,
+        "The revision is not the current one of the quote (`detail`: the current revision): it cannot be accepted, "
+        "declined or changed.",
+    ),
+    "quote_expired": (409, "The validity of the revision is over (`detail`: its last valid day): revise the quote."),
+    "already_accepted": (409, "Another revision of the quote is accepted already (`detail`: its number)."),
+    "link_invalid": (404, "The quote link is unknown, revoked or no longer open (one answer for all)."),
     # CRM (decisions 0039 / 0041, wave V2)
     "stage_not_in_team": (
         422,
         "The stage is one of another sales team (`detail`: its team): a lead takes the stages of its team and the "
         "stages of every team.",
     ),
+    # ---- wave W2 task B: saved views (decision 0041 §2.3)
+    "invalid_filter": (
+        422,
+        "A saved view holds a filter, a sort or a column its screen does not accept, or a value not allowed for that "
+        "filter (`field` = its name).",
+    ),
+    # ---- end task B
     # quality
     "unknown_lot": (404, "No such lot of this product."),
     "same_status": (422, "The lot already has this status."),

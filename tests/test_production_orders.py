@@ -1,6 +1,7 @@
 """Production orders (M3a): drafts from the approved recipe, release / unrelease / cancel, history, permissions."""
 
 import pytest
+from conftest import demo_data
 
 URL = "/api/production-orders"
 
@@ -107,9 +108,9 @@ def test_made_products_lookup(client):
     assert "PAIN-BL-675" in codes and "FARINE-T55" not in codes and "JUMBO-CO17" not in codes
 
 
-def test_reset_empties_the_orders(admin):
+def test_reset_empties_the_orders(app, admin):
     assert _new(admin).status_code == 201
-    assert admin.post("/api/reset").status_code == 200
+    demo_data(app)
     assert admin.get(URL).get_json()["items"] == []
     assert _new(admin).get_json()["iNo"] == 1
 

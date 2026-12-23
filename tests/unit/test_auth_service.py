@@ -91,3 +91,53 @@ def test_audit_masks_every_secret():
         "cShipping": "keep",
         "spinner": "keep",
     }
+
+
+def _owner_service(monkeypatch, calls: list[str]) -> UserService:
+    """A UserService on a fake repository that records when the account row is locked and when the owner is read."""
+    from unittest.mock import MagicMock
+
+    from powererp import config, database
+    from powererp.core import tenant
+
+    monkeypatch.setattr(config, "is_saas", lambda: True)
+    monkeypatch.setattr(database, "current", lambda: MagicMock())
+    monkeypatch.setattr(tenant, "account_id", lambda: 7)
+    repo = MagicMock()
+    repo.get.return_value = {
+        "id": 3,
+        "account_id": 7,
+        "deleted_at": None,
+        "all_companies": True,
+        "username": "marie",
+        "name": "Marie",
+        "email": "marie@example.com",
+        "role": "ADMIN",
+        "lang": "fr",
+        "active": True,
+        "is_admin": True,
+        "has_password": True,
+    }
+    repo.count_admins.return_value = 1
+    repo.lock_account.side_effect = lambda s, account: calls.append(f"lock {account}")
+
+    def owner(account: int) -> int:
+        calls.append(f"owner {account}")
+        return 3
+
+    return UserService(repo, owner=owner)
+
+
+def test_update_and_delete_lock_the_account_before_reading_the_owner(monkeypatch):
+    """A concurrent owner transfer locks the same account row: the owner is read only once the row is held."""
+    calls: list[str] = []
+    users = _owner_service(monkeypatch, calls)
+    with pytest.raises(AuthError) as err:
+        users.update(3, {"password": "Another-pw-2027"}, me_id=9)
+    assert (err.value.code, err.value.field) == ("owner_protected", "password")
+    assert calls[:2] == ["lock 7", "owner 7"]
+    calls.clear()
+    with pytest.raises(AuthError) as err:
+        users.delete(3, me_id=9)
+    assert err.value.code == "owner_protected"
+    assert calls[:2] == ["lock 7", "owner 7"]

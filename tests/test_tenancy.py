@@ -148,7 +148,6 @@ ROUTES = {
     "/api/help/search": R(query={"q": "product"}),
     "/api/help/toc": R(),
     "/api/permissions": R(),
-    "/api/demo": R(),
     "/api/admin/api-docs/openapi.json": R(),
     "/api/admin/api-docs/postman-collection.json": R(),
     "/api/admin/api-docs/postman-environment.json": R(),
@@ -184,6 +183,8 @@ ROUTES = {
     # the Business trial and the seats (decision 0040 §4-§5): the current company of the caller only
     "/api/account/trial": R(),
     "/api/account/seats": R(body={"keepUserIds": []}),
+    # SaaS: a transfer to another account's user is unknown_ref (tests/test_account_owner.py)
+    "/api/account/owner": R(body={"userId": 1}),
     "/api/platform/modules": R(),
     "/api/platform/limits": R(),
     "/api/platform/plans": R(body={}),
@@ -246,8 +247,6 @@ ROUTES = {
     # ---- system
     "/api/summary": R(),
     "/api/lookups/<kind>": R({"kind": Lit("products")}, query={"all": 1}),  # every kind: test_every_lookup
-    "/api/reset": R(),
-    "/api/clear": R(),
     "/api/admin/backup": R(skip="platform-wide (whole database): T7 makes the backups platform-only"),
     "/api/admin/backup/run": R(skip="runs pg_dump of the whole database: T7 makes the backups platform-only"),
     "/api/admin/backup/files/<name>": R(skip="files of the whole database: T7 makes the backups platform-only"),
@@ -299,6 +298,11 @@ ROUTES = {
     "/api/price-lists/<path:key>": R({"key": Row("price_lists", "code")}),
     "/api/pricing": R(
         query={"customer": Row("customers", "code"), "product": Row("products", "code"), "qty": 1},
+        b_get=(200, 422, 404),
+    ),
+    # the price resolver v2 (decision 0041 §3): B's keys are unknown to A (422 unknown_ref) or A's own codes
+    "/api/v1/pricing/resolve": R(
+        query={"customer": Row("customers", "code"), "item": Row("products", "code"), "qty": 1},
         b_get=(200, 422, 404),
     ),
     "/api/gl-accounts": R(body={"cCode": ONLY}),
@@ -378,6 +382,48 @@ ROUTES = {
     "/api/sales-invoices/<int:no>/post": R({"no": Row("sales_invoices", "no", missing=ONLY_NO)}),
     "/api/sales-invoices/<int:no>/print": R({"no": Row("sales_invoices", "no", missing=ONLY_NO)}),
     "/api/sales-invoices/calc": R(),
+    "/api/v1/sales-invoices/<int:no>/reprice": R({"no": Row("sales_invoices", "no", missing=ONLY_NO)}),
+    # ---- quotes 09A (wave W3, task A): B's quote id answers 404 (record_attachments / revisions follow their root);
+    # the actions that require an Idempotency-Key answer 422 required/Idempotency-Key first (the sweep sends none)
+    "/api/v1/quotes": R(body={"cCustomer": ONLY}),
+    "/api/v1/quotes/calc": R(body={"cCustomer": ONLY}),
+    "/api/v1/quotes/<int:quote_id>": R({"quote_id": Id("sales_quotes")}, body={"iVersion": 1}),
+    "/api/v1/quotes/<int:quote_id>/accept": R(
+        {"quote_id": Id("sales_quotes")},
+        body={"revision": 1, "acceptedBy": "x", "evidenceNote": "x"},
+        b_write=(404, 422),
+    ),
+    "/api/v1/quotes/<int:quote_id>/approve": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "iVersion": 1}, b_write=(404, 422)
+    ),
+    "/api/v1/quotes/<int:quote_id>/attachments": R(
+        {"quote_id": Id("sales_quotes")}, body={"filename": "x.txt", "contentBase64": "eA=="}
+    ),
+    "/api/v1/quotes/<int:quote_id>/decline": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "reason": "x"}, b_write=(404, 422)
+    ),
+    "/api/v1/quotes/<int:quote_id>/events": R({"quote_id": Id("sales_quotes")}),
+    "/api/v1/quotes/<int:quote_id>/reject": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "reason": "x", "iVersion": 1}, b_write=(404, 422)
+    ),
+    "/api/v1/quotes/<int:quote_id>/reprice": R({"quote_id": Id("sales_quotes")}, body={"confirm": False}),
+    "/api/v1/quotes/<int:quote_id>/revise": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "iVersion": 1}, b_write=(404, 422)
+    ),
+    "/api/v1/quotes/<int:quote_id>/revisions": R({"quote_id": Id("sales_quotes")}),
+    "/api/v1/quotes/<int:quote_id>/revisions/<int:number>/pdf": R({"quote_id": Id("sales_quotes"), "number": Lit(1)}),
+    "/api/v1/quotes/<int:quote_id>/send": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "iVersion": 1, "manual": True}, b_write=(404, 422)
+    ),
+    "/api/v1/quotes/<int:quote_id>/submit": R(
+        {"quote_id": Id("sales_quotes")}, body={"revision": 1, "iVersion": 1}, b_write=(404, 422)
+    ),
+    "/api/v1/sales/settings": R(body={"iQuoteValidityDays": 30}),
+    "/api/v1/crm/leads/<int:no>/quotes": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
+    # the public link: the token names its company; an unknown token answers 404 link_invalid (HTML / JSON)
+    "/q/<token>": R({"token": Lit("q1_unknown")}),
+    "/q/<token>/accept": R({"token": Lit("q1_unknown")}, body={"typedName": "x", "acceptTerms": True}),
+    "/q/<token>/decline": R({"token": Lit("q1_unknown")}, body={"reason": "x"}),
     # ---- production
     "/api/calendars": R(body={"cCode": ONLY}),
     "/api/calendars/<path:key>": R({"key": Row("calendars", "code")}),
@@ -453,6 +499,18 @@ ROUTES = {
     "/api/v1/crm/leads/<int:no>/stage": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}, body={"cStage": "x"}),
     "/api/v1/crm/leads/<int:no>/timeline": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
     "/api/v1/crm/leads/<int:no>/win": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
+    # CRM import, duplicates and merge (0041 §2.4, W2 task A): A has no job / pair of its own (missing ids: 404 on
+    # both sides); tests/test_crm_import.py covers B's jobs, pairs and customers seen from A
+    "/api/v1/imports": R(body={"kind": "customers"}),
+    "/api/v1/imports/<int:job_id>": R({"job_id": Id("import_jobs")}),
+    "/api/v1/imports/<int:job_id>/preview": R({"job_id": Id("import_jobs")}, body={"mapping": {}}),
+    "/api/v1/imports/<int:job_id>/confirm": R({"job_id": Id("import_jobs")}),
+    "/api/v1/crm/duplicates": R(query={"status": "all"}),
+    "/api/v1/crm/duplicates/scan": R(),
+    "/api/v1/crm/leads/<int:no>/duplicates": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
+    "/api/v1/crm/duplicates/<int:cand_id>/dismiss": R({"cand_id": Id("crm_duplicate_candidates")}),
+    "/api/v1/customers/<code>/merge-preview": R({"code": Row("customers", "code")}, query={"others": "HOTEL-LAURIER"}),
+    "/api/v1/customers/merge": R(body={"master": ONLY, "others": ["HOTEL-LAURIER"], "versions": {}}),
     "/api/v1/crm/pipeline": R(),
     "/api/v1/crm/reports/won": R(),
     "/api/v1/crm/teams": R(body={"cCode": ONLY}),
@@ -476,6 +534,25 @@ ROUTES = {
     "/api/v1/activities/<int:activity_id>": R({"activity_id": Id("activities")}, body={"cSummary": "x"}),
     "/api/v1/activities/<int:activity_id>/cancel": R({"activity_id": Id("activities")}),
     "/api/v1/activities/<int:activity_id>/done": R({"activity_id": Id("activities")}),
+    # ---- wave W2 task B: timelines, related panels, the owner report, the saved views
+    "/api/v1/crm/leads/<int:no>/history": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
+    "/api/v1/crm/leads/<int:no>/related": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}),
+    "/api/v1/customers/<code>/timeline": R({"code": Row("customers", "code")}),
+    "/api/v1/customers/<code>/summary": R({"code": Row("customers", "code")}),
+    "/api/v1/crm/reports/owners": R(),
+    "/api/v1/saved-views": R(query={"screen": "crm.pipeline"}, body={"screen": "crm.pipeline", "name": ONLY}),
+    "/api/v1/saved-views/<int:view_id>": R({"view_id": Id("saved_views")}, body={"name": "x"}),
+    # ---- end task B
+    # ---- CRM assignment, scoring, web-to-lead (wave W2 task C): settings of the caller's company only; the public
+    # form finds its company by its token (tests/test_crm_assignment.py: a B token never makes an A lead)
+    "/api/v1/crm/settings/assignment": R(body={}),
+    "/api/v1/crm/assign": R(body={}),
+    "/api/v1/crm/leads/<int:no>/assign": R({"no": Row("crm_leads", "no", missing=ONLY_NO)}, body={"cSalesperson": "x"}),
+    "/api/v1/crm/settings/scoring": R(body={}),
+    "/api/v1/crm/scoring/recompute": R(),
+    "/api/v1/crm/settings/web-form": R(body={}),
+    "/api/v1/crm/settings/web-form/token": R(),
+    "/api/v1/public/crm/web-leads": R(body={"token": "x"}),
     # ---- reports
     "/api/kpi/scor": R(query={"from": "2026-01-01", "to": "2026-12-31"}),
     # ---- PowerWARE feeds (SkyAI): the API key / an Agent Key

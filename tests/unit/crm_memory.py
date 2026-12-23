@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from powererp import schemas as S
 from powererp.core import clock
+from powererp.core.record_scope import EVERYTHING
 from powererp.modules.common.registry import ReferenceRegistry
 from powererp.modules.crm.service import (
     LeadService,
@@ -178,7 +179,7 @@ class MemoryLeads:
     def delete(self, lead_id):
         self.rows = [r for r in self.rows if r["id"] != lead_id]
 
-    def board(self, team, salesperson):
+    def board(self, team, salesperson, scope=EVERYTHING):
         return [
             copy.deepcopy(r)
             for r in self.rows
@@ -186,12 +187,13 @@ class MemoryLeads:
             and r["cStatus"] == "open"
             and r["lActive"]
             and (not team or r["cTeam"] == team)
+            and scope.allows(r["cSalesperson"], r["cTeam"])
         ]
 
-    def won(self, start, end, team, salesperson):
+    def won(self, start, end, team, salesperson, scope=EVERYTHING):
         out = {}
         for r in self.rows:
-            if r["cStatus"] == "won":
+            if r["cStatus"] == "won" and scope.allows(r["cSalesperson"], r["cTeam"]):
                 g = out.setdefault(r["cCurrency"], {"currency": r["cCurrency"], "n": 0, "by_order": 0, "revenue": 0})
                 g["n"] += 1
                 g["by_order"] += 1 if r["iWonOrder"] else 0

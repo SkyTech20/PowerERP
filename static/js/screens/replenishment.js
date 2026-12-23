@@ -1,5 +1,6 @@
 /* PowerERP: Inventory > Replenishment. */
 import { $, $$, api, enc, esc, fmtInt, lang, money, num, numOnly, t, toast } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { dl, productLink, qtyFmt } from "../resources/inventory.js";
 import { canOpen } from "../routes.js";
 import { can, navGuard } from "../state.js";
@@ -79,7 +80,8 @@ export function replenishmentView() {
         const lines = data.items.filter((r) => r.pick && num(r.dPurchaseQty) > 0)
           .map((r) => ({ cProduct: r.cProduct, dPurchaseQty: r.dPurchaseQty, cSupplierCode: r.cSupplierCode, dUnitCost: r.dUnitCost }));
         if (!lines.length) { toast(t("rep.nothing"), "error"); return; }
-        if (!confirm(t("rep.confirm", { n: lines.length }))) return;
+        if (!(await confirmDialog({ title: t("rep.createPo"), text: t("rep.confirm", { n: lines.length }), ok: t("rep.createPo") }))) return;
+        if (busy) return; // a second click while the dialog was open
         busy = true;
         $("#createPo").disabled = true;
         try {

@@ -86,7 +86,11 @@ Text of the payment term printed on the invoice (for example *net 30 jours*). Fi
 
 ### Price list {#sales.customers.cPriceList}
 
-The customer's price list (**Sales > Price lists**). Empty: the customer pays the product's Price 1, with the *Discount %* below.
+The customer's own price list (**Sales > Price lists**, kind *Customer*): its negotiated prices, used first. Empty: its tier list, then the product's base price (Price 1), with the *Discount %* below. Plans Team and up; on Free every customer pays the base price.
+
+### Tier list {#sales.customers.cTierList}
+
+The customer's quantity tiers (a price list of kind *Tier*), used when its own price list has no price for the product. Empty: the company's default tier list (**Administration > System settings**).
 
 ### Discount % {#sales.customers.dDiscountPct}
 

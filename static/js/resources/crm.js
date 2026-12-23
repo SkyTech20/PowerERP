@@ -3,6 +3,7 @@
      pipeline (a stage of one team, or of every team when its team is empty; won, folded, default probability).
    - CRM > CRM setup (crm.setup): tags, loss reasons, the UTM sources / mediums / campaigns, the activity types. */
 import { esc, t, yesNo } from "../core.js";
+import { probText } from "../screens/crm-common.js";
 import { RES } from "../registry.js";
 import { TABSETS } from "../views.js";
 import { descCol, dl, opts } from "./inventory.js";
@@ -11,7 +12,9 @@ import { descCol, dl, opts } from "./inventory.js";
 Object.assign(TABSETS, {
   crmteams: [["crmteams", "crm.tab.teams"], ["crmstages", "crm.tab.stages"]],
   crmsetup: [["crmtags", "crm.tab.tags"], ["crmlost", "crm.tab.lost"], ["utmsources", "crm.tab.sources"], ["utmmediums", "crm.tab.mediums"],
-    ["utmcampaigns", "crm.tab.campaigns"], ["acttypes", "crm.tab.actTypes"]],
+    ["utmcampaigns", "crm.tab.campaigns"], ["acttypes", "crm.tab.actTypes"],
+    // assignment, scoring and web form (wave W2 task C): hand-written tabs (screens/crm-setup.js, R.screen)
+    ["crmassign", "crm.tab.assign"], ["crmscoring", "crm.tab.scoring"], ["crmwebform", "crm.tab.webForm"]],
 });
 
 export const ACTIVITY_CATEGORIES = ["todo", "call", "meeting", "email", "deadline", "upload"];
@@ -68,7 +71,7 @@ Object.assign(RES, {
     cardFields: ["cDescFR", "cTeam", "lWon", "dDefaultProbability"],
     columns: [
       { f: "cCode", l: "f.cCode" }, descCol("cDesc"), { f: "cTeam", l: "crm.stage.cTeam", fmt: (v) => (v ? esc(v) : `<span class="muted">${esc(t("crm.stage.everyTeam"))}</span>`) },
-      { f: "iSeq", l: "crm.f.iSeq", n: true }, { f: "dDefaultProbability", l: "crm.stage.dDefaultProbability", n: true },
+      { f: "iSeq", l: "crm.f.iSeq", n: true }, { f: "dDefaultProbability", l: "crm.stage.dDefaultProbability", n: true, fmt: (v) => esc(probText(v)) },
       { f: "lWon", l: "crm.stage.lWon", fmt: yesNo }, { f: "lFold", l: "crm.stage.lFold", fmt: yesNo }, active,
     ],
     filters: [{ f: "cTeam", l: "crm.stage.cTeam", lookup: "crm_teams" }, activeFilter],
@@ -94,6 +97,10 @@ Object.assign(RES, {
       { f: "lActive", l: "opt.active", type: "check" }, ...descFields,
     ] }],
   }),
+  // CRM automation (wave W2 task C): settings screens, not lists (router.js: R.screen opens screens/crm-setup.js)
+  crmassign: { route: "/crm/setup/assignment", tabset: "crmsetup", title: "crm.setup.title", sub: "crm.setup.subtitle", screen: "crm-automation", noNew: true },
+  crmscoring: { route: "/crm/setup/scoring", tabset: "crmsetup", title: "crm.setup.title", sub: "crm.setup.subtitle", screen: "crm-automation", noNew: true },
+  crmwebform: { route: "/crm/setup/web-form", tabset: "crmsetup", title: "crm.setup.title", sub: "crm.setup.subtitle", screen: "crm-automation", noNew: true },
   crmlost: codeList("crmlost", "v1/crm/lost-reasons", "/crm/setup/lost-reasons", "crm.lost.one"),
   utmsources: codeList("utmsources", "v1/utm/sources", "/crm/setup/sources", "crm.source.one"),
   utmmediums: codeList("utmmediums", "v1/utm/mediums", "/crm/setup/mediums", "crm.medium.one"),

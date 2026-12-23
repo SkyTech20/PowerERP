@@ -9,7 +9,7 @@ import { bindPager, pagerHtml } from "../pager.js";
 import { debouncer, navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 import { fmtDay, intervalText, limitText, moduleName } from "./plan.js";
-import { askDialog, errorText, localName, rowsOf, tOr } from "./platform-common.js";
+import { askDialog, errorText, localName, rowsOf, signupTodoHtml, tOr } from "./platform-common.js";
 
 const SCREEN = "platform.accounts"; // its help page: help/<lang>/platform.accounts.md
 const LIST = "#/platform/accounts";
@@ -31,19 +31,32 @@ export const accountActions = (status) => ({ active: ["suspend"], suspended: ["r
 const accountBadge = (s) => `<span class="badge ${ACCOUNT_BADGE[s] || "off"}">${esc(tOr("pf.acct.status." + s, s))}</span>`;
 const subBadge = (s) => `<span class="badge ${SUB_BADGE[s] || "off"}">${esc(tOr("plan.status." + s, s))}</span>`;
 const count = (v) => (Array.isArray(v) ? v.length : v == null ? "—" : fmtInt(v));
+// The SaaS v2 plan of a company (`tiers` of the account, decision 0040): "Opérations · Trial until 21 Jan 2027"
+export function tierText(tier) {
+  if (!tier) return "";
+  const name = localName(tier.planNameFr, tier.planNameEn, lang) || tier.planCode || "";
+  if (tier.kind === "trial") return `${name} · ${tier.endsAt ? t("pf.acct.trialUntil", { d: fmtDay(tier.endsAt) }) : t("trial.status.trialing")}`;
+  return tier.status && tier.status !== "active" ? `${name} · ${tOr("plan.status." + tier.status, tier.status)}` : name;
+}
+// The plans of an account's companies, one line each ("—" without any)
+const tiersText = (a) => ((a.tiers || []).map(tierText).join(" / ") || "—");
+// The platform's own account (it holds an operator): marked, it is not a client
+const platformBadge = (a) => (a.platform ? ` <span class="badge off">${esc(t("pf.acct.platform"))}</span>` : "");
 
 export function accountsListView() {
   const live = navGuard();
   const debounce = debouncer(live);
   const st = { q: "", status: "", page: 1 };
   let data = { total: 0, page: 1, size: 50, items: [] };
+  let policies = []; // GET /api/platform/policies: the to-do while the sign-up waits for them
   let seq = 0;
   const query = () => Object.entries({ ...st, size: 50 }).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${k}=${enc(v)}`).join("&");
   return {
     async load() {
       const n = ++seq;
-      const r = await api("platform/accounts?" + query());
+      const [r, pol] = await Promise.all([api("platform/accounts?" + query()), api("platform/policies").catch(() => [])]);
       if (n !== seq || !live()) return false;
+      policies = pol;
       data = Array.isArray(r) ? { total: r.length, page: 1, size: r.length || 50, items: r } : { total: 0, page: 1, size: 50, items: [], ...r };
       return true;
     },
@@ -54,20 +67,21 @@ export function accountsListView() {
       const rows = data.items.map((a) => {
         const ro = Object.keys(a.readOnly || {});
         return `<tr data-open="${esc(a.id)}" tabindex="0" class="clickable">
-          <td data-label="${esc(t("pf.name"))}"><b>${esc(a.name)}</b><div class="muted">#${esc(a.id)}</div></td>
+          <td data-label="${esc(t("pf.name"))}"><b>${esc(a.name)}</b>${platformBadge(a)}<div class="muted">#${esc(a.id)}</div></td>
           <td data-label="${esc(t("plan.status"))}">${accountBadge(a.status)}</td>
           <td data-label="${esc(t("pf.acct.created"))}">${esc(fmtDay(a.createdAt))}</td>
+          <td data-label="${esc(t("pf.acct.plan"))}" class="wrap">${esc(tiersText(a))}</td>
           <td data-label="${esc(t("plan.modules"))}" class="wrap">${esc((a.modules || []).map(moduleName).join(", ") || "—")}${ro.length ? `<div class="muted">${esc(t("plan.modulesReadOnly"))}: ${esc(ro.map(moduleName).join(", "))}</div>` : ""}</td>
           <td data-label="${esc(t("plan.limit.max_branches"))}" class="num">${esc(limitText(a.branches))}</td>
           <td data-label="${esc(t("plan.limit.max_users"))}" class="num">${esc(count(a.users))}</td>
-          <td data-label="${esc(t("plan.subscriptions"))}" class="num">${esc(count(a.subscriptions))}</td>
+          <td data-label="${esc(t("pf.acct.subs"))}" class="num">${esc(count(a.subscriptions))}</td>
           <td data-label="${esc(t("pf.acct.purge"))}" class="${a.purgeAfter ? "" : "blank"}">${a.purgeAfter ? esc(fmtDay(a.purgeAfter)) : ""}</td></tr>`;
       }).join("");
-      const head = ["pf.name", "plan.status", "pf.acct.created", "plan.modules", "plan.limit.max_branches", "plan.limit.max_users", "plan.subscriptions", "pf.acct.purge"].map((k) => `<th>${esc(t(k))}</th>`).join("");
-      $("#view").innerHTML = pageHead(t("pf.acct.title"), t("pf.acct.subtitle"), helpButtonOf(SCREEN)) + `
+      const head = ["pf.name", "plan.status", "pf.acct.created", "pf.acct.plan", "plan.modules", "plan.limit.max_branches", "plan.limit.max_users", "pf.acct.subs", "pf.acct.purge"].map((k) => `<th>${esc(t(k))}</th>`).join("");
+      $("#view").innerHTML = pageHead(t("pf.acct.title"), t("pf.acct.subtitle"), helpButtonOf(SCREEN)) + signupTodoHtml(policies) + `
         <div class="card"><div class="toolbar">
           <input type="search" id="paQ" placeholder="${esc(t("pf.acct.search"))}" aria-label="${esc(t("pf.acct.search"))}" value="${esc(st.q)}">
-          <select id="paStatus" aria-label="${esc(t("plan.status"))}">${opt("", t("plan.status") + ": " + t("common.all"))}${ACCOUNT_STATUSES.map((s) => opt(s, tOr("pf.acct.status." + s, s))).join("")}</select>
+          <select id="paStatus" aria-label="${esc(t("plan.status"))}">${opt("", t("common.filterAll", { f: t("plan.status") }))}${ACCOUNT_STATUSES.map((s) => opt(s, tOr("pf.acct.status." + s, s))).join("")}</select>
           <span class="count">${esc(t("common.records", { n: fmtInt(data.total || 0) }))}</span></div>
           <div class="table-wrap">${data.items.length ? `<table class="grid list-grid"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">${esc(t("pf.acct.none"))}</div>`}</div>
           ${pagerHtml(data.page || 1, pages)}</div>`;
@@ -165,15 +179,19 @@ export function accountDetailView(id) {
       const acctActs = accountActions(a.status).map((k) => `<button type="button" class="btn ${k === "suspend" ? "danger" : ""}" data-acct="${k}">${esc(t("pf.acct.acct." + k))}</button>`).join("");
       $("#view").innerHTML = pageHead(a.name || `#${id}`, t("pf.acct.detailSub"), helpButtonOf(SCREEN) + acctActs, `<a href="${LIST}">${esc(t("menu.platform.accounts"))}</a>`) + `
         <div class="card"><div class="card-body"><dl class="pf-facts">
-          <div><dt>${esc(t("plan.status"))}</dt><dd>${accountBadge(a.status)}</dd></div>
+          <div><dt>${esc(t("plan.status"))}</dt><dd>${accountBadge(a.status)}${platformBadge(a)}</dd></div>
           <div><dt>${esc(t("pf.acct.created"))}</dt><dd>${esc(fmtDay(a.createdAt))}</dd></div>
           <div><dt>${esc(t("pf.acct.companies"))}</dt><dd>${esc(companies.join(", ") || "—")}</dd></div>
           ${a.purgeAfter ? `<div><dt>${esc(t("pf.acct.purge"))}</dt><dd>${esc(fmtDay(a.purgeAfter))}</dd></div>` : ""}
         </dl></div></div>
         ${requests.length ? `<div class="card"><div class="card-head"><h2>${esc(t("pf.acct.requests"))}</h2></div>
           <div class="table-wrap"><table class="grid list-grid"><tbody>${reqRows}</tbody></table></div></div>` : ""}
-        <div class="card"><div class="card-head"><h2>${esc(t("plan.subscriptions"))}</h2></div>
-          ${subs.length ? `<div class="table-wrap"><table class="grid list-grid"><thead><tr>${subHead}</tr></thead><tbody>${subRows}</tbody></table></div>` : `<div class="card-body"><p class="help">${esc(t("plan.noSubscription"))}</p></div>`}</div>
+        <div class="card" id="paTiers"><div class="card-head"><h2>${esc(t("pf.acct.plans"))}</h2></div>
+          ${(a.tiers || []).length ? `<div class="table-wrap"><table class="grid list-grid"><thead><tr><th>${esc(t("pf.acct.company"))}</th><th>${esc(t("pf.acct.plan"))}</th></tr></thead><tbody>
+            ${a.tiers.map((x) => `<tr><td data-label="${esc(t("pf.acct.company"))}">${esc(x.company || "#" + x.companyId)}</td><td data-label="${esc(t("pf.acct.plan"))}">${esc(tierText(x))}${x.kind === "trial" ? ` <span class="badge warn">${esc(t("trial.status.trialing"))}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+            : `<div class="card-body"><p class="help">${esc(t("pf.acct.noPlan"))}</p></div>`}</div>
+        <div class="card"><div class="card-head"><h2>${esc(t("pf.acct.subs"))}</h2></div>
+          ${subs.length ? `<div class="table-wrap"><table class="grid list-grid"><thead><tr>${subHead}</tr></thead><tbody>${subRows}</tbody></table></div>` : `<div class="card-body"><p class="help">${esc(t("pf.acct.noSubs"))}</p></div>`}</div>
         <form class="card" id="paActivate" novalidate><div class="card-head"><h2>${esc(t("pf.acct.activate"))}</h2></div><div class="card-body">
           <p class="help">${esc(t("pf.acct.activateHelp"))}</p>
           <div class="form-grid">

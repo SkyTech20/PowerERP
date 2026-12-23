@@ -1,5 +1,7 @@
 """Sales API (V3): draft invoices priced for the customer, with the taxes of the place of delivery."""
 
+from conftest import demo_data
+
 DAY = "2026-11-23"
 DEMO = 3  # draft invoices of the demo data (data/sales.json)
 
@@ -26,7 +28,7 @@ def test_create_with_the_customer_defaults_and_prices(client):
     )
     assert (inv["cWarehouse"], inv["cLang"], inv["cTermCode"], inv["cTaxGroup"]) == ("ENT-01", "fr", "n30", "QC")
     [ln] = inv["lines"]  # the empty line is dropped
-    assert (ln["cUOM"], ln["dPrice"], ln["cPriceSource"], ln["dDiscountPct"]) == ("UN", "15.75", "price_list", "3")
+    assert (ln["cUOM"], ln["dPrice"], ln["cPriceSource"], ln["dDiscountPct"]) == ("UN", "15.75", "customer_list", "3")
     assert (ln["dNetPrice"], ln["dAmount"], ln["cTaxGroup"]) == ("15.2775", "152.78", "QC")
     assert ln["cDescription"].startswith("Tube DEL")  # in the customer's language
     # 152.78 x 5 % = 7.64 (TPS); x 9.975 % = 15.24 (TVQ)
@@ -61,7 +63,7 @@ def test_typed_price_and_discount_are_kept(client):
     assert (ln["dPrice"], ln["cPriceSource"], ln["dDiscountPct"], ln["dAmount"]) == ("16.00", "manual", "0", "32.00")
     r = client.put(f"/api/sales-invoices/{inv['iNo']}", json={"lines": [{"cProduct": "TUBE-T8", "dQty": "60"}]})
     ln = r.get_json()["lines"][0]
-    assert (ln["dPrice"], ln["cPriceSource"]) == ("13.95", "price_list")  # quantity break from 50
+    assert (ln["dPrice"], ln["cPriceSource"]) == ("13.95", "customer_list")  # quantity break from 50
 
 
 def test_rules(client):
@@ -138,10 +140,10 @@ def test_list_delete_and_references(client):
     assert client.delete("/api/customers/HOTEL-LAURIER").status_code == 200
 
 
-def test_reset_restarts_the_numbering(client, admin):
+def test_reset_restarts_the_numbering(app, client):
     new(client)
     new(client)
-    admin.post("/api/reset")
+    demo_data(app)
     assert client.get("/api/sales-invoices").get_json()["total"] == DEMO
     assert new(client)["iNo"] == DEMO + 1
 

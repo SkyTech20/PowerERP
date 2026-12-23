@@ -69,6 +69,19 @@ Index(
     _customers.c.email_norm,
     postgresql_where=_customers.c.email_norm != "",
 )
+# the duplicate detection of the import (0041 §2.4, migration 0059): the same phone, the same NEQ / business number
+Index(
+    "ix_customers_phone_norm",
+    _customers.c.company_id,
+    _customers.c.phone_norm,
+    postgresql_where=_customers.c.phone_norm != "",
+)
+Index(
+    "ix_customers_business_no_norm",
+    _customers.c.company_id,
+    _customers.c.business_no_norm,
+    postgresql_where=_customers.c.business_no_norm != "",
+)
 Index(
     "ix_customers_name_trgm",
     _customers.c.name_norm,

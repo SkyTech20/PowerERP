@@ -83,15 +83,6 @@
   },
   "status": 200
  },
- "GET /api/demo": {
-  "response": {
-   "scenario": "manufacturing",
-   "scenarios": [
-    "maple"
-   ]
-  },
-  "status": 200
- },
  "GET /api/audit": {
   "response": {
    "items": [
@@ -674,23 +665,6 @@
      "cTaxCode": "TPS"
     }
    ]
-  },
-  "status": 200
- },
- "POST /api/reset": {
-  "request": {
-   "scenario": "manufacturing"
-  },
-  "response": {
-   "ok": true,
-   "scenario": "manufacturing"
-  },
-  "status": 200
- },
- "POST /api/clear": {
-  "request": {},
-  "response": {
-   "ok": true
   },
   "status": 200
  }

@@ -145,9 +145,9 @@ def test_the_destructive_administrator_routes_are_reachable(app, admin, tmp_path
     assert admin.put(f"/api/users/{u['id']}", json={**u, "active": False}).status_code == 200
     r = c.post(f"/api/privacy/user/{u['id']}/anonymize")
     assert r.status_code == 200, r.get_json()
-    # demo data: reset, then clear
-    assert c.post("/api/reset").status_code == 200
-    assert c.post("/api/clear").status_code == 200
+    # the demo data reset and the clear are gone (decision 0044, SaaS only): no route
+    assert c.post("/api/reset").status_code == 404
+    assert c.post("/api/clear").status_code == 404
 
 
 def test_the_agent_gets_what_the_administrator_gets_no_more(app, admin):

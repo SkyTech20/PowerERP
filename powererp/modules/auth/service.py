@@ -646,14 +646,28 @@ class UserService:
         mailer: MailService | None = None,
         links: Callable[[], str] | None = None,
         username: Callable[[], str] | None = None,
+        owner: Callable[[int], int | None] | None = None,
     ):
         """limits(account_id, key): the account's limit (None = unlimited); mailer: the invitations (SaaS);
-        links(): the public address of the ERP for the links of the mails; username(): who acts (the inviter)."""
+        links(): the public address of the ERP for the links of the mails; username(): who acts (the inviter);
+        owner(account_id): the owner of the account (SaaS, decision 0040 §16 wave 6; None: nobody is protected)."""
         self.repo = repo
         self.limits = limits or (lambda account_id, key: None)
         self.mailer = mailer
         self.links = links
         self.username = username or (lambda: "")
+        self.owner = owner or (lambda account_id: None)
+
+    def _is_owner(self, user: Row) -> bool:
+        """Is this user the owner of its account? The owner cannot be deactivated, demoted or deleted (409
+        owner_protected): the owner hands the account over first (POST /api/account/owner)."""
+        return int(user["id"]) == self.owner(int(user["account_id"]))
+
+    def _lock_for_owner(self, s: Session, user: Row) -> None:
+        """SaaS: the account row locked (SELECT ... FOR UPDATE) before the owner is checked, so an owner transfer
+        (POST /api/account/owner locks the same row) runs before or after this change, never in between."""
+        if config.is_saas():
+            self.repo.lock_account(s, int(user["account_id"]))
 
     @staticmethod
     def _s() -> Session:
@@ -836,6 +850,8 @@ class UserService:
         raw, digest = new_token()
         s = self._s()
         account = self.repo.account(s, tenant.account_id()) or {"name": ""}
+        me = self.repo.by_username(s, self.username(), tenant.account_id()) if self.username() else None
+        inviter = (me.name if me is not None and me.name else "") or self.username()  # "Alice Tester", not "ui-a"
         out = self.mailer.prepare(
             "invite",
             row["email"],
@@ -843,7 +859,7 @@ class UserService:
             row["lang"],
             {
                 "name": row["name"],
-                "inviter": self.username(),
+                "inviter": inviter,
                 "account": account["name"],
                 "days": INVITE_DAYS,
                 "link": f"{self.links()}#invite={raw}",
@@ -852,13 +868,15 @@ class UserService:
         )
         return digest, out
 
-    def update(self, user_id: int, p: Row, by_agent: bool = False) -> Row:
+    def update(self, user_id: int, p: Row, by_agent: bool = False, me_id: int | None = None) -> Row:
         """Saves a user. A new password or a deactivation ends the user's sessions. An Agent Key sends no password. A
         deactivation or a new e-mail spends the user's open invite and reset links. In SaaS a new e-mail (the login) must
         not be verified by another user (409 duplicate/email) and is verified again through an invitation link sent to
-        it (503 mail_not_configured before anything is written)."""
+        it (503 mail_not_configured before anything is written). me_id: who acts (None: an Agent Key); only the owner
+        changes the owner's e-mail or password (409 owner_protected/email, /password)."""
         self._no_password_by_agent(p, by_agent)
         existing = self.get(user_id)
+        self._lock_for_owner(self._s(), existing)
         row = self.from_payload(p, existing)
         password = p.get("password") or ""
         if password:
@@ -878,6 +896,12 @@ class UserService:
         stays_admin = self.repo.is_admin_role(s, row["role_id"]) and row["active"]
         if last_admin and not stays_admin and not self.repo.count_admins(s, existing["account_id"], user_id):
             raise AuthError("last_admin", "role", 409)
+        is_owner = self._is_owner(existing)
+        if not stays_admin and is_owner:
+            raise AuthError("owner_protected", "role" if row["active"] else "active", 409)
+        if is_owner and me_id != user_id and (email_changed or password):
+            # the owner's login and password are the owner's own (its "forgot password" link stays open to it)
+            raise AuthError("owner_protected", "email" if email_changed else "password", 409)
         companies = self._access(s, p, existing, self.repo.is_admin_role(s, row["role_id"]))
         if row["active"] and not existing["active"]:
             self._check_users_limit(s)  # reactivating counts as a new user
@@ -959,6 +983,7 @@ class UserService:
         if user_id == me_id:
             raise AuthError("self_delete", status=409)
         s = self._s()
+        self._lock_for_owner(s, existing)
         if (
             existing["is_admin"]
             and existing["active"]
@@ -966,6 +991,8 @@ class UserService:
             and not self.repo.count_admins(s, existing["account_id"], user_id)
         ):
             raise AuthError("last_admin", status=409)
+        if self._is_owner(existing):
+            raise AuthError("owner_protected", status=409)
         u = s.get(User, user_id)
         assert u is not None
         if not self.repo.has_evidence(s, user_id):

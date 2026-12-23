@@ -11,15 +11,21 @@ What is printed:
 - the totals: subtotal, each tax (code, rate, registration number), total; the note of the company in the language.
 A draft prints as such ("DRAFT", its draft number), never with an invoice number. A credit note (V6) prints with
 its own title and number and the number of the invoice it credits; its amounts are what is credited.
+The same invoice as a PDF (?format=pdf, decision 0041 §4.6): pdf_context() turns this context into the context of
+the shared print templates (powererp/templates/print/invoice.html, credit.html) rendered by powererp/core/pdf.py.
 """
 
 from __future__ import annotations
 
 import re
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 
-from powererp.core.values import number, round_half_up, unit_cost
+from powererp.core import pdf
+from powererp.core.values import number, round_half_up, text, unit_cost
+
+from . import calc
 
 Row = dict[str, Any]
 
@@ -151,7 +157,6 @@ def context(
 ) -> Row:
     """Everything the template prints, already formatted in the language."""
     lang = lang if lang in TEXTS else "fr"
-    desc = "cDescEN" if lang == "en" else "cDescFR"
     by_line: dict[int, list[str]] = {}
     tx = TEXTS[lang]
     for a in inv.get("allocations", []):
@@ -185,7 +190,7 @@ def context(
         code = tax_codes.get(t["cTaxCode"].upper(), {})
         taxes.append(
             {
-                "label": code.get(desc) or t["cTaxCode"],
+                "label": calc.tax_label(t["cTaxCode"], lang, code),  # FR "TPS" / EN "GST" (B-08)
                 "code": t["cTaxCode"],
                 "rate": decimal(t["dRate"], lang),
                 "number": code.get("cRegistrationNo", ""),
@@ -218,4 +223,78 @@ def context(
         "discountTotal": money(inv.get("dDiscountTotal", 0), lang) if number(inv.get("dDiscountTotal")) else "",
         "total": money(inv.get("dTotal", 0), lang),
         "note": company.get("cInvoiceNoteEN" if lang == "en" else "cInvoiceNoteFR", ""),
+    }
+
+
+def pdf_context(inv: Row, ctx: Row) -> Row:
+    """The PDF context of an invoice or a credit note (powererp/core/pdf.py, decision 0041 §4.6) from the printed
+    context above (`context()`): the same sources (a posted invoice: what it printed when it was posted), amounts
+    formatted in the language with the invoice's currency."""
+    lang = ctx["lang"]
+    currency = text(inv.get("cCurrency")).upper() or "CAD"
+
+    def amount(v: Any) -> str:
+        return pdf.format_money(v, lang, currency)
+
+    tax_total = sum((Decimal(str(t.get("dTax") or 0)) for t in inv.get("taxes", [])), Decimal(0))
+    company = pdf.company_identity(ctx["company"], ctx["taxNumbers"], ctx.get("logo", ""))
+    company["neq"] = ctx["company"].get("cNEQ", "") or ""
+    return {
+        "company": company,
+        "doc": {
+            "kind": "credit" if ctx["credit"] else "invoice",
+            "number": ctx["number"],
+            "date": inv.get("dDate", ""),
+            "dueDate": inv.get("dDueDate") or ctx["due"],
+            "reference": inv.get("cCustomerPO", ""),
+            "lang": lang,
+            "currency": currency,
+            "draft": not ctx["posted"],
+            "origInvoice": inv.get("cOrigInvoice", "") if ctx["credit"] else "",
+        },
+        "customer": {
+            "code": inv.get("cCustomer", ""),
+            "name": ctx["customerName"],
+            "billTo": ctx["billTo"],
+            "shipTo": ctx["shipTo"],
+            "shipToName": ctx["shipToName"],
+            "contactName": "",
+            "taxExemptNo": ctx["exemptNo"],
+        },
+        "salesperson": inv.get("cSalesperson", ""),
+        "lines": [
+            {
+                "seq": i,
+                "type": "product",
+                "product": ln["cProduct"],
+                "description": ln["cDescription"],
+                "qty": ln["qty"],
+                "uom": ln["cUOM"],
+                "price": ln["price"],
+                "discountPct": ln["discount"],
+                "netPrice": ln["net"],
+                "amount": amount(raw.get("dAmount", 0)),
+                "taxes": [],
+                "lots": ln["lots"],
+            }
+            for i, (ln, raw) in enumerate(zip(ctx["lines"], inv.get("lines", []), strict=False), 1)
+        ],
+        "totals": {
+            "subTotal": amount(inv.get("dSubTotal", 0)),
+            "discountTotal": amount(inv["dDiscountTotal"]) if number(inv.get("dDiscountTotal")) else "",
+            "taxes": [
+                # the tax by its name in the language only (B-08: "GST 5 %", never "GST (TPS)" in English)
+                {**x, "code": x["label"], "base": amount(t.get("dBase", 0)), "tax": amount(t.get("dTax", 0))}
+                for x, t in zip(ctx["taxes"], inv.get("taxes", []), strict=False)
+            ],
+            "taxTotal": amount(tax_total),
+            "total": amount(inv.get("dTotal", 0)),
+        },
+        "terms": {
+            "paymentTerm": inv.get("cTermDesc") or inv.get("cTermCode", ""),
+            "deliveryTerms": "",
+            "termsText": ctx["note"],
+            "customerNotes": inv.get("cNotes", ""),
+        },
+        "acceptance": {"url": None},
     }

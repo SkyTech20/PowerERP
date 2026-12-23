@@ -2,7 +2,7 @@ Subject: Confirm your e-mail address for $product
 
 Hello $name,
 
-Thank you for signing up to $product for $company.
+Thank you for signing up $company to $product.
 
 To confirm your e-mail address and create your account, open this link (valid for $hours hours):
 $link

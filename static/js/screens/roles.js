@@ -1,5 +1,9 @@
-/* PowerERP: Administration > Roles: the list, and a role with its access per screen, its users and its history. */
+/* PowerERP: Administration > Roles: the list, and a role with its access per screen, its users and its history.
+   A role has a record scope (decision 0039 §5: own / team / all, which sales and CRM records its users see); a new
+   role can start from a preset of decision 0041 §12.2 (sales rep, manager, finance, marketing, owner: GET
+   /api/v1/roles/presets) or from another role. */
 import { $, $$, api, enc, esc, fmtDateTime, lang, t, toast } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { actionsOf, byScreen, levelOf, levelsOf, moduleSummary, toPermissions, toggleAction } from "../access.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
@@ -10,6 +14,22 @@ const errText = (e) => (t("err." + e.code) !== "err." + e.code ? t("err." + e.co
 const desc = (r) => (lang === "en" && r.cDescEN) || r.cDescFR || "";
 const go = (path) => { location.hash = "#" + path; };
 const SCREEN = "admin.roles"; // its help page: help/<lang>/admin.roles.md
+export const SCOPES = ["own", "team", "all"]; // roles.record_scope (powererp/core/record_scope.py)
+// A preset applied to a new role being typed: its permissions by screen, its scope, its descriptions when none typed
+export function applyPreset(role, preset) {
+  if (!preset) return { role: { ...role, cPreset: "" }, map: null };
+  return {
+    role: { ...role, cPreset: preset.cPreset, cCopyFrom: "", cRecordScope: preset.cRecordScope || "own",
+      cDescFR: role.cDescFR || preset.cDescFR || "", cDescEN: role.cDescEN || preset.cDescEN || "" },
+    map: byScreen(preset.permissions || []),
+  };
+}
+// The body of a save: the scope always; a new role names its preset or the role it was copied from (never both)
+export function roleBody(role, permissions, isNew) {
+  const body = { cDescFR: role.cDescFR, cDescEN: role.cDescEN, lActive: role.lActive, cRecordScope: role.cRecordScope || "own", permissions };
+  if (!isNew) return body;
+  return { ...body, cCode: role.cCode, ...(role.cPreset ? { cPreset: role.cPreset } : { cCopyFrom: role.cCopyFrom || "" }) };
+}
 
 // ------------------------------------------------------------------ list
 export function rolesListView() {
@@ -41,6 +61,7 @@ export function roleFormView(code) {
   let role = null;
   let catalog = [];
   let others = []; // roles to copy from (new role)
+  let presets = []; // the role presets (new role; [] when the server has none)
   let history = null;
   let map = {}; // screen -> actions
   let tab = "access";
@@ -130,8 +151,10 @@ export function roleFormView(code) {
     async load() {
       catalog = await api("permissions");
       if (isNew) {
-        role = { cCode: "", cDescFR: "", cDescEN: "", lActive: true, lAdmin: false, permissions: [], users: [] };
-        others = (await api("roles")).items;
+        role = { cCode: "", cDescFR: "", cDescEN: "", lActive: true, lAdmin: false, cRecordScope: "own", cPreset: "", permissions: [], users: [] };
+        const [list, pre] = await Promise.all([api("roles"), api("v1/roles/presets").catch(() => [])]);
+        others = list.items;
+        presets = Array.isArray(pre) ? pre : [];
       } else {
         role = await api("roles/" + enc(code));
       }
@@ -146,6 +169,13 @@ export function roleFormView(code) {
         ${ro() ? "" : `<button type="button" class="btn primary" id="rlSave" ${busy ? "disabled" : ""}>${esc(t("common.save"))}</button>`}`;
       // existing role: code, description FR, active on one line; new role: code, copy from, active, then the descriptions
       const active = `<div class="field"><label class="check"><input type="checkbox" id="rlActive" data-help-f="lActive" ${role.lActive ? "checked" : ""} ${ro() ? "disabled" : ""}> ${esc(t("opt.active"))}</label></div>`;
+      const scope = role.lAdmin ? "all" : role.cRecordScope || "own";
+      const scopeField = `<div class="field"><label for="rlScope">${esc(t("rl.scope"))}</label><select id="rlScope" data-help-f="cRecordScope" ${ro() ? "disabled" : ""}>
+        ${SCOPES.map((k) => `<option value="${k}" ${k === scope ? "selected" : ""}>${esc(t("rl.scope." + k))}</option>`).join("")}</select>
+        <p class="help">${esc(t("rl.scope.help"))}</p></div>`;
+      const presetField = isNew && presets.length ? `<div class="field"><label for="rlPreset">${esc(t("rl.preset"))}</label><select id="rlPreset" data-help-f="cPreset"><option value="">${esc(t("rl.presetNone"))}</option>
+        ${presets.map((p) => `<option value="${esc(p.cPreset)}" ${role.cPreset === p.cPreset ? "selected" : ""}>${esc((lang === "en" && p.cDescEN) || p.cDescFR || p.cPreset)}</option>`).join("")}</select>
+        <p class="help">${esc(t("rl.presetHelp"))}</p></div>` : "";
       const descFR = `<div class="field span-2"><label for="rlDescFR">${esc(t("f.cDescFR"))}<span class="req">*</span></label><input type="text" id="rlDescFR" data-help-f="cDescFR" value="${esc(role.cDescFR)}" ${ro() ? "readonly" : ""}></div>`;
       const general = `<div class="card"><div class="card-body">
         ${ro() ? `<p class="note">${esc(t("rl.adminNote"))}</p>` : ""}
@@ -157,8 +187,9 @@ export function roleFormView(code) {
           ${isNew ? `<div class="field"><label for="rlCopy">${esc(t("rl.copyFrom"))}</label><select id="rlCopy" data-help-f="cCopyFrom"><option value="">${esc(t("rl.copyNone"))}</option>
             ${others.map((r) => `<option value="${esc(r.cCode)}" ${role.cCopyFrom === r.cCode ? "selected" : ""}>${esc(r.cCode + " — " + desc(r))}</option>`).join("")}</select>
             <p class="help">${esc(t("rl.copyHelp"))}</p></div>` : ""}
-          ${isNew ? "" : descFR}${active}${isNew ? descFR : ""}
+          ${isNew ? presetField + scopeField + descFR : descFR + active}
           <div class="field span-2"><label for="rlDescEN">${esc(t("f.cDescEN"))}</label><input type="text" id="rlDescEN" data-help-f="cDescEN" value="${esc(role.cDescEN)}" ${ro() ? "readonly" : ""}></div>
+          ${isNew ? active : scopeField}
         </div></div></div>`;
       const tabs = isNew ? "" : `<div class="tabs form-tabs" role="tablist">${[["access", "rl.tab.access"], ["users", "rl.tab.users"], ["history", "rl.tab.history"]]
         .map(([k, l]) => `<a href="#" role="tab" data-tab="${k}" class="${tab === k ? "active" : ""}">${esc(t(l))}${k === "users" ? ` (${(role.users || []).length})` : ""}</a>`).join("")}</div>`;
@@ -172,6 +203,7 @@ export function roleFormView(code) {
       if (!$("#rlDescFR")) return;
       if (isNew) role.cCode = $("#rlCode").value.trim().toUpperCase();
       role.cDescFR = $("#rlDescFR").value; role.cDescEN = $("#rlDescEN").value; role.lActive = $("#rlActive").checked;
+      if ($("#rlScope") && !ro()) role.cRecordScope = $("#rlScope").value;
     },
     bind() {
       const redraw = () => { this.keep(); this.render(); };
@@ -198,10 +230,24 @@ export function roleFormView(code) {
       const copy = $("#rlCopy");
       if (copy) copy.addEventListener("change", async () => {
         this.keep(); role.cCopyFrom = copy.value;
+        if (copy.value) role.cPreset = ""; // a preset or a role, not both (the server refuses both)
         if (copy.value) {
-          try { map = byScreen((await api("roles/" + enc(copy.value))).permissions); } catch (err) { toast(errText(err), "error"); }
+          try {
+            const from = await api("roles/" + enc(copy.value));
+            map = byScreen(from.permissions);
+            if (from.cRecordScope) role.cRecordScope = from.cRecordScope; // the records it sees too (UI report A-20)
+          } catch (err) { toast(errText(err), "error"); }
         }
         this.render();
+      });
+      const pre = $("#rlPreset");
+      if (pre) pre.addEventListener("change", () => {
+        this.keep();
+        const r = applyPreset(role, presets.find((p) => p.cPreset === pre.value));
+        role = r.role;
+        if (r.map) map = r.map;
+        this.render();
+        if ($("#rlPreset")) $("#rlPreset").focus();
       });
       $("#rlPreview").addEventListener("click", () => { this.keep(); preview = true; this.render(); });
       if (preview) {
@@ -213,7 +259,8 @@ export function roleFormView(code) {
       const del = $("#rlDelete");
       if (del) del.addEventListener("click", async () => {
         if (busy) return;
-        if (!confirm(t("rl.confirmDelete", { role: role.cCode }))) return;
+        if (!(await confirmDialog({ title: t("common.delete"), text: t("rl.confirmDelete", { role: role.cCode }), ok: t("common.delete"), danger: true }))) return;
+        if (busy) return; // a second click while the dialog was open
         setBusy(true);
         try {
           await api("roles/" + enc(role.cCode), { method: "DELETE" });
@@ -228,11 +275,11 @@ export function roleFormView(code) {
       if (save) save.addEventListener("click", async () => {
         if (busy) return;
         this.keep();
-        const body = { cDescFR: role.cDescFR, cDescEN: role.cDescEN, lActive: role.lActive, permissions: toPermissions(map, catalog) };
+        const body = roleBody(role, toPermissions(map, catalog), isNew);
         setBusy(true);
         try {
           if (isNew) {
-            const r = await api("roles", { method: "POST", body: { ...body, cCode: role.cCode, cCopyFrom: role.cCopyFrom || "" } });
+            const r = await api("roles", { method: "POST", body });
             toast(t("rl.saved"), "success");
             // the new role opens (decision 0022, like stayAfterCreate): its Users and History tabs exist once it is
             // saved, and a role copied from another is adjusted next; busy stays on: it must not be created twice
@@ -246,7 +293,7 @@ export function roleFormView(code) {
           setBusy(false);
           if (!live()) return;
           toast(errText(err), "error");
-          const f = { cCode: "#rlCode", cDescFR: "#rlDescFR" }[err.field];
+          const f = { cCode: "#rlCode", cDescFR: "#rlDescFR", cRecordScope: "#rlScope", cPreset: "#rlPreset" }[err.field];
           if (f && $(f)) $(f).focus();
         }
       });

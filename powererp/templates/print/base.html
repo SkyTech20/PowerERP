@@ -1,0 +1,125 @@
+{#- The layout shared by the PDF of the sales documents (powererp/core/pdf.py, decision 0041 §4.6).
+    A document template extends it and fills the blocks meta (the rows under the title), body (the lines / entries)
+    and totals_extra (rows after the total). Every value comes escaped (autoescape). -#}
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<title>{{ t['title_' ~ doc.kind] }} {{ doc.number }}{% if customer.name %} — {{ customer.name }}{% endif %}</title>
+<style>
+  @page {
+    size: {{ paper }};
+    margin: 16mm 13mm 18mm 13mm;
+    @bottom-right { content: "{{ t.page }} " counter(page) " / " counter(pages); font: 8pt "DejaVu Sans", sans-serif; color: #5a6672; }
+  }
+  * { box-sizing: border-box; }
+  body { font: 9pt/1.4 "DejaVu Sans", "Helvetica Neue", Arial, sans-serif; color: #0e141a; margin: 0; }
+  .watermark { position: fixed; top: 38%; left: 0; right: 0; text-align: center; font-size: 84pt; font-weight: 700;
+               color: rgba(168, 40, 27, .13); transform: rotate(-28deg); z-index: -1; }
+  header { display: flex; justify-content: space-between; gap: 18pt; border-bottom: 1.5pt solid #0e141a; padding-bottom: 10pt; }
+  .company h1 { font-size: 13pt; margin: 0 0 3pt; }
+  .company .logo { display: block; max-width: 170pt; max-height: 58pt; margin: 0 0 6pt; }
+  .muted { color: #5a6672; }
+  .title { text-align: right; }
+  .title h2 { font-size: 16pt; margin: 0 0 5pt; letter-spacing: .04em; text-transform: uppercase; }
+  .title table { margin-left: auto; border-collapse: collapse; }
+  .title td { padding: 1pt 0 1pt 10pt; text-align: left; }
+  .title td:first-child { color: #5a6672; }
+  .parties { display: flex; gap: 18pt; margin: 14pt 0 10pt; }
+  .parties > div { flex: 1; }
+  h3 { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .06em; color: #5a6672; margin: 0 0 3pt; }
+  table.lines { width: 100%; border-collapse: collapse; margin-top: 4pt; }
+  table.lines thead { display: table-header-group; }
+  table.lines th { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .04em; color: #5a6672; text-align: left;
+                   border-bottom: 1pt solid #0e141a; padding: 4pt; }
+  table.lines th.num { text-align: right; }
+  table.lines td { padding: 4pt; border-bottom: .5pt solid #e2e7eb; vertical-align: top; }
+  table.lines tr { page-break-inside: avoid; }
+  tr.section td { font-weight: 700; background: #f7f9fa; }
+  tr.note td { font-style: italic; color: #5a6672; white-space: pre-line; }
+  .num { text-align: right; white-space: nowrap; }
+  .small { font-size: 7.5pt; }
+  .bottom { display: flex; justify-content: space-between; gap: 18pt; margin-top: 12pt; page-break-inside: avoid; }
+  table.totals { min-width: 210pt; border-collapse: collapse; }
+  table.totals td { padding: 2pt 0 2pt 12pt; vertical-align: baseline; }  /* a label on 2 lines: its amount on the first */
+  table.totals td.label { text-align: left; }
+  table.totals .reg { display: block; }
+  table.totals tr.grand td { border-top: 1.5pt solid #0e141a; font-weight: 700; font-size: 11pt; padding-top: 4pt; }
+  table.totals tr.due td { font-weight: 700; }
+  .terms { margin-top: 16pt; border-top: .5pt solid #e2e7eb; padding-top: 8pt; page-break-inside: avoid; }
+  .terms p { margin: 0 0 6pt; white-space: pre-line; }
+  .acceptance { margin-top: 10pt; padding: 6pt 8pt; border: .5pt solid #e2e7eb; word-break: break-all; }
+</style>
+</head>
+<body>
+{% if doc.draft %}<div class="watermark">{{ t.draft }}</div>{% endif %}
+<header>
+  <div class="company">
+    {% if company.logoUrl %}<img class="logo" src="{{ company.logoUrl }}" alt="{{ company.name }}">{% endif %}
+    <h1>{{ company.name }}</h1>
+    {% if company.tradeName and company.tradeName != company.name %}<div>{{ company.tradeName }}</div>{% endif %}
+    {% for l in company.address %}<div>{{ l }}</div>{% endfor %}
+    <div class="muted">
+      {%- set contact = [company.phone, company.email, company.website] | select | list %}
+      {{ contact | join(' · ') }}
+    </div>
+    <div class="muted small">
+      {%- for n in company.taxNumbers %}{{ n.code }} {{ n.number }}{% if not loop.last %} · {% endif %}{% endfor %}
+      {%- if company.neq %}{% if company.taxNumbers %} · {% endif %}{{ t.neq }} {{ company.neq }}{% endif %}
+    </div>
+  </div>
+  <div class="title">
+    <h2>{{ t['title_' ~ doc.kind] }}{% if doc.draft %} — {{ t.draft }}{% endif %}</h2>
+    <table>
+      {% block meta %}{% endblock %}
+    </table>
+  </div>
+</header>
+
+<div class="parties">
+  <div>
+    <h3>{{ t.billTo }}</h3>
+    <b>{{ customer.name }}</b>
+    {% for l in customer.billTo %}<div>{{ l }}</div>{% endfor %}
+    {% if customer.contactName %}<div>{{ t.contact }}{{ t.colon }} {{ customer.contactName }}</div>{% endif %}
+    {% if customer.taxExemptNo %}<div class="muted">{{ t.exempt }} {{ customer.taxExemptNo }}</div>{% endif %}
+  </div>
+  {% if customer.shipTo %}
+  <div>
+    <h3>{{ t.shipTo }}</h3>
+    <b>{{ customer.shipToName or customer.name }}</b>
+    {% for l in customer.shipTo %}<div>{{ l }}</div>{% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+{% block body %}{% endblock %}
+
+<div class="bottom">
+  <div class="muted">{{ currencyNote }}</div>
+  <table class="totals">
+    {% block totals %}
+    {% if totals.discountTotal %}<tr class="muted"><td>{{ t.discountTotal }}</td><td class="num">{{ totals.discountTotal }}</td></tr>{% endif %}
+    <tr><td>{{ t.subTotal }}</td><td class="num">{{ totals.subTotal }}</td></tr>
+    {% for x in totals.taxes %}
+    <tr class="tax"><td class="label">{{ x.label or x.code }}{% if x.label and x.code and x.label != x.code %} ({{ x.code }}){% endif %}{% if x.rate %} {{ x.rate }} %{% endif %}{% if x.number %}<span class="reg muted small">{{ x.number }}</span>{% endif %}</td><td class="num">{{ x.tax }}</td></tr>
+    {% endfor %}
+    {% if totals.taxTotal and totals.taxes | length > 1 %}<tr class="muted"><td>{{ t.taxTotal }}</td><td class="num">{{ totals.taxTotal }}</td></tr>{% endif %}
+    <tr class="grand"><td>{{ t.total }}</td><td class="num">{{ totals.total }}</td></tr>
+    {% endblock %}
+    {% block totals_extra %}{% endblock %}
+  </table>
+</div>
+
+{% if terms.paymentTerm or terms.deliveryTerms or terms.termsText or terms.customerNotes %}
+<div class="terms">
+  {% if terms.paymentTerm %}<p><b>{{ t.paymentTerm }}{{ t.colon }}</b> {{ terms.paymentTerm }}</p>{% endif %}
+  {% if terms.deliveryTerms %}<p><b>{{ t.deliveryTerms }}{{ t.colon }}</b> {{ terms.deliveryTerms }}</p>{% endif %}
+  {% if terms.customerNotes %}<h3>{{ t.customerNotes }}</h3><p>{{ terms.customerNotes }}</p>{% endif %}
+  {% if terms.termsText %}<h3>{{ t.termsText }}</h3><p class="muted">{{ terms.termsText }}</p>{% endif %}
+</div>
+{% endif %}
+
+{% block after %}{% endblock %}
+</body>
+</html>

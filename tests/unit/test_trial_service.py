@@ -13,6 +13,7 @@ from powererp.modules.trial.service import (
     FREE_DEFAULTS,
     InactivityService,
     Notifier,
+    OwnerService,
     SeatService,
     TrialService,
     day_text,
@@ -283,3 +284,105 @@ def test_a_notice_without_a_sender_is_logged_not_raised(repo):
     notifier = Notifier(repo, NoSender(), lambda: "")  # type: ignore[arg-type]
     assert notifier.send("trial_notice", "trial_help", 9, 31, lambda lang: {}) == 0
     assert Notifier(repo, None, lambda: "").send("trial_notice", "trial_help", 9, 31, lambda lang: {}) == 0  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------- the owner (wave 6, decision 0040 §16)
+
+
+class OwnerRepo(MemoryRepo):
+    """The owner parts of TrialRepository: the users of account 9 and who may own it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.users = {
+            1: {"id": 1, "name": "Ana", "eligible": True},
+            2: {"id": 2, "name": "Luc", "eligible": True},
+            3: {"id": 3, "name": "Zoé", "eligible": False},  # not an administrator (or switched off, or invited)
+        }
+        self.locked = 0
+
+    def lock_account(self, account_id: int) -> bool:
+        self.locked += 1
+        return True
+
+    def owner_candidate(self, account_id: int, user_id: int) -> dict | None:
+        u = self.users.get(user_id)
+        return dict(u) if u is not None and account_id == 9 else None
+
+    def set_owner(self, account_id: int, user_id: int) -> None:
+        self.owner = user_id
+
+    def user_brief(self, user_id: int | None) -> dict | None:
+        u = self.users.get(user_id or 0)
+        return {"userId": u["id"], "name": u["name"]} if u else None
+
+    # what the status reads besides: a Free company that never had a trial
+    def trial(self, company_id: int, lock: bool = False) -> None:
+        return None
+
+    def open_checkout(self, company_id: int, now: datetime) -> bool:
+        return False
+
+    def trial_plan(self) -> None:
+        return None
+
+
+def test_the_owner_hands_the_account_to_an_active_administrator():
+    repo = OwnerRepo()
+    owners = OwnerService(repo, lambda: True)  # type: ignore[arg-type]
+    assert owners.view(9, 1) == {"owner": {"userId": 1, "name": "Ana"}, "isOwner": True}
+    assert owners.view(9, 2)["isOwner"] is False
+    for payload, code, detail in (
+        ({}, "required", None),
+        ({"userId": ""}, "required", None),
+        ({"userId": "2"}, "invalid_value", None),
+        ({"userId": False}, "invalid_value", None),
+        ({"userId": 1}, "invalid_value", "already_owner"),
+        ({"userId": 404}, "unknown_ref", None),
+        ({"userId": 3}, "invalid_value", "not_admin"),
+    ):
+        with pytest.raises(AppError) as e:
+            owners.transfer(9, payload, 1)
+        assert (e.value.code, e.value.field, e.value.detail) == (code, "userId", detail), payload
+    assert repo.owner == 1
+    with pytest.raises(AppError) as e:  # another administrator, or no person
+        owners.transfer(9, {"userId": 2}, 2)
+    assert (e.value.code, e.value.field, e.value.status) == ("forbidden", "owner", 403)
+    out, before = owners.transfer(9, {"userId": 2}, 1)
+    assert out == {"owner": {"userId": 2, "name": "Luc"}, "isOwner": False} and before == 1
+    assert repo.owner == 2 and repo.locked >= 1
+    assert owners.owner_of(9) == 2
+
+
+def test_a_single_client_server_has_no_owner():
+    owners = OwnerService(OwnerRepo(), lambda: False)  # type: ignore[arg-type]
+    assert owners.owner_of(9) is None  # nobody is protected as the owner
+    with pytest.raises(NotFound):
+        owners.transfer(9, {"userId": 2}, 1)
+
+
+def test_the_trial_status_says_who_owns_the_account(seats):
+    repo = OwnerRepo()
+    trials = TrialService(repo, SeatService(repo, lambda: True), Notifier(repo, None, lambda: ""), lambda: True)  # type: ignore[arg-type]
+    mine = trials.status(9, 31, user_id=1)
+    assert mine["owner"] == {"userId": 1, "name": "Ana"} and mine["isOwner"] is True
+    assert trials.status(9, 31, user_id=2)["isOwner"] is False
+    assert trials.status(9, 31)["isOwner"] is False  # no person (a key)
+
+
+def test_a_company_added_starts_on_free_once():
+    repo = OwnerRepo()
+    added: list[dict] = []
+    repo.add_subscription = lambda values: added.append(values) or 70  # type: ignore[method-assign]
+    repo.add_event = lambda values: None  # type: ignore[method-assign]
+    trials = TrialService(repo, SeatService(repo, lambda: True), Notifier(repo, None, lambda: ""), lambda: True)  # type: ignore[arg-type]
+    assert trials.start_free(9, 32) is True
+    assert added[0]["plan_code"] == "FREE" and added[0]["company_id"] == 32
+    repo.live = {"id": 70, "kind": "tier", "tier_rank": 0}
+    assert trials.start_free(9, 32) is False and len(added) == 1  # it has a tier already
+    single = TrialService(repo, SeatService(repo, lambda: False), Notifier(repo, None, lambda: ""), lambda: False)  # type: ignore[arg-type]
+    repo.live = None
+    assert single.start_free(9, 33) is False
+    # no Free plan in the catalog (the registry seed not run): the company is added without a tier, no 409
+    repo.free_plan = lambda: None  # type: ignore[method-assign]
+    assert trials.start_free(9, 34) is False and len(added) == 1

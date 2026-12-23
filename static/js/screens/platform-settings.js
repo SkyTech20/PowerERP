@@ -1,7 +1,8 @@
 /* PowerERP: Platform > Platform settings (decision 0038 §3 and §7): the delays of the whole online service (read only
    and purge, 365 days each by default; grace of an overdue payment; notice of a new legal policy), the Turnstile
    site key of the sign-up (its secret stays in ERP_TURNSTILE_SECRET), the platform mail sender (Amazon SES or SMTP)
-   with a "send a test" button, and the daily cap of e-mails per company. A secret is never sent back by the server
+   with a "send a test" card (inside the form, above Save at its end), and the daily cap of e-mails per company. The
+   fields of each card sit on one grid (two a row). A secret is never sent back by the server
    (hasSecret): left empty it is kept, "Remove" clears it. */
 import { $, $$, api, esc, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
@@ -56,16 +57,17 @@ export function platformSettingsView() {
       if (!live()) return;
       const m = s.mail || {};
       const provider = PROVIDERS.includes(m.provider) ? m.provider : "ses";
-      const num = ([k, def]) => `<div class="field"><label for="ps_${k}">${esc(t("pf.set." + k))}</label>
+      const num = ([k, def], span = 1) => `<div class="field${span > 1 ? " span-" + span : ""}"><label for="ps_${k}">${esc(t("pf.set." + k))}</label>
         <input type="text" inputmode="numeric" id="ps_${k}" data-s="${k}" value="${esc(s[k] == null ? def : s[k])}" aria-describedby="ps_${k}_h">
         <div class="help" id="ps_${k}_h">${esc(t("pf.set." + k + ".help"))}</div></div>`;
       const mailInput = (k, span = 2, attrs = "", type = "text") => `<div class="field span-${span}"><label for="psm_${k}">${esc(t("pf.mail." + k))}</label>
         <input type="${type}" id="psm_${k}" data-sm="${k}" value="${esc(m[k] == null ? "" : m[k])}" autocomplete="off" ${attrs}></div>`;
+      // the mail sender on one grid: two fields a row (span 2), port and security share one half
       const security = `<div class="field"><label for="psm_security">${esc(t("mail.security"))}</label><select id="psm_security" data-sm="security"><option value=""></option>
         ${SECURITY.map((x) => `<option value="${x}" ${m.security === x ? "selected" : ""}>${esc(t("mail.security." + x))}</option>`).join("")}</select></div>`;
       const secret = SECRET_OF[provider];
       const providerFields = provider === "ses"
-        ? mailInput("region", 1) + mailInput("accessKeyId", 1)
+        ? mailInput("region", 2) + mailInput("accessKeyId", 2)
         : mailInput("host", 2) + mailInput("port", 1, 'inputmode="numeric"') + security + mailInput("username", 2);
       const secretField = `<div class="field span-2"><label for="psm_${secret}">${esc(t("pf.mail." + secret))}</label>
         <input type="password" id="psm_${secret}" data-sm="${secret}" autocomplete="new-password" placeholder="${esc(t(m.hasSecret ? "mail.passwordKept" : "mail.passwordNone"))}">
@@ -73,27 +75,27 @@ export function platformSettingsView() {
       $("#view").innerHTML = pageHead(t("pf.set.title"), t("pf.set.subtitle"), helpButtonOf(SCREEN)) + `
         <form id="psForm" novalidate>
         <div class="card"><div class="card-head"><h2>${esc(t("pf.set.delays"))}</h2></div><div class="card-body">
-          <div class="form-grid">${NUMBERS.filter(([k]) => k !== "mailDailyCap").map(num).join("")}</div></div></div>
+          <div class="form-grid">${NUMBERS.filter(([k]) => k !== "mailDailyCap").map((n) => num(n)).join("")}</div></div></div>
         <div class="card"><div class="card-head"><h2>${esc(t("pf.set.captcha"))}</h2></div><div class="card-body">
           <p class="help">${esc(t("pf.set.captchaHelp"))}</p>
           <div class="form-grid"><div class="field span-2"><label for="ps_turnstileSiteKey">${esc(t("pf.set.turnstileSiteKey"))}</label>
-            <input type="text" id="ps_turnstileSiteKey" data-s="turnstileSiteKey" value="${esc(s.turnstileSiteKey || "")}" autocomplete="off"></div>
-            <div class="field span-2"><span class="badge ${s.turnstileSecretSet ? "yes" : "warn"}">${esc(t(s.turnstileSecretSet ? "pf.set.secretSet" : "pf.set.secretMissing"))}</span></div></div></div></div>
+            <input type="text" id="ps_turnstileSiteKey" data-s="turnstileSiteKey" value="${esc(s.turnstileSiteKey || "")}" autocomplete="off">
+            <span class="badge ${s.turnstileSecretSet ? "yes" : "warn"}" id="psSecretState">${esc(t(s.turnstileSecretSet ? "pf.set.secretSet" : "pf.set.secretMissing"))}</span></div></div></div></div>
         <div class="card"><div class="card-head"><h2>${esc(t("pf.set.mail"))}</h2></div><div class="card-body">
           <p class="help">${esc(t("pf.set.mailHelp"))}</p>
           <div class="form-grid">
-            <div class="field"><label for="psm_provider">${esc(t("pf.mail.provider"))}</label><select id="psm_provider" data-sm="provider">
+            <div class="field span-2"><label for="psm_provider">${esc(t("pf.mail.provider"))}</label><select id="psm_provider" data-sm="provider">
               ${PROVIDERS.map((x) => `<option value="${x}" ${x === provider ? "selected" : ""}>${esc(t("pf.mail.provider." + x))}</option>`).join("")}</select></div>
             ${providerFields}${secretField}
             ${mailInput("fromAddress", 2, "", "email")}${mailInput("fromName", 2)}
-            ${num(NUMBERS.find(([k]) => k === "mailDailyCap"))}
+            ${num(NUMBERS.find(([k]) => k === "mailDailyCap"), 2)}
           </div></div></div>
-        <div class="form-bar"><span class="form-bar-gap"></span><button type="submit" class="btn primary" id="psSave">${icon("check", 16)} ${esc(t("common.save"))}</button></div>
-        </form>
-        <div class="card"><div class="card-head"><h2>${esc(t("mail.test"))}</h2></div><div class="card-body">
+        <div class="card" id="psTestCard"><div class="card-head"><h2>${esc(t("pf.set.testTitle"))}</h2></div><div class="card-body">
           <p class="help">${esc(t("pf.set.testHelp"))}</p>
           <div class="form-grid"><div class="field span-2"><label for="psTo">${esc(t("mail.testTo"))}</label><input type="email" id="psTo" autocomplete="email"></div></div>
-          <button type="button" class="btn" id="psTest">${esc(t("mail.testSend"))}</button></div></div>`;
+          <div class="form-actions"><button type="button" class="btn" id="psTest">${esc(t("mail.testSend"))}</button></div></div></div>
+        <div class="form-bar"><span class="form-bar-gap"></span><button type="submit" class="btn primary" id="psSave">${icon("check", 16)} ${esc(t("common.save"))}</button></div>
+        </form>`;
       decorateScreen(SCREEN);
       $("#psm_provider").addEventListener("change", (e) => {
         const v = self.values();
@@ -120,6 +122,8 @@ export function platformSettingsView() {
           if (el) el.focus();
         }
       });
+      // Enter in the test address sends the test, not the form (the test card is inside it, above Save)
+      $("#psTo").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#psTest").click(); } });
       $("#psTest").addEventListener("click", async () => {
         const to = $("#psTo").value.trim();
         if (!to) { toast(t("err.form"), "error"); $("#psTo").focus(); return; }

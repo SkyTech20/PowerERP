@@ -1,0 +1,9 @@
+Subject: Your web form could not take a new lead
+
+Hello,
+
+The contact form on your website received a request, but your plan's contacts are full (limit: $limit, used: $used). The request was not saved and the visitor was asked to contact you directly.
+
+To receive the next requests, archive contacts you no longer need or pick a higher plan in My plan: $link
+
+$product

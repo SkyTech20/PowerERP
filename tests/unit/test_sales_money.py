@@ -94,8 +94,8 @@ class Customers:
 
 
 class Pricing:
-    def price(self, customer, product, qty, uom, on):
-        return {"cUOM": "UN", "dPrice": "100", "cPriceSource": "product", "dDiscountPct": "", "dMinPrice": ""}
+    def price(self, customer, product, qty, uom, on, currency=None):
+        return {"cUOM": "UN", "dPrice": "100", "cPriceSource": "base", "dDiscountPct": "", "dMinPrice": ""}
 
 
 @pytest.fixture

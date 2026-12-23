@@ -4,6 +4,7 @@ Company is the isolation boundary: every repository gets the ids from here, neve
     tenant.company_id()           the company of the request / job (no argument)
     tenant.scope(table)           [table.c.company_id == <company>]
     tenant.branch_scope(table)    [table.c.branch_id.in_(<allowed branches>)], [] when every branch is allowed
+                                  (shared=True: the rows of no branch, the whole company's, too)
     tenant.account_id()           the account (users, roles, keys)
     with tenant.use(company_id):  a job, the sign-up, a seed or a test working on one company
 
@@ -40,7 +41,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from flask import g, has_request_context, request, session
-from sqlalchemy import ColumnElement, Engine, select
+from sqlalchemy import ColumnElement, Engine, or_, select
 from sqlalchemy.sql import FromClause
 
 from .. import config, database
@@ -551,10 +552,15 @@ def scope(table: FromClause) -> list[ColumnElement[bool]]:
     return [table.c.company_id == company_id()]
 
 
-def branch_scope(table: FromClause) -> list[ColumnElement[bool]]:
-    """[table.c.branch_id IN (the caller's branches)], or [] when the caller may use every branch of its company."""
+def branch_scope(table: FromClause, shared: bool = False) -> list[ColumnElement[bool]]:
+    """[table.c.branch_id IN (the caller's branches)], or [] when the caller may use every branch of its company.
+    shared: a row with no branch is the whole company's and is kept too (leads, records: 0039 §1)."""
     ids = branch_ids()
-    return [] if ids is None else [table.c.branch_id.in_(ids)]
+    if ids is None:
+        return []
+    if shared:
+        return [or_(table.c.branch_id.is_(None), table.c.branch_id.in_(ids))]
+    return [table.c.branch_id.in_(ids)]
 
 
 def tenancy() -> str:

@@ -1,8 +1,11 @@
-"""System module: the screens' files, the dashboard, the lookups, and the demo data life cycle (reset / clear).
+"""System module: the screens' files, the dashboard, the lookups, and the demo data life cycle.
 
 DataLifecycle replaces the old "hooks": each module registers the tables it seeds and what to do after a load
-or a clear; /api/reset loads the demo data again, /api/clear empties the business data (the reference tables that
-are the same for every company, such as the units of measure, go back to their standard rows).
+or a clear. It is internal (decision 0044, PowerERP is SaaS only): the start-up seeds an empty database (and
+ERP_RESEED re-seeds it once, Dockerfile.demo), the onboarding loads the demo data into a new company that holds no
+business data yet (seed_company), and the tests use reset() / clear(). The old routes POST /api/reset, POST
+/api/clear and GET /api/demo (System settings > Reset demo data / Clear all data) are gone: a company can no longer
+empty or replace its data from the screen.
 """
 
 from __future__ import annotations
@@ -57,6 +60,8 @@ class DataLifecycle:
         self._switch: Callable[[str], None] | None = None
         self._stored: Callable[[], str | None] | None = None
         self._rebuild: Callable[[str], dict[str, Any]] | None = None
+        self._starter: set[str] = set()
+        self._identity: dict[str, tuple[tuple[str, ...], str]] = {}
 
     def add(self, repo: Any, key: str, rows: list, clear_to: Callable[[], list] | None = None) -> None:
         self._repos.append((repo, key))
@@ -82,11 +87,26 @@ class DataLifecycle:
         if has_data is not None:
             self._dataset_checks.append(has_data)
 
-    def has_data(self) -> bool:
+    def starter(self, *keys: str) -> None:
+        """The tables a new company gets at its sign-up (the tax codes, the company profile...): has_data(starter=False)
+        ignores them, so a company that holds only its starter data is still an empty one for the onboarding."""
+        self._starter.update(keys)
+
+    def keep_on_demo(self, key: str, fields: tuple[str, ...], match: str = "cCode") -> None:
+        """A table whose rows carry the identity of the company (its name, address, registration numbers): when
+        seed_company loads the demo data, these fields keep the company's own values (the row of the same `match`
+        before the load), and a demo row the company had no row for gets them blank: the documents of a SaaS company
+        never go out under the demo company's name or tax numbers (decision 0044)."""
+        if key not in {k for _repo, k in self._repos}:
+            raise KeyError(key)
+        self._identity[key] = (tuple(fields), match)
+
+    def has_data(self, starter: bool = True) -> bool:
         """True when any table of the life cycle holds a row (count() of the repository, else all()). The
-        reference tables (clear_to) do not count: a cleared ERP is still an empty one."""
+        reference tables (clear_to) do not count: a cleared ERP is still an empty one; starter=False: neither do the
+        starter tables of a new company (see starter())."""
         for repo, key in self._repos:
-            if key in self._clear_to:
+            if key in self._clear_to or (not starter and key in self._starter):
                 continue
             count = getattr(repo, "count", None)
             if (count() if callable(count) else len(repo.all())) > 0:
@@ -205,6 +225,24 @@ class DataLifecycle:
             return
         self.seed()
 
+    def seed_company(self) -> None:
+        """The demo data of the onboarding, in the current company (decision 0044): only into a company that holds
+        no business data yet (409 demo_needs_empty_company otherwise), and the company keeps its identity (the
+        fields given to keep_on_demo: name, address, tax registration numbers), not the demo company's."""
+        if self.has_data(starter=False):
+            raise AppError("demo_needs_empty_company", status=409)
+        self.sync()
+        data = self.snapshot()
+        for key, (fields, match) in self._identity.items():
+            repo = next(r for r, k in self._repos if k == key)
+            own = {str(row.get(match) or "").upper(): row for row in repo.all()}
+            blank = dict.fromkeys(fields, "")
+            data[key] = [
+                {**row, **{f: own.get(str(row.get(match) or "").upper(), blank).get(f, "") for f in fields}}
+                for row in data.get(key, [])
+            ]
+        self.load(data)
+
     def clear(self) -> None:
         for fn in self._on_clear:
             fn()
@@ -227,7 +265,7 @@ class DashboardRegistry(list):
         return {k: v for fn in self for k, v in fn().items()}
 
 
-def _blueprint(lifecycle: DataLifecycle, dashboard: DashboardRegistry, lookups: LookupRegistry) -> Blueprint:
+def _blueprint(dashboard: DashboardRegistry, lookups: LookupRegistry) -> Blueprint:
     bp = Blueprint("system", __name__)
 
     @bp.route("/")
@@ -265,31 +303,11 @@ def _blueprint(lifecycle: DataLifecycle, dashboard: DashboardRegistry, lookups: 
             rows = [r for r in rows if q in r["code"].lower() or q in (r["label"] or "").lower()]
         return jsonify(rows if request.args.get("all") else rows[:limit])
 
-    @bp.route("/api/demo")
-    def demo():
-        lifecycle.sync()  # another worker may have switched the scenario
-        return jsonify({"scenario": lifecycle.scenario, "scenarios": list(lifecycle.choices)})
-
-    @bp.route("/api/reset", methods=["POST"])
-    def reset():
-        """Load the demo data again; {"scenario": "purchasing" | "manufacturing"} switches to another one."""
-        body = request.get_json(silent=True) or {}
-        lifecycle.reset(str(body.get("scenario") or "").strip().lower())
-        return jsonify({"ok": True, "scenario": lifecycle.scenario})
-
-    @bp.route("/api/clear", methods=["POST"])
-    def clear():
-        """Empty the business tables (for demos that start from a blank ERP); the units of measure and their
-        conversions go back to the standard list (the ones a company added are dropped). /api/reset brings the demo data back.
-        """
-        lifecycle.clear()
-        return jsonify({"ok": True})
-
     return bp
 
 
 def register(app: Flask, c: Container) -> None:
-    lifecycle = c.register("lifecycle", DataLifecycle())
+    c.register("lifecycle", DataLifecycle())
     dashboard = c.register("dashboard", DashboardRegistry())
     lookups = c.register("lookups", LookupRegistry())
-    app.register_blueprint(_blueprint(lifecycle, dashboard, lookups))
+    app.register_blueprint(_blueprint(dashboard, lookups))

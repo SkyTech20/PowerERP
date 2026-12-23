@@ -9,6 +9,7 @@ import time
 
 import psycopg
 import pytest
+from conftest import clear_data, demo_data
 from flask import Flask, request
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
@@ -371,8 +372,9 @@ def test_a_setting_written_by_a_failed_request_is_not_kept(app, admin, monkeypat
         raise AppError("seed_failed")
 
     monkeypatch.setattr(lifecycle, "seed", failing_seed)
-    r = admin.post("/api/reset", json={"scenario": other})
-    assert r.status_code == 422 and r.get_json()["error"] == "seed_failed"
+    with pytest.raises(AppError) as failed:
+        demo_data(app, other)  # one transaction, as the request of the old POST /api/reset (decision 0044)
+    assert failed.value.code == "seed_failed"
     after = (db.get_setting("demo_scenario"), db.get_setting("dataset"), lifecycle.scenario, lifecycle.snapshot())
     assert after == before
 
@@ -571,7 +573,7 @@ def test_a_cleared_database_is_seeded_again_although_it_has_the_standard_units(c
     from powererp.factory import _seed_or_migrate
 
     c, demo = _demo(app)
-    assert admin.post("/api/clear").status_code == 200
+    clear_data(app)
     assert _sql("SELECT count(*) FROM suppliers")[0][0] == 0
     assert _sql("SELECT count(*) FROM uoms")[0][0] > 0
     db.set_setting("dataset", "older-dataset")

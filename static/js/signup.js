@@ -93,10 +93,29 @@ let captcha = "";
 let after = null; // the page shown after a step: { kind, ... }
 
 const view = () => $("#pub");
+// The message of a field is drawn under that field (in view at 390 px, read with it: aria-describedby, UI report
+// A-21); a message of the whole form in #pubError, scrolled into view
 function showError(msg, field) {
+  $$(".pub-form .field.invalid").forEach((f) => {
+    f.classList.remove("invalid");
+    const old = f.querySelector(".err");
+    if (old) old.remove();
+  });
   const el = $("#pubError");
-  if (el) { el.textContent = msg; el.hidden = !msg; }
   const input = field && $("#su_" + field);
+  const box = input && input.closest ? input.closest(".field") : null;
+  if (box && msg) {
+    if (el) el.hidden = true;
+    box.classList.add("invalid");
+    box.insertAdjacentHTML("beforeend", `<div class="err" id="su_${field}_err" role="alert">${esc(msg)}</div>`);
+    const ids = (input.getAttribute("aria-describedby") || "").split(" ").filter(Boolean);
+    if (!ids.includes(`su_${field}_err`)) input.setAttribute("aria-describedby", [...ids, `su_${field}_err`].join(" "));
+    input.setAttribute("aria-invalid", "true");
+  } else if (el) {
+    el.textContent = msg;
+    el.hidden = !msg;
+    if (msg && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+  }
   if (input && input.focus) input.focus();
 }
 

@@ -86,9 +86,10 @@ def due_notices(started_at: datetime, ends_at: datetime, sent: Iterable[str], no
 
 
 def owner_only(repo: Any, account_id: int, user_id: int | None) -> None:
-    """Starting the trial and choosing the seats are the owner's (decision 0040 §4-§5, wave 5 notes): the account's
-    oldest active administrator, signed in as a person. Another administrator: 403 forbidden/owner. There is no
-    billing.manage permission yet; when it exists, it opens these too."""
+    """Starting the trial, choosing the seats and handing the account over are the owner's (decision 0040 §4-§5,
+    wave 5 and 6 notes): the account's stored owner (accounts.owner_user_id; else its oldest active administrator),
+    signed in as a person. Another administrator: 403 forbidden/owner. There is no billing.manage permission yet;
+    when it exists, it opens these too."""
     if user_id is None or user_id != repo.owner_id(account_id):
         raise AppError("forbidden", "owner", status=403)
 
@@ -397,6 +398,20 @@ class TrialService:
         self._event(sub, "free_started", "", "active", details)
         return sub
 
+    def start_free(self, account_id: int, company_id: int) -> bool:
+        """A company added to the account starts on Free (decision 0040 §4: each extra company buys its own tier),
+        unless it already has a live tier or trial. Nothing on a single-client server. True when a row was made.
+        No Free plan in the catalog (the registry seed not run): the company is still added, without a tier row,
+        and the account's limits apply to it (capabilities: no tier = the 0038 limits) until a tier is given; adding
+        a company never depends on the trial's catalog."""
+        if not self.saas() or self.repo.live_tier(company_id) is not None:
+            return False
+        if self.repo.free_plan() is None:
+            logger.warning("PowerERP: no Free plan in the catalog: company %s added without a tier", company_id)
+            return False
+        self._start_free(account_id, company_id, {"after": "company_added"})
+        return True
+
     @staticmethod
     def _plan_name(row: Row, lang: str) -> str:
         return str((row.get("plan_name_en") if lang == "en" else row.get("plan_name_fr")) or row.get("plan_code") or "")
@@ -489,33 +504,55 @@ class TrialService:
         }
 
     # ------------------------------------------------------------ status
-    def status(self, account_id: int, company_id: int, lang: str = "fr", members: bool = False) -> Row:
+    def status(
+        self, account_id: int, company_id: int, lang: str = "fr", members: bool = False, user_id: int | None = None
+    ) -> Row:
         """GET /api/account/trial: the tier of the company, whether a trial can start, the trial (countdown, last
         notice, its runs), the read / export mode after it and the seats ({} on a single-client server). members:
-        the seats with the list of the members (the account administrators); else only their counts."""
+        the seats with the list of the members (the account administrators); else only their counts. `owner`
+        ({userId, name}) and `isOwner` (the caller `user_id` is the owner): My plan shows Start trial and the seat
+        choice to the owner only, and who the owner is to the others. `trialPlan` ({code, name, days}): the plan the
+        trial gives (null without one in the catalog)."""
         if not self.saas():
             return {}
+        owner_id = self.repo.owner_id(account_id)
         now = self.now()
         live = self.repo.live_tier(company_id)
         trial = self.repo.trial(company_id)
         plan = live["plan_code"] if live is not None else ((self.repo.free_plan() or {}).get("code") or "FREE")
         free = live is None or (live["kind"] == "tier" and live["tier_rank"] == 0)
-        available = (
-            trial is None
-            and free
-            and not self.repo.open_checkout(company_id, now)
-            and self.repo.trial_plan() is not None
-        )
+        offer = self.repo.trial_plan()
+        available = trial is None and free and not self.repo.open_checkout(company_id, now) and offer is not None
         out: Row = {
             "plan": plan,
             "planName": self._plan_name(live, lang) if live is not None else plan,
             "kind": live["kind"] if live is not None else "tier",
             "status": live["status"] if live is not None else "active",
             "trialAvailable": available,
+            # the plan the trial gives, named in the caller's language (the offer and its confirmation name it)
+            "trialPlan": (
+                {
+                    "code": offer["code"],
+                    "name": self._plan_name(
+                        {
+                            **offer,
+                            "plan_code": offer["code"],
+                            "plan_name_en": offer["name_en"],
+                            "plan_name_fr": offer["name_fr"],
+                        },
+                        lang,
+                    ),
+                    "days": int(offer["trial_days"]),
+                }
+                if offer is not None
+                else None
+            ),
             "trial": None,
             "readOnlyReason": None,
             "readOnlyUntil": None,
             "seats": self.seats.view(account_id, company_id, members),
+            "owner": self.repo.user_brief(owner_id),
+            "isOwner": user_id is not None and user_id == owner_id,
         }
         if trial is None:
             return out
@@ -665,3 +702,49 @@ class InactivityService:
 
         self.notifier.send("purge_notice", "purge_notice", int(account["id"]), None, values)
         return ahead
+
+
+class OwnerService:
+    """The owner of the account (decision 0040 §16, wave 6 notes): stored in accounts.owner_user_id at the sign-up
+    verification (backfilled by migration 0063 with the oldest active administrator). Only the owner starts the trial,
+    chooses the seats and hands the account over; another administrator cannot deactivate, demote or delete the
+    owner (auth UserService, 409 owner_protected). SaaS only: a single-client server answers 404."""
+
+    def __init__(self, repo: TrialRepository, saas: Callable[[], bool]) -> None:
+        self.repo, self.saas = repo, saas
+
+    def owner_of(self, account_id: int) -> int | None:
+        """The owner's user id (None: the account has no active administrator); None on a single-client server,
+        where nobody is protected as the owner (as before)."""
+        return self.repo.owner_id(account_id) if self.saas() else None
+
+    def view(self, account_id: int, user_id: int | None) -> Row:
+        owner = self.repo.owner_id(account_id)
+        return {"owner": self.repo.user_brief(owner), "isOwner": user_id is not None and user_id == owner}
+
+    def transfer(self, account_id: int, p: Row, user_id: int | None) -> tuple[Row, int]:
+        """POST /api/account/owner {"userId": n}: the owner hands the account to another active administrator of the
+        account who signs in with a password. The account row is locked, then the caller is checked as the owner
+        again. 404 single-client server; 403 forbidden/owner (the caller is not the owner); 422 required/userId,
+        invalid_value/userId (not a whole number; the owner itself; not an active administrator who signs in),
+        unknown_ref/userId (not a user of the account). Returns the new view and the previous owner (the route
+        audits owner_transferred)."""
+        if not self.saas():
+            raise NotFound()
+        raw = p.get("userId")
+        if raw is None or raw == "":
+            raise AppError("required", "userId")
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise AppError("invalid_value", "userId")
+        self.repo.lock_account(account_id)
+        owner_only(self.repo, account_id, user_id)  # on the locked account: a transfer at the same time ran first
+        assert user_id is not None
+        if raw == user_id:
+            raise AppError("invalid_value", "userId", detail="already_owner")
+        target = self.repo.owner_candidate(account_id, raw)
+        if target is None:
+            raise AppError("unknown_ref", "userId")
+        if not target["eligible"]:
+            raise AppError("invalid_value", "userId", detail="not_admin")
+        self.repo.set_owner(account_id, raw)
+        return self.view(account_id, user_id), user_id

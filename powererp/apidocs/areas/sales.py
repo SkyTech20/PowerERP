@@ -34,7 +34,7 @@ SALES_INVOICE = obj(
                     "cDescription": "string",
                     "dQty": "decimal",
                     "cUOM": "string",
-                    "dPrice": "decimal The price list's when empty.",
+                    "dPrice": "decimal The price resolver's when empty (customer list, tier list, base price).",
                     "dDiscountPct": "decimal",
                     "cGL": "string",
                     "cCC1": "string",
@@ -155,13 +155,23 @@ def areas() -> list[Area]:
                     "a price list",
                     "price lists",
                     description="A price list: prices per product, unit and minimum quantity (`lines`), and "
-                    "discounts per category (`discounts`), valid between two dates.",
+                    "discounts per category (`discounts`), valid between two dates.\n\n"
+                    "Decision 0041 §3: `cKind` `customer` (a customer's own prices, `cPriceList` of the customer) or "
+                    "`tier` (quantity tiers: `cTierList` of the customer, else `cDefaultTierList` of the company "
+                    "profile); `cCurrency` (the company's when empty): the list prices only the documents in that "
+                    "currency. Each line has its own `dStartDate` / `dEndDate` (empty = open, days of the company's "
+                    "time zone). Two lines of the same product, unit and `dMinQty` whose dates overlap are refused "
+                    "(422 `price_overlap/lines`, `detail` = the line numbers). A list used by customers keeps its "
+                    "kind (422 `invalid_choice/cKind`). Plan: Team and up (`sales.pricing_advanced`).",
                     create_errors=(
                         "422 invalid_range/dEndDate",
+                        "422 invalid_range/lines",
+                        "422 invalid_value/cCurrency",
+                        "422 invalid_choice/cKind",
                         "422 unknown_ref/lines",
                         "422 not_sellable/lines",
                         "422 no_conversion/lines",
-                        "422 duplicate/lines",
+                        "422 price_overlap/lines",
                         "422 unknown_ref/discounts",
                         "422 duplicate/discounts",
                     ),
@@ -184,6 +194,56 @@ def areas() -> list[Area]:
                         "422 unknown_ref/customer",
                         "422 positive/qty",
                         "422 no_conversion/uom",
+                        "422 ambiguous_price/product",
+                    ),
+                ),
+                Op(
+                    "GET /api/v1/pricing/resolve",
+                    "Resolve a price",
+                    "The price of a document line (decision 0041 §3), first match wins: the customer's own list, "
+                    "then its tier list (the customer's, else the company's default), then the item's base price. "
+                    "Only lists in the document's `currency`, valid on `date` (lines included) and lines whose "
+                    "minimum quantity is reached (the highest first). Without the plan feature "
+                    "`sales.pricing_advanced` (Free) only the base price. An item whose base price is in another "
+                    "currency has no price (`noPrice`, warning `no_price_in_currency`): the document needs a typed "
+                    "price. `source` is `customer_list`, `tier_list` or `base`; `rule` the rule shown on the line. "
+                    "Quotes, orders and invoices use the same resolver.",
+                    params=(
+                        P("item", "The item (product code).", required=True),
+                        P("customer", "The customer (its lists, discount and currency)."),
+                        P("qty", "The quantity (the quantity breaks).", type="number"),
+                        P("uom", "The unit (the item's sales unit by default)."),
+                        P("date", "The document date (today in the company's time zone by default).", type="date"),
+                        P("currency", "The document currency (the customer's, else the company's, by default)."),
+                    ),
+                    response={
+                        "price": "90.00",
+                        "discountPct": "",
+                        "netPrice": "90.00",
+                        "source": "customer_list",
+                        "rule": "CUST-C01 #1, 2026-12-01..2026-12-31, min 0",
+                        "priceList": "CUST-C01",
+                        "customer": "C01",
+                        "item": "P100",
+                        "qty": "12",
+                        "uom": "UN",
+                        "date": "2026-12-15",
+                        "currency": "CAD",
+                        "listPrice": "100.00",
+                        "discountSource": "",
+                        "belowMinPrice": False,
+                        "noPrice": False,
+                        "warnings": [],
+                    },
+                    errors=(
+                        "422 required/product",
+                        "422 unknown_ref/product",
+                        "422 invalid_date/date",
+                        "422 invalid_value/currency",
+                        "422 unknown_ref/customer",
+                        "422 positive/qty",
+                        "422 no_conversion/uom",
+                        "422 ambiguous_price/product",
                     ),
                 ),
             ],
@@ -298,13 +358,80 @@ def areas() -> list[Area]:
                     errors=("409 not_posted", "409 fully_credited", *IDEMPOTENCY_ERRORS),
                 ),
                 Op(
+                    "POST /api/v1/sales-invoices/<int:no>/reprice",
+                    "Reprice a draft invoice",
+                    "Prices the lines of a draft invoice again through the price resolver (decision 0041 §3), never "
+                    'automatically. `{"confirm": false}` (default) answers the before / after of each line and the '
+                    'totals and saves nothing; `{"confirm": true, "iVersion": n}` (or `If-Match`) applies it '
+                    "(409 `stale_version` when the invoice changed). Lines with a `manual` price are kept unless their "
+                    "number (1-based) is listed in `lines`; a line with no price in the invoice's currency keeps its "
+                    "price. A posted invoice or a credit note is never repriced (409 `invalid_state`, `detail` = "
+                    "`posted` / `credit`). Plan: Team and up (`sales.pricing_advanced`).",
+                    path_params=NO,
+                    params=(IF_MATCH,),
+                    body=obj(
+                        {
+                            "confirm": "boolean false: the preview; true: apply.",
+                            "iVersion": "integer The version read (required with confirm).",
+                            "lines": {"type": "array", "items": {"type": "integer"}},
+                        }
+                    ),
+                    request={"confirm": True, "iVersion": 3, "lines": []},
+                    response={
+                        "iNo": 12,
+                        "confirmed": False,
+                        "iVersion": 3,
+                        "cCurrency": "CAD",
+                        "dTotalBefore": "1241.73",
+                        "dTotalAfter": "1310.71",
+                        "lines": [
+                            {
+                                "iLine": 1,
+                                "cProduct": "P100",
+                                "dQty": "12",
+                                "cUOM": "UN",
+                                "before": {
+                                    "dPrice": "90.00",
+                                    "dDiscountPct": "0",
+                                    "cPriceSource": "customer_list",
+                                    "cPriceRule": "CUST-C01 #1, 2026-12-01..2026-12-10, min 0",
+                                },
+                                "after": {
+                                    "dPrice": "95.00",
+                                    "dDiscountPct": "0",
+                                    "cPriceSource": "tier_list",
+                                    "cPriceRule": "TIERS #1, min 10",
+                                },
+                                "lRepriced": True,
+                                "lChanged": True,
+                                "reason": "",
+                            }
+                        ],
+                    },
+                    errors=(
+                        *LINE_ERRORS,
+                        "422 invalid_value/lines",
+                        "422 required/lines",
+                        "422 required/iVersion",
+                        "409 invalid_state/cStatus",
+                        "409 invalid_state/cType",
+                        *VERSION_ERRORS,
+                    ),
+                ),
+                Op(
                     "GET /api/sales-invoices/<int:no>/print",
                     "Print a sales invoice",
-                    "The invoice as an HTML page ready to print (company profile, logo, customer, lines, taxes).",
+                    "The invoice as an HTML page ready to print (company profile, logo, customer, lines, taxes). With "
+                    "`format=pdf`: the same invoice as a PDF (`application/pdf`, shared print templates, decision 0041 "
+                    "§4.6; a draft carries the DRAFT / BROUILLON watermark; not stored).",
                     path_params=NO,
-                    params=(P("lang", "Language (the invoice's by default).", enum=("fr", "en")),),
+                    params=(
+                        P("lang", "Language (the invoice's by default).", enum=("fr", "en")),
+                        P("format", "html (default): the page to print; pdf: a PDF file.", enum=("html", "pdf")),
+                    ),
                     media="text/html",
-                    response_description="The HTML page.",
+                    response_description="The HTML page (`format=pdf`: the PDF, `application/pdf`).",
+                    errors=("422 invalid_choice/format", "503 pdf_unavailable"),
                 ),
             ],
             examples=sales,

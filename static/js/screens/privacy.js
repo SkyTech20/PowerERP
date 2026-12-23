@@ -1,6 +1,7 @@
 /* PowerERP: Administration > Personal data (Quebec Law 25). Find what the ERP keeps on a person, give it to them,
    anonymize it; the person in charge, where the data is hosted and the retention rule. */
 import { $, $$, api, enc, esc, fmtDateTime, fmtInt, lang, t, toast } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { debouncer, navGuard } from "../state.js";
@@ -129,7 +130,8 @@ export function privacyView() {
       const anon = $("#pvAnon");
       if (anon) anon.addEventListener("click", async () => {
         const p = st.items[st.open];
-        if (!confirm(t("pv.anonymize.confirm", { n: p.name || p.ref }))) return;
+        if (busy || !(await confirmDialog({ title: t("pv.anonymize"), text: t("pv.anonymize.confirm", { n: p.name || p.ref }), ok: t("pv.anonymize"), danger: true }))) return;
+        if (busy || !live()) return;
         busy = true; this.render();
         try {
           const r = await api(`privacy/${enc(p.kind)}/${enc(p.ref)}/anonymize`, { method: "POST", body: {} });
@@ -142,7 +144,9 @@ export function privacyView() {
       });
       const apply = $("#pvApply");
       if (apply) apply.addEventListener("click", async () => {
-        if (!confirm(t("pv.apply.confirm", { n: due.items.length }))) return;
+        const label = t("pv.applyAll", { n: due.items.length });
+        if (busy || !(await confirmDialog({ title: label, text: t("pv.apply.confirm", { n: due.items.length }), ok: label, danger: true }))) return;
+        if (busy || !live()) return;
         busy = true; this.render();
         try {
           const r = await api("privacy/retention/apply", { method: "POST", body: {} });

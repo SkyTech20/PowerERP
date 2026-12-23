@@ -1,0 +1,32 @@
+{#- The lines table of a quote, an order, an invoice or a credit note: product / service lines, section titles and
+    notes (decision 0041 §4.1). -#}
+{% macro lines_table(lines, t, hasDiscount, showLineTaxes) %}
+{% set cols = 8 if hasDiscount else 7 %}
+<table class="lines">
+  <thead><tr>
+    <th>{{ t.product }}</th><th>{{ t.description }}</th><th class="num">{{ t.qty }}</th><th>{{ t.unit }}</th>
+    <th class="num">{{ t.price }}</th>{% if hasDiscount %}<th class="num">{{ t.discount }}</th>{% endif %}
+    <th class="num">{{ t.net }}</th><th class="num">{{ t.amount }}</th>
+  </tr></thead>
+  <tbody>
+  {% for l in lines %}
+    {% if l.type == 'section' %}
+    <tr class="section"><td colspan="{{ cols }}">{{ l.description }}</td></tr>
+    {% elif l.type == 'note' %}
+    <tr class="note"><td colspan="{{ cols }}">{{ l.description }}</td></tr>
+    {% else %}
+    <tr>
+      <td>{{ l.product }}</td>
+      <td>{{ l.description }}
+        {% if showLineTaxes and l.taxes %}<div class="muted small">{{ t.lineTaxes }}{{ t.colon }} {{ l.taxes | map(attribute='code') | join(', ') }}</div>{% endif %}
+        {% if l.lots %}<div class="muted small">{{ l.lots | join(' · ') }}</div>{% endif %}
+      </td>
+      <td class="num">{{ l.qty }}</td><td>{{ l.uom }}</td>
+      <td class="num">{{ l.price }}</td>{% if hasDiscount %}<td class="num">{{ l.discountPct }}</td>{% endif %}
+      <td class="num">{{ l.netPrice }}</td><td class="num">{{ l.amount }}</td>
+    </tr>
+    {% endif %}
+  {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}

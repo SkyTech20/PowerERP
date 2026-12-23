@@ -6,3 +6,4 @@ mypy==1.13.0
 pytest-cov==6.0.0
 pytest-xdist==3.9.0  # python -m pytest -n auto: one database per worker (tests/conftest.py)
 time-machine==2.16.0  # tools/make_maple_data.py: the demo story runs at its own dates
+pypdf==5.4.0  # tests/test_pdf.py: the pages and the text of a real PDF

@@ -122,10 +122,12 @@ in with a verified e-mail, never with a user name. Set in `docker/.env` **before
 | `ERP_ADMIN_EMAIL` | the operator's e-mail: the login of the first administrator (password `ERP_ADMIN_PASSWORD`) |
 | `ERP_ADMIN_PASSWORD` | the operator's password (12 characters or more) |
 | `ERP_SECRETS_KEY` | a Fernet key, to store the mail password: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
-| `ERP_PUBLIC_URL` | the address people open, e.g. `https://erp.example.com` or `http://localhost:5050`: the links of the mails (verify, invite, reset) |
+| `ERP_PUBLIC_URL` | the address people open, e.g. `https://erp.example.com` or `http://localhost:5050`: the links of the mails (verify, invite, reset, and the quote links: required to send quotes with links) |
 | `ERP_SECRET_KEY` | a long random value (sessions) |
 | `ERP_COOKIE_SECURE` | `1` behind HTTPS; `0` when the browser reaches the ERP over plain HTTP other than `localhost` |
 | `ERP_SIGNUP` | `1` (default) open, `0` closed |
+| `ERP_PDF` | `weasyprint` (default: the PDFs of quotes and invoices, libraries in the image) or `fake` (tests only) |
+| `ERP_PDF_PAPER` | `letter` (default) or `A4`: the paper of the PDFs |
 
 `ERP_API_KEY` is refused in SaaS mode (SkyAI uses an Agent Key) and `ERP_MAIL_FILE_DIR` is ignored (except in a
 demo, below). Without

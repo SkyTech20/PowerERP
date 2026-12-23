@@ -2,7 +2,7 @@ Subject: Invitation to $account on $product
 
 Hello $name,
 
-$inviter invites you to use $product for $account.
+$inviter invites you to join the team of $account on $product.
 
 To accept the invitation and choose your password, open this link (valid for $days days):
 $link

@@ -237,3 +237,28 @@ def test_a_number_is_read_back_whatever_its_branch_prefix():
     # the branch of the document when given (a sales invoice posted from another branch), else the current one
     prefixes = {None: "QC", 7: "MTL"}
     assert DocumentNumbering(prefixes.get).prefix(7) == "MTL-" and DocumentNumbering(prefixes.get).prefix() == "QC-"
+
+
+def test_a_company_added_or_reactivated_calls_the_seat_hook_once(repo):
+    """Wave 6 (decision 0040 §16): the hook (its Free tier, the seats of the users of every company) runs for an
+    active company created and for a reactivation, never for an inactive one nor a plain change."""
+    calls = []
+    companies = CompanyService(repo, lambda: 1, lambda _a, _k: None, lambda: None, lambda a, c: calls.append((a, c)))
+    co = companies.create({"code": "HOLD", "name": "Gestion"})
+    assert calls == [(1, co["id"])]
+    off = companies.create({"code": "OFF", "name": "x", "active": False})
+    assert calls == [(1, co["id"])]
+    companies.update(co["id"], {"name": "Gestion Nord"})
+    assert len(calls) == 1
+    companies.update(off["id"], {"active": True})
+    assert calls[-1] == (1, off["id"])
+
+
+def test_a_refused_seat_check_stops_the_creation(repo):
+    def full(_account, _company):
+        raise AppError("limit_reached", "seats", status=409)
+
+    companies = CompanyService(repo, lambda: 1, lambda _a, _k: None, lambda: None, full)
+    with pytest.raises(AppError) as err:
+        companies.create({"code": "HOLD", "name": "Gestion"})
+    assert (err.value.code, err.value.field, err.value.status) == ("limit_reached", "seats", 409)

@@ -1,0 +1,9 @@
+Subject: Votre formulaire Web n'a pas pu recevoir une nouvelle piste
+
+Bonjour,
+
+Le formulaire de contact de votre site a reçu une demande, mais les contacts de votre forfait sont pleins (limite : $limit, utilisés : $used). La demande n'a pas été enregistrée et le visiteur a été invité à communiquer avec vous directement.
+
+Pour recevoir les prochaines demandes, archivez les contacts dont vous n'avez plus besoin ou choisissez un forfait supérieur dans Mon forfait : $link
+
+$product

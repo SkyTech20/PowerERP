@@ -17,8 +17,9 @@ from __future__ import annotations
 
 from flask import Blueprint, Flask, jsonify, request
 
+from powererp import config
 from powererp.container import Container
-from powererp.core import entitlements, secretbox, tenant
+from powererp.core import capabilities, entitlements, secretbox, tenant
 from powererp.core.http import json_payload
 from powererp.core.security import current_username
 from powererp.core.values import text
@@ -110,7 +111,20 @@ def register(app: Flask, c: Container) -> None:
     repo = CompanyRepository()
     limit = entitlements.limit_or_none
     references = c.get("references")
-    companies = c.register("companies", CompanyService(repo, tenant.account_id, limit, tenant.forget))
+
+    def added(account_id: int, company_id: int) -> None:
+        """A company created or reactivated (SaaS, decision 0040 §4): its Free tier when it has none (the trial
+        module, "trials"), then the seats of the users of every company, who count there at once (409
+        limit_reached/seats). In the company's own tenant (row-level security)."""
+        if not config.is_saas():
+            return
+        with tenant.use(company_id):
+            if "trials" in c:
+                c.get("trials").start_free(account_id, company_id)
+            capabilities.forget()  # the company's tier may have just started
+            capabilities.check_limit(company_id, "seats", adding=0)
+
+    companies = c.register("companies", CompanyService(repo, tenant.account_id, limit, tenant.forget, added))
     branches = c.register(
         "branches",
         BranchService(

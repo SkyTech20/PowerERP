@@ -626,7 +626,22 @@ class AccountService:
     def __init__(self, repo: BillingRepository, subs: SubscriptionService, who: Callable[[], str]) -> None:
         self.repo, self.subs, self.who = repo, subs, who
 
-    def _summary(self, a: Row, users: int, live: int) -> Row:
+    @staticmethod
+    def _tier(t: Row) -> Row:
+        return {
+            "companyId": t["company_id"],
+            "company": t["company_name"],
+            "planCode": t["plan_code"],
+            "planNameEn": t["plan_name_en"],
+            "planNameFr": t["plan_name_fr"],
+            "kind": t["kind"],
+            "status": t["status"],
+            "endsAt": iso(t["current_period_end"]) if t["kind"] == "trial" else None,
+        }
+
+    def _summary(self, a: Row, users: int, live: int, tiers: list[Row] | None = None, platform: bool = False) -> Row:
+        """tiers: the SaaS v2 plan (tier or trial) of each company; platform: the platform's own account (it holds an
+        operator), not a client."""
         ent = entitlements.of_account(int(a["id"]))
         limit = int(ent.limits.get("max_branches", LIMITS["max_branches"]))
         return {
@@ -642,6 +657,8 @@ class AccountService:
             },
             "users": users,
             "subscriptions": live,
+            "tiers": [self._tier(t) for t in tiers or []],
+            "platform": platform,
             "purgeAfter": ent.purge_after.isoformat() if ent.purge_after else None,
         }
 
@@ -652,11 +669,21 @@ class AccountService:
         chunk = rows[(page - 1) * size : page * size]
         ids = [int(a["id"]) for a in chunk]
         users, live = self.repo.user_counts(ids), self.repo.live_counts(ids)
+        tiers, ops = self.repo.tiers(ids), self.repo.operator_accounts(ids)
         return {
             "total": len(rows),
             "page": page,
             "size": size,
-            "items": [self._summary(a, users.get(int(a["id"]), 0), live.get(int(a["id"]), 0)) for a in chunk],
+            "items": [
+                self._summary(
+                    a,
+                    users.get(int(a["id"]), 0),
+                    live.get(int(a["id"]), 0),
+                    tiers.get(int(a["id"]), []),
+                    int(a["id"]) in ops,
+                )
+                for a in chunk
+            ],
         }
 
     def get(self, account_id: int) -> Row:
@@ -680,8 +707,9 @@ class AccountService:
                 requests.append({"at": iso(e["at"]), "by": e["by"], **e["details"]})
         users = self.repo.user_counts([account_id]).get(account_id, 0)
         live = sum(1 for s in subs if s["status"] in LIVE)
+        tiers = self.repo.tiers([account_id]).get(account_id, [])
         return {
-            **self._summary(a, users, live),
+            **self._summary(a, users, live, tiers, account_id in self.repo.operator_accounts([account_id])),
             "lang": a["lang"],
             "billingEmail": a["billing_email"],
             "isDemo": bool(a["is_demo"]),

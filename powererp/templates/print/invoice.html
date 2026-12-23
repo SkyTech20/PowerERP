@@ -1,0 +1,19 @@
+{#- The PDF of a sales invoice (doc.kind invoice) and of a credit note (credit.html, doc.kind credit). A draft prints
+    its draft number with the watermark, never an invoice number. -#}
+{% extends "base.html" %}
+{% from "_lines.html" import lines_table %}
+{% block meta %}
+  <tr><td>{{ t.draftNo if doc.draft else t['number_' ~ doc.kind] }}</td><td><b>{{ doc.number }}</b></td></tr>
+  {% if doc.origInvoice %}<tr><td>{{ t.credits }}</td><td><b>{{ doc.origInvoice }}</b></td></tr>{% endif %}
+  <tr><td>{{ t.date }}</td><td>{{ doc.date | date(lang) }}</td></tr>
+  {% if terms.paymentTerm %}<tr><td>{{ t.paymentTerm }}</td><td>{{ terms.paymentTerm }}</td></tr>{% endif %}
+  {% if doc.dueDate %}<tr><td>{{ t.dueDate }}</td><td>{{ doc.dueDate | date(lang) }}</td></tr>{% endif %}
+  {% if doc.reference %}<tr><td>{{ t.reference }}</td><td>{{ doc.reference }}</td></tr>{% endif %}
+  {% if customer.code %}<tr><td>{{ t.customer }}</td><td>{{ customer.code }}</td></tr>{% endif %}
+  {% if salesperson %}<tr><td>{{ t.salesperson }}</td><td>{{ salesperson }}</td></tr>{% endif %}
+{% endblock %}
+{% block body %}{{ lines_table(lines, t, hasDiscount, showLineTaxes) }}{% endblock %}
+{% block totals_extra %}
+  {% if totals.amountPaid %}<tr><td>{{ t.amountPaid }}</td><td class="num">{{ totals.amountPaid }}</td></tr>{% endif %}
+  {% if totals.balance %}<tr class="due"><td>{{ t.balance }}</td><td class="num">{{ totals.balance }}</td></tr>{% endif %}
+{% endblock %}

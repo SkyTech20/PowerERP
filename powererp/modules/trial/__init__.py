@@ -5,14 +5,19 @@ Account (the current company of the context; SaaS mode only, 404 on a single-cli
   POST /api/account/trial  {}             the owner starts the Business trial -> 201 (409 trial_used / not_free)
   GET  /api/account/seats                 the seats of the company: limit, members, who is suspended
   PUT  /api/account/seats  {keepUserIds}  the owner chooses who keeps a seat (the others are suspended)
-  Starting the trial and choosing the seats: the owner only (another administrator: 403 forbidden/owner).
+  GET  /api/account/owner                 who owns the account {owner: {userId, name}, isOwner}
+  POST /api/account/owner  {userId}       the owner hands the account to another active administrator (audited)
+  Starting the trial, choosing the seats and the transfer: the owner only (another administrator: 403
+  forbidden/owner). The owner is accounts.owner_user_id (0040 §16, wave 6); it cannot be deactivated, demoted or
+  deleted (auth: 409 owner_protected).
 
 Jobs (core/jobs.py, SaaS mode only; each trial / account in its own transaction):
   trial.lifecycle    hourly: the notices of days 7, 23 and 28, and the expiry back to Free
   account.inactivity daily: the purge clock (no member login for inactive_purge_days): accounts.purge_after; its
                      notices are mailed by "account.purge" (powererp/modules/account), the job that purges
 
-Registered as "trials", "seats" (SeatService.restore: the company pays again) and "inactivity".
+Registered as "trials", "seats" (SeatService.restore: the company pays again), "inactivity" and "owners"
+(OwnerService.owner_of: the users service protects the owner).
 """
 
 from __future__ import annotations
@@ -26,14 +31,15 @@ from flask import Blueprint, Flask, jsonify, request
 from powererp import config, database
 from powererp.container import Container
 from powererp.core import capabilities, entitlements, tenant
+from powererp.core.errors import NotFound
 from powererp.core.http import json_payload
 from powererp.core.security import current_is_admin, current_username
 from powererp.core.values import text
 
 from .repository import TrialRepository
-from .service import InactivityService, Notifier, SeatService, TrialService
+from .service import InactivityService, Notifier, OwnerService, SeatService, TrialService
 
-__all__ = ["InactivityService", "SeatService", "TrialRepository", "TrialService", "register"]
+__all__ = ["InactivityService", "OwnerService", "SeatService", "TrialRepository", "TrialService", "register"]
 
 logger = logging.getLogger(__name__)
 TRIAL_EVERY = 3600.0  # seconds: the notices and the expiry are checked every hour
@@ -60,14 +66,47 @@ def _lang() -> str:
     return "en" if user is not None and user.get("lang") == "en" else "fr"
 
 
-def _blueprint(trials: TrialService, seats: SeatService) -> Blueprint:
+def _blueprint(trials: TrialService, seats: SeatService, owners: OwnerService, audit: Any) -> Blueprint:
     bp = Blueprint("trial", __name__)
 
     @bp.route("/api/account/trial", methods=["GET"])
     def trial_status():
-        account, _user = _caller()
+        account, user = _caller()
         # the members of the seats (names, e-mails): the administrators only; the counts for every user
-        return jsonify(trials.status(account, tenant.company_id(), _lang(), members=current_is_admin()))
+        return jsonify(trials.status(account, tenant.company_id(), _lang(), members=current_is_admin(), user_id=user))
+
+    @bp.route("/api/account/owner", methods=["GET"])
+    def account_owner():
+        if not config.is_saas():
+            raise NotFound()
+        account, user = _caller()
+        return jsonify(owners.view(account, user))
+
+    @bp.route("/api/account/owner", methods=["POST"])
+    def account_owner_transfer():
+        from powererp.modules.audit import client_ip
+
+        account, user = _caller()
+        out, before = owners.transfer(account, json_payload(), user)
+        after = (out.get("owner") or {}).get("userId")
+        # in the request's transaction: kept only with the transfer it describes
+        audit.record(
+            "security",
+            "owner_transferred",
+            current_username(),
+            screen="account.plan",
+            method=request.method,
+            path=request.path,
+            record=str(account),
+            status=200,
+            ip=client_ip(),
+            details={"from": before, "to": after},
+            own_transaction=False,
+            account_id=account,
+            before={"ownerUserId": before},
+            after={"ownerUserId": after},
+        )
+        return jsonify(out)
 
     @bp.route("/api/account/trial", methods=["POST"])
     def trial_start():
@@ -147,9 +186,10 @@ def register(app: Flask, c: Container) -> None:
     notifier = Notifier(repo, c.get("mail"), lambda: os.environ.get("ERP_PUBLIC_URL", ""))
     seats = c.register("seats", SeatService(repo, config.is_saas, _seat_limit))
     trials = c.register("trials", TrialService(repo, seats, notifier, config.is_saas, _who))
+    owners = c.register("owners", OwnerService(repo, config.is_saas))
     # the purge day only: the notices are mailed by "account.purge" (powererp/modules/account), which purges
     inactivity = c.register("inactivity", InactivityService(repo, notifier, notify=False))
     jobs: Any = c.get("jobs")
     jobs.add("trial.lifecycle", lambda: run_trials(trials), every=TRIAL_EVERY)
     jobs.add("account.inactivity", lambda: run_inactivity(inactivity), every=INACTIVITY_EVERY)
-    app.register_blueprint(_blueprint(trials, seats))
+    app.register_blueprint(_blueprint(trials, seats, owners, c.get("audit")))

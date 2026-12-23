@@ -69,6 +69,7 @@ UNRELEASED = {
 # the sub-features whose tier is not their module's (0040 §2, 0041 §12.1)
 FEATURE_TIER = {
     "sales.orders": "TEAM",
+    "sales.quote_links": "TEAM",  # the acceptance links of a sent quote (0041 §4.5, migration 0066)
     "crm.advanced": "TEAM",
     "sales.pricing_advanced": "TEAM",
     "sales.recurring_invoices": "TEAM",
@@ -165,7 +166,10 @@ def test_the_registry_holds_the_categories_modules_and_features():
 
 
 def permissions_features():
-    return set(P.SCREEN_FEATURES.values()) | set(P.MENU_FEATURES.values()) | set(P.ENDPOINT_FEATURES.values())
+    prefixes = {feature for _prefix, feature in P.ENDPOINT_FEATURE_PREFIXES}
+    return (
+        set(P.SCREEN_FEATURES.values()) | set(P.MENU_FEATURES.values()) | set(P.ENDPOINT_FEATURES.values()) | prefixes
+    )
 
 
 def test_every_screen_has_a_seeded_feature():

@@ -3,7 +3,7 @@
 import { RES } from "./registry.js";
 import {
   allowed, can, entitledOn, entryAccess, featureOfScreen, hasContext, hasPlans, isAdmin, isPlatform, isSaas, noBranch, noPlan,
-  setScreenPlans,
+  PLATFORM_HOME, platformShell, setScreenPlans,
 } from "./state.js";
 import { TABSETS, listRoute } from "./views.js";
 
@@ -18,6 +18,7 @@ import { TABSETS, listRoute } from "./views.js";
 //                    off: "placeholder" draws it, without one, as a disabled entry (as before)
 //   plans: true      only with a server that sells plans (/api/auth/me gives `modules`)
 //   single: true     only on a single-client server (ERP_TENANCY=single): e.g. the backups, platform-wide in SaaS
+//   saas: true       only on the online service (the operator's Backups, under Platform: decision 0044)
 //   soon: true       a screen whose server permissions exist (powererp/core/permissions.py SCREENS) but whose page
 //                    is not built yet: drawn as a disabled entry, like a plain string, never opened (its route is
 //                    the one the screen will take; drop `soon` when the screen lands)
@@ -30,7 +31,7 @@ export const MENU = [
   { k: "ap", icon: "card", items: [{ k: "ap.suppliers", route: "/suppliers", plan: "master" }, { k: "ap.invoices", route: "/invoices" }, { k: "ap.ppv", route: "/ap/price-variances" }, "ap.payments", "ap.chequeRun", "ap.recurring", "ap.aging"] },
   { k: "pur", icon: "cart", items: [{ k: "pur.po", route: "/po" }, { k: "pur.receptions", route: "/receptions" }, "pur.requisitions", "pur.returns", "pur.pricelists"] },
   { k: "ar", icon: "wallet", items: ["ar.invoices", "ar.receipts", "ar.credits", "ar.collections"] },
-  { k: "sales", icon: "trend", items: [{ k: "sales.customers", route: "/sales/customers", plan: "master" }, { k: "sales.priceLists", route: "/sales/price-lists" }, { k: "sales.invoices", route: "/sales/invoices" }, "sales.quotes", "sales.orders", "sales.shipping", "sales.commissions"] },
+  { k: "sales", icon: "trend", items: [{ k: "sales.customers", route: "/sales/customers", plan: "master" }, { k: "sales.priceLists", route: "/sales/price-lists" }, { k: "sales.quotes", route: "/sales/quotes" }, { k: "sales.invoices", route: "/sales/invoices" }, "sales.orders", "sales.shipping", "sales.commissions"] },
   { k: "inv", icon: "box", items: [
     { k: "inv.items", route: "/inv/items", plan: "master" }, { k: "inv.stock", route: "/inv/stock" }, { k: "inv.movements", route: "/inv/movements" },
     { k: "inv.replenishment", route: "/inv/replenishment" }, { k: "inv.count", route: "/inv/counts" }, { k: "inv.valuation", route: "/inv/valuation" },
@@ -47,6 +48,7 @@ export const MENU = [
   { k: "proj", icon: "folder", items: ["proj.projects", "proj.jobcost"] },
   { k: "crm", icon: "contacts", items: [
     { k: "crm.pipeline", route: "/crm/pipeline" }, { k: "crm.activities", route: "/crm/activities" }, "crm.contacts",
+    { k: "crm.report", route: "/crm/report" }, { k: "crm.import", route: "/crm/import" }, { k: "crm.duplicates", route: "/crm/duplicates" },
     { k: "crm.teams", route: "/crm/teams" }, { k: "crm.setup", route: "/crm/setup" },
   ] },
   { k: "rep", icon: "chart", items: [{ k: "rep.scor", route: "/rep/scor" }, "rep.designer", "rep.bi"] },
@@ -63,6 +65,7 @@ export const MENU = [
   { k: "platform", icon: "settings", platform: true, items: [
     { k: "platform.plans", route: "/platform/plans", platform: true, plan: null }, { k: "platform.accounts", route: "/platform/accounts", platform: true, plan: null },
     { k: "platform.policies", route: "/platform/policies", platform: true, plan: null }, { k: "platform.settings", route: "/platform/settings", platform: true, plan: null },
+    { k: "platform.backups", route: "/platform/backups", platform: true, saas: true, plan: null },
   ] },
 ];
 
@@ -76,8 +79,10 @@ export const planOf = (i) => (PLAN_OF.has(i) ? PLAN_OF.get(i) : null);
 // state.can() checks the plans of a screen too (the hand-written screens ask can("inv.stock")…)
 setScreenPlans(Object.fromEntries([...PLAN_OF].filter(([i, p]) => i.k && p).map(([i, p]) => [i.k, p])));
 
-// Is the entry part of this server (tenancy, plans, operator)?
-const present = (i) => !(i.ctx && !hasContext()) && !(i.plans && !hasPlans()) && !(i.single && isSaas()) && !(i.platform && !isPlatform());
+// Is the entry part of this server (tenancy, plans, operator)? The operator's platform shell has the Platform
+// entries only (the client modules and Administration are the clients').
+const present = (i) => !(i.ctx && !hasContext()) && !(i.plans && !hasPlans()) && !(i.single && isSaas()) && !(i.saas && !isSaas()) && !(i.platform && !isPlatform())
+  && !(platformShell() && !i.platform);
 // May the user's role open the entry (its plans aside)?
 const roleAllows = (i, action = "view") => (i.platform ? isPlatform() : i.admin ? isAdmin() : allowed(i.k, action));
 // What the menu draws for an entry:
@@ -98,8 +103,18 @@ export function itemState(i) {
 }
 // Where a locked entry sends to (My plan on it): its feature when the server names one, else its 0038 module
 export const lockTarget = (i) => (i && (featureOfScreen(i.k) || planOf(i))) || null;
-// A top entry (Dashboard, My plan, Help): My plan only with plans; no dashboard while the account has no plan
-export const topShown = (m) => !(m.plans && !hasPlans()) && !(m.k === "dashboard" && (noPlan() || noBranch()));
+// A top entry (Dashboard, My plan, Help): My plan only with plans; no dashboard while the account has no plan; the
+// operator's platform shell: Help only
+export const topShown = (m) => (platformShell() ? m.k === "help"
+  : !(m.plans && !hasPlans()) && !(m.k === "dashboard" && (noPlan() || noBranch())));
+// The operator's platform shell: where a path goes instead (null: it stays). Open: the Platform screens, My account
+// (#/account: the password) and Help; anything else (the dashboard, My plan, a client screen) opens the console.
+export function platformRedirect(path) {
+  if (!platformShell()) return null;
+  const parts = String(path || "").split("?")[0].split("/").filter(Boolean);
+  if (parts[0] === "platform" || parts[0] === "help" || (parts[0] === "account" && parts.length === 1)) return null;
+  return PLATFORM_HOME;
+}
 // Menu items the user may open (a read-only one too)
 export const usable = (i) => ["open", "read"].includes(itemState(i));
 
@@ -164,6 +179,10 @@ export function canOpen(path) {
   if (parts.join("/") === "ap/price-variances") return can("ap.ppv");
   if (parts.slice(0, 2).join("/") === "crm/pipeline") return can("crm.pipeline"); // the kanban, the list, a lead
   if (parts.join("/") === "crm/activities") return can("crm.activities");
+  if (parts.join("/") === "crm/import") return can("crm.import");
+  if (parts.join("/") === "crm/duplicates") return can("crm.duplicates");
+  if (parts.join("/") === "crm/report") return can("crm.report");
+  if (parts.slice(0, 2).join("/") === "sales/quotes") return can("sales.quotes"); // the list, a quote (decision 0041 §4)
   const hit = routeOf(parts.join("/"));
   return !hit || canOn(RES[hit.key]);
 }
@@ -183,6 +202,8 @@ export function activeMenuRoute(path) {
   if (path === "/ap/price-variances") return "/ap/price-variances";
   if (path === "/crm/pipeline" || path.startsWith("/crm/pipeline/")) return "/crm/pipeline";
   if (path === "/crm/activities") return "/crm/activities";
+  if (path === "/crm/import" || path === "/crm/duplicates" || path === "/crm/report") return path;
+  if (path === "/sales/quotes" || path.startsWith("/sales/quotes/")) return "/sales/quotes";
   const hit = routeOf(path);
   if (!hit) return path;
   const R = RES[hit.key];

@@ -1,6 +1,7 @@
 """Products, taxes and inventory management (powererp/modules/inventory), on the seed in data/inventory.json."""
 
 import pytest
+from conftest import clear_data, demo_data
 
 
 def mv(client, **over):
@@ -301,11 +302,11 @@ def test_lookups_and_persistence(client):
     assert rows[0][0] == "CLAV-SF" and float(rows[0][1]) == 3
 
 
-def test_reset_and_clear(client, admin):
+def test_reset_and_clear(app, client):
     mv(client, dQty="3")
-    admin.post("/api/clear")
+    clear_data(app)
     assert client.get("/api/products").get_json()["total"] == 0
-    admin.post("/api/reset")
+    demo_data(app)
     assert stock(client, "CLAV-SF") == 12
 
 
@@ -340,7 +341,7 @@ def test_purchase_and_sales_units_need_a_conversion(client):
     assert r.status_code == 422 and r.get_json()["error"] == "no_conversion" and r.get_json()["field"] == "cPurchaseUOM"
 
 
-def test_unit_conversions(client, admin):
+def test_unit_conversions(app, client):
     # the demo data has the general conversions; the reverse is deduced, through a chain if needed
     assert client.get("/api/uom-conversions/KG/G").get_json()["dFactor"] == "1000"
     assert client.get("/api/uom-conversions/factor?from=LB&to=G").get_json()["dFactor"] == pytest.approx(453.59237)
@@ -364,7 +365,7 @@ def test_unit_conversions(client, admin):
     assert client.delete(f"/api/uom/{other}").status_code == 409  # used by the product
     bad = client.put(f"/api/products/{prod['cCode']}", json={"conversions": [{"cUOM": stock, "dFactor": "2"}]})
     assert bad.get_json()["error"] == "same_unit"
-    # "Clear all data" leaves the standard units and general conversions (the same for every company: a metre
+    # a clear (DataLifecycle.clear) leaves the standard units and general conversions (the same for every company: a metre
     # stays a metre); the ones added by hand and the products (and so their packaging) are gone
     from powererp.modules.catalog import STANDARD_CONVERSIONS, STANDARD_UNITS
 
@@ -374,7 +375,7 @@ def test_unit_conversions(client, admin):
         200,
         201,
     )
-    admin.post("/api/clear")
+    clear_data(app)
     assert client.get("/api/products").get_json()["total"] == 0
     units = {u["cCode"] for u in client.get("/api/uom?size=500").get_json()["items"]}
     assert units == {u[0] for u in STANDARD_UNITS}

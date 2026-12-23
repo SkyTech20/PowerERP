@@ -3,7 +3,7 @@ import { $, $$, esc, lang, t, toast } from "./core.js";
 import { icon } from "./icons.js";
 import { renderContextBar } from "./context.js";
 import { MENU, activeMenuEntry, currentPath, itemState, lockTarget, planOf, planRoute, topShown } from "./routes.js";
-import { isAdmin, isPlatform, noPlan, plansFor, readOnlyModules, upgradePlansOf } from "./state.js";
+import { isAdmin, isPlatform, noPlan, plansFor, platformShell, readOnlyModules, upgradePlansOf } from "./state.js";
 import { isNavCollapsed, setNavCollapsed } from "./theme.js";
 
 // The menu entries and the permission helpers live in routes.js (a leaf module: no import cycle); kept here too
@@ -65,6 +65,17 @@ function topLink(m, active) {
     + `<span class="nav-icon">${icon(m.icon)}</span><span class="nav-text">${label}</span><span class="nav-dot" aria-hidden="true"></span></a>`;
 }
 
+// The entries drawn, the "Modules" label only when a module group is drawn under it (a role with no screen, the
+// operator's platform shell: no empty heading, UI report A-19); entry(m) -> its HTML ("" when not drawn)
+export function withModulesLabel(entries, entry) {
+  const html = entries.map((m) => (m.sep ? "" : entry(m)));
+  return entries.map((m, n) => {
+    if (!m.sep) return html[n];
+    const modules = entries.slice(n + 1).some((x, k) => x.items && !x.platform && html[n + 1 + k]);
+    return modules ? entry(m) : "";
+  }).join("");
+}
+
 export function renderSidebar() {
   const path = currentPath();
   const routes = MENU.flatMap((m) => (m.route ? [m.route] : (m.items || []).filter((i) => typeof i === "object").map((i) => i.route)));
@@ -77,6 +88,8 @@ export function renderSidebar() {
     if (m.sep) return `<div class="nav-label">${esc(t("app.modules"))}</div>`;
     if (m.route) return topShown(m) ? topLink(m, isActive(m.route)) : "";
     if (m.platform && !isPlatform()) return "";
+    // the operator's platform shell: the Platform group only, no client module group, not even dimmed (A-01)
+    if (platformShell() && !m.platform) return "";
     const states = m.items.map(itemState);
     const enabled = states.some((s) => s === "open" || s === "read");
     const locked = states.some((s) => s === "locked");
@@ -106,7 +119,7 @@ export function renderSidebar() {
       <summary class="${hasActive ? "has-active" : ""}"${tip(label)}><span class="nav-icon">${icon(m.icon)}</span><span class="nav-text">${label}</span><span class="chev">${icon("chevron-right", 14)}</span></summary>
       <div class="nav-sub">${sub}</div></details>`;
   };
-  const top = MENU.filter((m) => !m.foot).map(entry).join("");
+  const top = withModulesLabel(MENU.filter((m) => !m.foot), entry);
   const foot = MENU.filter((m) => m.foot).map(entry).join("");
   const nav = $("#sidebar");
   nav.innerHTML = `<div class="nav-items">${top}</div><div class="nav-foot">${foot}</div>`;

@@ -137,3 +137,13 @@ test("decimalShown: a decimal field left shows at least 2 decimals, with the sep
   assert.ok(C.isDecimalField("dPrice1") && C.isDecimalField("dQty"));
   assert.ok(!C.isDecimalField("iSeq") && !C.isDecimalField("cCode") && !C.isDecimalField("date") && !C.isDecimalField(undefined));
 });
+
+test("fmtDateTime: a timestamp of the API with its offset keeps the company's wall clock (B-06); a count of 1 is singular (A-16)", () => {
+  // 06:18 in the company's zone stays 06:18 whatever the browser's zone
+  assert.match(C.fmtDateTime("2026-12-23T06:18:00-05:00"), /6:18/);
+  assert.equal(C.fmtDateTime("2026-12-23T06:18:00-05:00"), C.fmtStamp("2026-12-23T06:18:00+09:00"));
+  assert.equal(C.fmtDateTime(""), "—");
+  assert.equal(C.pluralKey({ en: { "x.one": "{n} day" }, fr: {} }, "en", "x", { n: 1 }), "x.one");
+  assert.equal(C.pluralKey({ en: { "x.one": "{n} day" }, fr: {} }, "en", "x", { n: 2 }), "x");
+  assert.equal(C.pluralKey({ en: {}, fr: { "x.one": "{n} jour" } }, "fr", "x", { n: 0 }), "x.one");
+});

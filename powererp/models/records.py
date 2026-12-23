@@ -10,7 +10,10 @@ never orphans its history. Plain Core tables, snake case; the services are in po
 - activities: a follow-up of a record, assigned to a user, with a due date (deadline), a reminder (remind_at,
   reminded_at: the reminder job sends it once) and its completion (status done / cancelled, done_at, done_by,
   feedback). Overdue / today / planned are computed against the business day, never stored.
-Not built yet (0039 §2.1, §2.2): record_attachments, record_followers, activities_attendees, the ICS feed.
+- record_attachments (0039 §2.1; added by the quotes wave W3, migration 0065): a file of a record (the stored PDF of a
+  sent quote revision, the evidence of a manual acceptance): name, type, size, sha-256 and the bytes (BYTEA until an
+  object store in Canada is chosen); portal_visible false by default (0041 §10.2: the buyer sees only what is marked).
+Not built yet (0039 §2.1, §2.2): record_followers, activities_attendees, the ICS feed.
 """
 
 from sqlalchemy import (
@@ -23,6 +26,8 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
+    LargeBinary,
     String,
     Table,
     Text,
@@ -125,4 +130,23 @@ activities = Table(
     ),
     Index("ix_activities_calendar", "company_id", "starts_at", postgresql_where=text("starts_at IS NOT NULL")),
     Index("ix_activities_done", "company_id", "done_at", postgresql_where=text("status = 'done'")),
+)
+
+record_attachments = Table(
+    "record_attachments",
+    Base.metadata,
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
+    Column("company_id", BigInteger, ForeignKey("companies.id"), nullable=False),
+    Column("res_model", String(40), nullable=False),
+    Column("res_id", BigInteger, nullable=False),
+    Column("message_id", BigInteger, ForeignKey("record_messages.id", ondelete="SET NULL"), nullable=True),
+    _txt("filename"),
+    Column("mime", String(100), nullable=False, server_default="application/octet-stream"),
+    Column("size_bytes", Integer, nullable=False, server_default="0"),
+    Column("sha256", String(64), nullable=False, server_default=""),
+    Column("content", LargeBinary, nullable=False),
+    Column("portal_visible", Boolean, nullable=False, server_default="false"),
+    _txt("created_by"),
+    Column("created_at", TS, nullable=False, server_default=text("now()")),
+    Index("ix_record_attachments_record", "company_id", "res_model", "res_id"),
 )

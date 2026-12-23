@@ -5,13 +5,14 @@
    ([LEGAL NAME], [ADDRESS]...) are listed, and a panel fills one of them in French and English at once. Publishing
    with placeholders left needs a confirmation (409 placeholders_left). */
 import { $, $$, api, enc, esc, fmtDateTime, t, toast } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { LOCALES, POLICIES, fillPlaceholder, legalFrame, placeholdersOf } from "../legal.js";
 import { navGuard, onLeave } from "../state.js";
 import { pageHead } from "../views.js";
 import { fmtDay } from "./plan.js";
-import { errorText, rowsOf } from "./platform-common.js";
+import { errorText, rowsOf, signupTodoHtml } from "./platform-common.js";
 
 const SCREEN = "platform.policies"; // its help page: help/<lang>/platform.policies.md
 const LIST = "#/platform/policies";
@@ -57,7 +58,7 @@ export function policiesListView() {
           ${history ? `<h3>${esc(t("pf.pol.history"))}</h3><div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("pf.pol.version"))}</th><th>${esc(t("pf.pol.publishedAt"))}</th><th>${esc(t("pf.pol.effectiveAt"))}</th><th>${esc(t("pf.pol.publishedBy"))}</th></tr></thead><tbody>${history}</tbody></table></div>` : ""}
         </div></div>`;
       }).join("");
-      $("#view").innerHTML = pageHead(t("pf.pol.title"), t("pf.pol.subtitle"), helpButtonOf(SCREEN)) + cards;
+      $("#view").innerHTML = pageHead(t("pf.pol.title"), t("pf.pol.subtitle"), helpButtonOf(SCREEN)) + signupTodoHtml(list, false) + cards;
       decorateScreen(SCREEN);
     },
   };
@@ -198,14 +199,14 @@ export function policyEditorView(policy, version) {
       if (publish) publish.addEventListener("click", () => guard(async () => {
         keepTyped();
         if (!texts.fr.trim() || !texts.en.trim()) { tab = texts.fr.trim() ? "en" : "fr"; toast(t("pf.pol.bothNeeded"), "error", 7000); return; }
-        if (!confirm(t("pf.pol.publishSure", { d: effectiveAt || t("pf.pol.afterNotice") }))) return;
+        if (!(await confirmDialog({ title: t("pf.pol.publishBtn"), text: t("pf.pol.publishSure", { d: effectiveAt || t("pf.pol.afterNotice") }), ok: t("pf.pol.publishBtn") }))) return;
         if (dirty || v.version == null) await self.save();
         const body = effectiveAt ? { effectiveAt } : {};
         const url = `platform/policies/${enc(policy)}/versions/${enc(v.version)}/publish`;
         let r;
         try { r = await api(url, { method: "POST", body }); } catch (err) {
           if (err.code !== "placeholders_left") throw err;
-          if (!confirm(t("pf.pol.confirmPlaceholders", { list: err.detail || "" }))) return;
+          if (!(await confirmDialog({ title: t("pf.pol.publishBtn"), text: t("pf.pol.confirmPlaceholders", { list: err.detail || "" }), ok: t("pf.pol.publishBtn") }))) return;
           r = await api(url, { method: "POST", body: { ...body, confirmPlaceholders: true } });
         }
         if (r) v = { ...v, ...r, status: "published" };
@@ -213,7 +214,7 @@ export function policyEditorView(policy, version) {
       }));
       const del = $("#ppDelete");
       if (del) del.addEventListener("click", () => guard(async () => {
-        if (!confirm(t("pf.pol.deleteSure"))) return;
+        if (!(await confirmDialog({ title: t("pf.pol.deleteDraft"), text: t("pf.pol.deleteSure"), ok: t("pf.pol.deleteDraft"), danger: true }))) return;
         await api(`platform/policies/${enc(policy)}/versions/${enc(v.version)}`, { method: "DELETE" });
         dirty = false;
         toast(t("pf.deleted"), "success");

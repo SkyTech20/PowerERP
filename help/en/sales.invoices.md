@@ -99,7 +99,7 @@ Filled in with the product's sales unit. The list shows only the product's units
 
 ### Unit price {#sales.invoices.lines.dPrice}
 
-The customer's price: from the customer's price list, else the product's Price 1. A price typed by hand is kept. Changing the product, the quantity or the unit takes the customer's price again.
+The customer's price on the invoice date and in its currency: from the customer's own price list, else its tier list, else the product's base price (Price 1) (see [How the price is found](#sales.priceLists.order)). A price typed by hand is kept. Changing the product, the quantity or the unit takes the customer's price again. A product whose base price is in another currency has no price: type it.
 
 ### Discount % {#sales.invoices.lines.dDiscountPct}
 
@@ -157,6 +157,10 @@ Shows *Ready to post* or *To fix before posting*, with the problems (for example
 ### Post {#sales.invoices.post}
 
 Asks for confirmation, checks again and posts. If anything fails, nothing leaves the stock. After posting, the invoice is read-only and *Stock taken out* shows the cost of each line.
+
+### Reprice {#sales.invoices.reprice}
+
+Drafts only (not a credit note). After a confirmation, saves the draft and prices its lines again with the price lists valid on its date: useful when a price list changed after the draft was made. Prices typed by hand are kept. A posted invoice never changes. Plans Team and up.
 
 ### Print {#sales.invoices.print}
 

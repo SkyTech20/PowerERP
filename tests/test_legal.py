@@ -366,6 +366,8 @@ def test_the_gate_covers_the_users_and_roles_routes_of_a_gated_administrator(ope
     user = login(["sales.invoices:view"])
     uid = user.get("/api/auth/me").get_json()["id"]
     publish_both(operator)  # the administrator has accepted nothing yet
+    with database.session_scope() as s:  # an account administrator again: the operator is never gated (below)
+        s.execute(update(User).where(User.username == "admin").values(platform_role=""))
     gated = {"error": "policy_acceptance_required"}
     for method, path in [
         ("get", "/api/users"),
@@ -387,3 +389,11 @@ def test_the_gate_covers_the_users_and_roles_routes_of_a_gated_administrator(ope
     assert operator.get("/api/users").status_code == 200
     assert operator.get("/api/roles").status_code == 200
     assert operator.get(f"/api/users/{uid}").status_code == 200  # the user was not deleted while gated
+
+
+def test_the_platform_operator_is_never_asked_to_accept_the_client_terms(operator):
+    """The operator runs the service (Platform screens): the client terms are not theirs to accept (UI report A-11)."""
+    publish_both(operator)  # the operator has accepted nothing
+    assert operator.get("/api/legal/pending").get_json() == []
+    assert operator.get(POLICIES).status_code == 200
+    assert operator.get("/api/users").status_code == 200

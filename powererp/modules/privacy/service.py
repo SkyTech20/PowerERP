@@ -81,6 +81,11 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("crm_leads", "created_by"),
     ("crm_leads", "closed_by"),
     ("crm_teams_members", "user"),
+    # CRM import and duplicates (0041 §2.4, W2 task A): who uploaded an import, who decided a pair
+    ("import_jobs", "created_by"),
+    ("crm_duplicate_candidates", "decided_by"),
+    ("saved_views", "created_by"),  # wave W2 task B
+    ("crm_settings", "updated_by"),  # the CRM automation settings (wave W2 task C)
     ("role_history", "username"),
     ("lot_status", "user"),
     ("lot_status_history", "user"),
@@ -106,6 +111,13 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("recipes_history", "user"),
     ("sales_invoices", "user"),
     ("sales_invoices", "posted_by"),
+    # quotes 09A (wave W3): who created, approved and sent a quote; the evidence files; the sales settings
+    ("record_attachments", "created_by"),
+    ("sales_quotes", "created_by"),
+    ("sales_quote_revisions", "created_by"),
+    ("sales_quote_revisions", "approved_by"),
+    ("sales_quote_revisions", "sent_by"),
+    ("sales_settings", "updated_by"),
     ("stock_counts", "user"),
     ("stock_movements", "user"),
     ("subscription_events", "by"),
@@ -118,7 +130,9 @@ DOC_KEYS = {
     "company_mail_settings": "company_id::text",
     "activities": "res_model || ' ' || res_id::text",
     "crm_leads": "no::text",
+    "saved_views": "screen || ' ' || name",
     "crm_teams_members": "(SELECT code FROM crm_teams WHERE crm_teams.id = crm_teams_members.parent_id)",
+    "crm_settings": "'crm'",
     "lot_status": "product || ' / ' || lot",
     "nonconformances": "no::text",
     "policy_versions": "policy || ' ' || version::text || ' ' || locale",
@@ -127,6 +141,11 @@ DOC_KEYS = {
     "receptions": "reception_no::text",
     "recipes": "product || ' ' || revision::text",
     "sales_invoices": "COALESCE(NULLIF(invoice_no, ''), no::text)",
+    "record_attachments": "res_model || ' ' || res_id::text || ' ' || filename",
+    "sales_quotes": "quote_no",
+    "sales_quote_revisions": "(SELECT q.quote_no FROM sales_quotes q WHERE q.id = sales_quote_revisions.quote_id"
+    " AND q.company_id = sales_quote_revisions.company_id) || '-R' || revision::text",
+    "sales_settings": "'sales'",
     "stock_counts": "no::text",
     "stock_movements": "no::text",
     "subscription_events": "event",

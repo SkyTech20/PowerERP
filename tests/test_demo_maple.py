@@ -3,18 +3,18 @@ the story of October and November 2026 (story.json) that replaces the seed of th
 lot status, the nonconformances and the sales invoices."""
 
 import pytest
+from conftest import demo_data
 
 FINISHED = {"MAPLE-SYRUP-540", "MAPLE-SYRUP-250", "MAPLE-BUTTER-200", "MAPLE-CANDY-12", "MAPLE-FUDGE-250"}
 
 
 @pytest.fixture
-def maple(admin):
-    r = admin.post("/api/reset", json={"scenario": "maple"})
-    assert r.get_json() == {"ok": True, "scenario": "maple"}, r.get_json()
+def maple(app, admin):
+    assert demo_data(app, "maple") == "maple"
     try:
         yield admin
     finally:
-        admin.post("/api/reset", json={"scenario": "manufacturing"})
+        demo_data(app, "manufacturing")
 
 
 def _items(client, path):

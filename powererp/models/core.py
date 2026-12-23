@@ -82,6 +82,11 @@ class Account(Base):
     purge_after: Mapped[date | None] = mapped_column(Date)
     # 0040 §4: companies the account may have (1 for the self-service plans; the operator raises it, -1 = unlimited)
     max_companies: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # 0040 §16 (wave 6): the owner of the account (the user who signed up, then whoever the owner hands it to). No
+    # foreign key on purpose: users already reference accounts, and a cycle would break the table order every copy,
+    # export and purge follows (Base.metadata.sorted_tables). Read through a join on users (TrialRepository.owner_id):
+    # null or a user that is gone -> the oldest active administrator answers.
+    owner_user_id: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class Company(Base):

@@ -49,6 +49,17 @@ PAGES = (
 )
 # the tax codes of a new company: the Canadian codes of the demo seed without its registration numbers and accounts
 TAX_BLANKS = {"cRegistrationNo": "", "cGLCollected": "", "cGLRecoverable": ""}
+# the tables a new company gets from starter() below: the onboarding still sees the company as empty (decision 0044)
+STARTER_KEYS = ("inv_tax_codes", "inv_tax_groups", "company_profile")
+# what stays the company's own when the onboarding loads the demo data into it (decision 0044, UI test B-10): the
+# header of its documents and its tax registration numbers, never the demo company's
+IDENTITY = {
+    "company_profile": (
+        "cName", "cLegalName", "cAddress1", "cAddress2", "cCity", "cProvince", "cZipCode", "cCountry", "cPhone",
+        "cEmail", "cWebsite", "cNEQ", "cLogo", "cCurrency", "cInvoiceNoteFR", "cInvoiceNoteEN",
+    ),
+    "inv_tax_codes": ("cRegistrationNo",),
+}  # fmt: skip
 
 
 def _client() -> tuple[str, str]:
@@ -100,6 +111,11 @@ def register(app: Flask, c: Container) -> None:
     from powererp.modules.audit import client_ip
 
     trail = c.get("audit")
+    lifecycle = c.get("lifecycle")
+    lifecycle.starter(*STARTER_KEYS)
+    for key, fields in IDENTITY.items():
+        if key in lifecycle.keys():  # company_profile: registered by Sales
+            lifecycle.keep_on_demo(key, fields)
     c.register("captcha", Turnstile(platform_settings.turnstile_site_key))
 
     def optional(name: str) -> Any:

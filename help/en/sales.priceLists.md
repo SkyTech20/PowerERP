@@ -22,6 +22,14 @@ First day the price list counts. Empty: no start. Outside its dates, or when it 
 
 Last day the price list counts. Empty: no end. It cannot be before *Valid from*.
 
+### Kind {#sales.priceLists.cKind}
+
+*Customer*: the negotiated prices of a customer (its *Price list* field), used first. *Tier*: quantity tiers shared by many customers (their *Tier list* field, else the company's default tier list), used when the customer's own list has no price. A list used by customers keeps its kind.
+
+### Currency {#sales.priceLists.cCurrency}
+
+The list prices only the documents in this currency (empty: the company's currency). A customer billed in USD does not get the prices of a CAD list.
+
 ### Active {#sales.priceLists.lActive}
 
 Unchecked: the price list does not count, and its customers pay the list price.
@@ -56,7 +64,7 @@ The unit of the price. Empty: the sales unit of the product. The list shows only
 
 ### From qty {#sales.priceLists.lines.dMinQty}
 
-The quantity from which this line counts. Among several lines of the same product, the one with the highest *From qty* that the invoice quantity reaches gives the price. Example: TUBE-T8 at 15.75 from 1 to 49 and at 13.95 from 50. A product, unit and *From qty* can be on one line only.
+The quantity from which this line counts. Among several lines of the same product, the one with the highest *From qty* that the invoice quantity reaches gives the price. Example: TUBE-T8 at 15.75 from 1 to 49 and at 13.95 from 50. A product, unit and *From qty* can be on several lines only when their dates do not overlap.
 
 ### Unit price {#sales.priceLists.lines.dPrice}
 
@@ -65,6 +73,14 @@ Price per unit. Required, and not negative.
 ### Discount % {#sales.priceLists.lines.dDiscountPct}
 
 Discount of this line. It replaces the discount of the category and of the customer. Use 0 for a net price, with no discount at all. Empty: the other discounts apply.
+
+### Valid from {#sales.priceLists.lines.dStartDate}
+
+First day this line counts (a day of the company's time zone). Empty: no start. Use it for a promotion or a price change planned ahead.
+
+### Valid to {#sales.priceLists.lines.dEndDate}
+
+Last day this line counts, included. Empty: no end. Two lines of the same product, unit and *From qty* cannot be valid on the same day: the save is refused and names the two lines.
 
 ## Discounts by category {#sales.priceLists.discounts}
 
@@ -80,11 +96,15 @@ Discount for the products of the category. Required, between 0 and 100. It repla
 
 ## How the price is found {#sales.priceLists.order}
 
-1. **Price:** the customer's price list, if it is active, valid on the invoice date and has the product. Otherwise, the Price 1 of the product.
-2. **Discount:** the discount of the price list line. Otherwise, the category's in the price list. Otherwise, the customer's. Otherwise, none.
+1. **Price**, first match wins, only lists in the document's currency, active and valid on the document's date, and lines valid that day whose *From qty* is reached:
+   1. the customer's own price list (kind *Customer*);
+   2. its tier list (the customer's *Tier list*, else the company's default tier list);
+   3. the product's base price (Price 1), when the product is priced in the document's currency; otherwise the line has no price and must be typed.
+   Plans Team and up; on Free only the base price counts.
+2. **Discount:** the discount of the price list line. Otherwise, the category's in the customer's list, then in the tier list. Otherwise, the customer's. Otherwise, none.
 3. **Net price** = price × (1 − discount %). Below the product's *Minimum price*, the invoice is refused.
 
-The **Price check** tab of a customer shows this calculation for one product and the rule that applied.
+The **Price check** tab of a customer shows this calculation for one product and the rule that applied. Each invoice line keeps the rule that gave its price. A posted invoice keeps its prices whatever happens to the lists later; a draft is priced again only with **Reprice**.
 
 ## Delete {#sales.priceLists.delete}
 

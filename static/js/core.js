@@ -14,7 +14,33 @@ if (!I18N[lang]) lang = "en";
 
 // {name} is replaced by vars.name, every time it appears; the value is inserted as is (a function replacer: "$&"
 // or "$1" in a value is not a replacement pattern). A {name} with no value is left as it is.
+// Singular and plural of the texts that hold a count (UI report A-16: no more "1 records" or "day(s)"). A text whose
+// count is {n} may have a singular form under the same key + ".one" ("common.records.one": "{n} record"); the key
+// itself is the plural. English: 1 is singular; French: 0 and 1 are singular ("0 enregistrement", "1 jour").
+// The count of the vars as a number: {n: 3}, {n: "1"}, {n: "1 234"} (fmtInt) -> 1234; null when there is none
+export function countOf(vars) {
+  if (!vars || !Object.prototype.hasOwnProperty.call(vars, "n")) return null;
+  const raw = vars.n;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  const s = String(raw == null ? "" : raw).replace(/[\s\u00a0\u202f,]/g, "");
+  return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : null;
+}
+
+// Is the count singular in the language?
+export const isSingular = (n, lang) => (lang === "fr" ? Math.abs(n) < 2 : Math.abs(n) === 1);
+
+// The key to read for these vars: key + ".one" when the count is singular and the language has that text, else the
+// key itself (never the English singular in a French sentence). dict: window.ERP_I18N ({ en: {...}, fr: {...} }).
+export function pluralKey(dict, lang, key, vars) {
+  const n = countOf(vars);
+  if (n == null || !isSingular(n, lang)) return key;
+  const one = key + ".one";
+  return dict && dict[lang] && Object.prototype.hasOwnProperty.call(dict[lang], one) ? one : key;
+}
+
+// A count {n} of 1 (EN) or of 0 and 1 (FR) reads the singular text "<key>.one" when there is one (pluralKey).
 export function t(key, vars) {
+  key = pluralKey(I18N, lang, key, vars);
   const s = (I18N[lang] && I18N[lang][key]) || (I18N.en && I18N.en[key]) || key;
   if (!vars) return s;
   return s.replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));
@@ -156,9 +182,14 @@ export function contextHeaders(c = apiContext) {
 }
 // An error's detail as text (a toast adds it in brackets): the limit of a plan { limit, used } as "used / limit", the
 // plans of an upgrade, the reason of a read-only mode
-export function detailText(code, detail) {
+// field: the limit the error names (seats, branches, warehouses, contacts, max_branches): its name comes first (A-02)
+export function detailText(code, detail, field) {
   if (detail == null || typeof detail !== "object") return detail;
-  if (code === "limit_reached" && "limit" in detail) return `${detail.used} / ${detail.limit}`;
+  if (code === "limit_reached" && "limit" in detail) {
+    const k = "plan.limit." + field;
+    const limit = detail.limit == null || Number(detail.limit) < 0 ? t("plan.unlimited") : detail.limit;
+    return `${field && t(k) !== k ? t(k) + ": " : ""}${detail.used} / ${limit}`;
+  }
   // the plan's monthly allowance (decision 0040 §6) and the plans that open a feature (§7)
   if (code === "quota_exhausted" && "limit" in detail) return `${detail.used} / ${detail.limit}`;
   if (code === "upgrade_required" && Array.isArray(detail.plans)) return detail.plans.join(", ");
@@ -175,7 +206,8 @@ export async function api(path, opts) {
   const res = await fetch(API + path, {
     method: opts.method || "GET",
     // X-Requested-With: the server refuses a change sent with the session cookie without it (CSRF)
-    headers: Object.assign({ "X-Requested-With": "PowerERP" }, contextHeaders(sent), opts.body ? { "Content-Type": "application/json" } : {}),
+    // opts.headers: the extra headers of a call (Idempotency-Key of the POST actions, decision 0042)
+    headers: Object.assign({ "X-Requested-With": "PowerERP" }, contextHeaders(sent), opts.body ? { "Content-Type": "application/json" } : {}, opts.headers || {}),
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   let data = null;
@@ -187,7 +219,7 @@ export async function api(path, opts) {
     err.field = data && data.field;
     err.status = res.status;
     err.info = data && data.detail; // as the server sent it (an object for limit_reached: { limit, used })
-    err.detail = detailText(err.code, err.info);
+    err.detail = detailText(err.code, err.info, err.field);
     // the company / branch of this tab is no longer the user's (removed, deactivated): forget it, the app reloads
     // the user's own context (no retry here: a change must never land in another company)
     if (res.status === 403 && err.code === "context_forbidden" && sent) { setApiContext(null); onContextLost(err); }
@@ -220,8 +252,27 @@ export const localDate = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMon
 // The day n days before today (n = 0: today), local
 export const localDaysAgo = (n, from = new Date()) => { const d = new Date(from); d.setDate(d.getDate() - n); return localDate(d); };
 
+// A timestamp of the API (written in the company's time zone, with its offset) is shown as that wall-clock time, never
+// moved to the browser's zone (UI report B-06, fmtStamp); a UTC "Z" time is still shown in the browser's zone.
+const STAMP = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/;
+
+// "2026-12-23T06:18:00-05:00" -> EN "2026-12-23, 6:18 a.m.", FR "2026-12-23 06 h 18" (the company's wall clock);
+// a date alone -> the date; empty -> "—"; a text that is not a date -> itself
+export function fmtStamp(v, l = lang) {
+  if (v == null || v === "") return "—";
+  const m = STAMP.exec(String(v).trim());
+  if (!m) return String(v);
+  const [y, mo, d, h, mi] = [1, 2, 3, 4, 5].map((i) => (m[i] == null ? null : Number(m[i])));
+  // the wall clock as written, formatted as UTC so that no time zone moves it
+  const at = new Date(Date.UTC(y, mo - 1, d, h || 0, mi || 0));
+  if (isNaN(at)) return String(v);
+  const opts = h == null ? { dateStyle: "short", timeZone: "UTC" } : { dateStyle: "short", timeStyle: "short", timeZone: "UTC" };
+  return new Intl.DateTimeFormat(l === "fr" ? "fr-CA" : "en-CA", opts).format(at);
+}
+
 export function fmtDateTime(v) {
   if (!v) return "—";
+  if (/[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?[+-]\d{2}:?\d{2}$/.test(String(v).trim())) return fmtStamp(v);
   const d = new Date(v);
   if (isNaN(d)) return v;
   return d.toLocaleString(lang === "fr" ? "fr-CA" : "en-CA", { dateStyle: "short", timeStyle: "short" });

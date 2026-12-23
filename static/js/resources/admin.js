@@ -154,6 +154,8 @@ if (U) {
   // SaaS: a new user is invited and sets the password (POST /api/users without password)
   const pw = U.sections.flatMap((s) => s.fields).find((fd) => fd.f === "password");
   if (pw) pw.show = (m, isNew) => !(isNew && isSaas());
+  // SaaS: creating the user sends the invitation, and the toast says so (UI report A-18)
+  U.createdText = () => (isSaas() ? "usr.invited" : "");
   const baseDefaults = U.defaults;
   U.defaults = () => Object.assign(baseDefaults(), hasContext()
     ? { allCompanies: false, companies: currentCompany() ? [{ companyId: currentCompany().id, branchIds: [] }] : [] } : {});

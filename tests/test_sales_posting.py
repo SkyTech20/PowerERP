@@ -1,5 +1,7 @@
 """Sales API (V4): posting an invoice: checked first, the stock goes out (pick policy per product), the number."""
 
+from conftest import demo_data
+
 DAY = "2026-11-23"
 
 
@@ -55,13 +57,13 @@ def test_post_takes_the_stock_out_and_numbers_the_invoice(client):
     assert client.post(f"/api/sales-invoices/{no2}/post").get_json()["cInvoiceNo"] == "2"
 
 
-def test_invoice_numbers_start_at_the_company_setting(client, admin):
+def test_invoice_numbers_start_at_the_company_setting(app, client, admin):
     admin.put("/api/admin/company", json={"iInvoiceStart": 1001})
     no = draft(client, [{"cProduct": "TUBE-T8", "dQty": "1"}])
     assert client.post(f"/api/sales-invoices/{no}/post").get_json()["cInvoiceNo"] == "1001"
     no = draft(client, [{"cProduct": "TUBE-T8", "dQty": "1"}])
     assert client.post(f"/api/sales-invoices/{no}/post").get_json()["cInvoiceNo"] == "1002"
-    admin.post("/api/reset")
+    demo_data(app)
     no = draft(client, [{"cProduct": "TUBE-T8", "dQty": "1"}])
     assert client.post(f"/api/sales-invoices/{no}/post").get_json()["cInvoiceNo"] == "1"
 
