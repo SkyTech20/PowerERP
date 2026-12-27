@@ -23,7 +23,17 @@ from powererp.modules.records.service import ActivityService, ActivityTypeServic
 from tests.unit.helpers import Numbering, memory
 
 TS_FIELDS = [f for f, k in S.LEAD_EXTRA.items() if k == "ts"]
-USERS = {"admin", "rep", "boss"}
+USERS = {"admin", "rep", "boss"}  # the active users of the account; a test adds or removes some in build()["users"]
+
+
+def _seen(row, access):
+    """The Access of the activities (records/repository.py); a condition is here a function of the row id."""
+    if access is None or row["assigned_user"].lower() == access[0].lower():
+        return True
+    visible = access[1]
+    return row["res_model"] in visible and (
+        visible[row["res_model"]] is None or visible[row["res_model"]](row["res_id"])
+    )
 
 
 class MemoryMessages:
@@ -66,8 +76,10 @@ class MemoryActivities:
     def _find(self, activity_id):
         return next((r for r in self.rows if r["id"] == activity_id), None)
 
-    def get(self, activity_id, lock=False):
+    def get(self, activity_id, lock=False, access=None):
         r = self._find(activity_id)
+        if r is not None and not _seen(r, access):
+            return None
         return copy.deepcopy(r) if r else None
 
     def update(self, activity_id, values):
@@ -94,8 +106,15 @@ class MemoryActivities:
         day_to=None,
         page=1,
         size=50,
+        models=None,
+        access=None,
+        reminded=False,
     ):
         def keep(r):
+            if not _seen(r, access) or (models is not None and r["res_model"] not in models):
+                return False
+            if reminded and r["reminded_at"] is None:
+                return False
             if user is not None and r["assigned_user"].lower() != user.lower():
                 return False
             if statuses and r["status"] not in statuses:
@@ -166,6 +185,14 @@ class MemoryLeads:
     def branch_of(self, lead_id):
         return None
 
+    def lock(self, lead_id):
+        return any(r["id"] == lead_id for r in self.rows)
+
+    def visible(self, scope):
+        if scope.is_all:
+            return None
+        return lambda i: any(r["id"] == i and scope.allows(r["cSalesperson"], r["cTeam"]) for r in self.rows)
+
     def insert(self, row):
         new = {"branchId": None, **self._api(copy.deepcopy(row))}
         new["id"] = len(self.rows) + 1
@@ -190,6 +217,23 @@ class MemoryLeads:
             and scope.allows(r["cSalesperson"], r["cTeam"])
         ]
 
+    def funnel(self, team, salesperson, scope=EVERYTHING):
+        out = {}
+        for r in self.board(team, salesperson, scope):
+            zero = {
+                "stage": r["cStage"],
+                "currency": r["cCurrency"],
+                "n": 0,
+                "revenue": Decimal(0),
+                "weighted": Decimal(0),
+            }
+            g = out.setdefault((r["cStage"], r["cCurrency"]), zero)
+            revenue = Decimal(r["dExpectedRevenue"] or 0)
+            g["n"] += 1
+            g["revenue"] += revenue
+            g["weighted"] += revenue * Decimal(r["dProbability"] or 0) / 100
+        return list(out.values())
+
     def won(self, start, end, team, salesperson, scope=EVERYTHING):
         out = {}
         for r in self.rows:
@@ -209,18 +253,25 @@ class MemoryLeads:
 
 def build():
     """The CRM services on memory repositories: team DIRECT (leads) with NEW / PROPOSAL / WON, team SOLO (no
-    leads) with SOLO1, lost reason PRICE, tag BIG; activity types CALL (+2 days, then EMAIL) and EMAIL."""
+    leads) with SOLO1, lost reason PRICE, tag BIG; activity types CALL (+2 days, then EMAIL) and EMAIL. The caller is user["name"]
+    (its language user["lang"], its record scope user["scope"]); customers: the rows of customers(code), those with
+    "hidden" are outside its customer scope; created: the payloads given to the customers service."""
     refs = ReferenceRegistry()
-    exists = USERS.__contains__
+    users = set(USERS)
+
+    def user_name(name):
+        return next((u for u in users if u.lower() == name.lower()), "")
+
+    team = {"cLeader": "", "dMonthlyTarget": "", "lActive": True, "members": []}
     teams = TeamService(
         memory(
             [
-                {"cCode": "DIRECT", "cDescFR": "Direct", "lUseLeads": True, "lActive": True, "members": []},
-                {"cCode": "SOLO", "cDescFR": "Solo", "lUseLeads": False, "lActive": True, "members": []},
+                {**team, "cCode": "DIRECT", "cDescFR": "Direct", "lUseLeads": True},
+                {**team, "cCode": "SOLO", "cDescFR": "Solo", "lUseLeads": False},
             ]
         ),
         refs,
-        exists,
+        user_name,
     )
     stage = {"cDescFR": "", "cDescEN": "", "lFold": False, "cRequirements": "", "lActive": True}
     stages = StageService(
@@ -274,13 +325,33 @@ def build():
             ]
         )
     )
-    user = {"name": "rep", "close": True}
+    user = {"name": "rep", "close": True, "lang": "fr", "scope": EVERYTHING, "customers": True}
+    customers = {}
+    created = []
+
+    def customer(code):
+        found = customers.get(code.upper())
+        return None if found is None or found.get("hidden") else found
+
+    def create_customer(payload):
+        created.append(payload)
+        contacts = [{**c, "cUid": f"uid-{n}"} for n, c in enumerate(payload.get("contacts", []), 1)]
+        row = {**payload, "cCode": f"C-{len(created):05d}", "contacts": contacts}
+        customers[row["cCode"]] = row
+        return row
+
     published = []
     messages = MemoryMessages()
     records = RecordLog(messages, lambda: user["name"])
     acts = MemoryActivities()
     activities = ActivityService(
-        acts, types, records, exists, lambda: user["name"], publish=lambda t, p: published.append((t, p))
+        acts,
+        types,
+        records,
+        user_name,
+        lambda: user["name"],
+        publish=lambda t, p: published.append((t, p)),
+        lang=lambda: user["lang"],
     )
     leads_repo = MemoryLeads()
     leads = LeadService(
@@ -289,12 +360,27 @@ def build():
         records,
         activities,
         Numbering(),
-        {"user_exists": exists, "customer": lambda code: None, "currency": lambda: "CAD"},
+        {
+            "user_name": user_name,
+            "customer": customer,
+            "currency": lambda: "CAD",
+            "decimals": lambda currency: {"JPY": 0, "KWD": 3}.get(currency, 2),
+            "can_create_customer": lambda: bool(user["customers"]),
+            "create_customer": create_customer,
+        },
         lambda: user["name"],
         lambda: bool(user["close"]),
     )
+    leads.record_scope = lambda: user["scope"]
     activities.register_model(
-        "crm_leads", RecordModel(branch_of=leads_repo.branch_of, on_done=leads.activity_done, labels=leads.labels)
+        "crm_leads",
+        RecordModel(
+            branch_of=leads_repo.branch_of,
+            lock=leads_repo.lock,
+            on_done=leads.activity_done,
+            labels=leads.labels,
+            visible=lambda: leads_repo.visible(leads.record_scope()),
+        ),
     )
     return {
         "leads": leads,
@@ -304,6 +390,11 @@ def build():
         "acts": acts,
         "masters": masters,
         "user": user,
+        "users": users,
+        "customers": customers,
+        "created": created,
+        "types": types,
+        "leads_repo": leads_repo,
         "published": published,
         "now": clock.utcnow,
     }

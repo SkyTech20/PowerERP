@@ -12,6 +12,7 @@
   import file, its mapping and the planned / done action of each row: nothing is written to the records before the
   confirm); crm_duplicate_candidates (a pair of possible duplicates, ids a < b, flagged for review, never merged by
   itself).
+- crm_leads.version (0045 C1, migration 0067): iVersion, + 1 on every change of the lead.
 """
 
 from sqlalchemy import (
@@ -149,6 +150,7 @@ crm_leads = Table(
     _txt("notes"),
     _txt("external_id"),  # cExternalId: the import key (0041 §2.4, migration 0059)
     Column("external_id_ci", Text, Computed("lower(external_id)", persisted=True)),
+    Column("version", Integer, nullable=False, server_default="1"),  # iVersion: the stale check (0045 C1)
     _type_ck,
     _status_ck,
     _priority_ck,

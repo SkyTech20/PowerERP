@@ -127,7 +127,9 @@ export function roleFormView(code) {
         return [...(d.added || []).map((p) => `<div class="diff-add">+ ${esc(perm(p))}</div>`), ...(d.removed || []).map((p) => `<div class="diff-del">− ${esc(perm(p))}</div>`)].join("");
       }
       if (h.cChange === "updated") {
-        return Object.entries(d).map(([k, [a, b]]) => `<div>${esc(t(k === "lActive" ? "opt.active" : "f." + k))}: “${esc(String(a))}” → “${esc(String(b))}”</div>`).join("");
+        const label = (k) => t({ lActive: "opt.active", cRecordScope: "rl.scope" }[k] || "f." + k);
+        const value = (k, v) => (k === "cRecordScope" && SCOPES.includes(v) ? t("rl.scope." + v) : String(v)); // its words, not its code
+        return Object.entries(d).map(([k, [a, b]]) => `<div>${esc(label(k))}: “${esc(value(k, a))}” → “${esc(value(k, b))}”</div>`).join("");
       }
       if (h.cChange === "created") return esc(d.copiedFrom ? t("rl.copiedFrom", { role: d.copiedFrom }) : d.note || t("rl.nPerms", { n: d.permissions || 0 }));
       return esc(d.note || "");
@@ -169,10 +171,12 @@ export function roleFormView(code) {
         ${ro() ? "" : `<button type="button" class="btn primary" id="rlSave" ${busy ? "disabled" : ""}>${esc(t("common.save"))}</button>`}`;
       // existing role: code, description FR, active on one line; new role: code, copy from, active, then the descriptions
       const active = `<div class="field"><label class="check"><input type="checkbox" id="rlActive" data-help-f="lActive" ${role.lActive ? "checked" : ""} ${ro() ? "disabled" : ""}> ${esc(t("opt.active"))}</label></div>`;
-      const scope = role.lAdmin ? "all" : role.cRecordScope || "own";
-      const scopeField = `<div class="field"><label for="rlScope">${esc(t("rl.scope"))}</label><select id="rlScope" data-help-f="cRecordScope" ${ro() ? "disabled" : ""}>
+      const scope = role.cRecordScope || "own";
+      // an administrator always sees every record: nothing to choose
+      const scopeField = role.lAdmin ? "" : `<div class="field"><label for="rlScope">${esc(t("rl.scope"))}</label><select id="rlScope" data-help-f="cRecordScope" aria-describedby="rlScopeNote rlScopeHelp" ${ro() ? "disabled" : ""}>
         ${SCOPES.map((k) => `<option value="${k}" ${k === scope ? "selected" : ""}>${esc(t("rl.scope." + k))}</option>`).join("")}</select>
-        <p class="help">${esc(t("rl.scope.help"))}</p></div>`;
+        <p class="help" id="rlScopeNote" aria-live="polite">${esc(t(`rl.scope.${scope}.help`))}</p>
+        <p class="help" id="rlScopeHelp">${esc(t("rl.scope.help"))}</p></div>`;
       const presetField = isNew && presets.length ? `<div class="field"><label for="rlPreset">${esc(t("rl.preset"))}</label><select id="rlPreset" data-help-f="cPreset"><option value="">${esc(t("rl.presetNone"))}</option>
         ${presets.map((p) => `<option value="${esc(p.cPreset)}" ${role.cPreset === p.cPreset ? "selected" : ""}>${esc((lang === "en" && p.cDescEN) || p.cDescFR || p.cPreset)}</option>`).join("")}</select>
         <p class="help">${esc(t("rl.presetHelp"))}</p></div>` : "";
@@ -227,6 +231,8 @@ export function roleFormView(code) {
       $$("input[data-act]").forEach((el) => el.addEventListener("change", () => {
         map[el.dataset.screen] = toggleAction(map[el.dataset.screen] || [], el.dataset.act, el.checked); redraw();
       }));
+      const scope = $("#rlScope");
+      if (scope) scope.addEventListener("change", () => { $("#rlScopeNote").textContent = t(`rl.scope.${scope.value}.help`); });
       const copy = $("#rlCopy");
       if (copy) copy.addEventListener("change", async () => {
         this.keep(); role.cCopyFrom = copy.value;

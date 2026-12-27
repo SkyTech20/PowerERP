@@ -170,7 +170,7 @@ def test_activity_types_give_the_due_date_and_chain_the_next_activity(crm, clock
     assert crm.put("/api/v1/activity-types/CALL", json={"cNextType": "EMAIL"}).status_code == 200
     no = _lead(crm)["iNo"]
     act = crm.post(f"{API}/leads/{no}/activities", json={"cType": "CALL"}).get_json()
-    assert (act["cSummary"], act["dDeadline"]) == ("Appel", (clock.today() + timedelta(days=2)).isoformat())
+    assert (act["cSummary"], act["dDeadline"]) == ("Call", (clock.today() + timedelta(days=2)).isoformat())
     nxt = crm.post(f"{ACTIVITIES}/{act['id']}/done", json={}).get_json()["next"]
     assert (nxt["cType"], nxt["dDeadline"]) == ("EMAIL", (clock.today() + timedelta(days=2)).isoformat())
     r = crm.put("/api/v1/activity-types/CALL", json={"cNextType": "NOPE"})

@@ -3,6 +3,7 @@ no database (docs/decisions/0013, 0017)."""
 
 from __future__ import annotations
 
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -191,3 +192,28 @@ def test_posting_locks_the_document_then_the_invoice_credited_then_the_products(
     events.clear()
     post(service, cn, events)
     assert events[:3] == [("draft", cn["iNo"]), ("invoice", "100", True), ("products", ["P1"])]
+
+
+def test_the_monthly_sales_cover_six_months_across_the_year(service, monkeypatch):
+    """docs/decisions/0046 D3: every month is there, an amount without a currency goes with the company's."""
+    asked = []
+
+    def by_month(start, end, scope):
+        asked.append((start, end, scope))
+        return [
+            {"month": "2026-12", "currency": "", "amount": "1.005"},
+            {"month": "2026-12", "currency": "CAD", "amount": "2"},
+            {"month": "2027-01", "currency": "USD", "amount": "-4"},
+        ]
+
+    monkeypatch.setattr(service.repo, "sales_by_month", by_month, raising=False)
+    monkeypatch.setattr(service.refs["customers"], "scope", lambda: "the scope", raising=False)
+    monkeypatch.setattr("powererp.core.clock.today", lambda: date(2027, 1, 31))
+    months = service.monthly_sales()["months"]
+    assert asked == [(date(2026, 8, 1), date(2027, 2, 1), "the scope")]
+    assert [m["cMonth"] for m in months] == ["2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01"]
+    assert [m["totals"] for m in months[3:]] == [
+        [],
+        [{"cCurrency": "CAD", "dAmount": "3.01"}],
+        [{"cCurrency": "USD", "dAmount": "-4.00"}],
+    ]

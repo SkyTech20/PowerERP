@@ -10,7 +10,7 @@ import { RES } from "../registry.js";
 import { canOn, planRoute } from "../routes.js";
 import { navGuard } from "../state.js";
 import { pageHead, tabsHtml } from "../views.js";
-import { API, crmErrorText, tOr } from "./crm-common.js";
+import { API, SALESPERSONS, crmErrorText, tOr, userControl } from "./crm-common.js";
 import { confirmDialog } from "./crm-dialog.js";
 
 const SCREEN = "crm.setup";
@@ -70,6 +70,16 @@ const teamOptions = (teams, cur, emptyLabel) => opt("", emptyLabel || "—", cur
   + (cur && !teams.some((r) => String(r.code).toLowerCase() === String(cur).toLowerCase()) ? opt(cur, cur, cur) : "");
 const check = (id, f, on, label, disabled) => `<label class="check" for="${id}"><input type="checkbox" id="${id}" data-help-f="${f}"${on ? " checked" : ""}${disabled ? " disabled" : ""}> ${esc(t(label))}</label>`;
 const field = (id, f, label, input, span = 1, help = "") => `<div class="field span-${span}"><label for="${id}">${esc(t(label))}</label>${input}${help ? `<p class="help">${esc(t(help))}</p>` : ""}</div>`;
+// What the server says is wrong with the settings kept (decision 0045 §C11): warnings [{error, field, detail: the code}].
+// part: "assign" | "web", the section it is shown on
+export function warningsHtml(warnings, part) {
+  return (Array.isArray(warnings) ? warnings : []).map((w) => {
+    const f = w.field === "cSalesperson" ? "cUser" : w.field;
+    const v = typeof w.detail === "string" ? w.detail : "";
+    const text = tOr(`crm.auto.warn.${part}.${f}`, crmErrorText({ code: w.error, field: w.field })).replace("{v}", () => v).replace(/ {2,}/g, " ");
+    return `<div class="crm-auto-warn" role="status">${icon("alert", 16)} <span>${esc(text)}</span></div>`;
+  }).join("");
+}
 const rowTools = (i, n, disabled) => disabled ? "" : `<div class="crm-auto-tools">
     <button type="button" class="btn small crm-auto-icon" data-move="${i}" data-dir="-1" ${i === 0 ? "disabled" : ""} aria-label="${esc(t("crm.auto.up"))}" title="${esc(t("crm.auto.up"))}">${icon("chevron-up", 16)}</button>
     <button type="button" class="btn small crm-auto-icon" data-move="${i}" data-dir="1" ${i === n - 1 ? "disabled" : ""} aria-label="${esc(t("crm.auto.down"))}" title="${esc(t("crm.auto.down"))}">${icon("chevron-down", 16)}</button>
@@ -93,16 +103,19 @@ export function crmAutomationView(key) {
   const base = helpBase(R);
   let data = null; // the settings as the server answered
   let rows = []; // the rules being edited
-  let teams = [];
+  let teams = [], people = [];
   let error = null;
   let planLocked = false;
   let busy = false;
+  let ran = null; // "Assign now" so far: { team, assigned, left, failed (null: not answered), next: 0 when finished }
   const path = { crmassign: "settings/assignment", crmscoring: "settings/scoring", crmwebform: "settings/web-form" }[key];
 
   async function load() {
     error = null; planLocked = false;
     try {
-      [data, teams] = await Promise.all([api(API + path), lookupRows("crm_teams")]);
+      // people: [] when the role may not read them (a text field then, decision 0045 §C5)
+      [data, teams, people] = await Promise.all([api(API + path), lookupRows("crm_teams"), key === "crmassign" ? lookupRows(SALESPERSONS) : []]);
+      if (!Array.isArray(people)) people = [];
       rows = (data.rules || []).map((r) => ({ ...r }));
     } catch (e) {
       if (PLAN_CODES.includes(e.code)) planLocked = true;
@@ -116,16 +129,35 @@ export function crmAutomationView(key) {
   }
 
   // ---- Assignment
+  const ranText = () => (ran ? t(ran.failed === null ? "crm.auto.run.done" : "crm.auto.run.done3", { n: ran.assigned, left: ran.left, failed: ran.failed })
+    + (ran.next ? " " + t("crm.auto.run.more") : "") : "");
+  // Only the result is drawn again: what is typed in the settings and not saved stays
+  function showRan() {
+    if (!live() || !$("#runText")) return;
+    if (ran) $("#run_team").value = ran.team; // changed while it ran: the counts are those of the team sent
+    $("#runText").textContent = ranText();
+    $("#runMore").hidden = !(ran && ran.next);
+  }
+  // more: the leads after those already read (iNext sent back as `after`), added to the counts shown
+  async function assignNow(more) {
+    const from = more ? ran : { team: $("#run_team").value, assigned: 0, left: 0, failed: null, next: 0 };
+    const out = await run(() => api(API + "assign", { method: "POST", body: { team: from.team, ...(from.next ? { after: from.next } : {}) } }));
+    if (!out) return;
+    ran = { team: from.team, assigned: from.assigned + out.assigned, left: from.left + out.left,
+      failed: out.failed === undefined ? from.failed : (from.failed || 0) + out.failed, next: out.iNext || 0 };
+    showRan();
+    if (live() && more && !ran.next && $("#autoRun")) $("#autoRun").focus(); // Continue is gone
+  }
   function assignHtml(ro) {
     const list = rows.length ? rows.map((r, i) => `<li class="crm-auto-row" data-row="${i}" aria-label="${esc(t("crm.auto.rule", { n: i + 1 }))}">
         <span class="crm-auto-n">${i + 1}</span><div class="form-grid">
         ${field(`ar_kind_${i}`, "rules.cKind", "crm.auto.cKind", `<select id="ar_kind_${i}" data-r="cKind" data-help-f="rules.cKind"${ro ? " disabled" : ""}>${ASSIGN_KINDS.map((k) => opt(k, t("crm.auto.kind." + k), r.cKind)).join("")}</select>`)}
         ${field(`ar_value_${i}`, "rules.cValue", r.cKind === "source" ? "crm.auto.cValue.source" : "crm.auto.cValue.territory", `<input type="text" id="ar_value_${i}" data-r="cValue" data-help-f="rules.cValue" value="${esc(r.cValue)}" maxlength="200"${ro ? " disabled" : ""}>`)}
         ${field(`ar_team_${i}`, "rules.cTeam", "crm.auto.cTeam", `<select id="ar_team_${i}" data-r="cTeam" data-help-f="rules.cTeam"${ro ? " disabled" : ""}>${teamOptions(teams, r.cTeam)}</select>`)}
-        ${field(`ar_user_${i}`, "rules.cUser", "crm.auto.cUser", `<input type="text" id="ar_user_${i}" data-r="cUser" data-help-f="rules.cUser" value="${esc(r.cUser)}" maxlength="80" autocomplete="off"${ro ? " disabled" : ""}>`)}
+        ${field(`ar_user_${i}`, "rules.cUser", "crm.auto.cUser", userControl({ id: `ar_user_${i}`, rows: people, value: r.cUser, ro, attrs: `data-r="cUser" data-help-f="rules.cUser" maxlength="80"` }))}
         </div>${rowTools(i, rows.length, ro)}</li>`).join("")
       : `<li class="empty">${esc(t("crm.auto.noRules"))}</li>`;
-    return `<div class="card"><div class="card-head"><h2>${esc(t("crm.auto.assign.title"))}</h2></div><div class="card-body">
+    return `<div class="card"><div class="card-head"><h2>${esc(t("crm.auto.assign.title"))}</h2></div><div class="card-body">${warningsHtml(data.warnings, "assign")}
       <p class="help">${esc(t("crm.auto.assign.help"))}</p>
       <div class="form-grid">
         <div class="field span-2">${check("as_enabled", "lEnabled", data.lEnabled, "crm.auto.lEnabled", ro)}</div>
@@ -140,8 +172,10 @@ export function crmAutomationView(key) {
     </div></div>
     ${ro ? "" : `<div class="card"><div class="card-head"><h2>${esc(t("crm.auto.run.title"))}</h2></div><div class="card-body">
       <p class="help">${esc(t("crm.auto.run.help"))}</p>
-      <div class="form-grid">${field("run_team", "team", "crm.auto.run.team", `<select id="run_team" data-help-f="team">${teamOptions(teams, "", t("crm.pipe.allTeams"))}</select>`, 2)}</div>
+      <div class="form-grid">${field("run_team", "team", "crm.auto.run.team", `<select id="run_team" data-help-f="team">${teamOptions(teams, ran ? ran.team : "", t("crm.pipe.allTeams"))}</select>`, 2)}</div>
       <div class="crm-auto-actions"><button type="button" class="btn" id="autoRun" ${busy || !data.lEnabled ? "disabled" : ""}>${icon("users", 16)} ${esc(t("crm.auto.run.go"))}</button></div>
+      <p id="runText" role="status">${esc(ranText())}</p><div class="crm-auto-actions" id="runMore" ${ran && ran.next ? "" : "hidden"}>
+        <button type="button" class="btn primary" id="autoContinue">${esc(t("crm.auto.run.continue"))}</button></div>
     </div></div>`}`;
   }
 
@@ -181,7 +215,7 @@ export function crmAutomationView(key) {
     const snippet = (lang) => data["snippet" + lang] ? field(`web_snip_${lang}`, "snippet", "crm.auto.web.snippet" + lang,
       `<textarea id="web_snip_${lang}" class="crm-auto-code" rows="8" readonly data-help-f="snippet">${esc(data["snippet" + lang])}</textarea>
        <div class="crm-auto-actions"><button type="button" class="btn" data-copy="${lang}">${icon("file", 16)} ${esc(t("crm.auto.web.copy"))}</button></div>`, 4) : "";
-    return `${refused}<div class="card"><div class="card-head"><h2>${esc(t("crm.auto.web.title"))}</h2></div><div class="card-body">
+    return `${refused}<div class="card"><div class="card-head"><h2>${esc(t("crm.auto.web.title"))}</h2></div><div class="card-body">${warningsHtml(data.warnings, "web")}
       <p class="help">${esc(t("crm.auto.web.help"))}</p>
       <div class="form-grid">
         <div class="field span-4">${check("web_enabled", "lEnabled", data.lEnabled, "crm.auto.web.lEnabled", ro)}</div>
@@ -251,7 +285,12 @@ export function crmAutomationView(key) {
       if (planLocked) { $("#view").innerHTML = head() + upgradeCard(); return; }
       if (error) {
         $("#view").innerHTML = head() + errorCard(error);
-        $("#autoRetry").addEventListener("click", async () => { $("#autoRetry").disabled = true; await load(); this.render(); });
+        $("#autoRetry").addEventListener("click", async () => {
+          await load();
+          this.render();
+          const el = $("#autoRetry") || $("#autoSave"); // the button is gone, or drawn again: the focus stays on the screen
+          if (live() && el) el.focus();
+        });
         return;
       }
       const ro = !canEdit();
@@ -267,7 +306,7 @@ export function crmAutomationView(key) {
         } catch (e) { area.focus(); area.select(); }
       }));
       if (ro) return;
-      const redraw = (focusSel) => { this.render(); if (focusSel) { const el = $(focusSel); if (el) el.focus(); } };
+      const redraw = (focusSel, or) => { this.render(); const el = [focusSel, or].filter(Boolean).map((s) => $(s)).find((x) => x && !x.disabled); if (el) el.focus(); };
       const add = $("#autoAdd");
       if (add) add.addEventListener("click", () => {
         readRows();
@@ -278,7 +317,7 @@ export function crmAutomationView(key) {
         readRows();
         const i = Number(b.dataset.move), dir = Number(b.dataset.dir);
         rows = moveRow(rows, i, dir);
-        redraw(`[data-move="${i + dir}"][data-dir="${dir}"]`);
+        redraw(`[data-move="${i + dir}"][data-dir="${dir}"]`, `[data-move="${i + dir}"][data-dir="${-dir}"]`); // at an end: the other arrow
       }));
       $$("[data-remove]").forEach((b) => b.addEventListener("click", () => {
         readRows();
@@ -306,10 +345,11 @@ export function crmAutomationView(key) {
         if (out) { data = out; rows = (out.rules || []).map((r) => ({ ...r })); redraw("#autoSave"); }
       });
       const runBtn = $("#autoRun");
-      if (runBtn) runBtn.addEventListener("click", async () => {
-        await run(() => api(API + "assign", { method: "POST", body: { team: $("#run_team").value } }),
-          (out) => t("crm.auto.run.done", { n: out.assigned, left: out.left }));
-      });
+      if (runBtn) {
+        runBtn.addEventListener("click", () => assignNow(false));
+        $("#autoContinue").addEventListener("click", () => assignNow(true));
+        $("#run_team").addEventListener("change", () => { if (!busy) { ran = null; showRan(); } }); // another team: from the start
+      }
       const recompute = $("#autoRecompute");
       if (recompute) recompute.addEventListener("click", async () => {
         await run(() => api(API + "scoring/recompute", { method: "POST" }), (out) => t("crm.auto.recompute.done", { n: out.updated }));

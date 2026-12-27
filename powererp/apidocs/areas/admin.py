@@ -6,9 +6,10 @@ from __future__ import annotations
 from powererp.core import permissions
 
 from ..model import Area, Op, P, load_examples, obj
+from .crm import ACTIVITY_EXAMPLE, FUNNEL_STAGE
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-PRIVACY_KINDS = ("user", "former", "contact", "shipto", "warehouse")
+PRIVACY_KINDS = ("user", "former", "contact", "shipto", "warehouse", "lead")
 # the value lists of GET /api/lookups/<kind>: every list a screen reads (LOOKUP_SCREENS), and "roles" (the Role field
 # of the users, administrators only); tests/test_apidocs.py checks them against the lists the server registers
 LOOKUP_KINDS = tuple(sorted({*permissions.LOOKUP_SCREENS, "roles"}))
@@ -488,8 +489,10 @@ def areas() -> list[Area]:
                 Op(
                     "GET /api/privacy/search",
                     "Find a person",
-                    "The users, former users, contacts, ship-to addresses and warehouses whose name, e-mail or phone "
-                    "contains `q` (2 characters at least).",
+                    "The users, former users, contacts, ship-to addresses and warehouses of the account, and the CRM leads "
+                    "of the current company (kind `lead`, `ref` = the lead's number), whose name, e-mail or phone "
+                    "contains `q` (2 characters at least). 200 leads and 200 other persons at most; `more` is true when the "
+                    "list was cut.",
                     params=(P("q", "Text to find.", required=True),),
                 ),
                 Op(
@@ -512,9 +515,15 @@ def areas() -> list[Area]:
                 Op(
                     "POST /api/privacy/<kind>/<ref>/<action>",
                     "Anonymize a person",
-                    "`anonymize` replaces the name, e-mail and phone of the person everywhere they appear (the "
-                    "documents keep their amounts). Cannot be undone. An active user must be deactivated first; one "
-                    "cannot anonymize oneself.",
+                    "`anonymize` empties the person's record and replaces the user name everywhere; in the audit log, the "
+                    "e-mail and phone unless another record still has them, and the name only with one of them or in the "
+                    "events of that record (the documents keep their amounts). Cannot be undone. An active user must be deactivated first; one "
+                    "cannot anonymize oneself. A `lead`: its prospect fields are emptied, its texts and activities "
+                    "cleaned (all the notes of a lead of the web form), the person's import rows emptied, also in an import "
+                    "not confirmed yet, and it is opted out; its figures, status, dates and consent stay, and a linked customer "
+                    "does not change. A row with only the same name, or its words in another order, is never changed: the "
+                    "file lists it (`import_rows`, `check`). The answer gives `changed` and, but for a user, `left`: `[{table, count}]`, the rows where "
+                    "the name, e-mail or phone can still be read, with the import rows and saved views to check.",
                     path_enums={"kind": PRIVACY_KINDS, "action": ("anonymize",)},
                     path_params={
                         "kind": "The kind of person.",
@@ -565,7 +574,9 @@ def areas() -> list[Area]:
                 Op(
                     "POST /api/privacy/retention/<action>",
                     "Apply the retention",
-                    "`apply` anonymizes every person listed by `GET /api/privacy/retention`.",
+                    "`apply` anonymizes every person listed by `GET /api/privacy/retention`. The answer gives `anonymized` "
+                    "(how many) and `left`: `[{table, count}]`, once for all of them, the rows where the name, e-mail or "
+                    "phone of one of them can still be read.",
                     path_enums={"action": ("apply",)},
                     path_params={"action": "`apply`."},
                 ),
@@ -692,6 +703,42 @@ def areas() -> list[Area]:
                     "GET /api/summary",
                     "Dashboard figures",
                     "The figures of the dashboard, limited to the screens the caller may view.",
+                ),
+                Op(
+                    "GET /api/v1/dashboard/sales",
+                    "Sales dashboard",
+                    "The open pipeline, the sales and the day of the caller. Only the blocks its role and the "
+                    "company's plan may see are there: `pipeline` (`crm.pipeline:view`), `sales` "
+                    "(`sales.invoices:view`), `myDay` (`crm.activities:view`). `cCurrency`, the company's main currency, is always there. `sales`: the "
+                    "last 6 business months, oldest first, a month without a sale included: the posted invoices less "
+                    "the credit notes, before taxes, by invoice date. `myDay`: the caller's open activities, overdue "
+                    "or due today, the 6 oldest. The record scope of the caller applies (the sales: that of the "
+                    "customers); two currencies are never added.",
+                    response={
+                        "cCurrency": "CAD",
+                        "pipeline": {
+                            "count": 1,
+                            "totals": [{"cCurrency": "CAD", "dRevenue": "45000.00", "dWeighted": "18000.00"}],
+                            "stages": [FUNNEL_STAGE],
+                        },
+                        "sales": {
+                            "months": [
+                                {"cMonth": "2026-07", "totals": []},
+                                {"cMonth": "2026-08", "totals": [{"cCurrency": "CAD", "dAmount": "18250.00"}]},
+                                {"cMonth": "2026-09", "totals": [{"cCurrency": "CAD", "dAmount": "22410.50"}]},
+                                {"cMonth": "2026-10", "totals": []},
+                                {"cMonth": "2026-11", "totals": [{"cCurrency": "CAD", "dAmount": "-120.00"}]},
+                                {
+                                    "cMonth": "2026-12",
+                                    "totals": [
+                                        {"cCurrency": "CAD", "dAmount": "31975.25"},
+                                        {"cCurrency": "USD", "dAmount": "4100.00"},
+                                    ],
+                                },
+                            ]
+                        },
+                        "myDay": {"overdue": 0, "today": 1, "items": [ACTIVITY_EXAMPLE]},
+                    },
                 ),
                 Op(
                     "GET /api/lookups/<kind>",

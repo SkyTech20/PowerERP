@@ -7,7 +7,7 @@ import { lookupCache } from "./state.js";
 // once per open form. A value missing from the list (old data) is kept as its own option.
 export function lookupRows(kind, params) {
   const extra = params ? Object.entries(params).map(([k, v]) => "&" + k + "=" + enc(v == null ? "" : v)).join("") : "";
-  const key = kind + extra;
+  const key = kind + extra + "&lang=" + lang; // the labels are in the language of the screen
   if (!lookupCache[key]) lookupCache[key] = api("lookups/" + kind + "?all=1&lang=" + lang + extra).catch(() => { delete lookupCache[key]; return []; });
   return lookupCache[key];
 }

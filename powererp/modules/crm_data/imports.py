@@ -12,6 +12,9 @@ Nothing is written to the customers, contacts or leads before confirm (the job a
   normalized name is similar (trigram >= 0.6): created, and the pair is kept for review (crm_duplicate_candidates,
   open), never merged; for leads: the same e-mail or phone;
 - create: otherwise; error: the row cannot be written (code / field, as the API's errors); skip: nothing to change.
+A record outside the caller's record scope or branches is never told: its external id is an error row not_found without
+its number, and a possible duplicate is flagged without its code. A user whose record scope is not `all` sees, changes
+and confirms only its own imports (404 for the others): the rows hold personal data.
 An empty cell never erases a value. A contact row names its customer by external id or code and is matched to one of
 its contacts by e-mail, else by name (updated), else added.
 
@@ -34,6 +37,7 @@ from typing import Any, cast
 from powererp.core import clock
 from powererp.core.errors import AppError, NotFound
 from powererp.core.values import text
+from powererp.modules.crm.service import MAX_TEXT, phone_norm
 from powererp.modules.sales.normalize import (
     normalize_business_no,
     normalize_email,
@@ -42,7 +46,7 @@ from powererp.modules.sales.normalize import (
 )
 
 from . import parsing
-from .repository import DuplicateRepository, ImportRepository, MergeRepository
+from .repository import DuplicateRepository, ImportRepository, MergeRepository, ScopeWhere
 
 Row = dict[str, Any]
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -111,8 +115,8 @@ class ImportService:
         refs: Mapping[str, Callable[..., Any]],
     ) -> None:
         """customers: the CustomerService (find, get, create, update, scope, repo.external_id_owner); leads: the
-        LeadService (create, update, get, lead_id); refs: username() -> str, lead_by_external_id(id) -> {no, status}
-        | None, and optionally contacts_limit(adding) (409 limit_reached over the plan's limit)."""
+        LeadService (create, update, find_unscoped, record_scope); refs: username() -> str, lead_by_external_id(id, scope) -> {no,
+        status, visible} | None, and optionally contacts_limit(adding) (409 limit_reached over the plan's limit)."""
         self.repo = repo
         self.duplicates = duplicates
         self.merges = merges
@@ -128,7 +132,8 @@ class ImportService:
             raise AppError("required", "file")
         headers, body = parsing.read_table(filename, content)
         mapping = parsing.auto_mapping(kind, headers)
-        job_id = self.repo.insert_job(kind, text(filename) or "import.csv", headers, mapping, self.refs["username"]())
+        filename = parsing.CONTROL.sub("", text(filename)) or "import.csv"
+        job_id = self.repo.insert_job(kind, filename, headers, mapping, self.refs["username"]())
         self.repo.insert_rows(job_id, [(no, dict(zip(headers, cells, strict=True))) for no, cells in body])
         job = self._job(job_id)
         if self._mapping_ok(kind, mapping, headers):
@@ -143,8 +148,12 @@ class ImportService:
             return False
         return True
 
+    def _only_by(self) -> str | None:
+        """The user whose imports the caller is limited to: itself, None (every import) for the record scope `all`."""
+        return None if self.customers.scope().is_all else text(self.refs["username"]())
+
     def _job(self, job_id: int, lock: bool = False) -> Row:
-        job = self.repo.job(job_id, lock=lock)
+        job = self.repo.job(job_id, by=self._only_by(), lock=lock)
         if job is None:
             raise NotFound()
         return job
@@ -168,7 +177,10 @@ class ImportService:
         if job["status"] != "ready":
             raise AppError("invalid_status", "cStatus", status=409, detail=job["status"])
         parsing.check_mapping(job["kind"], job["mapping"], list(job["columns"]))
-        plans = self._plan(job)
+        lock = self.refs.get("assignment_lock")
+        if lock is not None and job["kind"] == "leads":
+            lock()  # its new leads go to several teams: not at the same time as "Assign now" or another import
+        plans = self._locked_plan(job)
         self._check_limit(sum(p.adds for p in plans if p.action in ("create", "flag", "update")))
         for p in plans:
             if p.action in ("create", "flag", "update"):
@@ -187,6 +199,23 @@ class ImportService:
         )
         return self.job(job_id)
 
+    def _locked_plan(self, job: Row) -> list[Plan]:
+        """The plan on records nobody else changes: the ones it updates are locked in id order before the limit locks
+        the company (a conversion, or a save of a customer, takes its record first too, or both dead lock), and planned
+        again as they are then. A record that only the new plan updates (created or merged meanwhile) is locked too.
+        """
+        locked: set[Any] = set()
+        while True:
+            plans = self._plan(job)
+            targets = {p.target for p in plans if p.target is not None and p.action != "error"} - locked
+            if not targets:
+                return plans
+            if job["kind"] == "leads":
+                self.repo.lock_leads(sorted(targets))
+            else:
+                self.merges.lock(sorted(targets))
+            locked |= targets
+
     def _check_limit(self, adding: int) -> None:
         check = self.refs.get("contacts_limit")
         if check is None or adding <= 0:
@@ -204,7 +233,7 @@ class ImportService:
 
     # ------------------------------------------------------------ reads
     def jobs(self) -> list[Row]:
-        return [self._view(j) for j in self.repo.jobs()]
+        return [self._view(j) for j in self.repo.jobs(by=self._only_by())]
 
     def job(self, job_id: int, args: Mapping[str, str] | None = None) -> Row:
         """The job with its counts, the fields of its kind and a page of its rows (?action=&page=&size=)."""
@@ -326,6 +355,9 @@ class ImportService:
         if code is None and v.get("cCode"):
             found = self.customers.find(v["cCode"])
             if found is not None:
+                if not self._in_scope(found):
+                    p.fail("not_found")
+                    return
                 if v.get("cExternalId") and found.get("cExternalId"):  # another external id: not this customer
                     p.fail("duplicate", "cCode", found["cCode"])
                     return
@@ -372,24 +404,35 @@ class ImportService:
         p.action = "update" if existing is not None else "create"
         p.adds = self._contact_adds(current, v)
 
+    def _lead_scope(self) -> ScopeWhere | None:
+        """The caller's record scope on the leads (the CRM's), None for `all`."""
+        scope = self.leads.record_scope()
+        return None if scope.is_all else scope.where
+
     def _plan_lead(self, p: Plan) -> None:
         v = p.values
-        lead = self.refs["lead_by_external_id"](v["cExternalId"]) if v.get("cExternalId") else None
+        external_id = v.get("cExternalId")
+        lead = self.refs["lead_by_external_id"](external_id, self._lead_scope()) if external_id else None
         if lead is not None:
-            if not lead.get("visible", True):  # another branch's lead: its number does not leak
+            if not lead["visible"]:  # outside the caller's branches or record scope: its number does not leak
                 p.fail("not_found")
                 return
             if lead["status"] != "open":
                 p.fail("invalid_status", "cStatus", lead["status"])
                 return
             p.action, p.target, p.record_code = "update", int(lead["no"]), str(lead["no"])
-            return
-        if not v.get("cName"):
+        elif not v.get("cName"):
             p.fail("required", "cName")
             return
+        for f, longest in MAX_TEXT.items():  # refused by the CRM when the row is written
+            if len(v.get(f) or "") > longest:
+                p.fail("out_of_range", f)
+                return
+        if lead is not None:
+            return
         email = normalize_email(v.get("cEmail"))
-        phone = normalize_phone(v.get("cPhone") or v.get("cMobile"))
-        p.matches = self.duplicates.lead_matches(email, phone)
+        phone = phone_norm(v.get("cPhone") or v.get("cMobile") or "")
+        p.matches = self.duplicates.lead_matches(email, phone, scope=self._lead_scope())
         p.action = "flag" if p.matches else "create"
         p.candidate = self._candidate("lead", p.matches)
         p.adds = 0 if v.get("cCustomer") else 1
@@ -482,13 +525,13 @@ class ImportService:
 
     def _candidate(self, kind: str, matches: list[Row]) -> str:
         """The code (customer) or number (lead) of the best match the caller may see, else "": a record outside the
-        caller's record scope (a customer) or branches (a lead) is flagged for review but never named (its existence
-        does not leak, as a 404 elsewhere)."""
+        caller's record scope (or branches, for a lead) is flagged for review but never named (its existence does not
+        leak, as a 404 elsewhere)."""
         if kind == "customer":
             scope = self.customers.scope()
             hit = next((m for m in matches if scope.allows(m.get("salesperson"), m.get("team"))), None)
             return str(hit["cCode"]) if hit else ""
-        hit = next((m for m in matches if m.get("visible", True)), None)
+        hit = next((m for m in matches if m["visible"]), None)
         return str(hit["iNo"]) if hit else ""
 
     def _flag(self, job: Row, p: Plan, kind: str, new_id: int | None, matches: list[Row]) -> None:
@@ -513,8 +556,9 @@ class ImportService:
             return
         saved = self.leads.create(values)
         p.record_code = str(saved["iNo"])
-        new_id = self.leads.lead_id(saved["iNo"])
+        # not through the caller's record scope: the import may give the lead to a colleague (0045 C2)
+        new_id = int(self.leads.find_unscoped(saved["iNo"])["id"])
         matches = self.duplicates.lead_matches(
-            saved.get("cEmailNorm") or "", saved.get("cPhoneNorm") or "", exclude_id=new_id
+            saved.get("cEmailNorm") or "", saved.get("cPhoneNorm") or "", exclude_id=new_id, scope=self._lead_scope()
         )
         self._flag(job, p, "lead", new_id, matches)

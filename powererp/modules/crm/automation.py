@@ -3,11 +3,12 @@ assignment, scoring and web-to-lead. Services: assign.py, scoring.py, capture.py
 
 Setup (screen crm.setup, tabs Assignment / Scoring / Web form):
 GET / PUT /api/v1/crm/settings/assignment     {lEnabled, cDefaultTeam, lNotify, rules: [{cKind, cValue, cTeam, cUser}]}
-POST      /api/v1/crm/assign {team}           "Assign now": the open unassigned leads -> {assigned, left}
+POST      /api/v1/crm/assign {team, after?}   "Assign now": the open unassigned leads -> {assigned, left, failed, iNext}
 GET / PUT /api/v1/crm/settings/scoring        {rules: [{cKind, cValue | dMin | iDays | cField, iPoints}], suggested}
 POST      /api/v1/crm/scoring/recompute       every open lead scored again -> {updated, scored}
 GET / PUT /api/v1/crm/settings/web-form       {lEnabled, cTeam, cConsentFR, cConsentEN, iRatePerHour} + cToken,
-                                              cEndpoint, snippetFR / snippetEN, refused {count, dLast}, lCaptcha
+                                              cEndpoint, snippetFR / snippetEN, refused {count, dLast}, lCaptcha,
+                                              warnings [{error, field, detail}]
 POST      /api/v1/crm/settings/web-form/token a new token (the old snippet stops working)
 Pipeline (crm.pipeline:edit):
 POST      /api/v1/crm/leads/<no>/assign {cSalesperson, cTeam?}   manual reassignment (logged, assignee notified)
@@ -27,11 +28,11 @@ from powererp.container import Container
 from powererp.core import capabilities, outbox, tenant
 from powererp.core.captcha import Turnstile
 from powererp.core.errors import AppError
-from powererp.core.http import json_payload
+from powererp.core.http import json_payload, versioned
 from powererp.core.idempotency import idempotent
 from powererp.core.record_scope import current_record_scope
 from powererp.core.security import current_username
-from powererp.core.values import text
+from powererp.core.values import MAX_ID, int_in, text
 
 from .assign import AssignmentService
 from .automation_repository import AutomationRepository
@@ -131,19 +132,23 @@ def register_automation(
     @bp.route("/api/v1/crm/settings/assignment", methods=["GET", "PUT"])
     def assignment_settings():
         if request.method == "GET":
-            return jsonify(assignment.config())
+            return jsonify(assignment.settings())
         return jsonify(assignment.save(json_payload()))
 
     @bp.route("/api/v1/crm/assign", methods=["POST"])
     @idempotent
     def assign_run():
-        return jsonify(assignment.run(text(json_payload().get("team"))))
+        body = json_payload()
+        after = int_in("0" if body.get("after") in (None, "") else body["after"], "after", MAX_ID)
+        if after < 0:
+            raise AppError("invalid_value", "after")
+        return jsonify(assignment.run(text(body.get("team")), after))
 
     @bp.route("/api/v1/crm/leads/<int:no>/assign", methods=["POST"])
     @idempotent
     def lead_assign(no):
         scope = current_record_scope(teams.teams_of)
-        return jsonify(
+        return versioned(
             assignment.override(no, json_payload(), lambda lead: scope.allows(lead["cSalesperson"], lead["cTeam"]))
         )
 

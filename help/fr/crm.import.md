@@ -10,7 +10,7 @@ Amène dans l'ERP des clients, des contacts de clients ou des pistes à partir d
 
 ## Fichier {#crm.import.file}
 
-Un fichier CSV (séparé par `;`, `,` ou une tabulation; UTF-8 ou Windows-1252) ou un fichier Excel (.xlsx, la première feuille). La première ligne nomme les colonnes. 5 Mo et 10 000 lignes au plus.
+Un fichier CSV (séparé par `;`, `,` ou une tabulation; UTF-8, Windows-1252 ou le texte Unicode d'Excel) ou un fichier Excel (.xlsx, la première feuille). La première ligne nomme les colonnes. 5 Mo et 10 000 lignes au plus.
 
 ## Les colonnes {#crm.import.mapping}
 
@@ -23,7 +23,9 @@ Chaque ligne est planifiée, et rien n'est encore écrit :
 - **Créer** : une nouvelle fiche.
 - **Mettre à jour** : le même **ID externe** (ou le même code de client) qu'une fiche existante : cette fiche précise est mise à jour. Une cellule vide n'efface jamais une valeur.
 - **Doublon possible** : une nouvelle fiche qui ressemble à une fiche existante (un nom semblable, le même courriel, téléphone ou NEQ). Elle est créée et signalée dans **CRM > Doublons** pour révision : elle n'est jamais fusionnée d'elle-même.
-- **Erreur** : la ligne n'est pas écrite (un nom manquant, un courriel invalide, le même ID externe deux fois dans le fichier...). Corrigez le fichier et importez-le de nouveau.
+- **Erreur** : la ligne n'est pas écrite (un nom manquant, un courriel invalide, le même ID externe deux fois dans le fichier, un titre de plus de 200 caractères...). Corrigez le fichier et importez-le de nouveau.
+
+Un rôle qui ne voit pas toutes les fiches (**Dossiers visibles** dans **Administration > Rôles**) ne peut pas mettre à jour une fiche qu'il ne voit pas : la ligne est en erreur, introuvable, et un doublon possible qu'il ne voit pas n'est pas nommé.
 
 Cliquez sur un chiffre pour ne voir que ces lignes.
 
@@ -35,4 +37,4 @@ Avec le forfait Gratuit, une importation qui dépasserait la limite de 100 conta
 
 ## Importations récentes {#crm.import.recent}
 
-Les dernières importations, avec leur résultat. **Ouvrir** montre leurs lignes.
+Les dernières importations, avec leur résultat. **Ouvrir** montre leurs lignes. Vous ne voyez que vos propres importations; un rôle qui voit toutes les fiches voit celles de tout le monde.

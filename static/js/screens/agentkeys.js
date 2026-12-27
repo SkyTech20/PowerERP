@@ -4,6 +4,7 @@ import { $, $$, api, enc, esc, fmtDateTime, fmtInt, localDate, onDateFilter, rel
 import { confirmDialog } from "../dialog.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
+import { busy as spin } from "../motion.js";
 import { bindPager, pagerHtml } from "../pager.js";
 import { debouncer, navGuard } from "../state.js";
 import { pageHead } from "../views.js";
@@ -124,6 +125,7 @@ export function agentKeysView() {
           e.preventDefault();
           if (busy) return;
           busy = true;
+          const done = spin($("#akForm [type=submit]"));
           try {
             const k = await api("admin/agent-keys", { method: "POST", body: { name: $("#akName").value.trim(), expiresAt: $("#akExpires").value } });
             dialog = { key: k.key, name: k.name };
@@ -132,6 +134,7 @@ export function agentKeysView() {
             $("#akKey").select();
           } catch (err) {
             busy = false;
+            done();
             toast(errText(err), "error");
             const f = err.field === "expiresAt" ? $("#akExpires") : $("#akName");
             if (f) f.focus();

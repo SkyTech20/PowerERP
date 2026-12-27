@@ -2,8 +2,9 @@
 import { $, $$, esc, lang, t, toast } from "./core.js";
 import { icon } from "./icons.js";
 import { renderContextBar } from "./context.js";
-import { MENU, activeMenuEntry, currentPath, itemState, lockTarget, planOf, planRoute, topShown } from "./routes.js";
+import { MENU, activeMenuEntry, currentPath, itemState, lockTarget, planOf, planRoute, topShown, usable } from "./routes.js";
 import { isAdmin, isPlatform, noPlan, plansFor, platformShell, readOnlyModules, upgradePlansOf } from "./state.js";
+import { reducedMotion } from "./motion.js";
 import { isNavCollapsed, setNavCollapsed } from "./theme.js";
 
 // The menu entries and the permission helpers live in routes.js (a leaf module: no import cycle); kept here too
@@ -76,13 +77,42 @@ export function withModulesLabel(entries, entry) {
   }).join("");
 }
 
+const menuRoutes = () => MENU.flatMap((m) => (m.route ? [m.route] : (m.items || []).filter((i) => typeof i === "object").map((i) => i.route)));
+
+// The MENU entry of the module a path belongs to (its key, its icon: the tile of the page head and the color of the
+// screen, router.js); null: no menu entry, or one this user may not open
+export function moduleOfPath(path) {
+  const route = activeMenuEntry(path, menuRoutes());
+  if (!route) return null;
+  const isIt = (i) => typeof i === "object" && i.route === route;
+  return MENU.find((m) => (m.route ? isIt(m) : (m.items || []).some((i) => isIt(i) && usable(i)))) || null;
+}
+
+// The mark of the active entry slides from the entry marked before (its top) to the one marked now. Only the mark
+// (::before) moves: the links are in place, and usable, at once.
+function slideMark(nav, from) {
+  const link = $(".nav-link.active", nav);
+  if (from == null || !link || typeof link.animate !== "function" || reducedMotion()) return;
+  const box = link.getBoundingClientRect();
+  const dy = from - box.top;
+  if (!box.height || Math.abs(dy) < 1) return;
+  link.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(.2, .8, .2, 1)", pseudoElement: "::before" });
+}
+const markTop = (nav) => {
+  const link = $(".nav-link.active", nav);
+  const box = link && link.getBoundingClientRect ? link.getBoundingClientRect() : null;
+  return box && box.height ? box.top : null;
+};
+
 export function renderSidebar() {
   const path = currentPath();
-  const routes = MENU.flatMap((m) => (m.route ? [m.route] : (m.items || []).filter((i) => typeof i === "object").map((i) => i.route)));
+  const routes = menuRoutes();
   const activeRoute = activeMenuEntry(path, routes);
   const isActive = (route) => route === activeRoute;
   const activeGroup = groupOf(activeRoute);
+  const wasOpen = lastActiveGroup ? new Set(openGroups) : null; // null: the first drawing, nothing slides in
   arriveOnGroup(openGroups, userOpened, lastActiveGroup, activeGroup);
+  const sameGroup = activeGroup === lastActiveGroup;
   if (activeGroup) lastActiveGroup = activeGroup;
   const entry = (m) => {
     if (m.sep) return `<div class="nav-label">${esc(t("app.modules"))}</div>`;
@@ -115,14 +145,21 @@ export function renderSidebar() {
       return `<span class="nav-link disabled" aria-disabled="true" title="${esc(t("app.menuUnavailable"))}">${name}<span class="lock">${icon("lock", 14)}</span></span>`;
     }).join("");
     const label = esc(t("menu." + m.k));
-    return `<details class="nav-group ${enabled ? "" : "dimmed"}" data-group="${m.k}" ${openGroups.has(m.k) ? "open" : ""}>
+    const fresh = wasOpen && openGroups.has(m.k) && !wasOpen.has(m.k); // opened by this navigation
+    return `<details class="nav-group mod-${m.k} ${enabled ? "" : "dimmed"} ${fresh ? "opening" : ""}" data-group="${m.k}" ${openGroups.has(m.k) ? "open" : ""}>
       <summary class="${hasActive ? "has-active" : ""}"${tip(label)}><span class="nav-icon">${icon(m.icon)}</span><span class="nav-text">${label}</span><span class="chev">${icon("chevron-right", 14)}</span></summary>
       <div class="nav-sub">${sub}</div></details>`;
   };
   const top = withModulesLabel(MENU.filter((m) => !m.foot), entry);
   const foot = MENU.filter((m) => m.foot).map(entry).join("");
   const nav = $("#sidebar");
+  const from = markTop(nav);
+  // the keyboard stays on the entry it was on (the menu is drawn again at each navigation)
+  const held = document.activeElement && nav.contains && nav.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
   nav.innerHTML = `<div class="nav-items">${top}</div><div class="nav-foot">${foot}</div>`;
+  const again = held && $$("a.nav-link", nav).find((a) => a.getAttribute("href") === held);
+  if (again) again.focus({ preventScroll: true });
+  if (sameGroup) slideMark(nav, from); // from another group it would cross the names in between: that group slides in
   $$("details.nav-group", nav).forEach((d) => {
     d.addEventListener("toggle", () => {
       // a <details open> drawn by innerHTML also fires "toggle": only a change from the drawn state is the user's
@@ -131,7 +168,8 @@ export function renderSidebar() {
     });
     // collapsed (icons only): a group's icon opens the sidebar on that group
     d.querySelector("summary").addEventListener("click", (e) => {
-      if (!isNavCollapsed() || isPhone()) return;
+      // its entries slide in when the user opens it (mouse or keyboard), not each time the menu is drawn
+      if (!isNavCollapsed() || isPhone()) { d.classList.toggle("opening", !d.open); return; }
       e.preventDefault();
       userToggledGroup(openGroups, userOpened, d.dataset.group, true);
       setCollapsed(false);

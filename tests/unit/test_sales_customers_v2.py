@@ -132,6 +132,17 @@ def test_record_scope_list_get_update_and_lookup():
         svc.duplicates()
 
 
+def test_an_automatic_code_is_taken_under_the_lock_of_the_contacts_limit():
+    """The order of the import (the company, then the sequence): the other order dead locks with it."""
+    numbering, steps = Numbering(), []
+    svc = make(numbering=numbering)
+    take = numbering.next
+    numbering.next = lambda kind: steps.append("code") or take(kind)
+    svc.refs |= {"contacts_lock": lambda: steps.append("lock"), "contacts_limit": lambda n: steps.append(n)}
+    svc.create({**BASE, "contacts": [{"cName": "A"}, {"cName": "B"}, {"cName": ""}]})
+    assert steps == ["lock", "code", 2]  # the limit counts the contacts kept, as before
+
+
 def test_automatic_code():
     numbering = Numbering()
     svc = make(numbering=numbering)
@@ -157,3 +168,16 @@ def test_scope_helper():
         )
     )
     assert "lower(coalesce(x.salesperson, ''))" in sql and "'rita'" in sql
+
+
+def test_the_contacts_are_asked_by_page_in_the_callers_scope():
+    """docs/decisions/0046 D3: GET /api/v1/crm/contacts."""
+    scope = RecordScope("own", "rep")
+    service, asked = make(scope), []
+    service.repo.contacts_page = lambda *args: asked.append(args) or (3, [{"cContact": "Ann"}])
+    assert service.contacts({}) == {"total": 3, "page": 1, "size": 25, "items": [{"cContact": "Ann"}]}
+    assert service.contacts({"q": "a", "customer": "C1", "page": "2", "size": "999", "sort": "-cEmail"})["size"] == 200
+    assert asked == [("", "", 1, 25, "cContact", scope), ("a", "C1", 2, 200, "-cEmail", scope)]
+    with pytest.raises(AppError) as e:
+        service.contacts({"sort": "cMobile"})
+    assert (e.value.code, e.value.field) == ("invalid_choice", "sort")

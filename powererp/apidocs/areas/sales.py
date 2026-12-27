@@ -143,6 +143,48 @@ def areas() -> list[Area]:
                     errors=("422 required/email",),
                 ),
                 Op(
+                    "GET /api/v1/crm/contacts",
+                    "Contacts",
+                    "The contacts of the customers that are not archived, of the caller's record scope (permission "
+                    "`crm.contacts:view`). Read only: a contact is changed in its customer (`PUT /api/customers/<key>`). "
+                    "`cContact` is its name (`cName` in the customer).",
+                    params=(
+                        P("q", "The contacts whose name, title, phone, e-mail, customer code or name contains this."),
+                        P("customer", "The contacts of this customer (its code)."),
+                        P("page", "The page, from 1.", type="integer"),
+                        P("size", "Contacts per page (25 by default, 200 at most).", type="integer"),
+                        P(
+                            "sort",
+                            "`cContact` (default), `cTitle`, `cPhone`, `cEmail`, `cCustomer` or `cCustomerName`; `-` in "
+                            "front: descending.",
+                        ),
+                    ),
+                    response={
+                        "total": 1,
+                        "page": 1,
+                        "size": 25,
+                        "items": [
+                            {
+                                "cUid": "6f1d2c3b-0e8a-4f1d-9d6f-5f0c7a522b1e",
+                                "cContact": "Julie Tremblay",
+                                "cTitle": "Buyer",
+                                "cPhone": "418-555-0143",
+                                "cMobile": "418-555-0199",
+                                "cEmail": "julie@tremblay.example.com",
+                                "cCustomer": "C0012",
+                                "cCustomerName": "Usinage Tremblay inc.",
+                                "lBilling": False,
+                            }
+                        ],
+                    },
+                    errors=(
+                        "422 invalid_choice/sort",
+                        "422 invalid_value/q",
+                        "422 invalid_value/page",
+                        "422 invalid_value/size",
+                    ),
+                ),
+                Op(
                     "GET /api/v1/customers/next-code",
                     "Next customer code",
                     "The code the next customer created without a code would get (the company's prefix and digits, "

@@ -5,9 +5,9 @@
    - The "Quotes" list of the related panel: GET /api/v1/crm/leads/<no>/quotes ({items} or a list). Hidden when the
      route is not there (404), the role or the plan does not open the quotes (403), or the role cannot view them.
    Pure functions but createQuote / loadQuotes (no DOM at import): tests/js/crm.test.mjs runs them in Node. */
-import { api, enc, esc, money, t } from "../core.js";
+import { api, enc, esc, t } from "../core.js";
 import { icon } from "../icons.js";
-import { API, tOr } from "./crm-common.js";
+import { API, crmMoney, tOr } from "./crm-common.js";
 
 export const QUOTES = "sales.quotes"; // the screen (permissions) of the quotes
 export const QUOTE_ROUTE = "/sales/quotes"; // the quote editor: #/sales/quotes/<id>
@@ -51,7 +51,7 @@ export function quotesListHtml(items) {
     const st = statusOf(q);
     const total = totalOf(q);
     return `<li><a href="${quoteHref(q.id)}">${esc(no)}</a>${rev} ${st ? `<span class="badge crm-quote-${esc(st)}">${esc(quoteStatusText(st))}</span>` : ""}
-      ${total !== "" ? `· <span class="muted crm-quote-total">${esc(money(total, q.cCurrency))}</span>` : ""}</li>`;
+      ${total !== "" ? `· <span class="muted crm-quote-total">${esc(crmMoney(total, q.cCurrency))}</span>` : ""}</li>`;
   }).join("")}</ul>`;
 }
 

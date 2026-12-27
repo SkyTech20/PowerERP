@@ -25,6 +25,7 @@ function fakeEl(sel) {
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, firstElementChild: null, on: {},
     addEventListener(type, fn) { this.on[type] = fn; }, // the last handler of each event (a test can call it)
     setAttribute(k, v) { this.attrs = { ...(this.attrs || {}), [k]: String(v) }; },
+    removeAttribute(k) { if (this.attrs) delete this.attrs[k]; }, remove() {},
     focus() {}, setSelectionRange() {}, insertAdjacentHTML() {}, scrollIntoView() {}, appendChild() {},
     querySelector: (s) => el(s), querySelectorAll: () => [],
   };

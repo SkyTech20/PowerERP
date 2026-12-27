@@ -13,7 +13,7 @@ import { lookupRows } from "../lookups.js";
 import { bindPager, pagerHtml } from "../pager.js";
 import { planRoute } from "../routes.js";
 import { can, debouncer, navGuard, user } from "../state.js";
-import { pageHead } from "../views.js";
+import { keptState, pageHead } from "../views.js";
 import { confirmDialog, formDialog } from "./crm-dialog.js";
 import { errorMessage } from "./form.js";
 import { viewsBarHtml } from "./crm-views.js";
@@ -401,11 +401,11 @@ export function eventsHtml(events) {
 }
 
 // ------------------------------------------------------------------ the list
-export const listFilters = { status: "", customer: "", salesperson: "", q: "", sort: "-dCreated", page: 1, size: 25 };
+export const listFilters = keptState(() => ({ status: "", customer: "", salesperson: "", q: "", sort: "-dCreated", page: 1, size: 25 }));
 // the sorts of GET /quotes (powererp/modules/sales/quotes_repository.py SORTS)
 export const SORTS = ["-dCreated", "dCreated", "-cQuoteNo", "cQuoteNo", "cCustomer", "cStatus"];
 export const VIEW_FILTERS = ["status", "customer", "salesperson", "q"];
-export const viewState = { views: null, error: null, current: null, off: false, applied: false };
+export const viewState = keptState(() => ({ views: null, error: null, current: null, off: false, applied: false }));
 
 export function listQuery(f = listFilters) {
   return ["status", "customer", "salesperson", "q", "sort", "page", "size"].filter((k) => f[k] !== "" && f[k] != null).map((k) => `${k}=${enc(f[k])}`).join("&");

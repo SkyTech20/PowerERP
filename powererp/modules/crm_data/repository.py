@@ -4,8 +4,8 @@ ImportRepository: import_jobs and import_rows. DuplicateRepository: crm_duplicat
 possible duplicates of a customer (same normalized e-mail, phone or NEQ / business number, or a normalized name with
 a trigram similarity >= NAME_SIMILARITY) or of a lead (same e-mail or phone). MergeRepository: what a merge of
 customers changes in one transaction: the merged customers archived with merged_into, their contacts and addresses
-moved to the master (same rows: their ids and uids stay), and the leads, activities, messages and draft sales invoices
-that name them re-pointed. Issued invoices are never changed (decision 0017).
+moved to the master (same rows: their ids and uids stay), and the leads, activities, messages, draft sales invoices and
+open quotes that name them re-pointed. Issued invoices and quotes are never changed (decision 0017).
 
 Every statement is filtered by the tenant's company (the child tables of customers have none: they are reached
 through customers' ids read in the company).
@@ -38,6 +38,7 @@ from powererp.core import tenant
 from powererp.models.crm import crm_duplicate_candidates, crm_leads, import_jobs, import_rows
 from powererp.models.master import SPECS
 from powererp.models.records import activities, record_messages
+from powererp.models.sales_quotes import sales_quotes
 
 Row = dict[str, Any]
 # the record scope of a list of customers: (salesperson column, team column) -> conditions
@@ -46,6 +47,9 @@ ScopeWhere = Callable[[Any, Any], list[ColumnElement[bool]]]
 NAME_SIMILARITY = 0.6  # docs/decisions/0041 §2.4 (QA-01)
 CUSTOMER_MODEL = "customers"  # res_model of a customer's messages and activities
 SCAN_LIMIT = 5000
+# the quotes a merge re-points: their current revision was never sent (no snapshot, nothing issued to the buyer). A
+# sent, accepted, declined, expired quote is an issued document: it keeps its customer (0041 §2.4, 0017)
+OPEN_QUOTES = ("draft", "pending", "approved")
 
 
 def _customers() -> Any:
@@ -66,10 +70,11 @@ def _lead_branches(t: Any) -> list[ColumnElement[bool]]:
     return tenant.branch_scope(t, shared=True)
 
 
-def _lead_visible(t: Any) -> ColumnElement[bool]:
-    """True for a lead the caller's branches allow (a column of a query that also reads the others)."""
-    conds = _lead_branches(t)
-    return conds[0] if conds else literal(True)
+def _lead_visible(t: Any, scope: ScopeWhere | None = None) -> ColumnElement[bool]:
+    """True for a lead the caller's branches and record scope (`scope`, None: all) allow (a column of a query that also
+    reads the others)."""
+    conds = [*_lead_branches(t), *(scope(t.c.salesperson, t.c.team) if scope is not None else ())]
+    return and_(*conds) if conds else literal(True)
 
 
 # ---------------------------------------------------------------- import jobs and rows
@@ -104,16 +109,20 @@ class ImportRepository:
         for start in range(0, len(values), 1000):
             database.current().execute(insert(self.rows_t), values[start : start + 1000])
 
-    def job(self, job_id: int, lock: bool = False) -> Row | None:
-        q = select(self.jobs_t).where(*tenant.scope(self.jobs_t), self.jobs_t.c.id == job_id)
+    def _by(self, by: str | None) -> list[ColumnElement[bool]]:
+        """Only the imports made by this user (None: everyone's)."""
+        return [] if by is None else [func.lower(self.jobs_t.c.created_by) == by[:80].lower()]
+
+    def job(self, job_id: int, by: str | None = None, lock: bool = False) -> Row | None:
+        q = select(self.jobs_t).where(*tenant.scope(self.jobs_t), self.jobs_t.c.id == job_id, *self._by(by))
         if lock:
             q = q.with_for_update()
         m = database.current().execute(q).mappings().first()
         return None if m is None else self._job(m)
 
-    def jobs(self, limit: int = 20) -> list[Row]:
+    def jobs(self, by: str | None = None, limit: int = 20) -> list[Row]:
         t = self.jobs_t
-        q = select(t).where(*tenant.scope(t)).order_by(t.c.created_at.desc(), t.c.id.desc()).limit(limit)
+        q = select(t).where(*tenant.scope(t), *self._by(by)).order_by(t.c.created_at.desc(), t.c.id.desc()).limit(limit)
         return [self._job(m) for m in database.current().execute(q).mappings()]
 
     def update_job(self, job_id: int, **values: Any) -> None:
@@ -170,15 +179,21 @@ class ImportRepository:
         t = self.jobs_t
         return int(database.current().scalar(select(func.count()).select_from(t).where(*tenant.scope(t))) or 0)
 
-    def lead_by_external_id(self, external_id: str) -> Row | None:
+    def lead_by_external_id(self, external_id: str, scope: ScopeWhere | None = None) -> Row | None:
         """{id, no, status, visible} of the lead (not merged) with this external id (ignoring case), else None.
-        visible: the caller's branches allow it (else its number must not be shown)."""
+        visible: the caller's branches and record scope (`scope`) allow it (else its number must not be shown)."""
         t = crm_leads
-        q = select(t.c.id, t.c.no, t.c.status, _lead_visible(t).label("visible")).where(
+        q = select(t.c.id, t.c.no, t.c.status, _lead_visible(t, scope).label("visible")).where(
             *tenant.scope(t), t.c.external_id_ci == external_id.lower(), t.c.merged_into == 0
         )
         m = database.current().execute(q.limit(1)).mappings().first()
         return None if m is None else dict(m)
+
+    def lock_leads(self, nos: Sequence[int]) -> None:
+        """Lock these leads, in id order (decision 0003), until the end of the transaction."""
+        t = crm_leads
+        q = select(t.c.id).where(*tenant.scope(t), t.c.no.in_(list(nos))).order_by(t.c.id).with_for_update()
+        database.current().execute(q).all()
 
     def page(self, job_id: int, action: str, page: int, size: int) -> tuple[int, list[Row]]:
         t = self.rows_t
@@ -245,10 +260,12 @@ class DuplicateRepository:
         out.sort(key=lambda x: (-x["score"], x["cCode"]))
         return out[:limit]
 
-    def lead_matches(self, email: str, phone: str, exclude_id: int | None = None, limit: int = 5) -> list[Row]:
+    def lead_matches(
+        self, email: str, phone: str, exclude_id: int | None = None, limit: int = 5, scope: ScopeWhere | None = None
+    ) -> list[Row]:
         """The leads (not merged) with the same normalized e-mail or phone: [{id, iNo, cName, reasons, score,
         visible}]. Every lead of the company (the pairs are for a manager's review); visible: the caller's branches
-        allow it (else the service does not show its number)."""
+        and record scope (`scope`) allow it (else the service does not show its number)."""
         t = crm_leads
         hits: list[tuple[str, ColumnElement[bool]]] = []
         if email:
@@ -258,7 +275,7 @@ class DuplicateRepository:
         if not hits:
             return []
         flags = [cond.label(f"hit_{key}") for key, cond in hits]
-        q = select(t.c.id, t.c.no, t.c.name, _lead_visible(t).label("visible"), *flags).where(
+        q = select(t.c.id, t.c.no, t.c.name, _lead_visible(t, scope).label("visible"), *flags).where(
             *tenant.scope(t), t.c.merged_into == 0, or_(*(cond for _k, cond in hits))
         )
         if exclude_id is not None:
@@ -374,9 +391,9 @@ class DuplicateRepository:
         database.current().execute(q)
 
     def page(self, kind: str, status: str, scope: ScopeWhere | None, page: int, size: int) -> tuple[int, list[Row]]:
-        """(total, items) of the pairs of a kind and status, best first; each side as a short record. The pairs of
-        customers outside the caller's record scope (either side), and of leads outside the caller's branches (either
-        side), are left out."""
+        """(total, items) of the pairs of a kind and status, best first; each side as a short record. The pairs with
+        a side outside the caller's record scope on that kind (`scope`), or a lead outside the caller's branches, are
+        left out."""
         t = self.t
         conds: list[ColumnElement[bool]] = [*tenant.scope(t), t.c.kind == kind]
         if status:
@@ -403,7 +420,7 @@ class DuplicateRepository:
             b, and_(b.c.id == t.c.record_b, b.c.company_id == t.c.company_id)
         )
         conds += [*tenant.scope(a), *tenant.scope(b)]
-        if scope is not None and kind == "customer":
+        if scope is not None:
             conds += [*scope(a.c.salesperson, a.c.team), *scope(b.c.salesperson, b.c.team)]
         if kind == "lead":
             conds += [*_lead_branches(a), *_lead_branches(b)]
@@ -558,6 +575,7 @@ class MergeRepository:
                 .where(*tenant.scope(t), t.c.res_model == CUSTOMER_MODEL, t.c.res_id.in_(list(ids)))
             )
 
+        quotes = sales_quotes
         by_customer = and_(*tenant.scope(inv), func.lower(inv.c.customer).in_(lowered))
         return {
             "contacts": count(select(func.count()).select_from(contacts).where(contacts.c.parent_id.in_(list(ids)))),
@@ -569,6 +587,15 @@ class MergeRepository:
             ),
             "activities": records(activities),
             "messages": records(record_messages),
+            "openQuotes": count(
+                select(func.count())
+                .select_from(quotes)
+                .where(
+                    *tenant.scope(quotes),
+                    func.lower(quotes.c.customer).in_(lowered),
+                    quotes.c.status.in_(OPEN_QUOTES),
+                )
+            ),
             "draftInvoices": count(select(func.count()).select_from(inv).where(by_customer, inv.c.status == "draft")),
             "issuedInvoices": count(select(func.count()).select_from(inv).where(by_customer, inv.c.status != "draft")),
         }
@@ -593,7 +620,8 @@ class MergeRepository:
     def move_children(self, ids: Sequence[int], master_id: int) -> None:
         """The contacts and the ship-to addresses of the merged customers go to the master (the same rows: ids and
         uids kept), after its own; they are never the default / primary one. An address whose code the master
-        already has stays with the merged customer."""
+        already has (or that an earlier merged customer brings) stays with the merged customer, unless a quote delivers
+        there (CustomerStore.ship_to_place)."""
         s = database.current()
         for key, flag in (("contacts", "is_primary"), ("addresses", "is_default")):
             lt = _child(key)
@@ -604,6 +632,9 @@ class MergeRepository:
             if key == "addresses":
                 mine = select(func.lower(lt.c.code)).where(lt.c.parent_id == master_id).scalar_subquery()
                 conds.append(func.lower(lt.c.code).not_in(mine))
+                code = func.lower(lt.c.code)
+                first = select(lt.c.id).where(lt.c.parent_id.in_(list(ids))).distinct(code)
+                conds.append(lt.c.id.in_(first.order_by(code, lt.c.parent_id, lt.c.line_no)))
             # one statement: the new line numbers follow the master's, in the order of the merged customers
             ranked = (
                 select(
@@ -625,7 +656,11 @@ class MergeRepository:
         s = database.current()
         lowered = [x.lower() for x in codes]
         t = crm_leads
-        s.execute(update(t).where(*tenant.scope(t), func.lower(t.c.customer).in_(lowered)).values(customer=master))
+        s.execute(
+            update(t)
+            .where(*tenant.scope(t), func.lower(t.c.customer).in_(lowered))
+            .values(customer=master, version=t.c.version + 1)  # a change of the lead: its iVersion (0045 C1)
+        )
         for rt in (activities, record_messages):
             s.execute(
                 update(rt)

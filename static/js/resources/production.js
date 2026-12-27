@@ -1,6 +1,7 @@
 /* PowerERP: Production: list / form definitions. P1: the reference lists of the shop floor; P2: calendars. */
 import { $, $$, api, enc, esc, fmtDateTime, lang, localDate, money, num, numOnly, onDateFilter, t, toast, yesNo } from "../core.js";
 import { icon } from "../icons.js";
+import { busy as spin } from "../motion.js";
 import { RES } from "../registry.js";
 import { decorateHelp } from "../helpui.js";
 import { can, setReturnTo } from "../state.js";
@@ -266,19 +267,23 @@ const timeCalculator = {
       <div class="field"><label for="opRes">${esc(t("mfg.res.one"))}</label><select id="opRes" data-help-f="calc.resource"><option value="">${esc(t("mfg.op.standard"))}</option></select></div>
     </div><div id="opTime"></div></div></div>`,
   bind: (m) => {
+    const out = $("#opTime");
+    let seq = 0; // as weekPreview: only the latest answer, and only while the form is there
     const run = async () => {
+      const n = ++seq;
       const lot = $("#opLot") ? `&lot=${enc($("#opLot").value)}` : "";
       try {
         const r = await api(`operations/${enc(m.cCode)}/time?qty=${enc($("#opQty").value || "0")}${lot}&resource=${enc($("#opRes").value)}`);
-        $("#opTime").innerHTML = `<table class="grid"><tbody>
+        if (n !== seq || !out.isConnected) return;
+        out.innerHTML = `<table class="grid"><tbody>
           <tr><td>${esc(t("mfg.f.dSetupMin"))}</td><td class="num">${esc(minutesText(r.dSetupMin))}</td></tr>
           <tr><td>${esc(t("mfg.op.run"))}</td><td class="num">${esc(minutesText(r.dRunMin))}</td></tr>
           <tr class="total-row"><td>${esc(t("mfg.op.total"))}</td><td class="num">${esc(minutesText(r.dTotalMin))}</td></tr>
           <tr><td>${esc(t("mfg.op.labor"))}</td><td class="num">${esc(minutesText(r.dLaborMin))}</td></tr></tbody></table>`;
-      } catch (e) { $("#opTime").innerHTML = ""; }
+      } catch (e) { if (n === seq && out.isConnected) out.innerHTML = ""; }
     };
     // the resources that can run it: those with the capability, else those of the work center
-    const fill = (rows) => { $("#opRes").innerHTML += rows.map((x) => `<option value="${esc(x.cCode)}">${esc(x.cCode)} — ${esc(dl(x, "cDesc"))}</option>`).join(""); };
+    const fill = (rows) => { if (out.isConnected) $("#opRes").innerHTML += rows.map((x) => `<option value="${esc(x.cCode)}">${esc(x.cCode)} — ${esc(dl(x, "cDesc"))}</option>`).join(""); };
     if (m.cCapability) api(`capabilities/${enc(m.cCapability)}/resources`).then(fill).catch(() => {});
     else if (m.cWorkCenter) api(`resources?f_cWorkCenter=${enc(m.cWorkCenter)}&size=200`).then((r) => fill(r.items)).catch(() => {});
     ["#opQty", "#opLot"].forEach((id) => { if ($(id)) $(id).addEventListener("input", (e) => { numOnly(e.target); run(); }); });
@@ -340,13 +345,17 @@ const setupGrid = {
       <div class="field"><label for="smDefault">${esc(t("mfg.sm.default"))}</label><input type="text" id="smDefault" data-help-f="grid.default" inputmode="decimal" value="30" style="text-align:right"><span class="help">${esc(t("mfg.sm.default.help"))}</span></div>
     </div><div id="smGrid" class="table-wrap"></div></div></div>`,
   bind: (m) => {
+    const out = $("#smGrid");
+    let seq = 0; // as weekPreview: only the latest answer, and only while the form is there
     const run = async () => {
+      const n = ++seq;
       try {
         const g = await api(`setup-matrices/${enc(m.cScope)}/${enc(m.cScopeCode)}/grid?default=${enc($("#smDefault").value || "0")}`);
-        $("#smGrid").innerHTML = `<table class="grid"><thead><tr><th>${esc(t("mfg.sm.fromTo"))}</th>${g.families.map((f) => `<th class="num">${esc(f)}</th>`).join("")}</tr></thead><tbody>
+        if (n !== seq || !out.isConnected) return;
+        out.innerHTML = `<table class="grid"><thead><tr><th>${esc(t("mfg.sm.fromTo"))}</th>${g.families.map((f) => `<th class="num">${esc(f)}</th>`).join("")}</tr></thead><tbody>
           ${g.families.map((a, i) => `<tr><th>${esc(a)}</th>${g.cells[i].map((c) => `<td class="num ${c.cRule === "matrix" ? "" : "muted"}" title="${esc(cellTitle(c))}">${esc(fmtNum(c.dSetupMin))}${c.cRule === "matrix" && (c.cFromFamily === "*" || c.cToFamily === "*") ? "*" : ""}</td>`).join("")}</tr>`).join("")}
           </tbody></table><p class="help muted">${esc(t("mfg.sm.grid.legend"))}</p>`;
-      } catch (e) { $("#smGrid").innerHTML = ""; }
+      } catch (e) { if (n === seq && out.isConnected) out.innerHTML = ""; }
     };
     $("#smDefault").addEventListener("input", (e) => { numOnly(e.target); run(); });
     run();
@@ -434,7 +443,9 @@ if (RES.products) {
     html: () => `<div class="card"><div class="card-head"><h2>${esc(t("mfg.pm.tab"))}</h2><span class="help muted">${esc(t("mfg.pm.tab.help"))}</span><span id="pmAction" style="margin-left:auto"></span></div>
       <div class="card-body" id="pmSummary"><div class="empty">…</div></div></div>`,
     bind: (m) => {
+      const box = $("#pmSummary"); // the answer may come once the screen has been left
       api(`product-mfg/${enc(m.cCode)}`).then((r) => {
+        if (!box.isConnected) return;
         $("#pmAction").innerHTML = `<a class="btn small" href="#/prod/items/${enc(m.cCode)}">${esc(t("mfg.pm.edit"))} ${icon("arrow-right", 14)}</a>`;
         $("#pmAction a").addEventListener("click", () => backToProduct(m));
         const row = (l, v) => `<tr><td>${esc(t(l))}</td><td>${v}</td></tr>`;
@@ -446,6 +457,7 @@ if (RES.products) {
           ${row("mfg.res.attrs", esc((r.attributes || []).map((a) => `${a.cAttribute} ${a.dNumber ? fmtNum(a.dNumber) : ""}${a.cUOM ? " " + a.cUOM : ""}${a.cValue ? " " + a.cValue : ""}`.trim()).join(" · ")))}
           </tbody></table>`;
       }).catch(() => {
+        if (!box.isConnected) return;
         $("#pmSummary").innerHTML = `<div class="empty">${esc(t("mfg.pm.none"))}</div>`;
         $("#pmAction").innerHTML = `<button class="btn small" id="pmAdd">${icon("plus", 14)} ${esc(t("mfg.pm.add"))}</button>`;
         $("#pmAdd").addEventListener("click", () => { backToProduct(m); newWith("productmfg", { cProduct: m.cCode }); });
@@ -635,13 +647,17 @@ const explosion = {
       <div class="field"><label for="rcQty">${esc(t("mfg.op.qty"))} (${esc(m.cUOM)})</label><input type="text" id="rcQty" data-help-f="explode.qty" inputmode="decimal" value="${esc(m.dBaseQty)}" style="text-align:right"></div>
     </div><div id="rcExplode"></div></div></div>`,
   bind: (m) => {
+    const out = $("#rcExplode");
+    let seq = 0; // as weekPreview: only the latest answer, and only while the form is there
     const run = async () => {
+      const n = ++seq;
       try {
         const e = await api(`recipes/${enc(m.cProduct)}/${enc(m.cRevision)}/explode?qty=${enc($("#rcQty").value || "0")}`);
+        if (n !== seq || !out.isConnected) return;
         const money2 = (v) => fmtNum(v);
         const warn = e.warnings.length ? `<div class="card warn-card"><div class="card-body">${e.warnings.map((w) =>
           `<div>${icon("alert", 14)} ${esc(t("mfg.rc.warn", { op: w.iOpSeq, res: w.cResource, attr: w.cAttribute, v: fmtNum(w.dValue), min: w.dMin || "—", max: w.dMax || "—" }))}</div>`).join("")}</div></div>` : "";
-        $("#rcExplode").innerHTML = warn + `<h3>${esc(t("mfg.rc.materials"))}</h3><div class="table-wrap"><table class="grid"><thead><tr>
+        out.innerHTML = warn + `<h3>${esc(t("mfg.rc.materials"))}</h3><div class="table-wrap"><table class="grid"><thead><tr>
             <th>${esc(t("mfg.f.cComponent"))}</th><th>${esc(t("f.cDescription"))}</th><th class="num">${esc(t("mfg.f.iOpSeq"))}</th><th class="num">${esc(t("mfg.op.qty"))}</th><th class="num">${esc(t("mfg.rc.unitCost"))}</th><th class="num">${esc(t("mfg.rc.cost"))}</th></tr></thead><tbody>
           ${e.materials.map((x) => `<tr><td>${esc(x.cComponent)}</td><td>${esc(dl(x, "cDesc"))}</td><td class="num">${esc(x.iOpSeq || "")}</td><td class="num">${esc(fmtNum(x.dQty))} ${esc(x.cUOM)}${x.cStockUOM && x.cStockUOM !== x.cUOM ? `<div class="muted">= ${esc(fmtNum(x.dStockQty))} ${esc(x.cStockUOM)}</div>` : ""}</td><td class="num">${x.cStockUOM && x.cStockUOM !== x.cUOM ? `${esc(money2(x.dStockUnitCost))} <span class="muted">/ ${esc(x.cStockUOM)}</span>` : esc(money2(x.dUnitCost))}</td><td class="num">${esc(money2(x.dCost))}</td></tr>`).join("")}
           </tbody></table></div>
@@ -658,7 +674,7 @@ const explosion = {
             <tr class="total-row"><td>${esc(t("mfg.rc.totalCost"))}</td><td class="num">${esc(money2(e.dTotalCost))}</td></tr>
             <tr><td>${esc(t("mfg.rc.unitCostTotal"))}</td><td class="num">${esc(fmtNum(e.dUnitCost))} / ${esc(e.cUOM)}</td></tr>
           </tbody></table>`;
-      } catch (err) { $("#rcExplode").innerHTML = ""; }
+      } catch (err) { if (n === seq && out.isConnected) out.innerHTML = ""; }
     };
     $("#rcQty").addEventListener("input", (ev) => { numOnly(ev.target); run(); });
     run();
@@ -1063,11 +1079,13 @@ function issueDialog(m, ctx, lines, opener) {
   const quit = [$("#flDlgClose"), $("#flDlgCancel")];
   const body = () => (lines ? { lines, dDate: date.value } : { dDate: date.value });
   let posting = false; // the issue is out: the dialog can neither be closed nor confirmed again
+  let unspin = () => {};
   const setPosting = (on) => {
     posting = on;
     date.disabled = on;
     quit.forEach((b) => { b.disabled = on; });
     if (on) ok.disabled = true;
+    if (on) unspin = spin(ok); else unspin();
   };
   const onKey = (e) => {
     if (!dlg.isConnected) { document.removeEventListener("keydown", onKey, true); return; } // gone with its screen

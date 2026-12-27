@@ -35,6 +35,7 @@ Q, REV, LN, TX, EV, LK = (
     sales_quote_links,
 )
 ATT = record_attachments
+OPEN = ("draft", "pending", "approved")  # the current revision was never sent
 SORTS = {
     "id": Q.c.id,
     "cQuoteNo": Q.c.quote_no,
@@ -79,6 +80,12 @@ class QuoteRepository:
     def quote(self, quote_id: int, scope: Sequence[ColumnElement[bool]] = (), lock: bool = False) -> Row | None:
         stmt = select(Q).where(Q.c.id == quote_id, *self._quote_where(scope))
         return _one(stmt.with_for_update() if lock else stmt)
+
+    def open_of(self, customers: Sequence[str]) -> list[Row]:
+        """The open quotes (OPEN) of these customers, locked in id order, in every branch and scope: a system path (the
+        merge of customers)."""
+        conds = [*tenant.scope(Q), func.lower(Q.c.customer).in_([c.lower() for c in customers]), Q.c.status.in_(OPEN)]
+        return _all(select(Q).where(*conds).order_by(Q.c.id).with_for_update())
 
     def insert_quote(self, values: Mapping[str, Any]) -> int:
         stmt = insert(Q).values(company_id=tenant.company_id(), **values).returning(Q.c.id)

@@ -206,7 +206,7 @@ test("no screen asks with the browser's confirm() any more: every question is th
     (e.isDirectory() ? (e.name === "vendor" ? [] : jsFiles(join(dir, e.name))) : e.name.endsWith(".js") ? [join(dir, e.name)] : []));
   const found = [];
   for (const f of jsFiles(join(STATIC, "js"))) {
-    readFileSync(f, "utf-8").split("\n").forEach((line, n) => {
+    readFileSync(f, "utf-8").split(/\r?\n/).forEach((line, n) => {
       const code = /^\s*(\/\*|\*)/.test(line) ? "" : line.replace(/\/\/.*$/, ""); // a comment may name confirm()
       if (/(^|[^.\w])confirm\(|window\.confirm\(/.test(code)) found.push(`${f.slice(STATIC.length)}:${n + 1}`);
     });

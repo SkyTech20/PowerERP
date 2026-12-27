@@ -29,26 +29,27 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Iterable, Mapping
-from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, cast
 
 from powererp import schemas as S
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import require
 from powererp.core.record_scope import EVERYTHING, RecordScope
-from powererp.core.values import number, text
+from powererp.core.values import int_in, number, text
 from powererp.modules.common.crud import CrudService
 from powererp.modules.common.forms import Row
 from powererp.modules.common.registry import ReferenceRegistry
 from powererp.store import Store
 
-from .customers_repository import new_uid, upgrade_contact
+from .customers_repository import CONTACT_SORTS, PLACE, CustomerStore, new_uid, upgrade_contact
 from .normalize import normalize_business_no, normalize_email, normalize_name, normalize_phone
 
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CURRENCY = re.compile(r"^[A-Z]{3}$")
 CODE_SEQUENCE = "CUSTOMER"  # doc_sequences.doc_type of the automatic customer codes
 ARCHIVED = "archived"
+MAX_CONTACTS = 200  # the largest page of the contacts
 # the class defines list(): its annotations name the builtin through these
 Rows = list[Row]
 Codes = list[str]
@@ -71,8 +72,8 @@ class CustomerService(CrudService):
         """refs: finders given by the container: tax_groups, warehouses, price_lists; and optionally
         record_scope() -> RecordScope (all when missing), company_currency() -> str (CAD), currency_in_use(code)
         -> bool (the customer has an open document), numbering (next / peek of doc_sequences),
-        code_format() -> (prefix, digits) for the automatic codes and contacts_limit(adding) (the plan's limit of
-        active contacts: 409 limit_reached)."""
+        code_format() -> (prefix, digits) for the automatic codes, contacts_limit(adding) (the plan's limit of
+        active contacts: 409 limit_reached) and contacts_lock() (the lock that limit is checked under)."""
         super().__init__(repo, S.CUSTOMER, S.DEFAULTS["customers"])
         self.refs = refs
         self.references = references
@@ -113,6 +114,20 @@ class CustomerService(CrudService):
             if r.get("lActive") and sc.allows(r.get("cSalesperson"), r.get("cTeam"))
         ], 200
 
+    # ---------------------------------------------------------- the contacts of all the customers
+    def contacts(self, args: Mapping[str, str]) -> Row:
+        """The contacts of the active customers of the caller's scope (the screen crm.contacts, read only: a contact is
+        written in its customer's form): ?q=&customer=&page=&size=&sort= (at most 200 a page)."""
+        page = max(1, int_in(args.get("page") or 1, "page"))
+        size = max(1, min(int_in(args.get("size") or 25, "size"), MAX_CONTACTS))
+        sort = text(args.get("sort")) or "cContact"
+        if sort.removeprefix("-") not in CONTACT_SORTS:
+            raise AppError("invalid_choice", "sort")
+        repo = cast(CustomerStore, self.repo)
+        q, customer = text(args.get("q")), text(args.get("customer"))
+        total, items = repo.contacts_page(q, customer, page, size, sort, self.scope())
+        return {"total": total, "page": page, "size": size, "items": items}
+
     # ---------------------------------------------------------- automatic code
     def _code_format(self) -> tuple[str, int]:
         fn = self.refs.get("code_format")
@@ -145,6 +160,11 @@ class CustomerService(CrudService):
     def create(self, payload: Row) -> Row:
         code = text(payload.get("cCode")).strip()
         if self.refs.get("numbering") is not None and (not code or code.upper() == self.next_code().upper()):
+            # One lock order, as the import: the company (the contacts limit), then the code sequence. The limit is
+            # still checked by _fill, with the contacts kept and after the other refusals
+            lock = self.refs.get("contacts_lock")
+            if lock is not None:
+                lock()
             payload = {**payload, "cCode": self._take_code()}
         return super().create(payload)
 
@@ -411,6 +431,28 @@ class CustomerService(CrudService):
         if code:
             return next((a for a in addresses if a["cCode"].upper() == code.upper()), None)
         return next((a for a in addresses if a["lDefault"]), addresses[0] if addresses else None)
+
+    def merged_ship_to(self, master: str, merged: Sequence[str], rev: Row) -> str:
+        """The code, on the master of a merge, of the place where a quote revision of a merged customer delivers
+        (CustomerStore.ship_to_place); "" when it is where the master receives by default. A quote with no ship-to
+        address delivers to its bill-to address, the main one of the merged customer: under the code of that customer
+        when the master receives elsewhere by default (its main address when it has no ship-to address). An address
+        with no street is none: it cannot be a ship-to address."""
+        store = cast(CustomerStore, self.repo)
+        into = self.find(master) or {}
+        if not rev["ship_to"]:
+            place = {**(rev["bill_to_address"] or {}), "cCode": merged[0]}
+            default = self.ship_to(into) or into
+            where = [k for k in PLACE if k != "cName"]
+            if not text(place.get("cAddress1")) or all(text(default.get(k)) == text(place.get(k)) for k in where):
+                return ""
+            return store.ship_to_place(master, merged, place, own=into)
+        place = {**(rev["ship_to_address"] or {}), "cCode": rev["ship_to"]}
+        if not any(text(v) for k, v in place.items() if k != "cCode"):
+            return ""
+        was = self.find(merged[0]) or {}
+        tax_group = text(rev["tax_group"]) if text(rev["tax_group"]) != text(was.get("cTaxGroup")) else ""
+        return store.ship_to_place(master, merged, place, tax_group, own=into)
 
     def tax_group_for(self, customer: Row, ship_to: str = "") -> str:
         """The taxes follow the place of delivery: the ship-to address's tax group, else the customer's."""

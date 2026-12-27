@@ -7,15 +7,15 @@ DuplicateService:
                         similar name) and flags the new ones; nothing is merged
 MergeService (customers only; a manager's action, crm.duplicates:merge):
     preview(master, others)                       per field the master's value, the others' and the one kept, and
-                                                  what moves (contacts, addresses, leads, activities, messages, draft
-                                                  invoices) or stays (issued invoices)
+                                                  what moves (contacts, addresses, leads, activities, messages, open
+                                                  quotes, draft invoices) or stays (issued invoices)
     merge(master, others, fields, versions)       in one transaction: the customers locked in id order, the iVersion
                                                   of each checked (409 stale_version), the fields chosen written on
                                                   the master (its code and id are kept), the children moved, the
                                                   others archived with cMergedInto = the master and a system message;
                                                   audited. Cannot be undone. Merging again the same customers into the
                                                   same master changes nothing and answers the same (idempotent).
-A customer outside the caller's record scope is 404 (its existence does not leak); a customer already merged into
+A customer (or a lead) outside the caller's record scope is 404 (its existence does not leak); a customer already merged into
 another one is 409 invalid_status (detail merged).
 """
 
@@ -74,14 +74,17 @@ class DuplicateService:
         self.username = username
         self.lead_scope = lead_scope or (lambda: EVERYTHING)
 
-    def _lead_where(self) -> ScopeWhere | None:
-        scope = self.lead_scope()
+    def _scope(self, kind: str) -> RecordScope:
+        return self.lead_scope() if kind == "lead" else self.customers.scope()
+
+    def _where(self, kind: str) -> ScopeWhere | None:
+        scope = self._scope(kind)
         return None if scope.is_all else scope.where
 
     def lead_counts(self, ids: Iterable[int]) -> dict[int, int]:
         """The iDuplicates badge of the lead list and kanban: the open pairs whose other lead is inside the caller's
         record scope (the same pairs the lead form's list shows, of_lead)."""
-        return self.repo.lead_counts(list(ids), self._lead_where())
+        return self.repo.lead_counts(list(ids), self._where("lead"))
 
     def page(self, args: Mapping[str, str]) -> Row:
         kind = text(args.get("kind")) or "customer"
@@ -95,9 +98,7 @@ class DuplicateService:
             size = max(1, min(int(args.get("size") or 25), MAX_PAGE))
         except ValueError:
             raise AppError("invalid_value", "page") from None
-        scope = self.customers.scope()
-        where = None if scope.is_all else scope.where
-        total, rows = self.repo.page(kind, "" if status == "all" else status, where, page, size)
+        total, rows = self.repo.page(kind, "" if status == "all" else status, self._where(kind), page, size)
         return {"total": total, "page": page, "size": size, "items": [self._view(r) for r in rows]}
 
     @staticmethod
@@ -121,25 +122,24 @@ class DuplicateService:
         }
 
     def _visible(self, cand: Row | None) -> Row:
-        """The pair, 404 when unknown, when a customer of it is outside the caller's record scope or when a lead of it
-        is outside the caller's branches."""
+        """The pair, 404 when unknown, when one side of it is outside the caller's record scope or when a lead of it
+        is outside the caller's branches (the pairs of the list, and of the lead form)."""
         if cand is None:
             raise NotFound()
-        if cand["kind"] == "lead":
-            if len(self.repo.sides("lead", [cand["record_a"], cand["record_b"]])) < 2:
-                raise NotFound()
-        if cand["kind"] == "customer":
-            scope = self.customers.scope()
-            sides = self.repo.sides("customer", [cand["record_a"], cand["record_b"]])
-            if not scope.is_all and not all(scope.allows(s.get("salesperson"), s.get("team")) for s in sides.values()):
-                raise NotFound()
+        kind = cand["kind"]
+        scope = self._scope(kind)
+        sides = self.repo.sides(kind, [cand["record_a"], cand["record_b"]])
+        if kind == "lead" and len(sides) < 2:
+            raise NotFound()
+        if not all(scope.allows(s.get("salesperson"), s.get("team")) for s in sides.values()):
+            raise NotFound()
         return cand
 
     def of_lead(self, no: int) -> Row:
         """The open possible duplicates of a lead (the lead form's list, wave 6): {items: [{iNo, cName, cEmail,
         dScore, reasons}]}; 404 when the lead is unknown or outside the caller's branches or record scope; the other
         leads outside that scope are left out (the badge, lead_counts, counts the same pairs)."""
-        items = self.repo.lead_pairs(no, self._lead_where())
+        items = self.repo.lead_pairs(no, self._where("lead"))
         if items is None:
             raise NotFound()
         return {"items": items}
@@ -154,10 +154,16 @@ class DuplicateService:
 
     def scan(self) -> Row:
         """Flag the pairs of customers of the company that may be duplicates (new ones only; a dismissed pair stays
-        dismissed). {"found", "flagged"}."""
+        dismissed). {"found", "flagged"}: only the pairs the caller may see (as the list)."""
         pairs = self.repo.scan_customers()
-        flagged = sum(1 for a, b, score, reasons in pairs if self.repo.flag("customer", a, b, score, reasons, "scan"))
-        return {"found": len(pairs), "flagged": flagged}
+        new = {(a, b) for a, b, score, why in pairs if self.repo.flag("customer", a, b, score, why, "scan")}
+        found = [(a, b) for a, b, _score, _why in pairs]
+        scope = self._scope("customer")
+        if not scope.is_all:
+            sides = self.repo.sides("customer", sorted({i for pair in found for i in pair}))
+            seen = {i for i, s in sides.items() if scope.allows(s.get("salesperson"), s.get("team"))}
+            found = [pair for pair in found if seen.issuperset(pair)]
+        return {"found": len(found), "flagged": len(new.intersection(found))}
 
 
 class MergeService:
@@ -170,7 +176,8 @@ class MergeService:
         refs: Mapping[str, Callable[..., Any]],
     ) -> None:
         """customers: the CustomerService; records: the RecordLog (the system messages); refs: username() -> str,
-        optionally audit(event, record, before, after) (the audit log, in the request's transaction)."""
+        quotes_merged(codes, master) (QuoteService.customers_merged: the open quotes), optionally audit(event, record, before, after) (the audit log, in the request's transaction).
+        """
         self.repo = repo
         self.duplicates = duplicates
         self.customers = customers
@@ -299,6 +306,7 @@ class MergeService:
         saved = self.customers.update([master["cCode"]], {**master, **chosen, "iVersion": master.get("iVersion")})
         self.repo.move_children(other_ids, master_id)
         self.repo.repoint(other_ids, other_codes, master_id, master["cCode"], text(saved.get("cName")))
+        self.refs["quotes_merged"](other_codes, master["cCode"])
         who, now = self.refs["username"](), clock.utcnow()
         self.duplicates.merged("customer", other_ids, who, now)
         for code, oid in zip(other_codes, other_ids, strict=True):

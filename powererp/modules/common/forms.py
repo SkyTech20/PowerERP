@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from powererp.core.errors import AppError
-from powererp.core.values import boolean, decimal_text, number, text
+from powererp.core.values import MAX_DIGITS, MAX_INT, MAX_WHOLE, boolean, decimal_text, number, text
 
 Row = dict[str, Any]
 
@@ -26,7 +26,10 @@ def clean(kind: Any, value: Any) -> Any:
     if kind == "b":
         return boolean(value)
     if kind == "i":
-        return int(number(value)) if text(value) else 0
+        n = number(value) if text(value) else 0
+        if not abs(n) <= MAX_INT:  # the infinite of a very long number too
+            raise ValueError("too large")
+        return int(n)
     if kind == "d":
         v = text(value)
         if v == "":
@@ -35,6 +38,9 @@ def clean(kind: Any, value: Any) -> Any:
         if out is None:
             raise ValueError(v)
         float(out)
+        whole, _, decimals = out.lstrip("-").partition(".")
+        if len(whole.lstrip("0")) > MAX_WHOLE or len(whole) + len(decimals) > MAX_DIGITS:
+            raise ValueError("too long")
         return out
     if kind == "date":
         v = text(value)[:10]

@@ -6,15 +6,23 @@ The leads and the opportunities of the sales teams. A **lead** is a contact that
 
 ## The kanban {#crm.pipeline.board}
 
-One column per stage of the team, in the order of the stages (**CRM > Sales teams**, tab **Stages**). Each column shows how many opportunities it holds and their expected revenue, **per currency** (amounts in different currencies are never added together); hold the mouse over the total to see the weighted revenue (each revenue × its probability). A card shows the title, the company, the expected revenue, the probability, the priority (stars), the expected close date and the owner. Click a card (or press Enter on it) to open it.
+One column per stage of the team, in the order of the stages (**CRM > Sales teams**, tab **Stages**). Each column shows how many opportunities it holds and their expected revenue, **per currency** (amounts in different currencies are never added together); hold the mouse over the total to see the weighted revenue (each revenue × its probability). A card shows the title, the company, the expected revenue, the owner (the initials; hold the mouse over them for the full name), the **next activity**, the priority (stars), the expected close date and the probability, with a thin bar under it. Click a card (or press Enter on it) to open it.
+
+The **next activity** is the open activity of the opportunity that is due first, whoever it is assigned to: its summary and its day, with the word **Late** when the day is past. **Nothing planned** means that no follow-up is open: open the card and plan one.
+
+Each stage has its colour (the line on top of the column), the same on the opportunity and in the reports.
 
 The won stage stays empty: a won opportunity leaves the kanban (find it in the list, status *Won*). A **folded** stage is drawn as a narrow column: click its arrow to open it.
+
+## Inactive stage / No stage {#crm.pipeline.closedStages}
+
+An **inactive** stage stays on the kanban, marked *Inactive*, as long as it holds open opportunities. The last column, **No stage**, holds the opportunities whose stage can no longer be used; it is there only when there are some. Cards can leave these two columns, but none can enter them: move the opportunities to an active stage and the column disappears.
 
 ## Moving a card {#crm.pipeline.move}
 
 Drag a card to another column, or, from the keyboard, put the focus on the card (Tab) and press **Shift + right arrow** (next stage) or **Shift + left arrow** (previous stage). The probability becomes the default probability of the new stage, unless it was typed by hand.
 
-Moving a card **into a won stage wins** the opportunity, and moving one **out of a won stage reopens** it. Both need the **Close** permission of this screen (Administration > Roles): without it the columns that would need it are dimmed while you drag, the move is refused and a message says why. On a phone, open the opportunity and click its stage in the stage bar.
+Moving a card **into a won stage wins** the opportunity, and moving one **out of a won stage reopens** it. Both need the **Close** permission of this screen (Administration > Roles): without it the columns that would need it are dimmed while you drag, the move is refused and a message says why. An inactive stage and the **No stage** column are dimmed too, and the keyboard skips them. On a phone, open the opportunity and click its stage in the stage bar.
 
 ## Team {#crm.pipeline.team}
 
@@ -22,7 +30,7 @@ The pipeline of one team (its stages and the stages of every team), or of all te
 
 ## Everyone / Mine {#crm.pipeline.salesperson}
 
-**Mine** shows only the opportunities you own (you are their owner). In the list, type a user name to see that user's leads.
+**Mine** shows only the opportunities you own (you are their owner). In the list, choose a salesperson to see that person's leads.
 
 ## The list {#crm.pipeline.list}
 
@@ -60,6 +68,12 @@ The order of the list: newest, oldest, title, expected revenue, expected close, 
 
 Open one from the kanban or the list; **New** creates one (from the **+** of a column: an opportunity in that stage). Click **Save** to keep the changes. A won or lost one is read only: click **Restore** to change it again.
 
+What you type is kept until you save it: posting a note, planning or finishing an activity, showing older history or changing the stage does not erase it. If you leave the page, change branch or sign out with unsaved changes, the app asks first.
+
+If somebody else saved the lead after you opened it, your save is refused and a message says so: nothing is overwritten. Your values stay in the form; **Reload** replaces them with the latest version.
+
+If the server does not answer an action within 20 seconds, a message says that its result is not known. The app reads the lead again before it sends anything else; saving a new lead again does not create it twice.
+
 ### Title {#crm.pipeline.cName}
 
 What is being sold, e.g. *ERP for 3 plants*. Required.
@@ -82,11 +96,13 @@ The stage of a new opportunity (empty: the first stage of its team). After that 
 
 ### Stage bar {#crm.pipeline.stagebar}
 
-The stages of the opportunity's team: the current one is highlighted. Click another stage to move it there (the same rules as on the kanban: a won stage needs the **Close** permission).
+The stages of the opportunity's team, as a line: the stages already passed have a check mark, the current one is highlighted, the next ones show their number. Click another stage to move it there (the same rules as on the kanban: a won stage needs the **Close** permission). When the opportunity is in an inactive stage, or in none, the bar says so: click an active stage to move it.
 
 ### Owner {#crm.pipeline.cSalesperson}
 
-The user name of the salesperson in charge. Empty: nobody yet. A role limited to its own records sees the leads it owns and the leads nobody owns.
+The salesperson in charge, chosen among the users who work with the CRM or the sales. Empty: nobody yet.
+
+What each person sees depends on **Records seen** in their role (Administration > Roles). **Own**: the leads they own and the leads nobody owns. **Team**: also the leads of the teams they lead or belong to. **All**: every lead. You can hand a lead over to a colleague; if it is then outside your scope, you no longer see it.
 
 ### Tags {#crm.pipeline.tags}
 
@@ -118,7 +134,7 @@ The language of the documents and e-mails sent to the contact (French when empty
 
 ### E-mail {#crm.pipeline.cEmail}
 
-The contact's e-mail. Used to find the duplicates.
+The contact's e-mail. With the plans that include the advanced CRM, other leads with the same e-mail are shown as possible duplicates; nothing is merged by itself. It is also compared with the customers when you create one from the lead.
 
 ### Phone {#crm.pipeline.cPhone}
 
@@ -206,7 +222,15 @@ An internal description. Exchanges are better written as notes in the history.
 
 ## Qualify {#crm.pipeline.convert}
 
-Turns a lead into an opportunity: choose its team, its owner and, if it is already one, the customer. It enters the first stage of its team. Needs the **Qualify** permission.
+Turns a lead into an opportunity: choose its team and its salesperson. It enters the first stage of its team. Needs the **Qualify** permission. Then choose the customer:
+
+- **None for now**: it stays a prospect. If the lead already has a customer, **Keep** leaves it as it is.
+- **Link an existing customer**: choose the customer in the list.
+- **Create the customer**: makes a new customer from the details saved on the lead (company, address, e-mail, phone, language, currency, salesperson, team), with the contact as its primary contact. The company name is required. Offered only when your role can create customers and the lead has no customer yet.
+
+If existing customers look like this one (same e-mail or a close name), they are shown under **Create the customer**, each with a **Link this customer** button. It is only a warning: you can still create the customer.
+
+Changes typed in the form and not saved are not used by the conversion: save first if the customer needs them.
 
 ## Won / Lost / Restore {#crm.pipeline.close}
 
@@ -222,15 +246,15 @@ Deletes the lead with its history and its activities. An opportunity won by a sa
 
 ## Next action {#crm.pipeline.next}
 
-The open activity due first (its type and due date), and **Plan an activity**.
+Just under the stages: the open activity due first (its state, summary, type and due date), or a note that nothing is planned; and **Plan an activity**.
 
 ## Activities {#crm.pipeline.activities}
 
-The follow-ups of the lead: calls, meetings, to-dos, each with its due date, its reminder and the user it is assigned to. An overdue one of yours is on a red background. **Done** asks for a feedback that is kept in the history; **Cancel activity** keeps it as cancelled. See [Activities](#crm.activities).
+The follow-ups of the lead: calls, meetings, to-dos, each with its due date, its reminder and the user it is assigned to. Anyone who can edit this lead can finish them with **Done**, or edit or cancel them in the **...** menu. An overdue one of yours is on a red background. **Done** asks for a feedback that is kept in the history; **Cancel activity** keeps it as cancelled. See [Activities](#crm.activities).
 
 ## History {#crm.pipeline.timeline}
 
-What happened, newest first: the notes, the e-mails, the changes of the main fields (stage, owner, revenue, probability, status...), the activities with their feedback, and who created, edited, moved, qualified, won, lost or restored it (from the audit log). **Older** shows the next page.
+What happened, newest first: the notes, the changes of the main fields (stage, owner, revenue, probability, status...), the activities with their feedback, and who created, edited, moved, qualified, won, lost or restored it (from the audit log). **Older** shows the next page.
 
 ## Note {#crm.pipeline.note}
 

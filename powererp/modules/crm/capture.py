@@ -24,6 +24,9 @@ the refused posts count for the address's limit and for their own company cap (R
 others for the company's rate, so a robot can neither make unlimited Turnstile calls nor shut the form cheaply. The sender's address is kept only as an HMAC of the company and the address
 with the server's secret key (ERP_SECRET_KEY), for KEEP_DAYS days. The leads are written by "web", a reserved user
 name (core/security.py). docs/decisions/0043.
+A visitor is never refused for a fault of the settings: when the form's team can no longer take the lead (deactivated
+since, no open stage), the lead is created without a team (the assignment rules then apply) and the setup screen
+shows it in `warnings`.
 
 WebFormService also gives the setup screen its settings and the HTML snippet (FR / EN) to paste on the site.
 """
@@ -34,11 +37,14 @@ import hashlib
 import hmac
 import html
 import json
+import logging
 import re
 import secrets
 from collections.abc import Callable, Mapping
 from datetime import timedelta
 from typing import Any
+
+from sqlalchemy.exc import IntegrityError
 
 from powererp.core import clock, tenant
 from powererp.core.errors import AppError, NotFound
@@ -47,6 +53,8 @@ from powererp.core.values import text
 
 from .automation_repository import AutomationRepository
 from .service import LeadService, TeamService, UtmService
+
+logger = logging.getLogger(__name__)
 
 Row = dict[str, Any]
 SOURCE = "web"
@@ -181,6 +189,7 @@ class WebFormService:
             "refused": {"count": count, "dLast": last.isoformat(timespec="seconds") if last else ""},
             "snippetFR": "",
             "snippetEN": "",
+            "warnings": self._warnings(text(row.get("web_team"))),
         }
         if token:
             for lang in ("fr", "en"):
@@ -188,12 +197,24 @@ class WebFormService:
                 out["snippet" + lang.upper()] = snippet(endpoint, token, lang, consent, site_key)
         return out
 
+    def _warnings(self, code: str) -> list[Row]:
+        """What is wrong with the settings kept, [{error, field, detail}]: the form still takes the requests, without
+        its team."""
+        if not code:
+            return []
+        team = self.teams.find(code)
+        if team is None or not team.get("lActive"):
+            return [{"error": "unknown_ref", "field": "cTeam", "detail": code}]
+        if not team.get("lUseLeads") and self.leads.stages.first(team["cCode"]) is None:
+            return [{"error": "required", "field": "cStage", "detail": code}]  # its opportunities have no open stage
+        return []
+
     def save(self, payload: Mapping[str, Any], endpoint: str) -> Row:
-        """lEnabled, cTeam (an active team, or empty), cConsentFR / cConsentEN (at most 1,000 characters),
+        """lEnabled, cTeam (an active team when it changes, or empty), cConsentFR / cConsentEN (at most 1,000 characters),
         iRatePerHour (1 to 1,000). Enabling a form with no token makes one."""
         row = self.repo.settings_for_update()
         team = text(payload.get("cTeam")).strip()
-        if team:
+        if team and team.lower() != text(row.get("web_team")).lower():  # checked when it changes (decision 0045 C6)
             team = self.teams.active(team, "cTeam")["cCode"]
         try:
             rate = int(payload.get("iRatePerHour", row.get("web_rate_per_hour") or 30))
@@ -285,23 +306,28 @@ class WebFormService:
             raise
         if self.repo.created_with(key) is not None:
             return {"ok": True, "message": answers["ok"]}, 201  # a retry: its lead exists
-        claim = self.repo.claim(key, ip_hash, now)
-        if claim is None:
-            return {"ok": True, "message": answers["ok"]}, 201  # the same retry, sent at the same time
-        self.repo.purge_submissions(now - timedelta(days=KEEP_DAYS))
+        # the limit locks the company's row: before the first insert, whose foreign key takes a shared lock on that row
+        # (two posts that inserted first would wait for each other)
+        full: AppError | None = None
         if self.contacts_limit is not None:
             try:
                 self.contacts_limit(company_id, 1)
             except AppError as e:
                 if e.code != "limit_reached":
                     raise
-                self.repo.finish(claim, "refused")
-                self._tell_owner(e)
-                return {"ok": False, "message": answers["full"]}, 200
+                full = e
+        claim = self.repo.claim(key, ip_hash, now)
+        if claim is None:
+            return {"ok": True, "message": answers["ok"]}, 201  # the same retry, sent at the same time
+        self.repo.purge_submissions(now - timedelta(days=KEEP_DAYS))
+        if full is not None:
+            self.repo.finish(claim, "refused")
+            self._tell_owner(full)
+            return {"ok": False, "message": answers["full"]}, 200
         self._source()
         consent = _truthy(form.get("consent"))
         name = values["cPartnerName"] or values["cContactName"] or values["cEmail"] or values["cPhone"]
-        lead = self.leads.create(
+        lead = self._create(
             {
                 "cName": name[:200],
                 "cContactName": values["cContactName"],
@@ -316,11 +342,29 @@ class WebFormService:
                 "cTeam": text(row.get("web_team")),
                 "cConsent": "express" if consent else "none",
                 "dConsentDate": clock.today().isoformat() if consent else "",
-            },
-            created_by=SOURCE,
+            }
         )
         self.repo.finish(claim, "created", int(self.leads.find_unscoped(int(lead["iNo"]))["id"]))
         return {"ok": True, "message": answers["ok"]}, 201
+
+    def _create(self, values: Row) -> Row:
+        """The lead of a request; without the form's team when a rule refuses it with that team (see _warnings): the
+        visitor's fields were checked before, so the fault is in the settings."""
+        if values["cTeam"]:
+            try:
+                with self.repo.savepoint():
+                    return self.leads.create(values, created_by=SOURCE)
+            except AppError as e:
+                if e.code == "limit_reached":
+                    raise
+                logger.warning(
+                    "PowerERP: web form of company %s: team %s refused (%s/%s), lead created without it",
+                    tenant.company_id(),
+                    values["cTeam"],
+                    e.code,
+                    e.field or "",
+                )
+        return self.leads.create({**values, "cTeam": ""}, created_by=SOURCE)
 
     def _ip_hash(self, company_id: int, ip: str) -> str:
         """The sender's address kept for the limits: an HMAC-SHA256 of "company:ip" with the server's secret key (a
@@ -339,7 +383,12 @@ class WebFormService:
         """The UTM source "web" of the leads of the form (made the first time, or made active again)."""
         found = self.sources.find(SOURCE)
         if found is None:
-            self.sources.create({"cCode": SOURCE, **SOURCE_NAMES, "lActive": True})
+            try:
+                with self.repo.savepoint():
+                    self.sources.create({"cCode": SOURCE, **SOURCE_NAMES, "lActive": True})
+            except (AppError, IntegrityError):  # another visitor's first post has just made it
+                if self.sources.find(SOURCE) is None:
+                    raise
         elif not found.get("lActive"):
             self.sources.update([found["cCode"]], {**found, "lActive": True})
 

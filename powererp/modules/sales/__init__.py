@@ -4,6 +4,7 @@ discounts, V3 invoices (draft), V4 posting (the stock goes out), V5 printing FR 
 V1: /api/customers (ship-to addresses and contacts as child lists), lookups customers and customer_terms;
     customers v2 (docs/decisions/0041 section 2.2): GET /api/v1/customers/duplicates?email=&name=&exclude= (the
     possible duplicates, a warning), GET /api/v1/customers/next-code (the preview of the automatic code);
+    GET /api/v1/crm/contacts?q=&customer=&page=&size=&sort= (the screen crm.contacts, read only, decision 0046 D3);
     GET /api/company (the header of the invoices, with the GST / QST numbers of the tax codes),
     PUT /api/admin/company (administrators).
     GET /api/company/logo (the logo as a PNG, 404 without one), PUT /api/admin/company/logo ({"cLogo": data URL};
@@ -43,7 +44,7 @@ from powererp import schemas as S
 from powererp.container import Container
 from powererp.core import capabilities, pdf, tenant
 from powererp.core.errors import AppError, NotFound
-from powererp.core.http import if_match, json_payload, versioned
+from powererp.core.http import if_match, json_payload, query_args, versioned
 from powererp.core.idempotency import idempotent
 from powererp.core.record_scope import current_record_scope
 from powererp.core.security import current_username
@@ -98,6 +99,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     customer_store = CustomerStore(refs["company_currency"])
     if "usage" in c:  # the plan's limit of active contacts (decision 0040 §6; the seed's scratch app has no usage)
         refs["contacts_limit"] = lambda adding: c.get("usage").check_limit(tenant.company_id(), "contacts", adding)
+        refs["contacts_lock"] = lambda: c.get("usage").lock_limit(tenant.company_id(), "contacts")
         c.get("usage").register_counter("contacts", customer_store.active_contacts)
     customers = c.register("customers", CustomerService(customer_store, refs, c.get("references")))
     price_lists.customers_of = customers.using_price_list
@@ -122,6 +124,10 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     @bp.route("/api/v1/customers/next-code")
     def customer_next_code():
         return jsonify({"cCode": customers.next_code()})
+
+    @bp.route("/api/v1/crm/contacts")
+    def crm_contacts():
+        return jsonify(customers.contacts(query_args()))
 
     register_crud_routes(bp, "price-lists", "price_lists", price_lists, ("cCode", "cDescFR", "cDescEN"))
 
@@ -354,6 +360,8 @@ def _register_invoices(
     def sales_invoice_post(no):
         return versioned(invoices.post(no, if_match()))
 
+    c.get("sales_dashboard").register("sales", "sales.invoices", invoices.monthly_sales)
+    c.get("sales_dashboard").currency = invoices.company_currency
     lifecycle = c.get("lifecycle")
     lifecycle.add(invoices.repo, "sales_invoices", demo)
 

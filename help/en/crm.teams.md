@@ -18,11 +18,11 @@ The order of the teams in the lists (smallest first).
 
 ### Active {#crm.teams.lActive}
 
-An inactive team can no longer be chosen on a lead.
+An inactive team can no longer be chosen. The leads it already has keep it.
 
 ### Uses leads {#crm.teams.lUseLeads}
 
-Checked (the default): what comes in (web form, e-mail) is a lead, to qualify before it enters the pipeline. Unchecked: it is an opportunity in the first stage at once.
+Checked (the default): what comes in (web form, import) is a lead, to qualify before it enters the pipeline. Unchecked: it is an opportunity in the first stage at once.
 
 ### Description (French) {#crm.teams.cDescFR}
 
@@ -34,19 +34,11 @@ The name of the team in English.
 
 ### Team leader {#crm.teams.cLeader}
 
-The user name of the leader. A role whose record scope is **Team** sees the leads of the teams it leads or belongs to.
-
-### Monthly target {#crm.teams.dMonthlyTarget}
-
-The revenue aimed at per month, for the reports.
-
-### Team address {#crm.teams.cAlias}
-
-The team's part of the incoming e-mail address (the mail settings): mail sent to it creates leads of this team.
+The leader, chosen in the list of users. The leader counts as a member of the team: a role whose **Records seen** is **Team** sees the leads of the teams its user leads or belongs to, besides that user's own leads and the leads nobody owns.
 
 ### Automatic assignment {#crm.teams.lAssignEnabled}
 
-The assignment rules share the team's new leads among its members, by their capacity.
+Checked: the new leads of the team that have no salesperson go to its active members in turn, skipping the paused ones and those who reached their capacity. The assignment itself is turned on in **CRM > CRM setup**, tab **Assignment** (plans with the advanced CRM).
 
 ## Members {#crm.teams.members}
 
@@ -54,19 +46,19 @@ The salespeople of the team.
 
 ### User {#crm.teams.members.cUser}
 
-A user name of the account. Each user once.
+A user, chosen in the list. Each user once.
 
 ### Capacity {#crm.teams.members.iCapacity}
 
-How many leads the assignment rules give the member per 30 days (0: none).
+The most leads the automatic assignment gives this member in 30 days. **0: no limit.** Leads assigned by hand are not limited.
 
 ### Paused {#crm.teams.members.lPaused}
 
-Skipped by the assignment rules (vacation, full).
+The automatic assignment skips this member (vacation, full schedule). The leads they already have stay theirs.
 
 ### Active {#crm.teams.members.lActive}
 
-No longer a member, kept for the history.
+Unchecked: no longer a member. The line is kept, but the member receives no lead and no longer sees the team's leads.
 
 ## Stages {#crm.teams.crmstages}
 
@@ -86,7 +78,7 @@ The order of the columns, smallest first. Put the won stage last.
 
 ### Active {#crm.teams.crmstages.lActive}
 
-An inactive stage is no longer shown nor offered.
+An inactive stage is no longer offered. If it still holds open opportunities, its column stays on the kanban, marked *Inactive*, until they are moved to another stage: cards can leave it, none can enter it.
 
 ### Description (French) {#crm.teams.crmstages.cDescFR}
 
@@ -107,7 +99,3 @@ Entering this stage wins the opportunity (probability 100); leaving it reopens i
 ### Folded {#crm.teams.crmstages.lFold}
 
 The column is narrow on the kanban until it is opened (stages rarely used).
-
-### Requirements {#crm.teams.crmstages.cRequirements}
-
-What must be done before moving on, e.g. *Budget confirmed, decision maker met*.

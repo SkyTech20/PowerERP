@@ -5,8 +5,8 @@
 import { $, api, esc, setApiContext, setContextLostHandler, t, toast } from "./core.js";
 import { icon } from "./icons.js";
 import {
-  accountStatus, allowedCompanies, clearLookups, currentBranch, currentCompany, hasContext, isAdmin, noBranch, noPlan, platformShell,
-  setUser, user,
+  accountStatus, allowedCompanies, clearLookups, currentBranch, currentCompany, hasContext, isAdmin, letLeave, mayLeave, noBranch, noPlan,
+  platformShell, setUser, user,
 } from "./state.js";
 import { clearListState } from "./views.js";
 
@@ -43,6 +43,7 @@ export function applyContext(me) {
   syncContext();
   clearLookups();
   clearListState();
+  letLeave(); // the screen of the previous context is left in any case: asked before, or the context was taken away
   afterChange();
 }
 
@@ -99,7 +100,8 @@ function openPanel() {
   $("#ctxApply").addEventListener("click", async () => {
     const companyId = $("#ctxCompany").value, branchId = $("#ctxBranch").value, remember = $("#ctxRemember").checked;
     if (!companyId || !branchId) { toast(t("err.form"), "error"); return; }
-    $("#ctxApply").disabled = true;
+    if (!(await mayLeave())) return; // typed values that are not saved: nothing has changed yet
+    if ($("#ctxApply")) $("#ctxApply").disabled = true; // (a click in the question has closed the panel)
     try {
       const me = await askContext(companyId, branchId, remember);
       // Closed before the context changes: the screen drawn again (route() -> renderContextBar(), at once on a list)

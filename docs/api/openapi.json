@@ -151,11 +151,11 @@
   },
   {
    "name": "CRM",
-   "description": "The leads and opportunities (one record: converting a lead keeps its number, history and follow-ups), their pipeline, and the CRM lists (*CRM*; plan module `crm`). A won stage wins an opportunity; losing one needs a reason; an opportunity is won once, whatever the number of orders. Every lead route applies the caller's record scope (own / team / all of its role, decision 0039 §5): lists, the kanban and the won report hold only the leads in it, and one lead outside it answers 404 `not_found` (never 403)."
+   "description": "The leads and opportunities (one record: converting a lead keeps its number, history and follow-ups), their pipeline, and the CRM lists (*CRM*; plan module `crm`). A won stage wins an opportunity; losing one needs a reason; an opportunity is won once, whatever the number of orders. Every lead route applies the caller's record scope (own / team / all of its role, decision 0039 §5): lists, the kanban and the won report hold only the leads in it, and one lead outside it answers 404 `not_found` (never 403). A lead has a version (`iVersion`, also the `ETag` of the answers), one more on each change."
   },
   {
    "name": "Activities",
-   "description": "The follow-ups of a record (a lead today): an assignee, a due date, a reminder, and their completion kept with who and when (*CRM > Activities*). Overdue, today and planned are computed against the business day."
+   "description": "The follow-ups of a record (a lead today): an assignee, a due date, a reminder, and their completion kept with who and when (*CRM > Activities*). Overdue, today and planned are computed against the business day. A caller whose role does not see every record (record scope own / team) has the activities assigned to it and those of the leads it may see; another one answers 404. One activity also opens with the permissions of the pipeline (`crm.pipeline`)."
   },
   {
    "name": "CRM import and duplicates",
@@ -5191,7 +5191,7 @@
      "Personal data"
     ],
     "summary": "Find a person",
-    "description": "The users, former users, contacts, ship-to addresses and warehouses whose name, e-mail or phone contains `q` (2 characters at least).\n\n**Access**\n\n- Session: the administrator role only (403 `forbidden` for other roles)\n- Agent Key: allowed (a key acts as an administrator)\n- `X-API-Key`: refused: 403 `forbidden` (administrator routes)",
+    "description": "The users, former users, contacts, ship-to addresses and warehouses of the account, and the CRM leads of the current company (kind `lead`, `ref` = the lead's number), whose name, e-mail or phone contains `q` (2 characters at least). 200 leads and 200 other persons at most; `more` is true when the list was cut.\n\n**Access**\n\n- Session: the administrator role only (403 `forbidden` for other roles)\n- Agent Key: allowed (a key acts as an administrator)\n- `X-API-Key`: refused: 403 `forbidden` (administrator routes)",
     "operationId": "getPrivacySearch",
     "parameters": [
      {
@@ -5280,7 +5280,8 @@
         "former",
         "contact",
         "shipto",
-        "warehouse"
+        "warehouse",
+        "lead"
        ]
       }
      },
@@ -5416,7 +5417,8 @@
         "former",
         "contact",
         "shipto",
-        "warehouse"
+        "warehouse",
+        "lead"
        ]
       }
      },
@@ -5568,7 +5570,7 @@
      "Personal data"
     ],
     "summary": "Anonymize a person",
-    "description": "`anonymize` replaces the name, e-mail and phone of the person everywhere they appear (the documents keep their amounts). Cannot be undone. An active user must be deactivated first; one cannot anonymize oneself.\n\n**Access**\n\n- Session: the administrator role only (403 `forbidden` for other roles)\n- Agent Key: allowed (a key acts as an administrator)\n- `X-API-Key`: refused: 403 `forbidden` (administrator routes)",
+    "description": "`anonymize` empties the person's record and replaces the user name everywhere; in the audit log, the e-mail and phone unless another record still has them, and the name only with one of them or in the events of that record (the documents keep their amounts). Cannot be undone. An active user must be deactivated first; one cannot anonymize oneself. A `lead`: its prospect fields are emptied, its texts and activities cleaned (all the notes of a lead of the web form), the person's import rows emptied, also in an import not confirmed yet, and it is opted out; its figures, status, dates and consent stay, and a linked customer does not change. A row with only the same name, or its words in another order, is never changed: the file lists it (`import_rows`, `check`). The answer gives `changed` and, but for a user, `left`: `[{table, count}]`, the rows where the name, e-mail or phone can still be read, with the import rows and saved views to check.\n\n**Access**\n\n- Session: the administrator role only (403 `forbidden` for other roles)\n- Agent Key: allowed (a key acts as an administrator)\n- `X-API-Key`: refused: 403 `forbidden` (administrator routes)",
     "operationId": "postPrivacyByKindByRefByAction",
     "parameters": [
      {
@@ -5583,7 +5585,8 @@
         "former",
         "contact",
         "shipto",
-        "warehouse"
+        "warehouse",
+        "lead"
        ]
       }
      },
@@ -5999,7 +6002,7 @@
      "Personal data"
     ],
     "summary": "Apply the retention",
-    "description": "`apply` anonymizes every person listed by `GET /api/privacy/retention`.\n\n**Access**\n\n- Session: the administrator role only (403 `forbidden` for other roles)\n- Agent Key: allowed (a key acts as an administrator)\n- `X-API-Key`: refused: 403 `forbidden` (administrator routes)",
+    "description": "`apply` anonymizes every person listed by `GET /api/privacy/retention`. The answer gives `anonymized` (how many) and `left`: `[{table, count}]`, once for all of them, the rows where the name, e-mail or phone of one of them can still be read.\n\n**Access**\n\n- Session: the administrator role only (403 `forbidden` for other roles)\n- Agent Key: allowed (a key acts as an administrator)\n- `X-API-Key`: refused: 403 `forbidden` (administrator routes)",
     "operationId": "postPrivacyRetentionByAction",
     "parameters": [
      {
@@ -7154,6 +7157,168 @@
     "x-powererp-endpoint": "system.summary"
    }
   },
+  "/api/v1/dashboard/sales": {
+   "get": {
+    "tags": [
+     "System"
+    ],
+    "summary": "Sales dashboard",
+    "description": "The open pipeline, the sales and the day of the caller. Only the blocks its role and the company's plan may see are there: `pipeline` (`crm.pipeline:view`), `sales` (`sales.invoices:view`), `myDay` (`crm.activities:view`). `cCurrency`, the company's main currency, is always there. `sales`: the last 6 business months, oldest first, a month without a sale included: the posted invoices less the credit notes, before taxes, by invoice date. `myDay`: the caller's open activities, overdue or due today, the 6 oldest. The record scope of the caller applies (the sales: that of the customers); two currencies are never added.\n\n**Access**\n\n- Session: any signed-in user\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "operationId": "getV1DashboardSales",
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "cCurrency": "CAD",
+         "pipeline": {
+          "count": 1,
+          "totals": [
+           {
+            "cCurrency": "CAD",
+            "dRevenue": "45000.00",
+            "dWeighted": "18000.00"
+           }
+          ],
+          "stages": [
+           {
+            "cCode": "PROPOSAL",
+            "cDescFR": "Proposition",
+            "cDescEN": "Proposal",
+            "lWon": false,
+            "iPos": 1,
+            "lActive": true,
+            "count": 1,
+            "totals": [
+             {
+              "cCurrency": "CAD",
+              "dRevenue": "45000.00",
+              "dWeighted": "18000.00"
+             }
+            ]
+           }
+          ]
+         },
+         "sales": {
+          "months": [
+           {
+            "cMonth": "2026-07",
+            "totals": []
+           },
+           {
+            "cMonth": "2026-08",
+            "totals": [
+             {
+              "cCurrency": "CAD",
+              "dAmount": "18250.00"
+             }
+            ]
+           },
+           {
+            "cMonth": "2026-09",
+            "totals": [
+             {
+              "cCurrency": "CAD",
+              "dAmount": "22410.50"
+             }
+            ]
+           },
+           {
+            "cMonth": "2026-10",
+            "totals": []
+           },
+           {
+            "cMonth": "2026-11",
+            "totals": [
+             {
+              "cCurrency": "CAD",
+              "dAmount": "-120.00"
+             }
+            ]
+           },
+           {
+            "cMonth": "2026-12",
+            "totals": [
+             {
+              "cCurrency": "CAD",
+              "dAmount": "31975.25"
+             },
+             {
+              "cCurrency": "USD",
+              "dAmount": "4100.00"
+             }
+            ]
+           }
+          ]
+         },
+         "myDay": {
+          "overdue": 0,
+          "today": 1,
+          "items": [
+           {
+            "id": 5531,
+            "cResModel": "crm_leads",
+            "iResId": 77,
+            "cType": "CALL",
+            "cSummary": "Call back about the demo",
+            "cNote": "",
+            "cAssignedUser": "mbenali",
+            "dDeadline": "2026-12-22",
+            "dRemindAt": "2026-12-22T09:00:00-05:00",
+            "dReminded": "",
+            "cStatus": "open",
+            "cState": "today",
+            "dDone": "",
+            "cDoneBy": "",
+            "cFeedback": "",
+            "cCreatedBy": "mbenali",
+            "dCreated": "2026-12-20T15:02:11-05:00",
+            "branchId": null,
+            "record": {
+             "iNo": 1042,
+             "cName": "ERP for 3 plants",
+             "cType": "opportunity"
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": []
+     },
+     {
+      "AgentKey": []
+     },
+     {
+      "ApiKey": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "any signed-in user",
+     "agentKey": "allowed",
+     "apiKey": "allowed"
+    },
+    "x-powererp-endpoint": "system.sales_dashboard"
+   }
+  },
   "/api/lookups/{kind}": {
    "get": {
     "tags": [
@@ -7203,6 +7368,7 @@
         "projects",
         "resources",
         "roles",
+        "salespersons",
         "scrap_reasons",
         "sellable_products",
         "setup_families",
@@ -27917,6 +28083,160 @@
     "x-powererp-endpoint": "sales.customer_duplicates"
    }
   },
+  "/api/v1/crm/contacts": {
+   "get": {
+    "tags": [
+     "Customers and prices"
+    ],
+    "summary": "Contacts",
+    "description": "The contacts of the customers that are not archived, of the caller's record scope (permission `crm.contacts:view`). Read only: a contact is changed in its customer (`PUT /api/customers/<key>`). `cContact` is its name (`cName` in the customer).\n\n**Access**\n\n- Session: the permission `crm.contacts:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "operationId": "getV1CrmContacts",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "description": "The contacts whose name, title, phone, e-mail, customer code or name contains this.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "customer",
+      "in": "query",
+      "description": "The contacts of this customer (its code).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "description": "The page, from 1.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "description": "Contacts per page (25 by default, 200 at most).",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "`cContact` (default), `cTitle`, `cPhone`, `cEmail`, `cCustomer` or `cCustomerName`; `-` in front: descending.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "total": 1,
+         "page": 1,
+         "size": 25,
+         "items": [
+          {
+           "cUid": "6f1d2c3b-0e8a-4f1d-9d6f-5f0c7a522b1e",
+           "cContact": "Julie Tremblay",
+           "cTitle": "Buyer",
+           "cPhone": "418-555-0143",
+           "cMobile": "418-555-0199",
+           "cEmail": "julie@tremblay.example.com",
+           "cCustomer": "C0012",
+           "cCustomerName": "Usinage Tremblay inc.",
+           "lBilling": false
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "description": "Unprocessable Content.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        },
+        "examples": {
+         "invalid_choice/sort": {
+          "summary": "The value is not one of the allowed values",
+          "value": {
+           "error": "invalid_choice",
+           "field": "sort"
+          }
+         },
+         "invalid_value/q": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "q"
+          }
+         },
+         "invalid_value/page": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "page"
+          }
+         },
+         "invalid_value/size": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "size"
+          }
+         }
+        }
+       }
+      }
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": []
+     },
+     {
+      "AgentKey": []
+     },
+     {
+      "ApiKey": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "the permission `crm.contacts:view` (the administrator role has every permission)",
+     "agentKey": "allowed",
+     "apiKey": "allowed"
+    },
+    "x-powererp-permissions": [
+     "crm.contacts:view"
+    ],
+    "x-powererp-endpoint": "sales.crm_contacts"
+   }
+  },
   "/api/v1/customers/next-code": {
    "get": {
     "tags": [
@@ -39091,7 +39411,7 @@
      "CRM"
     ],
     "summary": "List leads and opportunities",
-    "description": "Filtered and paged in the database (header `X-Total-Count`), without the follow-up, within the caller's record scope. Each row has `score` and `iDuplicates` (its open possible duplicates; 0 without the plan feature `crm.advanced`).\n\n**Access**\n\n- Session: the permission `crm.pipeline:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "Filtered and paged in the database (header `X-Total-Count`), within the caller's record scope. Each row has `nextActivity` (its earliest open activity, or null), `score` and `iDuplicates` (its open possible duplicates; 0 without the plan feature `crm.advanced`).\n\n**Access**\n\n- Session: the permission `crm.pipeline:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "getV1CrmLeads",
     "parameters": [
      {
@@ -39207,6 +39527,7 @@
          "items": [
           {
            "iNo": 1042,
+           "iVersion": 4,
            "cType": "opportunity",
            "cName": "ERP for 3 plants",
            "cStatus": "open",
@@ -39239,6 +39560,7 @@
            "nextActivity": {
             "id": 5531,
             "cType": "CALL",
+            "cSummary": "Call back about the demo",
             "dDeadline": "2026-12-22",
             "cState": "today"
            },
@@ -39488,6 +39810,7 @@
         },
         "example": {
          "iNo": 1042,
+         "iVersion": 4,
          "cType": "opportunity",
          "cName": "ERP for 3 plants",
          "cStatus": "open",
@@ -39520,6 +39843,7 @@
          "nextActivity": {
           "id": 5531,
           "cType": "CALL",
+          "cSummary": "Call back about the demo",
           "dDeadline": "2026-12-22",
           "cState": "today"
          }
@@ -39735,6 +40059,27 @@
            "field": "dExpectedClose"
           }
          },
+         "required/cStage": {
+          "summary": "A required field (or query parameter) is empty",
+          "value": {
+           "error": "required",
+           "field": "cStage"
+          }
+         },
+         "out_of_range/cName": {
+          "summary": "Out of the allowed range (a percentage over 100...)",
+          "value": {
+           "error": "out_of_range",
+           "field": "cName"
+          }
+         },
+         "out_of_range/cNotes": {
+          "summary": "Out of the allowed range (a percentage over 100...)",
+          "value": {
+           "error": "out_of_range",
+           "field": "cNotes"
+          }
+         },
          "invalid_value/Idempotency-Key": {
           "summary": "The value does not have the expected form (a code with characters not allowed...)",
           "value": {
@@ -39812,6 +40157,7 @@
         },
         "example": {
          "iNo": 1042,
+         "iVersion": 4,
          "cType": "opportunity",
          "cName": "ERP for 3 plants",
          "cStatus": "open",
@@ -39844,6 +40190,7 @@
          "nextActivity": {
           "id": 5531,
           "cType": "CALL",
+          "cSummary": "Call back about the demo",
           "dDeadline": "2026-12-22",
           "cState": "today"
          }
@@ -39908,7 +40255,7 @@
      "CRM"
     ],
     "summary": "Update a lead",
-    "description": "Changes the fields sent of an open lead (won or lost: restore it first). `cType` changes only by converting. The changes of the stage, team, salesperson, customer, expected revenue, probability and expected close are written on its history.\n\n**Access**\n\n- Session: the permission `crm.pipeline:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "Changes the fields sent of an open lead (won or lost: restore it first). `cType` changes only by converting. Send the `iVersion` you read (body, or the header `If-Match`): when the lead has changed since, nothing is saved (409 `stale_version`, `detail` its version). A team, salesperson or other reference is checked only when it changes (one deactivated since can stay); the customer must be one the caller may see. The changes of the stage, team, salesperson, customer, expected revenue, probability and expected close are written on its history.\n\n**Access**\n\n- Session: the permission `crm.pipeline:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "putV1CrmLeadsByNo",
     "parameters": [
      {
@@ -39919,6 +40266,15 @@
       "schema": {
        "type": "integer"
       }
+     },
+     {
+      "name": "If-Match",
+      "in": "header",
+      "description": "The version the change was made from: the `ETag` of the read (`\"3\"`), or `iVersion` in the body. Another version is stored: 409 `stale_version` (read it again). Not sent: not checked.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "\"3\""
      }
     ],
     "requestBody": {
@@ -40049,6 +40405,10 @@
             }
            }
           }
+         },
+         "iVersion": {
+          "type": "integer",
+          "description": "The version read: 409 `stale_version` when it changed since."
          }
         },
         "required": [
@@ -40068,6 +40428,7 @@
         },
         "example": {
          "iNo": 1042,
+         "iVersion": 4,
          "cType": "opportunity",
          "cName": "ERP for 3 plants",
          "cStatus": "open",
@@ -40100,6 +40461,7 @@
          "nextActivity": {
           "id": 5531,
           "cType": "CALL",
+          "cSummary": "Call back about the demo",
           "dDeadline": "2026-12-22",
           "cState": "today"
          }
@@ -40190,6 +40552,13 @@
           "value": {
            "error": "invalid_status",
            "field": "cStatus"
+          }
+         },
+         "stale_version/iVersion": {
+          "summary": "The document was changed since the version sent (`If-Match` or `iVersion`; decision 0041): `detail` is its current version",
+          "value": {
+           "error": "stale_version",
+           "field": "iVersion"
           }
          }
         }
@@ -40324,6 +40693,34 @@
           "value": {
            "error": "invalid_date",
            "field": "dExpectedClose"
+          }
+         },
+         "required/cStage": {
+          "summary": "A required field (or query parameter) is empty",
+          "value": {
+           "error": "required",
+           "field": "cStage"
+          }
+         },
+         "out_of_range/cName": {
+          "summary": "Out of the allowed range (a percentage over 100...)",
+          "value": {
+           "error": "out_of_range",
+           "field": "cName"
+          }
+         },
+         "out_of_range/cNotes": {
+          "summary": "Out of the allowed range (a percentage over 100...)",
+          "value": {
+           "error": "out_of_range",
+           "field": "cNotes"
+          }
+         },
+         "invalid_value/iVersion": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "iVersion"
           }
          }
         }
@@ -40516,6 +40913,7 @@
         },
         "example": {
          "iNo": 1042,
+         "iVersion": 4,
          "cType": "opportunity",
          "cName": "ERP for 3 plants",
          "cStatus": "open",
@@ -40548,6 +40946,7 @@
          "nextActivity": {
           "id": 5531,
           "cType": "CALL",
+          "cSummary": "Call back about the demo",
           "dDeadline": "2026-12-22",
           "cState": "today"
          }
@@ -40737,7 +41136,7 @@
      "CRM"
     ],
     "summary": "Qualify a lead",
-    "description": "The lead becomes an opportunity (same number, history and activities), in the stage sent or the first stage of its team.\n\n**Access**\n\n- Session: the permission `crm.pipeline:convert` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "The lead becomes an opportunity (same number, history and activities), in the stage sent or the first stage of its team. `action`: `link` to the existing customer `cCustomer`; `create` the customer from the prospect (name, address, e-mail, phone, language, currency, salesperson, team, and one primary contact when the lead has a contact name), which also needs `sales.customers:create`; `none`. Without it: `link` when `cCustomer` is sent, else `none`. Any refusal leaves nothing written.\n\n**Access**\n\n- Session: the permission `crm.pipeline:convert` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "postV1CrmLeadsByNoConvert",
     "parameters": [
      {
@@ -40766,6 +41165,14 @@
        "schema": {
         "type": "object",
         "properties": {
+         "action": {
+          "type": "string",
+          "enum": [
+           "create",
+           "link",
+           "none"
+          ]
+         },
          "cTeam": {
           "type": "string"
          },
@@ -40773,12 +41180,22 @@
           "type": "string"
          },
          "cCustomer": {
-          "type": "string"
+          "type": "string",
+          "description": "The customer to link."
+         },
+         "cPartnerName": {
+          "type": "string",
+          "description": "create: the customer's name (the lead's when absent)."
          },
          "cStage": {
           "type": "string"
          }
         }
+       },
+       "example": {
+        "action": "create",
+        "cTeam": "DIRECT",
+        "cSalesperson": "mbenali"
        }
       }
      }
@@ -40793,6 +41210,7 @@
         },
         "example": {
          "iNo": 1042,
+         "iVersion": 4,
          "cType": "opportunity",
          "cName": "ERP for 3 plants",
          "cStatus": "open",
@@ -40825,6 +41243,7 @@
          "nextActivity": {
           "id": 5531,
           "cType": "CALL",
+          "cSummary": "Call back about the demo",
           "dDeadline": "2026-12-22",
           "cState": "today"
          }
@@ -40861,6 +41280,13 @@
          "$ref": "#/components/schemas/Error"
         },
         "examples": {
+         "forbidden/action": {
+          "summary": "The caller may not call this route: the role lacks the permission, the route is for administrators (refused to `ERP_API_KEY`), or for a signed-in administrator only (refused to an Agent Key and to `ERP_API_KEY`)",
+          "value": {
+           "error": "forbidden",
+           "field": "action"
+          }
+         },
          "forbidden/cStage": {
           "summary": "The caller may not call this route: the role lacks the permission, the route is for administrators (refused to `ERP_API_KEY`), or for a signed-in administrator only (refused to an Agent Key and to `ERP_API_KEY`)",
           "value": {
@@ -40910,6 +41336,20 @@
          "$ref": "#/components/schemas/Error"
         },
         "examples": {
+         "invalid_status/cCustomer": {
+          "summary": "The document's status does not allow this action",
+          "value": {
+           "error": "invalid_status",
+           "field": "cCustomer"
+          }
+         },
+         "limit_reached/contacts": {
+          "summary": "A limit of the account's plans is reached (`field` = the limit: max_companies, max_branches, max_users, max_agent_keys..., or of the company's plan (decision 0040): seats, warehouses, contacts, branches, companies; `detail` = `{\"limit\": 3, \"used\": 3}`): creating or reactivating one more is refused, what exists stays usable",
+          "value": {
+           "error": "limit_reached",
+           "field": "contacts"
+          }
+         },
          "invalid_status/cType": {
           "summary": "The document's status does not allow this action",
           "value": {
@@ -40939,6 +41379,41 @@
          "$ref": "#/components/schemas/Error"
         },
         "examples": {
+         "invalid_choice/action": {
+          "summary": "The value is not one of the allowed values",
+          "value": {
+           "error": "invalid_choice",
+           "field": "action"
+          }
+         },
+         "required/cCustomer": {
+          "summary": "A required field (or query parameter) is empty",
+          "value": {
+           "error": "required",
+           "field": "cCustomer"
+          }
+         },
+         "required/cPartnerName": {
+          "summary": "A required field (or query parameter) is empty",
+          "value": {
+           "error": "required",
+           "field": "cPartnerName"
+          }
+         },
+         "required/cStage": {
+          "summary": "A required field (or query parameter) is empty",
+          "value": {
+           "error": "required",
+           "field": "cStage"
+          }
+         },
+         "invalid_email/cEmail": {
+          "summary": "Not an e-mail address",
+          "value": {
+           "error": "invalid_email",
+           "field": "cEmail"
+          }
+         },
          "unknown_ref/cTeam": {
           "summary": "The value names a record that does not exist (a supplier, a product, a step...)",
           "value": {
@@ -41053,6 +41528,7 @@
         },
         "example": {
          "iNo": 1042,
+         "iVersion": 4,
          "cType": "opportunity",
          "cName": "ERP for 3 plants",
          "cStatus": "open",
@@ -41085,6 +41561,7 @@
          "nextActivity": {
           "id": 5531,
           "cType": "CALL",
+          "cSummary": "Call back about the demo",
           "dDeadline": "2026-12-22",
           "cState": "today"
          }
@@ -41258,6 +41735,7 @@
         },
         "example": {
          "iNo": 1042,
+         "iVersion": 4,
          "cType": "opportunity",
          "cName": "ERP for 3 plants",
          "cStatus": "open",
@@ -41290,6 +41768,7 @@
          "nextActivity": {
           "id": 5531,
           "cType": "CALL",
+          "cSummary": "Call back about the demo",
           "dDeadline": "2026-12-22",
           "cState": "today"
          }
@@ -41476,6 +41955,7 @@
         },
         "example": {
          "iNo": 1042,
+         "iVersion": 4,
          "cType": "opportunity",
          "cName": "ERP for 3 plants",
          "cStatus": "open",
@@ -41508,6 +41988,7 @@
          "nextActivity": {
           "id": 5531,
           "cType": "CALL",
+          "cSummary": "Call back about the demo",
           "dDeadline": "2026-12-22",
           "cState": "today"
          }
@@ -41933,6 +42414,13 @@
            "field": "cBody"
           }
          },
+         "out_of_range/cBody": {
+          "summary": "Out of the allowed range (a percentage over 100...)",
+          "value": {
+           "error": "out_of_range",
+           "field": "cBody"
+          }
+         },
          "invalid_value/Idempotency-Key": {
           "summary": "The value does not have the expected form (a code with characters not allowed...)",
           "value": {
@@ -42353,7 +42841,7 @@
      "CRM"
     ],
     "summary": "Pipeline (kanban)",
-    "description": "The stages of a team (all when no team) with their open opportunities as light cards, the count and the expected and weighted revenue per currency of each stage (the caller's record scope). A card has `score` and `iDuplicates`.\n\n**Access**\n\n- Session: the permission `crm.pipeline:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "The stages of a team (all when no team) with their open opportunities as light cards, the count and the expected and weighted revenue per currency of each stage (the caller's record scope). A card has `score` and `iDuplicates`. Every open opportunity is in one column: an inactive stage that still has some comes with `lActive` false, and a last column with an empty `cCode` holds those without a usable stage (only when there are some); neither takes a card. The totals have the decimals of their currency. `iPos`: as in the funnel. `nextActivity`: the earliest open activity of the lead, whoever it is assigned to (`cState`: `overdue`, `today` or `planned`), null without one.\n\n**Access**\n\n- Session: the permission `crm.pipeline:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "getV1CrmPipeline",
     "parameters": [
      {
@@ -42380,6 +42868,55 @@
        "application/json": {
         "schema": {
          "type": "object"
+        },
+        "example": {
+         "team": "",
+         "salesperson": "",
+         "stages": [
+          {
+           "cCode": "PROPOSAL",
+           "cDescFR": "Proposition",
+           "cDescEN": "Proposal",
+           "lWon": false,
+           "iPos": 1,
+           "lActive": true,
+           "count": 1,
+           "totals": [
+            {
+             "cCurrency": "CAD",
+             "dRevenue": "45000.00",
+             "dWeighted": "18000.00"
+            }
+           ],
+           "lFold": false,
+           "cards": [
+            {
+             "iNo": 1042,
+             "cName": "ERP for 3 plants",
+             "cPartnerName": "Usinage Tremblay inc.",
+             "cCustomer": "C0012",
+             "cSalesperson": "mbenali",
+             "cPriority": "2",
+             "iColor": 0,
+             "cStage": "PROPOSAL",
+             "dExpectedRevenue": "45000.00",
+             "cCurrency": "CAD",
+             "dProbability": "40",
+             "dExpectedClose": "2027-02-15",
+             "tags": [],
+             "score": 60,
+             "iDuplicates": 0,
+             "nextActivity": {
+              "id": 5531,
+              "cType": "CALL",
+              "cSummary": "Call back about the demo",
+              "dDeadline": "2026-12-22",
+              "cState": "today"
+             }
+            }
+           ]
+          }
+         ]
         }
        }
       }
@@ -42417,6 +42954,98 @@
      "crm.pipeline:view"
     ],
     "x-powererp-endpoint": "crm.crm_pipeline"
+   }
+  },
+  "/api/v1/crm/reports/funnel": {
+   "get": {
+    "tags": [
+     "CRM"
+    ],
+    "summary": "Funnel",
+    "description": "The open opportunities per stage: count, expected and weighted revenue per currency, with the columns of the kanban, in the same order (an inactive stage that still has some, and a last one with an empty `cCode`, included). `iPos`: the position (from 0) of the stage among all the stages of the company, inactive ones and other teams' included, whatever the filter; the number of stages for the one with an empty `cCode`. The caller's record scope. Feature `crm.advanced`.\n\n**Access**\n\n- Session: the permission `crm.report:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "operationId": "getV1CrmReportsFunnel",
+    "parameters": [
+     {
+      "name": "team",
+      "in": "query",
+      "description": "A sales team.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "salesperson",
+      "in": "query",
+      "description": "A user name.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        },
+        "example": {
+         "stages": [
+          {
+           "cCode": "PROPOSAL",
+           "cDescFR": "Proposition",
+           "cDescEN": "Proposal",
+           "lWon": false,
+           "iPos": 1,
+           "lActive": true,
+           "count": 1,
+           "totals": [
+            {
+             "cCurrency": "CAD",
+             "dRevenue": "45000.00",
+             "dWeighted": "18000.00"
+            }
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/UnauthorizedOrInvalidKey"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/RateLimitedOrTooManyAttempts"
+     },
+     "500": {
+      "$ref": "#/components/responses/ServerError"
+     }
+    },
+    "security": [
+     {
+      "Session": []
+     },
+     {
+      "AgentKey": []
+     },
+     {
+      "ApiKey": []
+     }
+    ],
+    "x-powererp-access": {
+     "session": "the permission `crm.report:view` (the administrator role has every permission)",
+     "agentKey": "allowed",
+     "apiKey": "allowed"
+    },
+    "x-powererp-permissions": [
+     "crm.report:view"
+    ],
+    "x-powererp-endpoint": "crm.crm_funnel_report"
    }
   },
   "/api/v1/crm/reports/won": {
@@ -46374,13 +47003,13 @@
      "Activities"
     ],
     "summary": "List activities",
-    "description": "The caller's open activities by default, due first, with the caller's counts (`counts`: overdue, today, planned).\n\n**Access**\n\n- Session: the permission `crm.activities:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "The caller's open activities by default, due first, with the caller's own counts, whatever the filter (`counts`: overdue, today, planned).\n\n**Access**\n\n- Session: the permission `crm.activities:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "getV1Activities",
     "parameters": [
      {
       "name": "user",
       "in": "query",
-      "description": "A user name; * = everyone's (default: the caller's).",
+      "description": "A user name; * = everyone's the caller may see (default: the caller's).",
       "schema": {
        "type": "string"
       }
@@ -46689,7 +47318,7 @@
      "Activities"
     ],
     "summary": "Read an activity",
-    "description": "\n\n**Access**\n\n- Session: the permission `crm.activities:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "\n\n**Access**\n\n- Session: one of the permissions `crm.activities:view`, `crm.pipeline:view` (the administrator role has all)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "getV1ActivitiesByActivityId",
     "parameters": [
      {
@@ -46781,12 +47410,13 @@
      }
     ],
     "x-powererp-access": {
-     "session": "the permission `crm.activities:view` (the administrator role has every permission)",
+     "session": "one of the permissions `crm.activities:view`, `crm.pipeline:view` (the administrator role has all)",
      "agentKey": "allowed",
      "apiKey": "allowed"
     },
     "x-powererp-permissions": [
-     "crm.activities:view"
+     "crm.activities:view",
+     "crm.pipeline:view"
     ],
     "x-powererp-endpoint": "records.activity_item"
    },
@@ -46795,7 +47425,7 @@
      "Activities"
     ],
     "summary": "Update an activity",
-    "description": "Changes the fields sent of an open activity. A new due date, reminder or assignee sends the reminder again.\n\n**Access**\n\n- Session: the permission `crm.activities:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "Changes the fields sent of an open activity. A new due date, reminder or assignee sends the reminder again.\n\n**Access**\n\n- Session: one of the permissions `crm.activities:edit`, `crm.pipeline:edit` (the administrator role has all)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "putV1ActivitiesByActivityId",
     "parameters": [
      {
@@ -47012,12 +47642,13 @@
      }
     ],
     "x-powererp-access": {
-     "session": "the permission `crm.activities:edit` (the administrator role has every permission)",
+     "session": "one of the permissions `crm.activities:edit`, `crm.pipeline:edit` (the administrator role has all)",
      "agentKey": "allowed",
      "apiKey": "allowed"
     },
     "x-powererp-permissions": [
-     "crm.activities:edit"
+     "crm.activities:edit",
+     "crm.pipeline:edit"
     ],
     "x-powererp-endpoint": "records.activity_item"
    },
@@ -47026,7 +47657,7 @@
      "Activities"
     ],
     "summary": "Delete an activity",
-    "description": "An open activity only: a done or cancelled one is history.\n\n**Access**\n\n- Session: the permission `crm.activities:delete` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "An open activity only: a done or cancelled one is history.\n\n**Access**\n\n- Session: one of the permissions `crm.activities:delete`, `crm.pipeline:delete` (the administrator role has all)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "deleteV1ActivitiesByActivityId",
     "parameters": [
      {
@@ -47113,12 +47744,13 @@
      }
     ],
     "x-powererp-access": {
-     "session": "the permission `crm.activities:delete` (the administrator role has every permission)",
+     "session": "one of the permissions `crm.activities:delete`, `crm.pipeline:delete` (the administrator role has all)",
      "agentKey": "allowed",
      "apiKey": "allowed"
     },
     "x-powererp-permissions": [
-     "crm.activities:delete"
+     "crm.activities:delete",
+     "crm.pipeline:delete"
     ],
     "x-powererp-endpoint": "records.activity_item"
    }
@@ -47129,7 +47761,7 @@
      "Activities"
     ],
     "summary": "Mark done",
-    "description": "Kept with who and when and the feedback, written on its record's history; the type's next activity is planned (`next`).\n\n**Access**\n\n- Session: the permission `crm.activities:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "Kept with who and when and the feedback, written on its record's history; the type's next activity is planned (`next`), for its default user, else the same assignee, else the caller.\n\n**Access**\n\n- Session: one of the permissions `crm.activities:edit`, `crm.pipeline:edit` (the administrator role has all)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "postV1ActivitiesByActivityIdDone",
     "parameters": [
      {
@@ -47322,12 +47954,13 @@
      }
     ],
     "x-powererp-access": {
-     "session": "the permission `crm.activities:edit` (the administrator role has every permission)",
+     "session": "one of the permissions `crm.activities:edit`, `crm.pipeline:edit` (the administrator role has all)",
      "agentKey": "allowed",
      "apiKey": "allowed"
     },
     "x-powererp-permissions": [
-     "crm.activities:edit"
+     "crm.activities:edit",
+     "crm.pipeline:edit"
     ],
     "x-powererp-endpoint": "records.activity_done"
    }
@@ -47338,7 +47971,7 @@
      "Activities"
     ],
     "summary": "Cancel an activity",
-    "description": "Kept, with who and when.\n\n**Access**\n\n- Session: the permission `crm.activities:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "Kept, with who and when.\n\n**Access**\n\n- Session: one of the permissions `crm.activities:edit`, `crm.pipeline:edit` (the administrator role has all)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "postV1ActivitiesByActivityIdCancel",
     "parameters": [
      {
@@ -47492,12 +48125,13 @@
      }
     ],
     "x-powererp-access": {
-     "session": "the permission `crm.activities:edit` (the administrator role has every permission)",
+     "session": "one of the permissions `crm.activities:edit`, `crm.pipeline:edit` (the administrator role has all)",
      "agentKey": "allowed",
      "apiKey": "allowed"
     },
     "x-powererp-permissions": [
-     "crm.activities:edit"
+     "crm.activities:edit",
+     "crm.pipeline:edit"
     ],
     "x-powererp-endpoint": "records.activity_cancel"
    }
@@ -48068,7 +48702,7 @@
      "CRM import and duplicates"
     ],
     "summary": "List the imports",
-    "description": "The last 20 imports of the company, newest first (without their rows).\n\n**Access**\n\n- Session: the permission `crm.import:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "The last 20 imports of the company, newest first (without their rows). A user whose record scope is not `all` sees, changes and confirms only its own imports: 404 for the others.\n\n**Access**\n\n- Session: the permission `crm.import:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "getV1Imports",
     "responses": {
      "200": {
@@ -48165,7 +48799,7 @@
      "CRM import and duplicates"
     ],
     "summary": "Upload a file to import",
-    "description": "multipart/form-data (`kind`, `file`) or JSON (`kind`, `cFileName`, `cContent`: the file in base64 or a data URL). CSV (`;`, `,` or tab; UTF-8 or Windows-1252) or Excel (.xlsx, the first sheet), the first row naming the columns; 5 MB and 10,000 rows at most. The columns are mapped from their names (English and French) and every row is planned: create, update (same external ID, or the same customer code), flag (looks like an existing record) or error. Nothing is written to the records before the confirm.\n\n**Access**\n\n- Session: the permission `crm.import:create` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "multipart/form-data (`kind`, `file`) or JSON (`kind`, `cFileName`, `cContent`: the file in base64 or a data URL). CSV (`;`, `,` or tab; UTF-8 or Windows-1252) or Excel (.xlsx, the first sheet), the first row naming the columns; 5 MB and 10,000 rows at most. The columns are mapped from their names (English and French) and every row is planned: create, update (same external ID, or the same customer code), flag (looks like an existing record) or error; a record outside the caller's record scope is an error `not_found`, or a flag without its code. Nothing is written to the records before the confirm.\n\n**Access**\n\n- Session: the permission `crm.import:create` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "postV1Imports",
     "parameters": [
      {
@@ -49315,7 +49949,7 @@
      "CRM import and duplicates"
     ],
     "summary": "List the possible duplicates of a lead",
-    "description": "The open pairs of the lead, as the other lead of each (best first), for the lead form. Only the leads of the caller's branches. Permission crm.pipeline:view, feature crm.advanced.\n\n**Access**\n\n- Session: the permission `crm.pipeline:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "The open pairs of the lead, as the other lead of each (best first), for the lead form. Only the leads of the caller's branches and record scope. Permission crm.pipeline:view, feature crm.advanced.\n\n**Access**\n\n- Session: the permission `crm.pipeline:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "getV1CrmLeadsByNoDuplicates",
     "parameters": [
      {
@@ -49411,7 +50045,7 @@
      "CRM import and duplicates"
     ],
     "summary": "Look for duplicates among the customers",
-    "description": "Compares the active customers (normalized name, e-mail, phone, NEQ / business number) and flags the new pairs; a dismissed pair is not flagged again. Nothing is merged.\n\n**Access**\n\n- Session: the permission `crm.duplicates:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "Compares the active customers (normalized name, e-mail, phone, NEQ / business number) and flags the new pairs; a dismissed pair is not flagged again. Nothing is merged. The answer counts only the pairs whose two customers are in the caller's record scope.\n\n**Access**\n\n- Session: the permission `crm.duplicates:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "postV1CrmDuplicatesScan",
     "parameters": [
      {
@@ -49697,7 +50331,7 @@
      "CRM import and duplicates"
     ],
     "summary": "Preview a merge of customers",
-    "description": "Field by field, the value of each customer and the one kept by default (the master's, else the first one filled), what moves to the master (contacts, ship-to addresses, leads, activities, messages, draft invoices) and what stays (issued invoices), and the versions to send back.\n\n**Access**\n\n- Session: the permission `crm.duplicates:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "Field by field, the value of each customer and the one kept by default (the master's, else the first one filled), what moves to the master (contacts, ship-to addresses, leads, activities, messages, open quotes (draft, pending, approved: they keep their prices and place of delivery, their taxes are calculated again for the master, and an approved one whose amounts change is a draft again), draft invoices) and what stays (issued invoices, quotes already sent), and the versions to send back.\n\n**Access**\n\n- Session: the permission `crm.duplicates:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "getV1CustomersByCodeMergePreview",
     "parameters": [
      {
@@ -49758,6 +50392,7 @@
           "leads": 1,
           "activities": 3,
           "messages": 4,
+          "openQuotes": 1,
           "draftInvoices": 1
          },
          "stays": {
@@ -51776,7 +52411,7 @@
      "CRM automation"
     ],
     "summary": "Assignment rules",
-    "description": "The rules in their order; the first that matches a new unassigned lead decides (territory: its province; source: its UTM source). No rule matched: its team, else the default team. A team shares its leads by round robin among its active, not paused members (alphabetical, fair when leads arrive at the same time), within their capacity of leads per 30 days (0 = no cap), when the team has `lAssignEnabled`.\n\n**Access**\n\n- Session: the permission `crm.setup:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "The rules in their order; the first that matches a new unassigned lead decides (territory: its province; source: its UTM source). No rule matched: its team, else the default team. A team shares its leads by round robin among its active, not paused members with an active account (alphabetical, fair when leads arrive at the same time), within their capacity of leads per 30 days (0 = no cap), when the team has `lAssignEnabled`. `warnings`: the teams and users of the settings that are no longer active, `[{error, field, detail}]` with `unknown_ref` and `cDefaultTeam`, `cTeam` or `cUser`; they take no lead.\n\n**Access**\n\n- Session: the permission `crm.setup:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "getV1CrmSettingsAssignment",
     "responses": {
      "200": {
@@ -51802,6 +52437,13 @@
            "cValue": "web",
            "cTeam": "",
            "cUser": "julie"
+          }
+         ],
+         "warnings": [
+          {
+           "error": "unknown_ref",
+           "field": "cUser",
+           "detail": "julie"
           }
          ]
         }
@@ -51847,7 +52489,7 @@
      "CRM automation"
     ],
     "summary": "Save the assignment rules",
-    "description": "Checked and kept; they apply to the leads created from now on (and to *Assign now*).\n\n**Access**\n\n- Session: the permission `crm.setup:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "Checked and kept; they apply to the leads created from now on (and to *Assign now*). A team or a user is checked active when it changes: one that is inactive since does not block the save, it is in `warnings`.\n\n**Access**\n\n- Session: the permission `crm.setup:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "putV1CrmSettingsAssignment",
     "requestBody": {
      "required": true,
@@ -51947,6 +52589,13 @@
            "cValue": "web",
            "cTeam": "",
            "cUser": "julie"
+          }
+         ],
+         "warnings": [
+          {
+           "error": "unknown_ref",
+           "field": "cUser",
+           "detail": "julie"
           }
          ]
         }
@@ -52084,7 +52733,7 @@
      "CRM automation"
     ],
     "summary": "Assign now",
-    "description": "The open, active, unassigned leads (oldest first, 500 at most; one team or all) go through the rules: `assigned`, and `left` (no member could take them).\n\n**Access**\n\n- Session: the permission `crm.setup:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "The open, active, unassigned leads of the caller's branches (oldest first; one team or all) go through the rules: `assigned` (100 at most, among 500 read), `left` (no member could take them) and `failed` (refused by a rule: the others go on). `iNext` is 0 when every lead was read, else the `after` of the next call.\n\n**Access**\n\n- Session: the permission `crm.setup:edit` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "postV1CrmAssign",
     "parameters": [
      {
@@ -52107,6 +52756,10 @@
          "team": {
           "type": "string",
           "description": "A team (empty: every lead)."
+         },
+         "after": {
+          "type": "integer",
+          "description": "The `iNext` of the last call."
          }
         }
        },
@@ -52126,7 +52779,9 @@
         },
         "example": {
          "assigned": 12,
-         "left": 1
+         "left": 1,
+         "failed": 0,
+         "iNext": 0
         }
        }
       }
@@ -52192,6 +52847,13 @@
          "$ref": "#/components/schemas/Error"
         },
         "examples": {
+         "invalid_value/after": {
+          "summary": "The value does not have the expected form (a code with characters not allowed...)",
+          "value": {
+           "error": "invalid_value",
+           "field": "after"
+          }
+         },
          "invalid_value/Idempotency-Key": {
           "summary": "The value does not have the expected form (a code with characters not allowed...)",
           "value": {
@@ -52908,7 +53570,7 @@
      "CRM automation"
     ],
     "summary": "Web form",
-    "description": "The public form of the company: on / off, the team of its leads, the consent texts (FR / EN; a default text when empty), the rate per hour, its token and address, the HTML snippet to paste on the site (FR / EN), and the requests refused in the last 30 days because the plan's contacts were full.\n\n**Access**\n\n- Session: the permission `crm.setup:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
+    "description": "The public form of the company: on / off, the team of its leads, the consent texts (FR / EN; a default text when empty), the rate per hour, its token and address, the HTML snippet to paste on the site (FR / EN), and the requests refused in the last 30 days because the plan's contacts were full. `warnings`: what is wrong with the settings, `[{error, field, detail}]`: `unknown_ref` / `cTeam` (the team was deactivated) or `required` / `cStage` (the team has no open stage). The form still takes the requests, without the team.\n\n**Access**\n\n- Session: the permission `crm.setup:view` (the administrator role has every permission)\n- Agent Key: allowed\n- `X-API-Key`: allowed",
     "operationId": "getV1CrmSettingsWebForm",
     "responses": {
      "200": {
@@ -52931,6 +53593,7 @@
           "count": 0,
           "dLast": ""
          },
+         "warnings": [],
          "snippetFR": "<form class=\"powererp-lead\" data-endpoint=\"https://erp.example.ca/api/v1/public/crm/web-leads\" ...",
          "snippetEN": "<form class=\"powererp-lead\" data-endpoint=\"https://erp.example.ca/api/v1/public/crm/web-leads\" ..."
         }
@@ -53035,6 +53698,7 @@
           "count": 0,
           "dLast": ""
          },
+         "warnings": [],
          "snippetFR": "<form class=\"powererp-lead\" data-endpoint=\"https://erp.example.ca/api/v1/public/crm/web-leads\" ...",
          "snippetEN": "<form class=\"powererp-lead\" data-endpoint=\"https://erp.example.ca/api/v1/public/crm/web-leads\" ..."
         }
@@ -53174,6 +53838,7 @@
           "count": 0,
           "dLast": ""
          },
+         "warnings": [],
          "snippetFR": "<form class=\"powererp-lead\" data-endpoint=\"https://erp.example.ca/api/v1/public/crm/web-leads\" ...",
          "snippetEN": "<form class=\"powererp-lead\" data-endpoint=\"https://erp.example.ca/api/v1/public/crm/web-leads\" ..."
         }

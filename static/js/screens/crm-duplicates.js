@@ -9,11 +9,11 @@ import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { bindPager, pagerHtml } from "../pager.js";
 import { can, navGuard } from "../state.js";
-import { pageHead } from "../views.js";
-import { LEAD_ROUTE, crmErrorText, tOr } from "./crm-common.js";
+import { keptState, pageHead } from "../views.js";
+import { LEAD_ROUTE, crmErrorText, redraw, tOr } from "./crm-common.js";
 
 export const DUPLICATES = "crm.duplicates";
-export const dupFilters = { kind: "customer", status: "open", page: 1, size: 25 };
+export const dupFilters = keptState(() => ({ kind: "customer", status: "open", page: 1, size: 25 }));
 export const pairQuery = (f = dupFilters) => `kind=${enc(f.kind)}&status=${enc(f.status)}&page=${f.page}&size=${f.size}`;
 
 // The reasons of a pair as text (name, e-mail, phone, business number)
@@ -94,7 +94,7 @@ export function crmDuplicatesView() {
     mergeHtml() {
       const p = merging;
       if (!preview) {
-        return `<div class="card" id="dupMerge">${mergeError ? `<div class="card-body"><div class="alert error" role="alert">${esc(crmErrorText(mergeError))}</div></div>
+        return `<div class="card" id="dupMerge" tabindex="-1">${mergeError ? `<div class="card-body"><div class="alert error" role="alert">${esc(crmErrorText(mergeError))}</div></div>
           <div class="card-actions"><span class="card-actions-gap"></span><button type="button" class="btn" id="dupCancel">${esc(t("common.cancel"))}</button></div>` : `<div class="card-body"><p>${esc(t("common.loading"))}</p></div>`}</div>`;
       }
       const master = preview.master.cCode;
@@ -110,7 +110,7 @@ export function crmDuplicatesView() {
           <td data-label="${esc(master)}">${radio(x, master, x.master)}</td>${preview.others.map((o) => `<td data-label="${esc(o.cCode)}">${radio(x, o.cCode, x.values[o.cCode])}</td>`).join("")}</tr>`).join("")}
         </tbody></table></div>` : `<p class="help">${esc(t("crm.dup.sameValues"))}</p>`;
       const moves = movesText(preview.moves);
-      return `<div class="card" id="dupMerge"><div class="card-head"><h2>${esc(t("crm.dup.mergeTitle"))}</h2></div><div class="card-body">
+      return `<div class="card" id="dupMerge" tabindex="-1"><div class="card-head"><h2>${esc(t("crm.dup.mergeTitle"))}</h2></div><div class="card-body">
         <div class="form-grid">${masterPick}</div>
         <h3>${esc(t("crm.dup.fields"))}</h3>${table}
         <p>${esc(moves ? t("crm.dup.movesTo", { m: moves, c: master }) : t("crm.dup.nothingMoves"))}</p>
@@ -122,7 +122,7 @@ export function crmDuplicatesView() {
     },
     async openMerge(pair, masterCode) {
       merging = pair; preview = null; mergeError = null; choices = {};
-      this.render();
+      redraw(() => this.render(), { or: "#dupMerge" });
       const other = masterCode === pair.a.cCode ? pair.b.cCode : pair.a.cCode;
       try {
         preview = await api(`v1/customers/${enc(masterCode)}/merge-preview?others=${enc(other)}`);
@@ -132,18 +132,18 @@ export function crmDuplicatesView() {
       }
       if (!live()) return;
       this.render();
-      const first = $("#dupMerge input, #dupMerge button");
+      const first = $("#dupMerge input:checked") || $("#dupMerge button");
       if (first) first.focus();
     },
     bind() {
-      const reload = async (focus) => { await this.load(); this.render(); if (focus && $(focus)) $(focus).focus(); };
+      const reload = async (to = "") => { if (await this.load()) redraw(() => this.render(), { to, or: ["[data-merge], [data-dismiss]", "#dupStatus"] }); };
       if ($("#dupRetry")) $("#dupRetry").addEventListener("click", () => reload());
       $("#dupKind") && $("#dupKind").addEventListener("change", (e) => { f.kind = e.target.value; f.page = 1; merging = null; reload("#dupKind"); });
       $("#dupStatus") && $("#dupStatus").addEventListener("change", (e) => { f.status = e.target.value; f.page = 1; reload("#dupStatus"); });
       bindPager($("#view"), f.page, (p) => { f.page = p; reload(); });
       const find = (id) => data.items.find((p) => String(p.id) === String(id));
       if ($("#dupScan")) $("#dupScan").addEventListener("click", async () => {
-        busy = true; this.render();
+        busy = true; redraw(() => this.render(), { or: "#dupStatus" });
         try {
           const r = await api("v1/crm/duplicates/scan", { method: "POST" });
           toast(t("crm.dup.scanned", { n: fmtInt(r.flagged) }), "success");
@@ -161,9 +161,13 @@ export function crmDuplicatesView() {
       $$("[data-merge]").forEach((b) => b.addEventListener("click", () => { const p = find(b.dataset.merge); this.openMerge(p, p.a.cCode); }));
       $$("input[name=dupMaster]").forEach((r) => r.addEventListener("change", () => this.openMerge(merging, r.value)));
       $$("input[data-field]").forEach((r) => r.addEventListener("change", () => { choices[r.dataset.field] = r.value; }));
-      if ($("#dupCancel")) $("#dupCancel").addEventListener("click", () => { merging = null; preview = null; this.render(); });
+      if ($("#dupCancel")) $("#dupCancel").addEventListener("click", () => {
+        const id = merging.id;
+        merging = null; preview = null;
+        redraw(() => this.render(), { to: `[data-merge="${id}"]`, or: "#dupStatus" });
+      });
       if ($("#dupDoMerge")) $("#dupDoMerge").addEventListener("click", async () => {
-        busy = true; mergeError = null; this.render();
+        busy = true; mergeError = null; redraw(() => this.render(), { or: "#dupMerge" });
         try {
           const r = await api("v1/customers/merge", { method: "POST", body: mergePayload(preview, choices) });
           toast(t("crm.dup.merged", { c: r.merged.join(", "), m: r.master.cCode }), "success");
@@ -172,7 +176,7 @@ export function crmDuplicatesView() {
           mergeError = e; // a stale version: the preview is read again by opening the merge again
         }
         busy = false;
-        await reload();
+        await reload(mergeError ? "#dupDoMerge" : "#dupStatus");
       });
     },
   };

@@ -48,6 +48,9 @@ class Screen:
     crud: tuple[str, ...] = ()  # endpoint prefixes with _collection / _item routes
     routes: Mapping[str, ActionRule] = field(default_factory=dict)  # endpoint -> action ("crud": by method)
     reads: tuple[str, ...] = ()  # GET endpoints of other screens this screen needs
+    # endpoint -> action: routes of another screen this one opens too, writes included. Their own screen stays the
+    # first of required(): it is the one the audit log names
+    shares: Mapping[str, ActionRule] = field(default_factory=dict)
     # the module of the plans that opens it (powererp/core/modules.py, decision 0038 §5); "" = its menu group
     plan: str = ""
 
@@ -390,6 +393,13 @@ SCREENS: tuple[Screen, ...] = (
             "crm.lead_assign": "edit",  # manual reassignment (wave W2 task C; feature crm.advanced)
             "sales.lead_quotes": "view",  # the quotes of an opportunity (wave W3, QA-02; their own record scope)
         },
+        # the follow-ups in the form of a lead (0045 C4). Leads are the only records with activities: a second record
+        # type needs a check per res_model
+        shares={
+            "records.activity_item": "crud",
+            "records.activity_done": "edit",
+            "records.activity_cancel": "edit",
+        },
     ),
     Screen(
         "crm.activities",  # my activities (follow-ups), done / cancelled history, reminders
@@ -403,6 +413,8 @@ SCREENS: tuple[Screen, ...] = (
             "records.activity_cancel": "edit",
         },
     ),
+    # the contacts of the customers, read only (decision 0046 D3): the data of sales.customers, so its feature and plan
+    Screen("crm.contacts", "crm", plan="master", actions=("view",), routes={"sales.crm_contacts": "view"}),
     Screen("crm.teams", "crm", plan="crm", crud=("crm.crm_teams", "crm.crm_stages")),
     Screen(
         "crm.setup",
@@ -454,7 +466,14 @@ SCREENS: tuple[Screen, ...] = (
         },
     ),
     # ---- wave W2 task B: the owner report (0041 §2.5; feature crm.advanced, "CRM reports" of §12.1)
-    Screen("crm.report", "crm", plan="crm", actions=("view",), routes={"crm_insights.owner_report": "view"}),
+    Screen(
+        "crm.report",
+        "crm",
+        plan="crm",
+        actions=("view",),
+        # the funnel: decision 0046 D3
+        routes={"crm_insights.owner_report": "view", "crm.crm_funnel_report": "view"},
+    ),
     # ---- end task B
     # ---- end CRM ----
     # Reports
@@ -545,6 +564,7 @@ OPEN_ENDPOINTS = frozenset(
         "system.index",
         "system.assets",
         "system.summary",  # dashboard
+        "system.sales_dashboard",  # each block needs its screen's view and feature (decision 0046 D3)
         "sales.company_profile",  # header of the documents
         "sales.company_logo",  # printed on them
         "help.help_toc",  # the help: each route answers with the items the role may see
@@ -859,6 +879,8 @@ LOOKUP_SCREENS: Mapping[str, tuple[str, ...]] = {
     "utm_mediums": ("crm.setup", "crm.pipeline"),
     "utm_campaigns": ("crm.setup", "crm.pipeline"),
     "activity_types": ("crm.setup", "crm.pipeline", "crm.activities"),
+    # code + name only (0045 C5)
+    "salespersons": ("crm.pipeline", "crm.activities", "crm.teams", "crm.setup", "crm.report", "sales.customers"),
     # ---- end CRM ----
     # "roles" (the Role field of the users): not listed, the administrator role only
 }
@@ -904,6 +926,7 @@ SCREEN_FEATURES: Mapping[str, str] = {
     # comes with the screens of wave W2
     "crm.pipeline": "crm.basic",
     "crm.activities": "crm.basic",
+    "crm.contacts": "sales.contacts",
     "crm.teams": "crm.basic",
     "crm.setup": "crm.basic",
     "crm.import": "crm.advanced",  # W2 task A: import, duplicates, merge (0041 §12.1)
@@ -1067,6 +1090,9 @@ def _index() -> tuple[dict[str, list[tuple[str, ActionRule]]], dict[str, list[st
             rules.setdefault(endpoint, []).append((s.key, rule))
         for endpoint in s.reads:
             reads.setdefault(endpoint, []).append(s.key)
+    for s in SCREENS:  # after every screen's own routes
+        for endpoint, rule in s.shares.items():
+            rules.setdefault(endpoint, []).append((s.key, rule))
     return rules, reads
 
 

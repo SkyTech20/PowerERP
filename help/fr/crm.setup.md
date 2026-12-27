@@ -2,7 +2,7 @@
 
 Les listes qu'utilisent les pistes : étiquettes, raisons de perte, provenance des pistes (sources, supports, campagnes) et types d'activités.
 
-**Où :** **GRC > Paramètres GRC**. Un code utilisé par une piste ne peut pas être supprimé : rendez-le inactif.
+**Où :** **CRM > Paramètres GRC**. Un code utilisé par une piste ne peut pas être supprimé : rendez-le inactif.
 
 ## Étiquettes {#crm.setup.tags}
 
@@ -11,10 +11,6 @@ Des libellés libres posés sur les pistes, utilisés par les filtres.
 ### Code {#crm.setup.cCode}
 
 Code court de l'étiquette. Obligatoire. Il ne peut plus changer ensuite.
-
-### Couleur {#crm.setup.iColor}
-
-Un numéro de couleur, de 0 à 11.
 
 ### Actif {#crm.setup.lActive}
 
@@ -150,7 +146,7 @@ Un nom d'utilisateur ; vide : la personne qui planifie l'activité.
 
 ## Attribution {#crm.setup.crmassign}
 
-Qui reçoit une nouvelle piste. Une piste créée sans vendeur passe dans les règles, dans l'ordre ; la première qui correspond décide. Si aucune règle ne correspond, la piste reste dans son équipe, sinon elle va à l'équipe par défaut. Dans une équipe, les pistes vont aux membres actifs à tour de rôle, en sautant un membre en pause et un membre qui a atteint sa capacité (pistes des 30 derniers jours ; 0 = sans limite). L'équipe doit avoir **Attribution automatique** (*CRM > Équipes de vente*). Chaque attribution est notée dans l'historique de la piste. Forfait Équipe et plus.
+Qui reçoit une nouvelle piste. Une piste créée sans vendeur passe dans les règles, dans l'ordre ; la première qui correspond décide. Si aucune règle ne correspond, la piste reste dans son équipe, sinon elle va à l'équipe par défaut. Dans une équipe, les pistes vont aux membres actifs à tour de rôle, en sautant un membre en pause et un membre qui a atteint sa capacité (pistes des 30 derniers jours ; 0 = sans limite). L'équipe doit avoir **Attribution automatique** (*CRM > Équipes de vente*). Chaque attribution est notée dans l'historique de la piste. Un avis en haut nomme une équipe ou un utilisateur de ces réglages qui n'est plus actif : choisissez-en un autre. Forfait Équipe et plus.
 
 ### Attribuer automatiquement les nouvelles pistes {#crm.setup.crmassign.lEnabled}
 
@@ -178,11 +174,11 @@ L'équipe où va la piste ; ses membres se partagent les pistes à tour de rôle
 
 ### Vendeur {#crm.setup.crmassign.rules.cUser}
 
-Un utilisateur qui reçoit toutes les pistes de la règle (passe avant le tour de rôle de l'équipe).
+Un vendeur, choisi dans la liste quand votre rôle peut la lire (sinon un nom d'utilisateur), qui reçoit toutes les pistes de la règle (passe avant le tour de rôle de l'équipe).
 
 ### Attribuer maintenant {#crm.setup.crmassign.team}
 
-Passe dans les règles les pistes ouvertes sans vendeur (500 à la fois, les plus anciennes d'abord), pour une équipe ou toutes. Une piste peut aussi être réattribuée à la main depuis sa fiche ; le changement est noté.
+Passe dans les règles les pistes ouvertes sans vendeur (100 à la fois, les plus anciennes d'abord), pour une équipe ou toutes. Le résultat donne les pistes attribuées, celles sans vendeur disponible et celles non attribuées à cause d'une erreur. S'il en reste, **Continuer** reprend où le passage s'est arrêté. Une piste peut aussi être réattribuée à la main depuis sa fiche ; le changement est noté.
 
 ## Pointage {#crm.setup.crmscoring}
 
@@ -226,7 +222,7 @@ De 1 à 1000. Au-delà (ou 20 par heure d'une même adresse), les demandes sont 
 
 ### Équipe des pistes {#crm.setup.crmwebform.cTeam}
 
-Vide : les règles d'attribution décident.
+Vide : les règles d'attribution décident. Si l'équipe n'est plus active ou n'a aucune étape ouverte, un avis le dit ; le formulaire fonctionne toujours, et ses pistes passent dans les règles d'attribution sans cette équipe.
 
 ### Texte du consentement (français) {#crm.setup.crmwebform.cConsentFR}
 

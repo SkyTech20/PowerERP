@@ -513,6 +513,9 @@ ROUTES = {
     "/api/v1/customers/merge": R(body={"master": ONLY, "others": ["HOTEL-LAURIER"], "versions": {}}),
     "/api/v1/crm/pipeline": R(),
     "/api/v1/crm/reports/won": R(),
+    "/api/v1/crm/reports/funnel": R(),
+    "/api/v1/dashboard/sales": R(),
+    "/api/v1/crm/contacts": R(),  # B's rows from A: tests/test_crm_contacts.py
     "/api/v1/crm/teams": R(body={"cCode": ONLY}),
     "/api/v1/crm/teams/<path:key>": R({"key": Row("crm_teams", "code")}),
     "/api/v1/crm/stages": R(body={"cCode": ONLY}),

@@ -6,9 +6,10 @@
      confirmDialog({ title, text, ok, danger, field }) -> Promise<true | false | string>
    field: { label, value, check(v) -> error text | "" } asks a typed value first (e.g. the account's name before
    closing it): the dialog resolves that value, trimmed, once check() passes; the error is shown under the field.
-   Leaving the screen while it is open (browser Back, a link: hashchange) closes it as cancelled (false): this box
+   Leaving the screen while it is open (browser Back, a link: hashchange; the session ended: onLeave) closes it as cancelled (false): this box
    does not block the page as the browser's own box did, and an action must never run on a screen the user has left. */
 import { esc, t } from "./core.js";
+import { dialogOpens, onLeave } from "./state.js";
 
 let seq = 0;
 
@@ -31,6 +32,7 @@ export function dialogHtml({ id, title, text = "", ok, danger = false, field = n
 
 export function confirmDialog(opts) {
   return new Promise((done) => {
+    dialogOpens();
     const id = "dlg" + ++seq;
     const host = document.createElement("div");
     host.className = "app-dialog-host";
@@ -61,6 +63,7 @@ export function confirmDialog(opts) {
     const onNav = () => finish(false);
     document.addEventListener("keydown", onKey, true);
     if (win && win.addEventListener) win.addEventListener("hashchange", onNav);
+    onLeave(onNav);
     host.querySelectorAll("[data-dlg-cancel]").forEach((b) => b.addEventListener("click", () => finish(false)));
     host.querySelector("form").addEventListener("submit", (e) => {
       e.preventDefault();

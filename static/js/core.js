@@ -229,11 +229,16 @@ export async function api(path, opts) {
   return data;
 }
 
-// ms: how long it stays (a longer message, e.g. an export that was cut, stays longer)
+// The icon of a toast: main.js gives it (a callback, so core.js imports nothing); none before that (the public pages)
+let toastIcon = null;
+export function setToastIcon(fn) { toastIcon = fn; }
+// ms: how long it stays (a longer message, e.g. an export that was cut, stays longer); its line runs out meanwhile
 export function toast(msg, kind, ms = 3200) {
   const el = document.createElement("div");
   el.className = "toast " + (kind || "");
   el.textContent = msg;
+  if (toastIcon) el.insertAdjacentHTML("afterbegin", toastIcon(kind));
+  if (el.style && el.style.setProperty) el.style.setProperty("--toast-ms", ms + "ms");
   $("#toasts").appendChild(el);
   setTimeout(() => el.remove(), ms);
 }

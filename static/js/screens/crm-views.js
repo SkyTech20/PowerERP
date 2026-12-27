@@ -5,10 +5,10 @@
    - Saved views: GET / POST / PUT / DELETE /api/v1/saved-views (screen crm.pipeline): filters (mode board | list,
      type, team, stage, salesperson, status, active, tag, q), sort, columns. A shared view needs
      crm.pipeline:edit_shared_views. */
-import { enc, esc, fmtInt, money, t } from "../core.js";
+import { enc, esc, fmtInt, t } from "../core.js";
 import { fmtStamp } from "../stamp.js";
 import { icon } from "../icons.js";
-import { LEAD_ROUTE, PIPELINE, tOr } from "./crm-common.js";
+import { LEAD_ROUTE, PIPELINE, crmMoney, mailLink, telLink, tOr } from "./crm-common.js";
 
 export const VIEWS_API = "v1/saved-views";
 export const VIEW_FILTERS = ["type", "team", "stage", "salesperson", "status", "active", "tag", "q"];
@@ -155,12 +155,22 @@ export function duplicatesHtml(items) {
   }).join("")}</ul></details>`;
 }
 
+// The customers that look like the prospect being converted (GET v1/customers/duplicates, decision 0045 §C8): a
+// warning with, for each, a button to link it instead of creating another one. It never blocks.
+export function customerDuplicatesHtml(items) {
+  if (!items.length) return "";
+  const why = (d) => [d.lEmail ? t("crm.dup.reason.email") : "", d.lName ? t("crm.dup.reason.name") : ""].filter(Boolean).join(", ");
+  return `<div class="alert warn crm-conv-dups"><p>${esc(t("crm.conv.dups"))}</p><ul>${items.map((d) => `<li>
+    <span><b>${esc(d.cName || d.cCode)}</b> <span class="muted">${esc([d.cCode, d.cEmail, why(d)].filter(Boolean).join(" · "))}</span></span>
+    <button type="button" class="btn small" data-conv-link="${esc(d.cCode)}" data-name="${esc(d.cName || "")}" aria-label="${esc(t("crm.conv.linkOne", { c: d.cName || d.cCode }))}">${icon("link", 14)} ${esc(t("crm.conv.linkIt"))}</button></li>`).join("")}</ul></div>`;
+}
+
 // ------------------------------------------------------------------ the timeline (GET .../history)
 // The label of an audited action (create, edit, stage, convert, win, lose, restore, delete...)
 export const auditText = (it) => tOr("crm.hist.op." + it.cOp, tOr("crm.hist.op." + it.cEvent, it.cOp || it.cEvent || ""));
 export function documentText(it) {
   const kind = t(it.cDocType === "credit" ? "crm.hist.doc.credit" : "crm.hist.doc.invoice");
-  return `${kind} ${it.cInvoiceNo || "#" + it.iNo} · ${t("crm.hist.doc.status." + it.cStatus)} · ${money(it.dTotal, it.cCurrency)}`;
+  return `${kind} ${it.cInvoiceNo || "#" + it.iNo} · ${t("crm.hist.doc.status." + it.cStatus)} · ${crmMoney(it.dTotal, it.cCurrency)}`;
 }
 // One audit or document item of a timeline (the messages and activities are drawn by lead.js as before)
 export function historyItemHtml(it) {
@@ -186,27 +196,27 @@ export function relatedHtml(r, { canCustomers = false, canInvoices = false } = {
     const name = `${esc(c.cName || c.cCode)} <span class="muted">${esc(c.cCode)}</span>`;
     parts.push(`<div class="crm-rel-block"><h3>${esc(t("crm.rel.customer"))}</h3>
       <p>${canCustomers ? `<a href="#/sales/customers/${enc(c.cCode)}">${name}</a>` : name}${c.lCreditHold ? ` <span class="badge crm-lost">${esc(t("crm.rel.creditHold"))}</span>` : ""}</p>
-      ${c.cEmail || c.cPhone ? `<p class="muted">${c.cEmail ? `<a href="mailto:${esc(c.cEmail)}">${esc(c.cEmail)}</a>` : ""}${c.cEmail && c.cPhone ? " · " : ""}${c.cPhone ? `<a href="tel:${esc(c.cPhone)}">${esc(c.cPhone)}</a>` : ""}</p>` : ""}</div>`);
+      ${c.cEmail || c.cPhone ? `<p class="muted">${c.cEmail ? mailLink(c.cEmail) : ""}${c.cEmail && c.cPhone ? " · " : ""}${c.cPhone ? telLink(c.cPhone) : ""}</p>` : ""}</div>`);
     const contacts = r.contacts || [];
     parts.push(`<div class="crm-rel-block"><h3>${esc(t("crm.rel.contacts"))} <span class="count">${fmtInt(contacts.length)}</span></h3>
       ${contacts.length ? `<ul class="crm-rel-list">${contacts.map((p) => `<li><b>${esc(p.cName)}</b>${p.lPrimary ? ` <span class="badge">${esc(t("crm.rel.primary"))}</span>` : ""}${p.cTitle ? ` <span class="muted">${esc(p.cTitle)}</span>` : ""}
-        ${p.cEmail || p.cPhone || p.cMobile ? `<div class="muted">${[p.cEmail ? `<a href="mailto:${esc(p.cEmail)}">${esc(p.cEmail)}</a>` : "", p.cPhone ? `<a href="tel:${esc(p.cPhone)}">${esc(p.cPhone)}</a>` : "", p.cMobile ? `<a href="tel:${esc(p.cMobile)}">${esc(p.cMobile)}</a>` : ""].filter(Boolean).join(" · ")}</div>` : ""}</li>`).join("")}</ul>`
+        ${p.cEmail || p.cPhone || p.cMobile ? `<div class="muted">${[mailLink(p.cEmail), telLink(p.cPhone), telLink(p.cMobile)].filter(Boolean).join(" · ")}</div>` : ""}</li>`).join("")}</ul>`
         : `<p class="muted">${esc(t("crm.rel.noContacts"))}</p>`}</div>`);
   } else {
     parts.push(`<p class="muted">${esc(t("crm.rel.prospect"))}</p>`);
   }
   const o = r.opportunities || { count: 0, items: [], byCurrency: [] };
   parts.push(`<div class="crm-rel-block"><h3>${esc(t(r.customer ? "crm.rel.opps" : "crm.rel.oppsEmail"))} <span class="count">${fmtInt(o.count)}</span></h3>
-    ${o.byCurrency && o.byCurrency.length ? `<p class="muted">${o.byCurrency.map((x) => esc(t("crm.rel.oppSum", { v: money(x.dRevenue, x.cCurrency), w: money(x.dWeighted, x.cCurrency) }))).join("<br>")}</p>` : ""}
+    ${o.byCurrency && o.byCurrency.length ? `<p class="muted">${o.byCurrency.map((x) => esc(t("crm.rel.oppSum", { v: crmMoney(x.dRevenue, x.cCurrency), w: crmMoney(x.dWeighted, x.cCurrency) }))).join("<br>")}</p>` : ""}
     ${o.items && o.items.length ? `<ul class="crm-rel-list">${o.items.map((x) => `<li><a href="#${LEAD_ROUTE}/${enc(x.iNo)}">${esc(x.cName)}</a>
-      <span class="muted">${x.dExpectedRevenue ? esc(money(x.dExpectedRevenue, x.cCurrency)) : ""}${x.cSalesperson ? " · " + esc(x.cSalesperson) : ""}</span></li>`).join("")}</ul>` : `<p class="muted">${esc(t("crm.rel.noOpps"))}</p>`}</div>`);
+      <span class="muted">${x.dExpectedRevenue ? esc(crmMoney(x.dExpectedRevenue, x.cCurrency)) : ""}${x.cSalesperson ? " · " + esc(x.cSalesperson) : ""}</span></li>`).join("")}</ul>` : `<p class="muted">${esc(t("crm.rel.noOpps"))}</p>`}</div>`);
   const a = r.activities || { open: 0, overdue: 0 };
   parts.push(`<div class="crm-rel-block"><h3>${esc(t("crm.rel.activities"))}</h3><p>${esc(t("crm.rel.actCounts", { n: fmtInt(a.open) }))}${a.overdue ? ` <span class="badge crm-due-overdue">${esc(t("crm.rel.overdue", { n: fmtInt(a.overdue) }))}</span>` : ""}</p></div>`);
   if (r.quotes) parts.push(`<div class="crm-rel-block"><h3>${esc(t("crm.rel.quotes"))} <span class="count">${fmtInt(r.quotes.count || 0)}</span></h3></div>`);
   if (r.invoices) {
     const inv = r.invoices;
     parts.push(`<div class="crm-rel-block"><h3>${esc(t("crm.rel.invoices"))} <span class="count">${fmtInt(inv.count)}</span></h3>
-      ${(inv.byCurrency || []).length ? `<p class="muted">${inv.byCurrency.map((x) => esc(t("crm.rel.invoiced", { v: money(x.dInvoiced, x.cCurrency), n: fmtInt(x.drafts) }))).join("<br>")}</p>` : ""}
+      ${(inv.byCurrency || []).length ? `<p class="muted">${inv.byCurrency.map((x) => esc(t("crm.rel.invoiced", { v: crmMoney(x.dInvoiced, x.cCurrency), n: fmtInt(x.drafts) }))).join("<br>")}</p>` : ""}
       ${(inv.items || []).length ? `<ul class="crm-rel-list">${inv.items.map((x) => `<li>${canInvoices ? `<a href="#/sales/invoices/${enc(x.iNo)}">${esc(documentText(x))}</a>` : esc(documentText(x))}</li>`).join("")}</ul>` : `<p class="muted">${esc(t("crm.rel.noInvoices"))}</p>`}</div>`);
   }
   return parts.join("");

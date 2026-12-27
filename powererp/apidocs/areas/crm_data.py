@@ -94,7 +94,15 @@ PREVIEW_EXAMPLE = {
             "lDiffers": True,
         }
     ],
-    "moves": {"contacts": 2, "addresses": 1, "leads": 1, "activities": 3, "messages": 4, "draftInvoices": 1},
+    "moves": {
+        "contacts": 2,
+        "addresses": 1,
+        "leads": 1,
+        "activities": 3,
+        "messages": 4,
+        "openQuotes": 1,
+        "draftInvoices": 1,
+    },
     "stays": {"issuedInvoices": 5},
     "versions": {"C0012": 3, "C0098": 0},
 }
@@ -113,7 +121,8 @@ def areas() -> list[Area]:
                 Op(
                     "GET /api/v1/imports",
                     "List the imports",
-                    "The last 20 imports of the company, newest first (without their rows).",
+                    "The last 20 imports of the company, newest first (without their rows). A user whose record scope is "
+                    "not `all` sees, changes and confirms only its own imports: 404 for the others.",
                     response={"items": [{k: v for k, v in JOB_EXAMPLE.items() if k != "rows"}]},
                 ),
                 Op(
@@ -123,7 +132,8 @@ def areas() -> list[Area]:
                     "base64 or a data URL). CSV (`;`, `,` or tab; UTF-8 or Windows-1252) or Excel (.xlsx, the first "
                     "sheet), the first row naming the columns; 5 MB and 10,000 rows at most. The columns are mapped "
                     "from their names (English and French) and every row is planned: create, update (same external "
-                    "ID, or the same customer code), flag (looks like an existing record) or error. Nothing is "
+                    "ID, or the same customer code), flag (looks like an existing record) or error; a record outside the "
+                    "caller's record scope is an error `not_found`, or a flag without its code. Nothing is "
                     "written to the records before the confirm.",
                     params=(IDEMPOTENCY_KEY,),
                     body=obj(
@@ -211,7 +221,7 @@ def areas() -> list[Area]:
                     "GET /api/v1/crm/leads/<int:no>/duplicates",
                     "List the possible duplicates of a lead",
                     "The open pairs of the lead, as the other lead of each (best first), for the lead form. Only the "
-                    "leads of the caller's branches. Permission crm.pipeline:view, feature crm.advanced.",
+                    "leads of the caller's branches and record scope. Permission crm.pipeline:view, feature crm.advanced.",
                     path_params={"no": "The lead number."},
                     response={
                         "items": [
@@ -230,7 +240,8 @@ def areas() -> list[Area]:
                     "POST /api/v1/crm/duplicates/scan",
                     "Look for duplicates among the customers",
                     "Compares the active customers (normalized name, e-mail, phone, NEQ / business number) and flags "
-                    "the new pairs; a dismissed pair is not flagged again. Nothing is merged.",
+                    "the new pairs; a dismissed pair is not flagged again. Nothing is merged. The answer counts only the "
+                    "pairs whose two customers are in the caller's record scope.",
                     params=(IDEMPOTENCY_KEY,),
                     response={"found": 4, "flagged": 2},
                     errors=IDEMPOTENCY_ERRORS,
@@ -249,7 +260,10 @@ def areas() -> list[Area]:
                     "Preview a merge of customers",
                     "Field by field, the value of each customer and the one kept by default (the master's, else the "
                     "first one filled), what moves to the master (contacts, ship-to addresses, leads, activities, "
-                    "messages, draft invoices) and what stays (issued invoices), and the versions to send back.",
+                    "messages, open quotes (draft, pending, approved: they keep their prices and place of delivery, their "
+                    "taxes are calculated again for the master, and an approved one whose amounts change is a draft "
+                    "again), draft invoices) and what stays (issued invoices, quotes already sent), "
+                    "and the versions to send back.",
                     path_params={"code": "The customer kept (the master)."},
                     params=(P("others", "The customers merged into it, comma-separated (10 at most).", required=True),),
                     response=PREVIEW_EXAMPLE,

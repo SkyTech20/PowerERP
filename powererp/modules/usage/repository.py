@@ -58,8 +58,11 @@ def _value(v: Any) -> int | None:
 class UsageRepository:
     # ------------------------------------------------------------ the company and its tier
     def lock_company(self, company_id: int) -> None:
-        """SELECT ... FROM companies WHERE id = :c FOR UPDATE: the count limits of one company, one at a time."""
-        database.current().execute(select(Company.id).where(Company.id == company_id).with_for_update())
+        """SELECT ... FROM companies WHERE id = :c FOR NO KEY UPDATE: the count limits of one company, one at a time.
+        Not FOR UPDATE: it would also stop every insert of the company (its foreign key takes a shared lock on this
+        row), and a request that inserted before asking for its limit would dead lock with another."""
+        q = select(Company.id).where(Company.id == company_id).with_for_update(key_share=True)
+        database.current().execute(q)
 
     def company_timezone(self, company_id: int) -> str | None:
         return database.current().scalar(select(Company.timezone).where(Company.id == company_id))

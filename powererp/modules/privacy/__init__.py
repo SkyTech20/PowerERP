@@ -6,6 +6,7 @@ GET  /api/privacy/search?q=                   the persons whose name, user name,
 GET  /api/privacy/<kind>/<ref>                a person's file: what is kept, the documents, the audit events
 GET  /api/privacy/<kind>/<ref>/export?format=json|xlsx&lang=   the file to give the person
 POST /api/privacy/<kind>/<ref>/anonymize      anonymize the person (cannot be undone)
+     kinds: user, former, contact, shipto, warehouse, lead (ref = the lead's number, in the current company: leads.py)
 GET  /api/privacy/retention                   the persons kept longer than the retention rule
 POST /api/privacy/retention/apply             anonymize them
 Opening or exporting a person's file is kept in the audit log (privacy_viewed / privacy_exported); an anonymization
@@ -42,7 +43,7 @@ def register(app: Flask, c: Container) -> PrivacyService:
 
     @bp.route("/api/privacy/search")
     def privacy_search():
-        return jsonify({"items": privacy.search(text(request.args.get("q")))})
+        return jsonify(privacy.search(text(request.args.get("q"))))
 
     @bp.route("/api/privacy/retention")
     def privacy_retention():

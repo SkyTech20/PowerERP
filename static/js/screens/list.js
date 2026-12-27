@@ -5,6 +5,7 @@ import { csvText, downloadText, listRows } from "../csv.js";
 import { decorateHelp, helpButton } from "../helpui.js";
 import { icon } from "../icons.js";
 import { lookupRows } from "../lookups.js";
+import { busy } from "../motion.js";
 import { bindPager, pagerHtml } from "../pager.js";
 import { RES } from "../registry.js";
 import { canOn, canOpen } from "../routes.js";
@@ -27,6 +28,7 @@ export function listView(key) {
   let data = null;
   let lookupOpts = {}; // filter -> its options, for the filters whose options come from a lookup (e.g. the warehouses)
   let seq = 0; // the latest load: an older answer that arrives later is dropped (decision 0002)
+  let reloads = 0; // the latest reload(): it alone says that the rows are up to date
   const live = navGuard(); // false once the user has moved to another screen
   const debounce = debouncer(live);
   const optionsOf = (f) => f.options || lookupOpts[f.f] || [];
@@ -55,7 +57,16 @@ export function listView(key) {
     downloadText(`${key}-${localDate()}.csv`, csvText(rows));
     if (total > kept.length) toast(t("common.exportCapped", { n: fmtInt(kept.length), total: fmtInt(total) }), "", 9000);
   };
+  const tabs = () => (R.tabset ? tabsHtml(R) : "");
   return {
+    // while the first page is out (router.js): the head and the shape of the list, with as many bars as columns
+    loading() {
+      const cells = R.columns.slice(0, 6).map(() => '<td><span class="sk"></span></td>').join("");
+      return pageHead(t(R.title), t(R.sub)) + tabs()
+        + `<p class="sr-only" role="status">${esc(t("common.loading"))}</p>
+          <div class="card" aria-hidden="true"><div class="toolbar"><span class="sk sk-search"></span></div>
+          <div class="table-wrap"><table class="grid sk-grid"><tbody>${`<tr>${cells}</tr>`.repeat(8)}</tbody></table></div></div>`;
+    },
     async load() {
       const n = ++seq;
       let r, opts = {};
@@ -119,7 +130,7 @@ export function listView(key) {
       lastTotal.set(key, data.total);
       const exportBtn = R.noExport ? "" : `<button type="button" class="btn" id="exportCsv" data-list="${esc(key)}" ${data.total && !exporting.has(key) ? "" : "disabled"}>${icon("download", 16)} ${esc(t("common.exportCsv"))}</button>`;
       $("#view").innerHTML = pageHead(t(R.title), t(R.sub), helpButton(R) + listActions + exportBtn + (R.noNew || !canOn(R, "create") ? "" : `<a class="btn primary" href="#${R.route}/new">${icon("plus", 16)} ${esc(t("common.new"))}</a>`))
-        + (R.tabset ? tabsHtml(R) : "")
+        + tabs()
         + `<div class="card"><div class="toolbar"><span class="search-box">${icon("search", 16)}<input type="search" id="q" placeholder="${esc(t("common.search"))}" aria-label="${esc(t("common.search"))}" value="${esc(st.q)}"></span>${filters}${data.items.length ? sortSel : ""}
             <span class="count">${esc(t("common.records", { n: fmtInt(data.total) }))}</span></div>
           <div class="table-wrap">${data.items.length ? `<table class="grid list-grid"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">${esc(t("common.empty"))}</div>`}</div>
@@ -127,7 +138,19 @@ export function listView(key) {
           ${pagerHtml(data.page, pages)}</div>`;
 
       // true when the answer was rendered (false: stale, or the user left the screen)
-      const reload = async () => { if (!(await this.load()) || !live()) return false; this.render(); return true; };
+      // a slow answer: after 150 ms the rows shown are dimmed (they are the previous ones), until the new ones are drawn
+      const reload = async () => {
+        const wrap = $("#view .table-wrap"), mine = ++reloads;
+        const late = setTimeout(() => { if (wrap) { wrap.classList.add("is-loading"); wrap.setAttribute("aria-busy", "true"); } }, 150);
+        try {
+          if (!(await this.load()) || !live()) return false;
+        } finally {
+          clearTimeout(late);
+          if (wrap && mine === reloads) { wrap.classList.remove("is-loading"); wrap.removeAttribute("aria-busy"); }
+        }
+        this.render();
+        return true;
+      };
       const q = $("#q");
       q.addEventListener("input", () => {
         debounce(async () => {
@@ -157,11 +180,14 @@ export function listView(key) {
       $$("[data-list-action]").forEach((b) => b.addEventListener("click", async () => {
         const a = R.listActions.find((x) => x.id === b.dataset.listAction);
         b.disabled = true;
+        const done = busy(b);
         try {
           const msg = await a.run();
           if (msg) toast(msg, "success");
           await reload();
+          done(true);
         } catch (e) {
+          done();
           toast(t("err." + e.code) !== "err." + e.code ? t("err." + e.code) : t("err.generic"), "error");
           b.disabled = false;
         }
@@ -170,12 +196,16 @@ export function listView(key) {
         if (exporting.has(key)) return;
         exporting.add(key);
         e.currentTarget.disabled = true;
+        const done = busy(e.currentTarget);
+        let ok = false;
         try {
           await exportCsv();
+          ok = true;
         } catch (err) {
           if (live()) toast(t("err." + err.code) !== "err." + err.code ? t("err." + err.code) : t("err.generic"), "error");
         } finally {
           exporting.delete(key);
+          done(ok);
           // the button on the page now, also when the user left and came back meanwhile (a render during the export
           // drew it disabled): only if it is this list's (another list has no export running, its button is as drawn)
           const b = $("#exportCsv");

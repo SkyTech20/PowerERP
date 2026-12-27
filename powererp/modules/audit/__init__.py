@@ -117,6 +117,10 @@ def _hook(audit: AuditService):
         if what is None:
             return response
         answer = response.get_json(silent=True) if response.is_json else None
+        details = {"sent": request.get_json(silent=True)} if request.is_json else {}
+        if (request.endpoint or "").startswith("records.") and isinstance(answer, dict) and answer.get("cResModel"):
+            # the record of an activity: once deleted, only this tells whose texts were sent (0045 C9)
+            details["about"] = {"cResModel": answer["cResModel"], "iResId": answer.get("iResId")}
         audit.record(
             "change",
             what[1],
@@ -127,7 +131,7 @@ def _hook(audit: AuditService):
             record=record_of(args, answer),
             status=response.status_code,
             ip=client_ip(),
-            details={"sent": request.get_json(silent=True)} if request.is_json else {},
+            details=details,
         )
         return response
 

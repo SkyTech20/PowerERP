@@ -8,14 +8,18 @@ MemoryInvoiceRepository gives the same methods on a list in memory (unit tests).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import date
 from typing import Any
 
 from sqlalchemy import Numeric, Text, and_, case, cast, false, func, or_, select
 
 from powererp import database
+from powererp.core import tenant
 from powererp.core.pagination import paginate
+from powererp.core.record_scope import EVERYTHING, RecordScope
 from powererp.core.tenant import company_id
 from powererp.core.values import text
+from powererp.models.master import SPECS
 from powererp.modules.common.memory import MemoryRepository
 from powererp.store import Store, ci
 
@@ -99,6 +103,33 @@ class InvoiceRepository(Store):
     def headers(self) -> list[Row]:
         """Every invoice and credit note without its lines (the reports)."""
         return self.all(lines=False)
+
+    def sales_by_month(self, start: date, end: date, scope: RecordScope = EVERYTHING) -> list[Row]:
+        """The posted invoices less the posted credit notes (kept positive: subtracted here), before taxes, dated in
+        [start, end), per month and currency: {month "2026-12", currency, amount}. An invoice has no salesperson: the
+        record scope is that of its customer, for a merged customer that of the one it was merged into (its invoices keep
+        its code)."""
+        c = self.cols
+        conds = [*self._scope(), c["cStatus"] == "posted", c["dDate"] >= start, c["dDate"] < end]
+        if not scope.is_all:
+            cust = SPECS["customers"].table
+            mine = (
+                select(func.lower(cust.c.code).label("code"))
+                .where(*tenant.scope(cust), cust.c.merged_into == "", *scope.where(cust.c.salesperson, cust.c.team))
+                .cte("mine", recursive=True)
+            )
+            merged = cust.alias("merged")
+            mine = mine.union(  # not UNION ALL: a loop of merges ends
+                select(func.lower(merged.c.code)).where(
+                    *tenant.scope(merged), merged.c.merged_into != "", func.lower(merged.c.merged_into) == mine.c.code
+                )
+            )
+            conds.append(func.lower(c["cCustomer"]).in_(select(mine.c.code)))
+        month = func.to_char(c["dDate"], "YYYY-MM").label("month")
+        value = case((c["cType"] == "credit", -c["dSubTotal"]), else_=c["dSubTotal"])
+        q = select(month, c["cCurrency"].label("currency"), func.coalesce(func.sum(value), 0).label("amount"))
+        q = q.where(*conds).group_by("month", c["cCurrency"])
+        return [dict(r) for r in database.current().execute(q).mappings()]
 
     def _sort(self, field: str) -> list[Any]:
         col = self.cols[field]

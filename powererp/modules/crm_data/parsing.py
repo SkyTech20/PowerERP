@@ -1,9 +1,10 @@
 """Reading an import file and mapping its columns (docs/decisions/0041 §2.4): pure functions, no database.
 
-- read_table(filename, content): the header and the rows of a CSV (UTF-8, else Windows-1252; `;`, `,` or tab, the one
+- read_table(filename, content): the header and the rows of a CSV (UTF-8, UTF-16 / 32 with their mark, else Windows-1252; `;`, `,` or tab, the one
   the header uses most) or of the first sheet of an Excel workbook (.xlsx / .xlsm). The header is the first non-empty
   row; an empty header is named "Column <n>", a repeated one gets " (2)"; fully empty rows are skipped; each row keeps
-  its line number in the file. 422 invalid_file/file (detail: type, unreadable, empty, too_large, too_many_rows).
+  its line number in the file. Control characters (NUL...) are removed, headers included; tabs and the line breaks of
+  a quoted cell are kept. 422 invalid_file/file (detail: type, unreadable, empty, too_large, too_many_rows).
 - FIELDS: the fields an import of each kind can fill, REQUIRED the ones it must map; auto_mapping() proposes a field
   for each column from its header (English or French, accents, case and punctuation ignored); check_mapping() refuses
   an unknown column or field, a field mapped twice and a required field left out (422 .../mapping, detail = the
@@ -12,6 +13,7 @@
 
 from __future__ import annotations
 
+import codecs
 import csv
 import io
 import re
@@ -28,6 +30,17 @@ MAX_ROWS = 10_000  # docs/decisions/0041 §2.4
 KINDS = ("customers", "contacts", "leads")
 EXCEL = (".xlsx", ".xlsm")
 TEXT = (".csv", ".txt")
+
+# removed from every cell, as in the public web form (crm/capture.py): PostgreSQL refuses a NUL; not \t, \n and \r
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+# the marks of a "Unicode text" of Excel or Notepad; UTF-32 first, its little-endian mark begins as UTF-16's
+BOMS = (
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
 
 Table = tuple[list[str], list[tuple[int, list[str]]]]
 
@@ -209,7 +222,7 @@ def _cell(value: Any) -> str:
         return value.isoformat()
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
-    return str(value).strip()
+    return CONTROL.sub("", str(value)).strip()
 
 
 def _excel(content: bytes) -> list[list[str]]:
@@ -234,6 +247,14 @@ def _excel(content: bytes) -> list[list[str]]:
 
 
 def _decode(content: bytes) -> str:
+    for bom, encoding in BOMS:
+        if content.startswith(bom):
+            try:
+                return content.decode(encoding)
+            except UnicodeDecodeError:
+                raise AppError("invalid_file", "file", detail="unreadable") from None
+    if content.count(0) * 4 > len(content):  # UTF-16 without its mark (or not a text): never read as another one
+        raise AppError("invalid_file", "file", detail="unreadable")
     try:
         return content.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -241,7 +262,7 @@ def _decode(content: bytes) -> str:
 
 
 def _csv(content: bytes) -> list[list[str]]:
-    data = _decode(content)
+    data = CONTROL.sub("", _decode(content))
     first = next((line for line in data.splitlines() if line.strip()), "")
     delimiter = max((";", ",", "\t"), key=first.count) if first else ","
     try:

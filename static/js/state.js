@@ -101,6 +101,26 @@ export function nextNav() {
   return navSeq;
 }
 export function onLeave(fn) { leaving.add(fn); return fn; }
+// What floats over the screen without being a dialog (the menu of a row) goes when a dialog opens: a dialog says so with
+// dialogOpens(), before it takes the focus.
+const floating = new Set();
+export function onDialog(fn) { floating.add(fn); return fn; }
+export const dialogOpens = () => floating.forEach((fn) => fn());
+// A screen with values that are not saved says how to leave it (guardLeave in screens/crm-dialog.js): { move(): the
+// address has changed; true: the screen stays, it asks by itself, ask(): Promise<true: leave>, allow(): it asks no more }.
+// null for every other screen. What leaves the screen without a move of the address (another company or branch,
+// signing out) calls mayLeave() before anything is changed.
+let leaveGuard = null;
+export function setLeaveGuard(g) { leaveGuard = g; }
+export const mayLeave = async () => (leaveGuard ? leaveGuard.ask() : true);
+export const letLeave = () => { if (leaveGuard) leaveGuard.allow(); };
+// The hashchange listener of the app (main.js, the first one of the window: they run in the order they were added): the
+// guard decides before the router draws anything, and a move it takes is not seen by the listeners after this one.
+export const onMove = (route) => (e) => {
+  if (!user) return;
+  if (leaveGuard && leaveGuard.move()) e.stopImmediatePropagation();
+  else route();
+};
 // () => true while the screen created now is still the one shown
 export const navGuard = () => { const n = navSeq; return () => n === navSeq; };
 // A debounce timer of a screen (the search box): debounce(fn, ms) cancels the pending call and plans this one;

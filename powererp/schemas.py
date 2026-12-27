@@ -968,6 +968,7 @@ LEAD = {  # what a client sends (the rest: LEAD_EXTRA, set by the service)
 }
 LEAD_EXTRA = {
     "iNo": "i",
+    "iVersion": "i",  # stale check: a PUT that sends another iVersion is 409 stale_version (0045 C1)
     "cStatus": LEAD_STATUSES,
     "lActive": "b",
     "dAutoProbability": "d",

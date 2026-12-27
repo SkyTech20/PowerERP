@@ -623,6 +623,25 @@ class QuoteService:
                     raise
                 warnings.append(f"{e.code}: {e.field}" + (f" ({e.detail})" if e.detail else ""))
                 rows.append(self._empty_line(raw, i))
+        rev = self._totalled(header, customer, ship, day, valid, tax_group, rows, currency, lang, strict, warnings)
+        return rev, rows, warnings
+
+    def _totalled(
+        self,
+        header: Mapping[str, Any],
+        customer: Row,
+        ship: Row | None,
+        day: date,
+        valid: date,
+        tax_group: str,
+        rows: list[Row],
+        currency: str,
+        lang: str,
+        strict: bool,
+        warnings: list[str],
+    ) -> Row:
+        """The columns of a revision from its header and its calculated lines, whose `taxes` it fills."""
+        on, decimals = day.isoformat(), self._decimals(currency)
         # the taxes of each line, rounded per line (calc.py), then the totals summed from the rounded values
         rates: dict[str, list[calc.TaxRate]] = {}
         for code in sorted({r["tax_group"] for r in rows if r["tax_group"] and r["line_type"] in PRICED}):
@@ -690,7 +709,7 @@ class QuoteService:
             "taxes": taxes,
             "max_discount_pct": max((to_decimal(r["discount_pct"]) for r in priced), default=Decimal(0)),
         }
-        return rev, rows, warnings
+        return rev
 
     @staticmethod
     def _empty_line(raw: Mapping[str, Any], i: int) -> Row:
@@ -1656,7 +1675,7 @@ class QuoteService:
     # ------------------------------------------------------------ revisions (0041 §4.3)
     def revise(self, quote_id: int, payload: Mapping[str, Any], if_match: str | None) -> Row:
         """Revision N+1 in draft (header and lines copied, prices kept); the old one superseded, its links revoked,
-        its PDF and snapshot kept (QA-08)."""
+        its PDF and snapshot kept (QA-08). For the master, with its taxes, when its customer was merged since."""
         root, rev = self._action(quote_id, payload, if_match, True)
         if rev["status"] not in REVISABLE:
             raise AppError("invalid_state", "cStatus", status=409, detail=rev["status"])
@@ -1681,6 +1700,11 @@ class QuoteService:
             }
             for ln in self.repo.lines(int(rev["id"]))
         ]
+        merged = self._merged_into(root["customer"])
+        customer: Row | None = None
+        if merged:
+            customer, changes, rows = self._for_master(root, {**rev, **new}, merged[-1], merged[:-1])
+            new.update(changes)
         number = int(rev["revision"]) + 1
         new_id = self.repo.insert_revision(
             {
@@ -1693,10 +1717,78 @@ class QuoteService:
             }
         )
         self.repo.replace_lines(new_id, rows)
-        self.repo.update_quote(
-            quote_id, {"current_revision": number, "status": "draft", "version": int(root["version"]) + 1}
-        )
+        values: Row = {"current_revision": number, "status": "draft", "version": int(root["version"]) + 1}
+        if customer is not None:
+            values.update({"customer": customer["cCode"], "customer_name": text(customer.get("cName"))})
+        self.repo.update_quote(quote_id, values)
         return self.view(self._root(quote_id))
+
+    def _merged_into(self, code: str) -> list[str]:
+        """[the customer, those it was merged into one after the other (cMergedInto), the last one], [] when it was
+        not merged: a quote sent before a merge keeps its customer, its next revision is for the last one."""
+        chain = [code]
+        while True:
+            into = text((self.refs["customers"].find(chain[-1]) or {}).get("cMergedInto"))
+            if not into or into.lower() in (c.lower() for c in chain):
+                return chain if len(chain) > 1 else []
+            chain.append(into)
+
+    def _for_master(self, root: Row, rev: Row, master: str, merged: Sequence[str]) -> tuple[Row, Row, list[Row]]:
+        """(the master, the columns, the lines) of a draft revision of a merged customer (`merged`: the customer of the
+        quote first) once it is the master's: calculated as a save with the customer changed (its taxes, terms kept),
+        except the currency and the prices of the quote, which stay, and the place of delivery. When a save would
+        refuse a line (an archived product, a minimum price...), the lines stay as stored and only the taxes and the
+        totals are calculated: neither a merge nor a revision waits for that."""
+        customers = self.refs["customers"]
+        ship_code = customers.merged_ship_to(master, merged, rev)
+        customer = dict(customers.find(master))
+        currency, lang = root["currency"], root["lang"]
+        header = {**self._header_of(rev), "cCustomer": master, "cShipTo": ship_code}
+        lines = self.repo.lines(int(rev["id"]))
+        stored = [self._line_view(ln, currency) for ln in lines]
+        try:
+            new, rows, _w = self.compute(header, stored, currency, lang, True, stored)
+            return customer, new, rows
+        except AppError:
+            pass
+        ship = customers.ship_to(customer, ship_code)
+        tax_group = customers.tax_group_for(customer, ship["cCode"] if ship else "")
+        group = self.refs["tax_groups"].find(tax_group) if tax_group else None
+        taxable = group is None or group.get("cTreatment") == "taxable"
+        rows = [{k: v for k, v in ln.items() if k not in LINE_OWN} for ln in lines]
+        for r in rows:
+            if r["line_type"] in PRICED:
+                product = self.refs["products"].find(r["product"]) or {}
+                r["tax_group"] = self._line_tax_group(tax_group, taxable, product) if tax_group else ""
+        new = self._totalled(
+            header, customer, ship, rev["date"], rev["valid_until"], tax_group, rows, currency, lang, True, []
+        )
+        return customer, new, rows
+
+    def customers_merged(self, codes: Sequence[str], master: str) -> None:
+        """A merge of customers (crm_data/duplicates.py, in its transaction, the customers locked): the open quotes of
+        the merged ones (never sent; whatever their salesperson or branch, as the invoices) become the master's, see
+        _for_master(). Their version goes up: a screen open on one answers stale_version. An approval stays when the
+        content approved and the amounts are the same; else the quote is a draft again, as after a save. The older
+        revisions and the quotes issued keep their customer and snapshot (0017)."""
+        for root in self.repo.open_of(codes):
+            rev = self._current(root, lock=True)
+            before = self._content_hash(rev, self.repo.lines(int(rev["id"])), root["currency"])
+            customer, new, rows = self._for_master(root, rev, master, [root["customer"], *codes])
+            same = before == self._content_hash(new, rows, root["currency"]) and all(
+                to_decimal(new[k]) == to_decimal(rev[k]) for k in ("sub_total", "discount_total", "tax_total", "total")
+            )
+            status = "draft" if rev["status"] == "approved" and not same else rev["status"]
+            self._store_revision(int(rev["id"]), {**new, "status": status, "version": int(rev["version"]) + 1}, rows)
+            self.repo.update_quote(
+                int(root["id"]),
+                {
+                    "customer": customer["cCode"],
+                    "customer_name": text(customer.get("cName")),
+                    "status": status,
+                    "version": int(root["version"]) + 1,
+                },
+            )
 
     def reprice(self, quote_id: int, payload: Mapping[str, Any], if_match: str | None) -> Row:
         """Price the lines of the draft revision again (0041 §3): {"confirm": false} the before / after, nothing saved;

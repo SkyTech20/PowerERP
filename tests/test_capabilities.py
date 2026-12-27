@@ -555,6 +555,23 @@ def test_check_limit_and_items(saas):
         assert E.limit_or_none(account_id(), "max_branches") is not None  # no tenant here: the 0038 limit
 
 
+def test_a_limit_check_holds_the_other_checks_but_not_the_inserts_of_the_company(saas):
+    """The lock is FOR NO KEY UPDATE: a row that names the company (its foreign key) is written meanwhile, a second
+    check waits."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    set_tier("BUSINESS")
+    cid = company_id()
+    with database.unit_of_work():
+        C.check_limit(cid, "seats")
+        with database.engine.connect() as other:
+            other.execute(text("SELECT 1 FROM companies WHERE id = :c FOR KEY SHARE NOWAIT"), {"c": cid})
+            with pytest.raises(OperationalError):
+                other.execute(text("SELECT 1 FROM companies WHERE id = :c FOR NO KEY UPDATE NOWAIT"), {"c": cid})
+            other.rollback()
+
+
 def test_a_paid_tier_raises_the_0038_branch_limit(saas, admin):
     set_tier("TEAM")
     r = admin.post("/api/branches", json={"code": "QC2", "name": "Québec 2"})

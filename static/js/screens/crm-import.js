@@ -11,7 +11,7 @@ import { icon } from "../icons.js";
 import { bindPager, pagerHtml } from "../pager.js";
 import { can, navGuard } from "../state.js";
 import { pageHead } from "../views.js";
-import { crmErrorText, tOr } from "./crm-common.js";
+import { crmErrorText, focusSelector, redraw, tOr } from "./crm-common.js";
 
 export const IMPORT = "crm.import";
 export const DUPLICATES_ROUTE = "/crm/duplicates";
@@ -162,7 +162,7 @@ export function crmImportView() {
       const status = done ? `<div class="alert success" role="status">${esc(t("crm.imp.doneText", { n: fmtInt(n), e: fmtInt(c.error || 0) }))}</div>`
         : `<div class="alert info" role="status">${esc(t("crm.imp.dryRun"))}</div>`;
       // step 1 keeps its title once the file is read (B-19: the numbering does not start at 2)
-      return `<div class="card"><div class="card-head"><h2>${esc(t(done ? "crm.imp.file" : "crm.imp.step1"))}</h2></div><div class="card-body"><p><b>${esc(j.cFileName)}</b> · ${esc(t("crm.imp.kind." + j.cKind))} · ${esc(t("common.records", { n: fmtInt(c.total || 0) }))}</p>${status}
+      return `<div class="card" id="impStep" tabindex="-1"><div class="card-head"><h2>${esc(t(done ? "crm.imp.file" : "crm.imp.step1"))}</h2></div><div class="card-body"><p><b>${esc(j.cFileName)}</b> · ${esc(t("crm.imp.kind." + j.cKind))} · ${esc(t("common.records", { n: fmtInt(c.total || 0) }))}</p>${status}
           ${st.limit ? `<div class="alert error" role="alert">${esc(st.limit)}</div>` : ""}${st.error ? `<div class="alert error" role="alert">${esc(crmErrorText(st.error))}</div>` : ""}</div></div>
         ${mapCard}<div class="kpis crm-kpis">${ACTIONS.map(kpi).join("")}</div>
         <div class="card"><div class="card-head"><h2>${esc(t("crm.imp.rows"))}</h2></div>${table}${bar}</div>`;
@@ -171,16 +171,27 @@ export function crmImportView() {
       const busy = async (fn) => {
         if (st.busy) return;
         st.busy = true;
+        // the focus stays on the control used; a step that replaces it (file read, import done) starts at its title
+        const key = focusSelector(document.activeElement);
         this.render();
-        try { await fn(); } finally { st.busy = false; if (live()) this.render(); }
+        try { await fn(); } finally {
+          st.busy = false;
+          if (live()) redraw(() => this.render(), { to: key, or: ["#impStep", "#impFile"] });
+        }
       };
       const fail = (e) => { st.limit = limitText(e); st.error = st.limit ? null : e; };
-      if ($("#impRetry")) $("#impRetry").addEventListener("click", async () => { await this.load(); this.render(); });
+      if ($("#impRetry")) $("#impRetry").addEventListener("click", async () => { if (await this.load()) redraw(() => this.render(), { or: ["#impRetry", "#impFile"] }); });
       if ($("#impKind")) $("#impKind").addEventListener("change", (e) => { st.kind = e.target.value; this.render(); $("#impKind").focus(); });
       if ($("#impUpload")) $("#impUpload").addEventListener("click", () => {
         const file = $("#impFile").files && $("#impFile").files[0];
         const why = fileProblem(file);
-        if (why) { $("#impFile_e").textContent = t(why === "required" ? "err.required" : "crm.imp.file." + why); $("#impFile").focus(); return; }
+        $("#impFile").removeAttribute("aria-invalid");
+        if (why) {
+          $("#impFile").setAttribute("aria-invalid", "true");
+          $("#impFile_e").textContent = t(why === "required" ? "err.required" : "crm.imp.file." + why);
+          $("#impFile").focus();
+          return;
+        }
         busy(async () => {
           try {
             const content = bytesToBase64(new Uint8Array(await file.arrayBuffer()));

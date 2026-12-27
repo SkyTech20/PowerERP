@@ -467,6 +467,12 @@ class UsageService:
             detail = {"limit": value, "used": used, "plans": plans}
             raise AppError("limit_reached", limit, status=409, detail=cast(Any, detail))
 
+    def lock_limit(self, company_id: int, limit: str) -> None:
+        """The lock of check_limit alone, for a caller that takes another lock before it can ask (the code sequence of
+        a customer): the company's row comes first everywhere, or two requests dead lock. Nothing without a limit."""
+        if self.limit_of(company_id, limit) is not None:
+            self.repo.lock_company(company_id)
+
     # ------------------------------------------------------------ reads
     def _meter_view(self, buckets: list[dict[str, Any]], with_packs: bool) -> dict[str, Any]:
         included = [b for b in buckets if b["source"] != "pack"]

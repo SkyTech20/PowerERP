@@ -2,19 +2,27 @@
 
 Les pistes et les opportunités des équipes de vente. Une **piste** est un contact qui est arrivé (un formulaire Web, un courriel, un salon) et qui n'est pas encore qualifié ; une **opportunité** est une vente en cours, dans une étape du pipeline de son équipe. Qualifier une piste en fait une opportunité : elle garde son numéro, son historique et ses activités.
 
-**Où :** **GRC > Pipeline**. Le **Kanban** montre les opportunités ouvertes par étape ; la **Liste** montre toutes les pistes et opportunités, avec des filtres.
+**Où :** **CRM > Pipeline**. Le **Kanban** montre les opportunités ouvertes par étape ; la **Liste** montre toutes les pistes et opportunités, avec des filtres.
 
 ## Le kanban {#crm.pipeline.board}
 
-Une colonne par étape de l'équipe, dans l'ordre des étapes (**GRC > Équipes de vente**, onglet **Étapes**). Chaque colonne indique combien d'opportunités elle contient et leur revenu prévu, **par devise** (des montants de devises différentes ne sont jamais additionnés) ; placez la souris sur le total pour voir le revenu pondéré (chaque revenu × sa probabilité). Une carte montre le titre, l'entreprise, le revenu prévu, la probabilité, la priorité (étoiles), la date de clôture prévue et le responsable. Cliquez une carte (ou appuyez sur Entrée) pour l'ouvrir.
+Une colonne par étape de l'équipe, dans l'ordre des étapes (**CRM > Équipes de vente**, onglet **Étapes**). Chaque colonne indique combien d'opportunités elle contient et leur revenu prévu, **par devise** (des montants de devises différentes ne sont jamais additionnés) ; placez la souris sur le total pour voir le revenu pondéré (chaque revenu × sa probabilité). Une carte montre le titre, l'entreprise, le revenu prévu, le responsable (ses initiales ; placez la souris dessus pour le nom complet), la **prochaine activité**, la priorité (étoiles), la date de clôture prévue et la probabilité, soulignée d'une fine barre. Cliquez une carte (ou appuyez sur Entrée) pour l'ouvrir.
+
+La **prochaine activité** est l'activité ouverte de l'opportunité dont l'échéance vient en premier, quelle que soit la personne assignée : son résumé et son jour, avec les mots **En retard** quand le jour est passé. **Rien de planifié** signifie qu'aucun suivi n'est ouvert : ouvrez la carte et planifiez-en un.
+
+Chaque étape a sa couleur (la ligne en haut de la colonne), la même sur l'opportunité et dans les rapports.
 
 L'étape gagnée reste vide : une opportunité gagnée quitte le kanban (retrouvez-la dans la liste, statut *Gagnée*). Une étape **repliée** est une colonne étroite : cliquez sa flèche pour l'ouvrir.
+
+## Étape inactive / Sans étape {#crm.pipeline.closedStages}
+
+Une étape **inactive** reste dans le kanban, marquée *Inactive*, tant qu'elle contient des opportunités ouvertes. La dernière colonne, **Sans étape**, contient les opportunités dont l'étape n'est plus utilisable ; elle n'apparaît que s'il y en a. Les cartes peuvent sortir de ces deux colonnes, mais aucune ne peut y entrer : déplacez les opportunités vers une étape active et la colonne disparaît.
 
 ## Déplacer une carte {#crm.pipeline.move}
 
 Glissez une carte dans une autre colonne ou, au clavier, placez le focus sur la carte (Tab) et appuyez sur **Maj + flèche droite** (étape suivante) ou **Maj + flèche gauche** (étape précédente). La probabilité devient la probabilité par défaut de la nouvelle étape, sauf si elle a été saisie à la main.
 
-Déplacer une carte **dans une étape gagnée gagne** l'opportunité, et la **sortir d'une étape gagnée la rouvre**. Les deux demandent la permission **Fermer** de cet écran (Administration > Rôles) : sans elle, les colonnes concernées sont grisées pendant le glissement, le déplacement est refusé et un message explique pourquoi. Sur un téléphone, ouvrez l'opportunité et cliquez son étape dans la barre des étapes.
+Déplacer une carte **dans une étape gagnée gagne** l'opportunité, et la **sortir d'une étape gagnée la rouvre**. Les deux demandent la permission **Fermer** de cet écran (Administration > Rôles) : sans elle, les colonnes concernées sont grisées pendant le glissement, le déplacement est refusé et un message explique pourquoi. Une étape inactive et la colonne **Sans étape** sont grisées aussi, et le clavier les saute. Sur un téléphone, ouvrez l'opportunité et cliquez son étape dans la barre des étapes.
 
 ## Équipe {#crm.pipeline.team}
 
@@ -22,7 +30,7 @@ Le pipeline d'une équipe (ses étapes et les étapes de toutes les équipes), o
 
 ## Tout le monde / Les miennes {#crm.pipeline.salesperson}
 
-**Les miennes** ne montre que les opportunités dont vous êtes le responsable. Dans la liste, tapez un nom d'utilisateur pour voir ses pistes.
+**Les miennes** ne montre que les opportunités dont vous êtes le responsable. Dans la liste, choisissez un vendeur pour voir ses pistes.
 
 ## La liste {#crm.pipeline.list}
 
@@ -60,6 +68,12 @@ L'ordre de la liste : plus récentes, plus anciennes, titre, revenu prévu, clô
 
 Ouvrez-en une depuis le kanban ou la liste ; **Nouveau** en crée une (depuis le **+** d'une colonne : une opportunité dans cette étape). Cliquez **Enregistrer** pour garder les changements. Une piste gagnée ou perdue est en lecture seule : cliquez **Restaurer** pour la modifier de nouveau.
 
+Ce que vous tapez est gardé jusqu'à l'enregistrement : publier une note, planifier ou terminer une activité, afficher l'historique plus ancien ou changer d'étape ne l'efface pas. Si vous quittez la page, changez d'établissement ou vous déconnectez avec des modifications non enregistrées, l'application vous demande d'abord de confirmer.
+
+Si quelqu'un d'autre a enregistré la piste après que vous l'avez ouverte, votre enregistrement est refusé et un message le dit : rien n'est écrasé. Votre saisie reste dans le formulaire ; **Recharger** la remplace par la dernière version.
+
+Si le serveur ne répond pas à une action en 20 secondes, un message dit que son résultat n'est pas connu. L'application relit la piste avant d'envoyer autre chose ; enregistrer de nouveau une nouvelle piste ne la crée pas deux fois.
+
 ### Titre {#crm.pipeline.cName}
 
 Ce qui est vendu, p. ex. *ERP pour 3 usines*. Obligatoire.
@@ -82,11 +96,13 @@ L'étape d'une nouvelle opportunité (vide : la première étape de son équipe)
 
 ### Barre des étapes {#crm.pipeline.stagebar}
 
-Les étapes de l'équipe de l'opportunité : l'étape actuelle est en surbrillance. Cliquez une autre étape pour l'y déplacer (mêmes règles que sur le kanban : une étape gagnée demande la permission **Fermer**).
+Les étapes de l'équipe de l'opportunité, sur une ligne : les étapes déjà passées sont cochées, l'étape actuelle est en surbrillance, les suivantes montrent leur numéro. Cliquez une autre étape pour l'y déplacer (mêmes règles que sur le kanban : une étape gagnée demande la permission **Fermer**). Quand l'opportunité est dans une étape inactive, ou n'en a pas, la barre le dit : cliquez une étape active pour l'y déplacer.
 
 ### Responsable {#crm.pipeline.cSalesperson}
 
-Le nom d'utilisateur du vendeur responsable. Vide : personne encore. Un rôle limité à ses propres enregistrements voit les pistes dont il est responsable et celles qui n'ont pas de responsable.
+Le vendeur responsable, choisi parmi les utilisateurs qui travaillent avec la GRC ou les ventes. Vide : personne encore.
+
+Ce que chacun voit dépend des **Dossiers visibles** de son rôle (Administration > Rôles). **Les siens** : les pistes dont il est responsable et celles qui n'ont pas de responsable. **Équipe** : aussi les pistes des équipes qu'il dirige ou dont il est membre. **Tous** : toutes les pistes. Vous pouvez confier une piste à un collègue ; si elle sort alors de votre portée, vous ne la voyez plus.
 
 ### Étiquettes {#crm.pipeline.tags}
 
@@ -118,7 +134,7 @@ La langue des documents et des courriels envoyés au contact (français quand el
 
 ### Courriel {#crm.pipeline.cEmail}
 
-Le courriel du contact. Sert à trouver les doublons.
+Le courriel du contact. Avec les forfaits qui comprennent la GRC avancée, les autres pistes qui ont le même courriel sont signalées comme doublons possibles ; rien n'est fusionné tout seul. Il est aussi comparé à celui des clients quand vous en créez un à partir de la piste.
 
 ### Téléphone {#crm.pipeline.cPhone}
 
@@ -206,7 +222,15 @@ Une description interne. Les échanges s'écrivent plutôt en notes dans l'histo
 
 ## Qualifier {#crm.pipeline.convert}
 
-Fait d'une piste une opportunité : choisissez son équipe, son responsable et, s'il l'est déjà, le client. Elle entre dans la première étape de son équipe. Demande la permission **Qualifier**.
+Fait d'une piste une opportunité : choisissez son équipe et son responsable. Elle entre dans la première étape de son équipe. Demande la permission **Qualifier**. Choisissez ensuite le client :
+
+- **Aucun pour l'instant** : elle reste un prospect. Si la piste a déjà un client, **Garder** le laisse tel quel.
+- **Lier un client existant** : choisissez le client dans la liste.
+- **Créer le client** : crée un client avec les coordonnées enregistrées de la piste (entreprise, adresse, courriel, téléphone, langue, devise, vendeur, équipe) et le contact comme contact principal. Le nom de l'entreprise est obligatoire. Proposé seulement si votre rôle peut créer des clients et si la piste n'a pas encore de client.
+
+Si des clients existants ressemblent à celui-ci (même courriel ou nom proche), ils s'affichent sous **Créer le client**, chacun avec un bouton **Lier ce client**. C'est seulement un avertissement : vous pouvez quand même créer le client.
+
+Les modifications tapées dans le formulaire et non enregistrées ne servent pas à la conversion : enregistrez d'abord si le client en a besoin.
 
 ## Gagnée / Perdue / Restaurer {#crm.pipeline.close}
 
@@ -222,15 +246,15 @@ Supprime la piste avec son historique et ses activités. Une opportunité gagné
 
 ## Prochaine action {#crm.pipeline.next}
 
-L'activité ouverte dont l'échéance vient en premier (son type et son échéance), et **Planifier une activité**.
+Juste sous les étapes : l'activité ouverte dont l'échéance vient en premier (son état, son résumé, son type et son échéance), ou l'indication que rien n'est planifié ; et **Planifier une activité**.
 
 ## Activités {#crm.pipeline.activities}
 
-Les suivis de la piste : appels, rencontres, tâches, chacun avec son échéance, son rappel et l'utilisateur à qui il est assigné. Une activité en retard qui vous est assignée est sur fond rouge. **Fait** demande un compte rendu gardé dans l'historique ; **Annuler l'activité** la garde comme annulée. Voir [Activités](#crm.activities).
+Les suivis de la piste : appels, rencontres, tâches, chacun avec son échéance, son rappel et l'utilisateur à qui il est assigné. Toute personne qui peut modifier la piste peut les terminer avec **Fait**, ou les modifier ou les annuler dans le menu **...**. Une activité en retard qui vous est assignée est sur fond rouge. **Fait** demande un compte rendu gardé dans l'historique ; **Annuler l'activité** la garde comme annulée. Voir [Activités](#crm.activities).
 
 ## Historique {#crm.pipeline.timeline}
 
-Ce qui s'est passé, le plus récent d'abord : les notes, les courriels, les modifications des champs principaux (étape, responsable, revenu, probabilité, statut…), les activités avec leur compte rendu, et qui l'a créée, modifiée, déplacée, qualifiée, gagnée, perdue ou restaurée (selon le journal d'audit). **Plus ancien** montre la page suivante.
+Ce qui s'est passé, le plus récent d'abord : les notes, les modifications des champs principaux (étape, responsable, revenu, probabilité, statut…), les activités avec leur compte rendu, et qui l'a créée, modifiée, déplacée, qualifiée, gagnée, perdue ou restaurée (selon le journal d'audit). **Plus ancien** montre la page suivante.
 
 ## Note {#crm.pipeline.note}
 

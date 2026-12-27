@@ -97,7 +97,8 @@ export function quoteEditorView(id, params) {
 
   const locked = () => !actionsOf(m, { held }).edit;
   const errOf = (k) => errors[k];
-  const errSpan = (k, id2) => (errOf(k) ? `<span class="err" id="${id2}_e" role="alert">${esc(errorMessage(errOf(k), k.split(".").pop()))}</span>` : `<span class="err" id="${id2}_e"></span>`);
+  // no role="alert": the toast says the error aloud (showError, save), and the field that has it gets the focus
+  const errSpan = (k, id2) => (errOf(k) ? `<span class="err" id="${id2}_e">${esc(errorMessage(errOf(k), k.split(".").pop()))}</span>` : `<span class="err" id="${id2}_e"></span>`);
 
   async function loadCustomer(code, apply) {
     if (!code) { contacts = []; return null; }
@@ -255,7 +256,7 @@ export function quoteEditorView(id, params) {
       const rowBad = Object.keys(errors).some((k) => k.startsWith(`lines.${i}.`));
       const id = (f) => `ql_${i}_${f}`;
       const attrs = (f) => `id="${id(f)}" data-lf="${f}" data-i="${i}" aria-label="${esc(t("qt.l.ofLine", { f: label(f), n: i + 1 }))}" ${bad(f) ? 'aria-invalid="true"' : ""} ${ro ? "disabled" : ""}`;
-      const err = (f) => (bad(f) ? `<span class="err" role="alert">${esc(errorMessage(errOf(`lines.${i}.${f}`), f))}</span>` : "");
+      const err = (f) => (bad(f) ? `<span class="err">${esc(errorMessage(errOf(`lines.${i}.${f}`), f))}</span>` : "");
       const td = (f, inner) => `<td class="${W[f]} ${num(f) ? "num" : ""} ${bad(f) ? "invalid" : ""}" data-label="${esc(label(f))}">${inner}${err(f)}</td>`;
       const numInput = (f) => `<input type="text" inputmode="decimal" ${attrs(f)} value="${esc(ln[f] === "" || ln[f] == null ? "" : decimalShown(ln[f]))}" autocomplete="off">`;
       const typeSel = `<select ${attrs("cLineType")}>${LINE_TYPES.map((x) => `<option value="${x}" ${ln.cLineType === x ? "selected" : ""}>${esc(t("qt.type." + x))}</option>`).join("")}</select>`;
@@ -286,7 +287,7 @@ export function quoteEditorView(id, params) {
     const add = ro ? "" : `<span class="qt-add"><button type="button" class="btn small" data-add="product">${icon("plus", 14)} ${esc(t("qt.l.addLine"))}</button>
       <button type="button" class="btn small" data-add="section">${esc(t("qt.l.addSection"))}</button>
       <button type="button" class="btn small" data-add="note">${esc(t("qt.l.addNote"))}</button></span>`;
-    const lineErr = errOf("lines") ? `<p class="help warn" role="alert">${esc(errorMessage(errOf("lines"), "lines"))}</p>` : "";
+    const lineErr = errOf("lines") ? `<p class="help warn">${esc(errorMessage(errOf("lines"), "lines"))}</p>` : "";
     return `<div class="card" data-grid="lines" id="qtLinesCard"><div class="card-head"><h2>${esc(t("qt.sec.lines"))}</h2><span class="help muted">${esc(t("qt.l.help"))}</span>${add}</div>
       ${lineErr}<datalist id="qtProducts">${rows.products.map((r) => `<option value="${esc(r.code)}">${esc(r.label || "")}</option>`).join("")}</datalist>
       <div class="table-wrap"><table class="grid lines qt-lines" style="min-width:1080px"><thead><tr>${head}</tr></thead><tbody id="qtLines">${body}</tbody></table>

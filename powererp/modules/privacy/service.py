@@ -8,14 +8,19 @@ The persons the ERP knows (kind:ref):
                    name of a user that exists: that is user:<id>; never the names the ERP writes itself, RESERVED);
 - contact:<id>     a contact of a customer (name, title, phone, e-mail);
 - shipto:<id>      the contact of a ship-to address of a customer (name, phone);
-- warehouse:<id>   the manager of a warehouse (name, phone, e-mail).
+- warehouse:<id>   the manager of a warehouse (name, phone, e-mail);
+- lead:<no>        the prospect of a CRM lead or opportunity, by its number, in the caller's company (leads.py).
 The companies (customers, suppliers) are businesses, not persons: they are not in this list.
 
 Anonymize (Law 25 s. 23: destroy or anonymize once the purpose is over) cannot be undone:
 - a user (inactive first, never oneself): the user name becomes anon-<id> everywhere it is written, the name
   "Anonymized", the e-mail and the IP addresses of the audit log are emptied, the password can no longer be used;
 - a contact is removed from the customer; a ship-to contact and a warehouse manager are emptied;
-- in what the audit log kept of the changes, the values equal to the person's name, e-mail or phone are replaced.
+- a prospect: its fields, its texts and their copies (leads.py); its figures, status and dates stay;
+- a user name is also replaced where the CRM keeps it in a text or a JSON (_user_texts);
+- in what the audit log kept of the changes, the person's e-mail and phone are replaced when no other live record holds
+  them, and their name only in a field that holds a person, with that e-mail or phone or in an event of the person's own
+  record (matching.py, docs/decisions/0045): never in a path, a record or a code, where "Sales" is another record.
 The documents (invoices, orders, lots) stay: only who did them is no longer a person.
 
 A person's file (and its export, Law 25 s. 27) has the audit events of the person: the ones the user did, and the
@@ -38,10 +43,11 @@ connects as the owner) it is the request's, as before.
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from functools import cache, wraps
 from typing import Any, TypeVar
@@ -55,13 +61,52 @@ from powererp.core.security import RESERVED_USERNAMES, reserved_username
 from powererp.core.spreadsheet import row as sheet_row
 from powererp.core.values import text
 
+from .leads import SEARCH_LIMIT, LeadPersons
+from .matching import ANON, Person, name_sql, phone_sql, phones_near, phones_sql, plain, word_sql
+
 Row = dict[str, Any]
-KINDS = ("user", "former", "contact", "shipto", "warehouse")
-ANON_NAME = "Anonymized"
+KINDS = ("user", "former", "contact", "shipto", "warehouse", "lead")
+ANON_NAME = ANON
 ANON_PREFIX = "anon-"
 POLICY_KEY = "privacy.policy"
 POLICY_FIELDS = ("cOfficerName", "cOfficerTitle", "cOfficerEmail", "cHosting", "cRegion", "iRetentionMonths")
 DEFAULT_RETENTION = 24  # months
+AUDIT_JSON = ("details", "before", "after")
+# the table of the record of each kind of person (a user is not limited by what the others hold: 0014)
+RECORDS = {
+    "contact": "customers_contacts",
+    "shipto": "customers_addresses",
+    "warehouse": "warehouses",
+    "lead": "crm_leads",
+}
+# where a person can still be read after the anonymization (_left)
+LEFT_TABLES = (
+    "crm_leads",
+    "record_messages",
+    "activities",
+    "customers",
+    "customers_contacts",
+    "customers_addresses",
+    "warehouses",
+    "users",
+    "import_rows",
+    "saved_views",
+    "sales_quotes",
+    "sales_quote_revisions",
+    "sales_quote_links",
+    "sales_quote_events",
+    "sales_invoices",
+    "purchase_orders",
+    "receptions",
+    "stock_movements",
+    "production_orders",
+    "production_orders_history",
+    "nonconformances",
+    "nonconformances_history",
+    "branches",
+    "company_profile",
+    "audit_log",
+)
 MAX_EVENTS = 50000  # audit events in an export
 # the user names the ERP writes itself (start-up, API key calls): not persons, never a former user
 RESERVED = RESERVED_USERNAMES  # plus every "agent:<name>": reserved_username()
@@ -75,12 +120,21 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("agent_keys", "created_by"),
     ("agent_keys", "revoked_by"),
     ("company_mail_settings", "updated_by"),
-    # CRM (wave V2; the salesperson, the assignee and the authors of messages come with the CRM privacy task)
+    # CRM (0039 §7, 0045 C9)
+    ("activities", "assigned_user"),
     ("activities", "created_by"),
     ("activities", "done_by"),
+    ("activity_types", "default_user"),
+    ("crm_assign_cursors", "last_user"),  # the round robin of a team (0043 §2)
+    ("crm_leads", "salesperson"),
     ("crm_leads", "created_by"),
     ("crm_leads", "closed_by"),
+    ("crm_teams", "leader"),
     ("crm_teams_members", "user"),
+    ("customers", "salesperson"),
+    ("record_messages", "author_user"),
+    ("record_message_changes", "old_value"),  # only the changes of a user field (ROWS)
+    ("record_message_changes", "new_value"),
     # CRM import and duplicates (0041 §2.4, W2 task A): who uploaded an import, who decided a pair
     ("import_jobs", "created_by"),
     ("crm_duplicate_candidates", "decided_by"),
@@ -114,6 +168,8 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
     # quotes 09A (wave W3): who created, approved and sent a quote; the evidence files; the sales settings
     ("record_attachments", "created_by"),
     ("sales_quotes", "created_by"),
+    ("sales_quotes", "salesperson"),
+    ("sales_quote_events", "actor"),  # only the events of a user (ROWS): else a recipient's e-mail
     ("sales_quote_revisions", "created_by"),
     ("sales_quote_revisions", "approved_by"),
     ("sales_quote_revisions", "sent_by"),
@@ -122,6 +178,14 @@ USER_COLUMNS: tuple[tuple[str, str], ...] = (
     ("stock_movements", "user"),
     ("subscription_events", "by"),
 )
+# The rows of a table whose column is a user name, when not all of them are
+ROWS = {
+    "record_message_changes": "record_message_changes.field = 'cSalesperson'",
+    "sales_quote_events": "sales_quote_events.actor_kind = 'user'",
+}
+# The keys that hold a user name in the JSON of the CRM: (table, column) (_user_texts)
+USER_JSON = (("crm_settings", "assignment"), ("saved_views", "filters"), ("outbox_events", "payload"))
+USER_KEYS = frozenset({"cUser", "user", "salesperson", "cSalesperson"})
 # The record each document table shows in the person's file (its number / code)
 DOC_KEYS = {
     "account_exports": "id::text",
@@ -129,7 +193,14 @@ DOC_KEYS = {
     "agent_keys": "name",
     "company_mail_settings": "company_id::text",
     "activities": "res_model || ' ' || res_id::text",
+    "activity_types": "code",
+    "crm_assign_cursors": "team_ci",
     "crm_leads": "no::text",
+    "crm_teams": "code",
+    "customers": "code",
+    "record_messages": "res_model || ' ' || res_id::text",
+    "record_message_changes": "(SELECT m.res_model || ' ' || m.res_id::text FROM record_messages m"
+    " WHERE m.id = record_message_changes.message_id)",
     "saved_views": "screen || ' ' || name",
     "crm_teams_members": "(SELECT code FROM crm_teams WHERE crm_teams.id = crm_teams_members.parent_id)",
     "crm_settings": "'crm'",
@@ -145,6 +216,8 @@ DOC_KEYS = {
     "sales_quotes": "quote_no",
     "sales_quote_revisions": "(SELECT q.quote_no FROM sales_quotes q WHERE q.id = sales_quote_revisions.quote_id"
     " AND q.company_id = sales_quote_revisions.company_id) || '-R' || revision::text",
+    "sales_quote_events": "(SELECT q.quote_no FROM sales_quotes q WHERE q.id = sales_quote_events.quote_id"
+    " AND q.company_id = sales_quote_events.company_id)",
     "sales_settings": "'sales'",
     "stock_counts": "no::text",
     "stock_movements": "no::text",
@@ -161,28 +234,37 @@ PLATFORM = "EXISTS (SELECT 1 FROM users WHERE account_id = :acc AND platform_rol
 
 
 @cache
-def _owner_sql(table: str) -> str:
+def _owner_sql(table: str, company: bool = False) -> str:
     """The SQL condition keeping the rows of `table` that belong to the account :acc, for columns written as
     "<table>.<column>" (use the table's name, not an alias). From the table's columns: account_id, else company_id
-    (the account's companies), else parent_id (the parent's rows); policy_versions: the platform's account only.
+    (the account's companies), else parent_id or message_id (the parent's rows); policy_versions: the platform's account only.
+    company: only the caller's company (:comp) where the table has one, not the whole account (a lead: leads.py).
     ValueError for a table that has none of them (a new table in USER_COLUMNS must say how it is owned)."""
     from powererp import models  # noqa: F401  (every table in the metadata)
 
     t = database.Base.metadata.tables[table]
+    if company and "company_id" in t.c:
+        return f"{table}.company_id = :comp"
     if "account_id" in t.c:
         if table == "audit_log":
             return f"({table}.account_id = :acc OR (:single AND {table}.account_id IS NULL))"
         return f"{table}.account_id = :acc"
     if "company_id" in t.c:
         return f"{table}.company_id IN {ACCOUNT_COMPANIES}"
-    if "parent_id" in t.c:
-        parents = [fk.column.table.name for fk in t.c.parent_id.foreign_keys]
+    link = next((c for c in ("parent_id", "message_id") if c in t.c), "")
+    if link:
+        parents = [fk.column.table.name for fk in t.c[link].foreign_keys]
         if len(parents) == 1:
             parent = parents[0]
-            return f"{table}.parent_id IN (SELECT {parent}.id FROM {parent} WHERE {_owner_sql(parent)})"
+            return f"{table}.{link} IN (SELECT {parent}.id FROM {parent} WHERE {_owner_sql(parent, company)})"
     if table == "policy_versions":
         return PLATFORM
     raise ValueError(f"{table}: no account_id, company_id or parent_id to limit it to an account")
+
+
+def _user_sql(table: str) -> str:
+    """The account's rows of a table of USER_COLUMNS that hold a user name (_owner_sql, and ROWS)."""
+    return f"{_owner_sql(table)} AND {ROWS[table]}" if table in ROWS else _owner_sql(table)
 
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -232,6 +314,23 @@ def _scrub(value: Any, find: set[str], new: str) -> tuple[Any, bool]:
     return value, False
 
 
+def _scrub_keys(value: Any, find: str, new: str) -> tuple[Any, bool]:
+    """The JSON value with the user name `find` (any case) replaced by `new` under the keys of USER_KEYS."""
+    if isinstance(value, dict):
+        out, hit = {}, False
+        for k, v in value.items():
+            if k in USER_KEYS and isinstance(v, str):
+                out[k], h = (new, True) if v.strip().lower() == find else (v, False)
+            else:
+                out[k], h = _scrub_keys(v, find, new)
+            hit = hit or h
+        return out, hit
+    if isinstance(value, list):
+        pairs = [_scrub_keys(v, find, new) for v in value]
+        return [p[0] for p in pairs], any(p[1] for p in pairs)
+    return value, False
+
+
 class PrivacyService:
     def __init__(
         self,
@@ -240,6 +339,7 @@ class PrivacyService:
         today: Callable[[], date] = clock.today,
     ):
         self._get, self._set, self._today = get_setting, set_setting, today
+        self._leads = LeadPersons()
 
     @staticmethod
     def _s():
@@ -247,8 +347,13 @@ class PrivacyService:
 
     @staticmethod
     def _p(**params: Any) -> dict[str, Any]:
-        """The parameters of a statement with the caller's account (:acc, :single) added."""
-        return {**params, "acc": tenant.account_id(), "single": not config.is_saas()}
+        """The parameters of a statement with the caller's account (:acc, :single) and company (:comp) added."""
+        return {
+            **params,
+            "acc": tenant.account_id(),
+            "single": not config.is_saas(),
+            "comp": tenant.company_id(),
+        }
 
     # ---------------------------------------------------------------- policy
     @staticmethod
@@ -287,11 +392,12 @@ class PrivacyService:
 
     # ---------------------------------------------------------------- search
     @_as_owner
-    def search(self, q: str) -> list[Row]:
-        """The persons whose name, user name, e-mail or phone contains q (2 characters at least)."""
+    def search(self, q: str) -> Row:
+        """The persons whose name, user name, e-mail or phone contains q (2 characters at least): {"items", "more"}.
+        more: the list was cut (SEARCH_LIMIT leads, and as many of the other kinds): the search must be more precise."""
         q = text(q)
         if len(q) < 2:
-            return []
+            return {"items": [], "more": False}
         like = {"q": _like(q)}
         s = self._s()
         out: list[Row] = []
@@ -328,7 +434,7 @@ class PrivacyService:
                 v
                 for v in s.execute(
                     sql(
-                        f"SELECT DISTINCT {_q(col)} FROM {table} WHERE lower({_q(col)}) LIKE :q AND {_owner_sql(table)}"
+                        f"SELECT DISTINCT {_q(col)} FROM {table} WHERE lower({_q(col)}) LIKE :q AND {_user_sql(table)}"
                     ),
                     self._p(**like),
                 ).scalars()
@@ -392,7 +498,23 @@ class PrivacyService:
                     active=r["active"],
                 )
             )
-        return out[:200]
+        more = len(out) > SEARCH_LIMIT
+        out = out[:SEARCH_LIMIT]
+        leads = self._leads.search(q)
+        for r in leads[:SEARCH_LIMIT]:
+            out.append(
+                self._person(
+                    "lead",
+                    r["no"],
+                    r["contact_name"] or r["partner_name"] or r["name"],
+                    email=r["email"],
+                    phone=r["phone"] or r["mobile"],
+                    where=f"#{r['no']} {r['name']}".strip(),
+                    active=r["active"],
+                    anonymized=self._leads.anonymized(r),
+                )
+            )
+        return {"items": out, "more": more or len(leads) > SEARCH_LIMIT}
 
     @staticmethod
     def _person(kind: str, ref: Any, name: str, **kw: Any) -> Row:
@@ -502,7 +624,19 @@ class PrivacyService:
                 ref,
             )
             return r, ""
+        if kind == "lead":
+            return self._leads.identity(self._lead(ref)), ""
         raise NotFound()
+
+    def _lead(self, ref: str, lock: bool = False) -> Row:
+        try:
+            no = int(ref)
+        except ValueError:
+            raise NotFound() from None
+        r = self._leads.get(no, lock) if 0 < no < 2**31 else None
+        if r is None:
+            raise NotFound()
+        return r
 
     def _user_exists(self, username: str) -> bool:
         found = (
@@ -521,7 +655,7 @@ class PrivacyService:
         return int(
             self._s()
             .execute(
-                sql(f"SELECT count(*) FROM {table} WHERE lower({_q(col)}) = :u AND {_owner_sql(table)}"),
+                sql(f"SELECT count(*) FROM {table} WHERE lower({_q(col)}) = :u AND {_user_sql(table)}"),
                 self._p(u=username.lower()),
             )
             .scalar()
@@ -553,7 +687,7 @@ class PrivacyService:
                             s.execute(
                                 sql(
                                     f"SELECT DISTINCT {key} FROM {table} WHERE lower({_q(col)}) = :u "
-                                    f"AND {_owner_sql(table)} ORDER BY 1 LIMIT 20"
+                                    f"AND {_user_sql(table)} ORDER BY 1 LIMIT 20"
                                 ),
                                 self._p(u=username.lower()),
                             ).scalars()
@@ -562,7 +696,10 @@ class PrivacyService:
                         else []
                     )
                     documents.append({"table": table, "column": col, "count": n, "records": sample})
-        events = self._events(username, self._values(identity, username), MAX_EVENTS)
+        if kind == "lead":
+            documents = self._leads.documents(self._lead(ref))
+        events = self._events_of(kind, ref, identity, username)
+        refusal = self._refusal(kind, identity, ref)
         return {
             "kind": kind,
             "ref": str(ref),
@@ -570,9 +707,95 @@ class PrivacyService:
             "documents": documents,
             "events": len(events),
             "recentEvents": events[:20],
-            "canAnonymize": self._refusal(kind, identity) is None,
-            "refusal": self._refusal(kind, identity),
+            "canAnonymize": refusal is None,
+            "refusal": refusal,
         }
+
+    def _events_of(self, kind: str, ref: str, identity: Row, username: str) -> list[Row]:
+        """The audit events of the person's file. A user: theirs, and the ones that name them (_events, 0014). The
+        others: every event of the lead itself, and the ones that hold the person (0045 C9: their e-mail or phone when
+        no other live record has it, or the object of their own customer or warehouse that names them), with only
+        what they say of the person in details (Person.extract; "before" and "after" when the person is there). own:
+        an event of the person's own record."""
+        if username:
+            return self._events(username, self._values(identity, username), MAX_EVENTS)
+        person = self._person_of(identity, "")
+        table = RECORDS[kind]
+        rid = self._lead(ref)["id"] if kind == "lead" else int(ref)
+        others = person.without(self._held(person, (table, rid), company=kind == "lead"))
+        own, params = self._own_events(kind, ref)
+        out = []
+        for r in self._holding(person, own, params, company=kind == "lead"):
+            if kind == "lead" and r["own"]:
+                found = {c: r[c] for c in AUDIT_JSON if r[c]}
+            else:
+                found = {c: x for c in AUDIT_JSON if (x := others.extract(r[c], r["own"])) is not None}
+                if not found:
+                    continue
+            details = {**found.pop("details", {}), **found}
+            out.append({**{k: v for k, v in r.items() if k not in AUDIT_JSON}, "at": _iso(r["at"]), "details": details})
+            if len(out) >= MAX_EVENTS:
+                break
+        return out
+
+    @staticmethod
+    def _person_of(identity: Row, username: str, new: str = ANON) -> Person:
+        return Person.of(
+            [identity.get("name")],
+            [identity.get("email")],
+            [identity.get("phone"), identity.get("mobile")],
+            username=username.lower(),
+            new=new,
+        )
+
+    def _own_events(self, kind: str, ref: str) -> tuple[str, Row]:
+        """The SQL condition of the audit events of the person's own record (the customer of a contact, the warehouse,
+        the user, the lead), and its parameters. Read before the record is anonymized."""
+        if kind == "lead":
+            return self._leads.own_events(self._lead(ref))
+        if kind == "user":
+            return "(path ~ :own_path)", {"own_path": f"^/api(/v1)?/users/{int(ref)}(/|$)"}
+        table = {"contact": "customers_contacts", "shipto": "customers_addresses"}.get(kind)
+        if table:
+            query = (
+                f"SELECT c.code, c.company_id FROM {table} k JOIN customers c ON c.id = k.parent_id WHERE k.id = :id"
+            )
+        elif kind == "warehouse":
+            query = "SELECT code, company_id FROM warehouses WHERE id = :id"
+        else:
+            return "false", {}  # a former user: the user name in the event tells it
+        r = self._s().execute(sql(query), {"id": int(ref)}).mappings().one()
+        base = "warehouses" if kind == "warehouse" else "customers"
+        return (
+            "(company_id = :own_company AND (path ~* :own_path OR (path ~ :own_list AND lower(record) = :own_code)))",
+            {
+                "own_company": r["company_id"],
+                "own_path": f"^/api(/v1)?/{base}/{_re(r['code'])}(/|$)",
+                "own_list": f"^/api(/v1)?/{base}/?$",
+                "own_code": r["code"].lower(),
+            },
+        )
+
+    def _holding(self, person: Person, own: str, params: Row, company: bool) -> Iterator[Row]:
+        """The audit events (newest first) that may hold the person, narrowed in SQL and streamed: the ones of their
+        own record, and those whose text has their e-mail, a phone (phones_sql) or the user name. The caller reads each
+        one (Person.scrub), and may change it."""
+        find = [_like(json.dumps(v, ensure_ascii=False)[1:-1]) for v in (*person.mails, person.username) if v]
+        kept = "LATERAL (SELECT lower(concat(details::text, before::text, after::text)) AS t OFFSET 0) kept"
+        rows = self._s().execute(
+            sql(
+                "SELECT id, at, username, kind, event, screen, method, path, record, status, ip, details, before, "
+                f"after, {own} AS own FROM audit_log, {kept} WHERE {_owner_sql('audit_log', company)} "
+                f"AND ({own} OR kept.t LIKE ANY(CAST(:find AS text[])) OR {phones_sql('kept.t')}) "
+                "ORDER BY at DESC, id DESC"
+            ).execution_options(yield_per=500),
+            self._p(find=find, **person.sql_phones, **params),
+        )
+        try:
+            for r in rows.mappings():
+                yield dict(r)
+        finally:
+            rows.close()
 
     def _events(self, username: str, values: set[str], limit: int) -> list[Row]:
         """The audit events of the user, and the ones whose record or one of whose values sent is exactly one of the
@@ -627,7 +850,9 @@ class PrivacyService:
             return True
         return bool(_scrub(event["details"] or {}, values, "")[1])
 
-    def _refusal(self, kind: str, identity: Row) -> str | None:
+    def _refusal(self, kind: str, identity: Row, ref: str) -> str | None:
+        if kind == "lead" and self._leads.anonymized(self._lead(ref)):
+            return "already_anonymized"
         if kind == "user":
             if text(identity.get("username")).startswith(ANON_PREFIX):
                 return "already_anonymized"
@@ -641,7 +866,12 @@ class PrivacyService:
         """The person's file (Law 25 s. 27: a structured, commonly used format): JSON or a spreadsheet."""
         f = self.file(kind, ref)
         identity, username = self._identity(kind, ref)
-        events = self._events(username, self._values(identity, username), MAX_EVENTS)
+        events = self._events_of(kind, ref, identity, username)
+        if not username:  # what is given to the person: not who did it, from where, nor which other record it is in
+            hidden = {"username": "", "ip": "", "path": "", "record": ""}
+            events = [
+                {**{k: v for k, v in e.items() if k != "own"}, **({"ip": ""} if e["own"] else hidden)} for e in events
+            ]
         data = {
             "exported": clock.utcnow().isoformat(timespec="seconds"),
             "person": f["identity"],
@@ -650,6 +880,8 @@ class PrivacyService:
             "auditLog": events,
             "policy": self.policy(),
         }
+        if kind == "lead":  # what was written about the prospect and by them, with the texts
+            data["history"] = self._leads.history(self._lead(ref))
         name = f"personal-data-{kind}-{ref}"
         if fmt != "xlsx":
             body = json.dumps(data, ensure_ascii=False, indent=2, default=str).encode()
@@ -684,7 +916,15 @@ class PrivacyService:
         log.append(head)
         for e in data["auditLog"]:
             log.append(sheet_row(json.dumps(e[h], ensure_ascii=False) if h == "details" else e[h] for h in head))
-        for sheet in (docs, log):
+        sheets = [docs, log]
+        if "history" in data:
+            hist = wb.create_sheet("Historique" if fr else "History")
+            columns = ("at", "kind", "author", "subject", "text", "changes")
+            hist.append(columns)
+            for h in data["history"]:
+                hist.append(sheet_row("\n".join(h[c]) if c == "changes" else h[c] for c in columns))
+            sheets.append(hist)
+        for sheet in sheets:
             for cell in sheet[1]:
                 cell.font = Font(bold=True)
             sheet.freeze_panes = "A2"
@@ -697,14 +937,22 @@ class PrivacyService:
     def anonymize(self, kind: str, ref: str, me: str = "") -> Row:
         if kind not in KINDS:
             raise NotFound()
+        if kind == "lead":
+            return self._anonymize_lead(self._lead(ref, lock=True), me)
+        done, person, names = self._anonymize(kind, ref, me)
+        return {**done, "left": self._left(person, names)}
+
+    def _anonymize(self, kind: str, ref: str, me: str) -> tuple[Row, Person, list[str]]:
+        """Anonymize anyone but a lead: (the answer, the person and the names to look for afterwards (_left): none for
+        a user, whose name is replaced everywhere)."""
         identity, username = self._identity(kind, ref)
-        refusal = self._refusal(kind, identity)
+        refusal = self._refusal(kind, identity, ref)
         if kind == "user" and me and username.lower() == me.lower():
             refusal = "cannot_anonymize_self"
         if refusal:
             raise AppError(refusal, status=409)
         s = self._s()
-        values = self._values(identity, username)
+        own, own_params = self._own_events(kind, ref)
         rid = 0 if kind == "former" else int(ref)  # _identity found the record with this id
         ref = username if kind == "former" else str(rid)
         new_name = f"{ANON_PREFIX}{rid}" if kind == "user" else ANON_NAME
@@ -719,12 +967,13 @@ class PrivacyService:
                     s.execute(
                         sql(
                             f"UPDATE {table} SET {_q(col)} = :n{extra} WHERE lower({_q(col)}) = :u "
-                            f"AND {_owner_sql(table)}"
+                            f"AND {_user_sql(table)}"
                         ),
                         params,
                     ).rowcount
                     or 0
                 )
+            changed += self._user_texts(username, new_name)
         if kind == "user":
             s.execute(
                 sql(
@@ -761,20 +1010,156 @@ class PrivacyService:
                 ),
                 self._p(id=rid),
             )
-        changed += self._scrub_log(values, new_name)
-        return {"ok": True, "kind": kind, "ref": str(ref), "name": new_name, "changed": changed}
+        person = self._person_of(identity, username, new_name)
+        changed += self._scrub_log(person.without(self._held(person)), own, own_params)
+        done = {"ok": True, "kind": kind, "ref": str(ref), "name": new_name, "changed": changed}
+        return (done, Person(), []) if username else (done, person, [text(identity.get("name"))])
 
-    def _scrub_log(self, values: set[str], new: str) -> int:
-        """Replace the person's name, e-mail and phone in what the audit log kept of the changes."""
-        if not values:
+    def _left(
+        self, person: Person, names: list[str], company: bool = False, check: dict[str, list[int]] | None = None
+    ) -> list[Row]:
+        """What still has the person's e-mail, phone or full name after the anonymization, by place: {"table", "count"
+        (rows)}, never left silently (0045 C9): another record's texts, what another record holds, the documents
+        issued (0017), a homonym. check: the ids of the rows already known "to check", by table (each row counts once).
+        Read by the administrator, who corrects by hand."""
+        words = {w for n in names if len(n.split()) > 1 for w in (n, html.escape(n), plain(n))}
+        find, mails = ([_like(v) for v in values] for values in (words, person.mails))
+        digits = sorted(person.phones)
+        # each phone: a LIKE with its digits in order (fast), then its exact form (slow: only on the rows found)
+        near = phones_near(digits)
+        exact = [rf"(?<![0-9])(1[^0-9a-z]{{0,3}})?{'[^0-9a-z]{0,3}'.join(p)}(?![0-9])" for p in digits]
+        check = check or {}
+        out = []
+        for table in LEFT_TABLES:
+            ids = check.get(table, [])
+            if not (find or mails or digits or ids):
+                continue
+            n = (
+                self._s()
+                .execute(
+                    sql(
+                        f"SELECT count(*) FROM {table}, LATERAL (SELECT lower({table}::text) AS t OFFSET 0) x WHERE "
+                        f"{_owner_sql(table, company)} AND ({table}.id = ANY(CAST(:ids AS bigint[])) "
+                        "OR x.t LIKE ANY(CAST(:find AS text[])) "
+                        "OR (x.t LIKE '%@%' AND x.t LIKE ANY(CAST(:mails AS text[]))) "
+                        "OR EXISTS (SELECT 1 FROM unnest(CAST(:near AS text[]), CAST(:exact AS text[])) p(near, exact) "
+                        "WHERE x.t LIKE p.near AND x.t ~ p.exact))"
+                    ),
+                    self._p(ids=ids, find=find, mails=mails, near=near, exact=exact),
+                )
+                .scalar_one()
+            )
+            if n:
+                out.append({"table": table, "count": int(n)})
+        return out
+
+    def _anonymize_lead(self, lead: Row, me: str) -> Row:
+        """The prospect of a lead, read locked, with its own copies and events (leads.py), then what the other events of
+        the company kept of them, but for a value another record still holds (the contact of the customer, another
+        lead): that record's own file and anonymization cover it."""
+        if self._leads.anonymized(lead):
+            raise AppError("already_anonymized", status=409)
+        held = lambda person, rid: self._held(person, ("crm_leads", rid), company=True)  # noqa: E731
+        changed, others, check = self._leads.anonymize(lead, me, held)
+        changed += self._scrub_log(others, company=True)
+        left = self._left(others, [text(lead["contact_name"])], company=True, check=check)
+        done = {"ok": True, "kind": "lead", "ref": str(lead["no"]), "name": ANON_NAME}
+        return {**done, "changed": changed, "left": left}
+
+    def _held(self, person: Person, but: tuple[str, int] = ("", 0), company: bool = False) -> Person:
+        """What the live records of the account (company: of the caller's company) hold now of these values: a user, a
+        customer, a contact, a warehouse, a branch, a lead, the company itself; but: (table, id), the person's own record. Losing it from their
+        copies would lose the data of somebody else (0045)."""
+        columns: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {  # names, e-mails, phones
+            "users": (("name", "username"), ("email", "username"), ()),
+            "customers": (("name",), ("email",), ("phone",)),
+            "customers_contacts": (("name",), ("email",), ("phone", "mobile")),
+            "customers_addresses": (("contact",), (), ("phone",)),
+            "warehouses": (("manager",), ("email",), ("phone",)),
+            "branches": ((), ("email",), ("phone",)),
+            "company_profile": ((), ("email",), ("phone",)),
+            "crm_leads": (("contact_name", "partner_name"), ("email",), ("phone", "mobile")),
+        }
+        forms: tuple[Callable[[str], str], ...] = (name_sql, "lower(trim({}))".format, phone_sql)
+        reads = []
+        for table, groups in columns.items():
+            where = _owner_sql(table, company)
+            where += " AND users.deleted_at IS NULL" if table == "users" else ""
+            where += f" AND {table}.id <> :but" if table == but[0] else ""
+            for what, cols, form in zip("nmp", groups, forms, strict=True):
+                for col in cols:
+                    value = form(f"{table}.{col}")
+                    reads.append(
+                        f"SELECT '{what}' AS what, {table}.{col} AS v FROM {table} "
+                        f"WHERE {value} = ANY(CAST(:{what} AS text[])) AND {where}"
+                    )
+        rows = self._s().execute(
+            sql(" UNION ".join(reads)),
+            self._p(n=list(person.names), m=list(person.mails), p=list(person.phones), but=but[1]),
+        )
+        found: dict[str, list[str]] = {"n": [], "m": [], "p": []}
+        for what, value in rows:
+            found[what].append(value)
+        return Person.of(found["n"], found["m"], found["p"])
+
+    def _user_texts(self, username: str, new: str) -> int:
+        """The user name in the JSON of the CRM (the assignment rules, the saved views, the events of the outbox), in
+        the cells of the stored import rows mapped to the salesperson, and in the messages the ERP writes on a record
+        ("Assigned to ...")."""
+        s, find, n = self._s(), username.lower(), 0
+        params = self._p(v=_like(find))
+        for table, col in USER_JSON:
+            where = f"lower({table}.{col}::text) LIKE :v AND {_owner_sql(table)}"
+            for rid, doc in s.execute(sql(f"SELECT id, {col} FROM {table} WHERE {where}"), params).all():
+                n += self._save_json(table, col, rid, *_scrub_keys(doc, find, new))
+        rows = s.execute(
+            sql(
+                "SELECT import_rows.id, import_rows.data, j.mapping FROM import_rows JOIN import_jobs j "
+                "ON j.id = import_rows.job_id AND j.company_id = import_rows.company_id "
+                f"WHERE lower(import_rows.data::text) LIKE :v AND {_owner_sql('import_rows')}"
+            ),
+            params,
+        ).all()
+        for rid, cells, mapping in rows:
+            mine = {k for k, f in (mapping or {}).items() if f == "cSalesperson"}
+            hit = {k: new for k, v in cells.items() if k in mine and text(v).strip().lower() == find}
+            n += self._save_json("import_rows", "data", rid, {**cells, **hit}, bool(hit))
+        n += (
+            s.execute(
+                sql(
+                    "UPDATE record_messages SET body_html = regexp_replace(body_html, :re, :n, 'gi') "
+                    f"WHERE kind = 'system' AND lower(body_html) LIKE :h AND {_owner_sql('record_messages')}"
+                ),
+                self._p(re=word_sql(html.escape(username)), n=new, h=_like(html.escape(username))),
+            ).rowcount
+            or 0
+        )
+        return n
+
+    def _save_json(self, table: str, col: str, rid: int, doc: Any, changed: bool) -> int:
+        if changed:
+            self._s().execute(
+                sql(f"UPDATE {table} SET {col} = CAST(:d AS jsonb) WHERE id = :id AND {_owner_sql(table)}"),
+                self._p(d=json.dumps(doc, ensure_ascii=False), id=rid),
+            )
+        return int(changed)
+
+    def _scrub_log(self, person: Person, own: str = "false", params: Row | None = None, company: bool = False) -> int:
+        """Replace the person in what the audit log kept of the changes (of the account, or of the caller's company),
+        but for what another live record holds (person.held), which goes only from the object that names the person in
+        an event of their own record (Person._of). The path and the record of an event are rewritten for a user only
+        (their name and e-mail are in those of the users and sign-in events): elsewhere the same word is a code."""
+        s, n = self._s(), 0
+        if not person:
             return 0
-        s = self._s()
-        mine = _owner_sql("audit_log")
-        n = 0
-        for v in values:  # the record of the change (e.g. the user created), the address called
+        mine = _owner_sql("audit_log", company)
+        if person.username:
+            about = f"{mine} AND (kind = 'security' OR path ~ '^/api(/v1)?/(users|privacy)(/|$)')"
+            named = sorted({person.username, *person.free_mails})
             n += (
                 s.execute(
-                    sql(f"UPDATE audit_log SET record = :n WHERE lower(record) = :v AND {mine}"), self._p(n=new, v=v)
+                    sql(f"UPDATE audit_log SET record = :n WHERE lower(record) = ANY(CAST(:v AS text[])) AND {about}"),
+                    self._p(n=person.new, v=named),
                 ).rowcount
                 or 0
             )
@@ -782,21 +1167,21 @@ class PrivacyService:
                 s.execute(
                     sql(
                         "UPDATE audit_log SET path = regexp_replace(path, :re, :n, 'gi') "
-                        f"WHERE lower(path) LIKE :like AND {mine}"
+                        f"WHERE lower(path) LIKE :like AND {about}"
                     ),
-                    self._p(re="(?<![a-z0-9])" + _re(v) + "(?![a-z0-9])", n=new, like=_like(v)),
+                    self._p(re="(?<=/)" + _re(person.username) + "(?=/|$)", n=person.new, like=_like(person.username)),
                 ).rowcount
                 or 0
             )
-        where = " OR ".join(f"lower(details::text) LIKE :v{i}" for i in range(len(values)))
-        params = self._p(**{f"v{i}": _like(v) for i, v in enumerate(sorted(values))})
-        for rid, details in s.execute(sql(f"SELECT id, details FROM audit_log WHERE ({where}) AND {mine}"), params):
-            fixed, hit = _scrub(details, values, new)
-            if hit:
-                s.execute(
-                    sql(f"UPDATE audit_log SET details = CAST(:d AS jsonb) WHERE id = :id AND {mine}"),
-                    self._p(d=json.dumps(fixed, ensure_ascii=False), id=rid),
-                )
+        for r in self._holding(person, own, params or {}, company):  # streamed: the log may be large
+            changed = {}
+            for column in AUDIT_JSON:
+                doc, hit = person.scrub(r[column], r["own"])
+                if hit:
+                    changed[column] = json.dumps(doc, ensure_ascii=False)
+            if changed:
+                to = ", ".join(f"{c} = CAST(:{c} AS jsonb)" for c in changed)
+                s.execute(sql(f"UPDATE audit_log SET {to} WHERE id = :id AND {mine}"), self._p(id=r["id"], **changed))
                 n += 1
         return n
 
@@ -873,8 +1258,15 @@ class PrivacyService:
 
     @_as_owner
     def apply_retention(self, me: str = "") -> Row:
-        """Anonymize every person the retention rule lists."""
+        """Anonymize every person the retention rule lists (never a lead: due). left: what still has one of them, read
+        once at the end for all (_left reads whole tables)."""
         items = self.due()["items"]
+        persons, names = [], []
         for p in items:
-            self.anonymize(p["kind"], p["ref"], me)
-        return {"ok": True, "anonymized": len(items)}
+            _done, person, found = self._anonymize(p["kind"], p["ref"], me)
+            persons.append(person)
+            names += found
+        everyone = Person(
+            mails=frozenset().union(*(p.mails for p in persons)), phones=frozenset().union(*(p.phones for p in persons))
+        )
+        return {"ok": True, "anonymized": len(items), "left": self._left(everyone, names)}

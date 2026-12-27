@@ -4,7 +4,8 @@ The API names are those of powererp/schemas.py (LEAD, LEAD_EXTRA); the columns f
 tables (column_name: cPartnerName -> partner_name) but for the timestamps (dCreated -> created_at...). Every
 statement is filtered by the tenant's company and the caller's branches (a lead with no branch is the whole
 company's, 0039 §1); the list, the kanban and the won report take the caller's record scope from the service (0039 §5:
-own / team / all); get() does not (the service checks one lead with scope.allows: 404).
+own / team / all); get() does not (the service checks one lead with scope.allows: 404). visible() gives the same scope
+as a condition on the activities (0045 C3). SalespersonRepository: the users of the salesperson fields (0045 C5).
 """
 
 from __future__ import annotations
@@ -14,13 +15,15 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import ColumnElement, delete, func, insert, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, exists, func, insert, or_, select, update
 
 from powererp import database
 from powererp import schemas as S
 from powererp.core import tenant
 from powererp.core.errors import AppError
 from powererp.core.record_scope import EVERYTHING, RecordScope
+from powererp.core.values import MAX_INT
+from powererp.models import Role, RolePermission, User, UserCompany
 from powererp.models.crm import crm_leads, crm_leads_tags
 from powererp.models.master import column_name
 
@@ -30,6 +33,7 @@ Row = dict[str, Any]
 FIELDS = {**S.LEAD, **S.LEAD_EXTRA}
 _TS_COLUMNS = {  # the columns not named after their field
     "iNo": "no",
+    "iVersion": "version",
     "dCreated": "created_at",
     "dConverted": "converted_at",
     "dAssigned": "assigned_at",
@@ -86,6 +90,12 @@ def _in(kind: Any, value: Any, field: str) -> Any:
     return "" if value is None else str(value)
 
 
+def like_text(value: str) -> str:
+    """A LIKE pattern "contains this text": its % and _ are the characters typed, not wildcards (escape "\\")."""
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def _branch_scope() -> list[ColumnElement[bool]]:
     ids = tenant.branch_ids()
     t = crm_leads
@@ -130,6 +140,8 @@ class LeadRepository:
 
     # ------------------------------------------------------------ reads
     def get(self, no: int, lock: bool = False) -> Row | None:
+        if no > MAX_INT:
+            return None
         q = select(self.t).where(*self._where(), self.t.c.no == no)
         if lock:
             q = q.with_for_update()
@@ -150,6 +162,20 @@ class LeadRepository:
         q = select(self.t.c.branch_id).where(*tenant.scope(self.t), self.t.c.id == lead_id)
         return database.current().execute(q).scalar()
 
+    def lock(self, lead_id: int) -> bool:
+        """Lock the lead's row until the end of the transaction (an activity done writes on it); False: it is gone."""
+        q = select(self.t.c.id).where(*tenant.scope(self.t), self.t.c.id == lead_id).with_for_update()
+        return database.current().execute(q).first() is not None
+
+    def visible(self, scope: RecordScope) -> Callable[[Any], ColumnElement[bool]] | None:
+        """The leads of a record scope as a condition on the column that holds their row id (the activities' res_id):
+        None when the scope holds every lead."""
+        if scope.is_all:
+            return None
+        t = self.t
+        ids = select(t.c.id).where(*self._where(), *scope.where(t.c.salesperson, t.c.team))
+        return lambda res_id: res_id.in_(ids)
+
     def search(
         self, filters: Mapping[str, Any], page: int, size: int, sort: str, scope: RecordScope = EVERYTHING
     ) -> tuple[int, list[Row]]:
@@ -163,8 +189,8 @@ class LeadRepository:
         if filters.get("active") is not None:
             conds.append(t.c.active.is_(bool(filters["active"])))
         if filters.get("q"):
-            like = f"%{filters['q']}%"
-            conds.append(or_(*(t.c[c].ilike(like) for c in SEARCHED)))
+            like = like_text(str(filters["q"]))
+            conds.append(or_(*(t.c[c].ilike(like, escape="\\") for c in SEARCHED)))
         if filters.get("tag"):
             tt = crm_leads_tags
             conds.append(t.c.id.in_(select(tt.c.parent_id).where(func.lower(tt.c.tag) == str(filters["tag"]).lower())))
@@ -186,8 +212,8 @@ class LeadRepository:
             r["tags"] = tags[r["id"]]
         return total, rows
 
-    def board(self, team: str, salesperson: str, scope: RecordScope = EVERYTHING) -> list[Row]:
-        """The open, active opportunities of the kanban (a team, a salesperson: "" = all) in the record scope."""
+    def _open_where(self, team: str, salesperson: str, scope: RecordScope) -> list[ColumnElement[bool]]:
+        """The open, active opportunities (a team, a salesperson: "" = all) in the record scope."""
         t = self.t
         conds = [
             *self._where(),
@@ -200,8 +226,40 @@ class LeadRepository:
             conds.append(func.lower(t.c.team) == team.lower())
         if salesperson:
             conds.append(func.lower(t.c.salesperson) == salesperson.lower())
-        q = select(t).where(*conds).order_by(t.c.priority.desc(), t.c.no)
+        return conds
+
+    def board(self, team: str, salesperson: str, scope: RecordScope = EVERYTHING) -> list[Row]:
+        """The cards of the kanban: the open, active opportunities in the record scope."""
+        t = self.t
+        q = select(t).where(*self._open_where(team, salesperson, scope)).order_by(t.c.priority.desc(), t.c.no)
         return [self._row(m) for m in database.current().execute(q).mappings()]
+
+    def funnel(self, team: str, salesperson: str, scope: RecordScope = EVERYTHING) -> list[Row]:
+        """The same opportunities summed by the database, per stage and currency: {stage, currency, n, revenue,
+        weighted}, the exact amounts (the caller rounds the sums)."""
+        t = self.t
+        rev = func.coalesce(t.c.expected_revenue, 0)
+        q = (
+            select(
+                t.c.stage,
+                t.c.currency,
+                func.count(t.c.id).label("n"),
+                func.sum(rev).label("revenue"),
+                func.sum(rev * func.coalesce(t.c.probability, 0)).label("points"),
+            )
+            .where(*self._open_where(team, salesperson, scope))
+            .group_by(t.c.stage, t.c.currency)
+        )
+        return [
+            {
+                "stage": r["stage"],
+                "currency": r["currency"],
+                "n": int(r["n"]),
+                "revenue": Decimal(r["revenue"]),
+                "weighted": Decimal(r["points"]) / 100,  # here: PostgreSQL rounds a division
+            }
+            for r in database.current().execute(q).mappings()
+        ]
 
     def won(
         self, start: datetime | None, end: datetime | None, team: str, salesperson: str, scope: RecordScope = EVERYTHING
@@ -310,3 +368,31 @@ class LeadRepository:
             .where(*tenant.scope(t), t.c.status == "open", t.c.active.is_(True), t.c.customer == "")
         )
         return int(database.current().scalar(q) or 0)
+
+
+class SalespersonRepository:
+    def all(self) -> list[Row]:
+        """{username, name} of the active users who work in the tenant's company (every company of the account, or a
+        row of user_companies; an external member or a suspended seat does not) and who are administrators or have a
+        permission of the CRM or of Sales, by name (0045 C5)."""
+        member = exists().where(UserCompany.user_id == User.id, UserCompany.company_id == tenant.company_id())
+        works = and_(UserCompany.kind == "internal", UserCompany.seat_state == "active")
+        sells = exists().where(
+            RolePermission.role_id == Role.id,
+            or_(RolePermission.permission.like("crm.%"), RolePermission.permission.like("sales.%")),
+        )
+        label = func.coalesce(func.nullif(User.name, ""), User.username)
+        q = (
+            select(User.username, label.label("name"))
+            .join(Role, Role.id == User.role_id)
+            .where(
+                User.account_id == tenant.account_id(),
+                User.active.is_(True),
+                User.deleted_at.is_(None),
+                Role.active.is_(True),
+                or_(Role.is_admin.is_(True), sells),
+                or_(member.where(works), and_(User.all_companies.is_(True), ~member)),
+            )
+            .order_by(func.lower(label), User.username)
+        )
+        return [dict(m) for m in database.current().execute(q).mappings()]

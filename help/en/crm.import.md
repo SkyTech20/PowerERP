@@ -10,7 +10,7 @@ Brings customers, customer contacts or leads from a CSV or Excel file into the E
 
 ## File {#crm.import.file}
 
-A CSV file (separated by `;`, `,` or a tab; UTF-8 or Windows-1252) or an Excel file (.xlsx, the first sheet). The first row names the columns. 5 MB and 10,000 rows at most.
+A CSV file (separated by `;`, `,` or a tab; UTF-8, Windows-1252 or the Unicode text of Excel) or an Excel file (.xlsx, the first sheet). The first row names the columns. 5 MB and 10,000 rows at most.
 
 ## The columns {#crm.import.mapping}
 
@@ -23,7 +23,9 @@ Every row is planned, and nothing is written yet:
 - **Create**: a new record.
 - **Update**: the same **external ID** (or the same customer code) as an existing record: that exact record is updated. An empty cell never erases a value.
 - **Possible duplicate**: a new record that looks like an existing one (a similar name, the same e-mail, phone or NEQ). It is created and flagged in **CRM > Duplicates** for review: it is never merged by itself.
-- **Error**: the row is not written (a missing name, a bad e-mail, the same external ID twice in the file...). Fix the file and import it again.
+- **Error**: the row is not written (a missing name, a bad e-mail, the same external ID twice in the file, a title over 200 characters...). Fix the file and import it again.
+
+A role that does not see every record (**Records seen** in **Administration > Roles**) cannot update one it does not see: the row is an error, not found, and a possible duplicate it does not see is not named.
 
 Click a figure to show only those rows.
 
@@ -35,4 +37,4 @@ On the Free plan, an import that would pass the limit of 100 active contacts wri
 
 ## Recent imports {#crm.import.recent}
 
-The last imports, with their result. **Open** shows the rows of one.
+The last imports, with their result. **Open** shows the rows of one. You see your own imports only; a role that sees all the records sees everybody's.

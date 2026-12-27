@@ -296,7 +296,7 @@ Object.assign(RES, {
     ],
     // A purchase / sales unit with no conversion to the stock unit: the user is asked to add one (saving refuses it)
     warnings: (m) => (m.cStockUOM && (m.cPurchaseUOM || m.cSalesUOM)
-      ? api("/products/unit-check", { method: "POST", body: { cStockUOM: m.cStockUOM, cPurchaseUOM: m.cPurchaseUOM,
+      ? api("products/unit-check", { method: "POST", body: { cStockUOM: m.cStockUOM, cPurchaseUOM: m.cPurchaseUOM,
         cSalesUOM: m.cSalesUOM, conversions: m.conversions || [] } })
         .then((r) => Object.fromEntries((r.missing || []).map((f) => [f, t("prod.noConv", { from: m[f], to: m.cStockUOM })])))
       : {}),

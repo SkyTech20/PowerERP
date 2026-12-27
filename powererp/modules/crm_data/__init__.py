@@ -65,6 +65,8 @@ def register(app: Flask, c: Container) -> None:
     refs: dict[str, Any] = {"username": current_username, "lead_by_external_id": imports_repo.lead_by_external_id}
     if "usage" in c:  # the plan's limit of active contacts (decision 0040 §6)
         refs["contacts_limit"] = lambda n: c.get("usage").check_limit(tenant.company_id(), "contacts", n)
+    if "crm_assignment" in c:
+        refs["assignment_lock"] = c.get("crm_assignment").lock
     imports = c.register(
         "crm_imports", ImportService(imports_repo, dup_repo, merge_repo, customers, c.get("crm"), refs)
     )
@@ -104,7 +106,11 @@ def register(app: Flask, c: Container) -> None:
             dup_repo,
             customers,
             c.get("records"),
-            {"username": current_username, **({"audit": audit} if "audit" in c else {})},
+            {
+                "username": current_username,
+                "quotes_merged": lambda codes, master: c.get("quotes").customers_merged(codes, master),
+                **({"audit": audit} if "audit" in c else {}),
+            },
         ),
     )
 

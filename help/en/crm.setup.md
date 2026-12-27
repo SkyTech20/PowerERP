@@ -12,10 +12,6 @@ Free labels put on the leads, used by the filters.
 
 Short code of the tag. Required. It cannot be changed later.
 
-### Colour {#crm.setup.iColor}
-
-A colour number, 0 to 11.
-
 ### Active {#crm.setup.lActive}
 
 An inactive tag is no longer offered.
@@ -150,7 +146,7 @@ A user name; empty: whoever plans the activity.
 
 ## Assignment {#crm.setup.crmassign}
 
-Who gets a new lead. A lead created without a salesperson goes through the rules in order; the first that matches decides. When no rule matches, the lead stays in its team, else goes to the default team. In a team, the leads go to the active members in turn (round robin), skipping a paused member and a member who reached their capacity (leads in the last 30 days; 0 = no cap). The team must have **Automatic assignment** on (*CRM > Sales teams*). Each assignment is written on the lead's history. Team plan and above.
+Who gets a new lead. A lead created without a salesperson goes through the rules in order; the first that matches decides. When no rule matches, the lead stays in its team, else goes to the default team. In a team, the leads go to the active members in turn (round robin), skipping a paused member and a member who reached their capacity (leads in the last 30 days; 0 = no cap). The team must have **Automatic assignment** on (*CRM > Sales teams*). Each assignment is written on the lead's history. A notice at the top names a team or a user of these settings that is no longer active: choose another one. Team plan and above.
 
 ### Assign new leads automatically {#crm.setup.crmassign.lEnabled}
 
@@ -178,11 +174,11 @@ The team the lead goes to; its members share the leads in turn.
 
 ### Salesperson {#crm.setup.crmassign.rules.cUser}
 
-A user who gets every lead of the rule (wins over the team's turn).
+A salesperson, chosen in the list when your role can read it (a user name otherwise), who gets every lead of the rule (wins over the team's turn).
 
 ### Assign now {#crm.setup.crmassign.team}
 
-Runs the open leads that have no salesperson through the rules (500 at a time, oldest first), for one team or all. A lead can also be reassigned by hand from its form; the change is logged.
+Runs the open leads that have no salesperson through the rules (100 at a time, oldest first), for one team or all. The result gives the leads assigned, those with no salesperson available, and those not assigned because of an error. When there are more, **Continue** goes on from where it stopped. A lead can also be reassigned by hand from its form; the change is logged.
 
 ## Scoring {#crm.setup.crmscoring}
 
@@ -226,7 +222,7 @@ Off: the form answers "not found". Turning it on the first time makes its token 
 
 ### Team of the leads {#crm.setup.crmwebform.cTeam}
 
-Empty: the assignment rules decide.
+Empty: the assignment rules decide. If the team is no longer active or has no open stage, a notice says so; the form still works, and its leads go through the assignment rules without that team.
 
 ### Consent text (French) {#crm.setup.crmwebform.cConsentFR}
 

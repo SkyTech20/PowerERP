@@ -7,6 +7,7 @@ import { confirmDialog } from "../dialog.js";
 import { canOn } from "../routes.js";
 import { RES } from "../registry.js";
 import { clearLookups, formTab, navGuard, prefill, returnTo, setFormTab, setPrefill, setReturnTo } from "../state.js";
+import { busy as spin } from "../motion.js";
 import { listRoute, pageHead, tabLabel } from "../views.js";
 
 // Where a successful Save goes (docs/decisions/0022): back to the list (home: the list, or the parent of a child),
@@ -205,7 +206,8 @@ export const isFree = (fd, model) => (typeof fd.free === "function" ? !!fd.free(
 
 // ---------- Generic form
 // Field options: req, reqNew, key (read-only once saved), readonly, type (text | number | date | select | check |
-// textarea | password | email), lookup (+ fill, fillBlank (see fillBlanks), free (true or a function of the record: a
+// textarea | password | email), lookup (+ orText: a text input when the list is empty, also for a grid column; fill,
+// fillBlank (see fillBlanks), free (true or a function of the record: a
 // text input with the list as suggestions; the lists that depend on it follow when it is left, not at each key),
 // pickInto(row, model) -> true when it changed the record (the row picked, or the row of a new record's default, sets
 // other values of the record; the form is drawn again only then; a value given by the screen that opened the form
@@ -286,6 +288,13 @@ export function formView(key, id) {
     return Object.fromEntries(keys.map((fd, i) => [fd.f, parts[i] || ""]));
   };
   const visible = (fd) => !fd.show || fd.show(model, isNew);
+  // orText: a lookup whose list came back empty (or closed to the role) is typed instead (decision 0045 §C5)
+  const emptyLists = new Set();
+  const asText = (fd) => !!fd.orText && emptyLists.has(fd.lookup);
+  async function findEmptyLists() {
+    const all = [...R.sections.flatMap((s) => s.fields), ...(R.grids || []).flatMap((g) => g.cols)];
+    await Promise.all(all.filter((fd) => fd.orText).map(async (fd) => { if (!(await lookupRows(fd.lookup)).length) emptyLists.add(fd.lookup); }));
+  }
 
   function fieldHtml(fd) {
     if (!visible(fd)) return "";
@@ -306,7 +315,7 @@ export function formView(key, id) {
     if (fd.lookup && isFree(fd, model) && !ro) {
       // a code typed freely, with the codes already used as suggestions (e.g. payment terms)
       input = `<input type="text" id="f-${fd.f}" data-f="${fd.f}" value="${esc(v)}" list="dl-${fd.f}" autocomplete="off"><datalist id="dl-${fd.f}"></datalist>`;
-    } else if (fd.lookup && !ro) {
+    } else if (fd.lookup && !ro && !asText(fd)) {
       input = `<select id="f-${fd.f}" data-f="${fd.f}">${lookupOptions([], v)}</select>`;
     } else if (fd.suggestions && !ro) {
       const opts = ["", ...fd.suggestions, ...(blank(v) && !fd.suggestions.includes(blank(v)) ? [blank(v)] : [])];
@@ -354,7 +363,7 @@ export function formView(key, id) {
     if (c.type === "select") {
       return `<select data-lf="${c.f}" ${ro ? "disabled" : ""} ${aria}>${c.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ln[c.f] == null ? "" : ln[c.f]) === ov ? "selected" : ""}>${esc(c.rawOpt ? ol : t(ol))}</option>`).join("")}</select>`;
     }
-    if (c.lookup && !ro) return `<select data-lf="${c.f}" data-lookup="${c.lookup}" ${c.short ? 'data-short="1"' : ""} ${aria}>${lookupOptions([], ln[c.f], c.short)}</select>`;
+    if (c.lookup && !ro && !asText(c)) return `<select data-lf="${c.f}" data-lookup="${c.lookup}" ${c.short ? 'data-short="1"' : ""} ${aria}>${lookupOptions([], ln[c.f], c.short)}</select>`;
     return `<input type="${c.type === "date" || c.type === "time" ? c.type : "text"}" data-lf="${c.f}" value="${esc(shown)}" ${c.n ? 'inputmode="decimal" data-num="1" style="text-align:right"' : ""} ${c.ph && !ro ? `placeholder="${esc(t(c.ph))}"` : ""} ${ro ? "readonly" : ""} ${aria}>`;
   }
 
@@ -779,6 +788,7 @@ export function formView(key, id) {
     if (a.confirm && !(await confirmDialog({ title: t(a.l), text: t(a.confirm), ok: t(a.l) }))) return;
     if (busy || !live()) return;
     setBusy(true); // one request at a time: no save, delete or other action while this one is out
+    const done = spin($(`[data-action="${a.id}"]`));
     try {
       const res = await a.run(model, { path: apiPath() });
       if (!live()) return;
@@ -796,7 +806,9 @@ export function formView(key, id) {
       if (a.done) toast(t(a.done), "success");
       setBusy(false);
       render();
+      done(true); // a record drawn again has new buttons: nothing is left to mark
     } catch (e) {
+      done();
       if (!live()) return;
       setBusy(false);
       showError(e);
@@ -1048,10 +1060,12 @@ export function formView(key, id) {
     recalcToken++; // a recalculation still out must not replace the record being saved
     pending = null;
     setBusy(true);
+    const done = spin($("#saveBtn"));
     try {
       const saved = await api(isNew ? R.api : apiPath(), { method: isNew ? "POST" : "PUT", body: model });
       toast(t(isNew ? (R.createdText && R.createdText(model)) || "common.created" : "common.saved"), "success"); // createdText: e.g. "Invitation sent" (A-18)
       if (!live()) return; // saved, but the user is on another screen now: leave them there
+      done(true);
       // busy stays on: another screen opens, a second click must not save (or create) it again
       if (afterSave(R, isNew) === "record") {
         location.hash = "#" + R.route + "/" + String(R.id(saved)).split("/").map(enc).join("/");
@@ -1061,6 +1075,7 @@ export function formView(key, id) {
         location.hash = "#" + home();
       }
     } catch (e) {
+      done();
       if (!live()) return;
       setBusy(false);
       showError(e);
@@ -1072,13 +1087,16 @@ export function formView(key, id) {
     if (!(await confirmDialog({ title: t("common.delete"), text: t("common.confirmDelete"), ok: t("common.delete"), danger: true }))) return;
     if (busy || !live()) return;
     setBusy(true);
+    const done = spin($("#deleteBtn"));
     try {
       await api(apiPath(), { method: "DELETE" });
       toast(t("common.deleted"), "success");
       if (!live()) return;
+      done(true);
       if (homeTab) setFormTab(homeTab);
       location.hash = "#" + home();
     } catch (e) {
+      done();
       if (!live()) return;
       setBusy(false);
       showError(e);
@@ -1101,6 +1119,7 @@ export function formView(key, id) {
 
   return {
     async load() {
+      await findEmptyLists();
       if (isNew) {
         model = Object.assign({}, typeof R.defaults === "function" ? R.defaults() : R.defaults || {});
         const given = prefill && prefill.key === key ? prefill.values : {};

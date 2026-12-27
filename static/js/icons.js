@@ -51,6 +51,9 @@ export const ICONS = {
   "chevron-left": "M15 6l-6 6 6 6",
   "chevron-up": "M6 15l6-6 6 6",
   star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3l-5.5 2.9 1-6.2L3 9.6l6.2-.9z",
+  more: "M5 12h.01M12 12h.01M19 12h.01", // the "..." menu of a row
+  phone: "M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A15 15 0 0 1 4 5a1 1 0 0 1 1-1z",
+  mail: "M3 5h18v14H3zM3 7l9 6 9-6",
   // the kinds of a recipe step
   file: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
   scale: "M12 3v17M8 20h8M4 7h16M4 7l-2.5 6a2.5 2.5 0 0 0 5 0zM20 7l-2.5 6a2.5 2.5 0 0 0 5 0z",
@@ -63,10 +66,11 @@ export const ICONS = {
 };
 
 // The <svg> of an icon, as text ("" for a name that is not here). Decorative: the control around it carries the label.
+// Its name is a class too: styles.css moves some of them on hover (the plus of a button turns, an arrow slides).
 export function icon(name, size = 18) {
   const d = ICONS[name];
   if (!d) return "";
-  return `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
+  return `<svg class="ico ico-${name}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
 }
 
 // Fills every <span data-icon="name" [data-size="20"]> under root with its svg (the static parts of index.html).

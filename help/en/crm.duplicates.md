@@ -26,6 +26,6 @@ The two records are different: the pair leaves the review list.
 
 ## Merge {#crm.duplicates.merge}
 
-Two customers only. Choose the **customer kept**: it keeps its code, its id and its history. For each field that differs, choose the value kept. The preview shows what moves to the customer kept (contacts, ship-to addresses, leads, activities, messages, draft invoices) and what stays (the issued invoices never change).
+Two customers only. Choose the **customer kept**: it keeps its code, its id and its history. For each field that differs, choose the value kept. The preview shows what moves to the customer kept (contacts, ship-to addresses, leads, activities, messages, open quotes, draft invoices) and what stays (the issued invoices and the quotes already sent never change). The open quotes keep their prices and their place of delivery; their taxes are recalculated for the customer kept, and an approved quote whose amounts change is a draft again.
 
 The merge is done in one step: the other customer is archived and points to the customer kept (*Merged into*), the merge is written on both records and in the audit log. An import with the external ID of the merged customer updates the customer kept. When a customer was changed since the preview, the merge is refused: open it again.

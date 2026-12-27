@@ -47,7 +47,7 @@ export const MENU = [
   { k: "fa", icon: "building", items: ["fa.assets", "fa.depreciation"] },
   { k: "proj", icon: "folder", items: ["proj.projects", "proj.jobcost"] },
   { k: "crm", icon: "contacts", items: [
-    { k: "crm.pipeline", route: "/crm/pipeline" }, { k: "crm.activities", route: "/crm/activities" }, "crm.contacts",
+    { k: "crm.pipeline", route: "/crm/pipeline" }, { k: "crm.activities", route: "/crm/activities" }, { k: "crm.contacts", route: "/crm/contacts", plan: "master" },
     { k: "crm.report", route: "/crm/report" }, { k: "crm.import", route: "/crm/import" }, { k: "crm.duplicates", route: "/crm/duplicates" },
     { k: "crm.teams", route: "/crm/teams" }, { k: "crm.setup", route: "/crm/setup" },
   ] },
@@ -179,6 +179,7 @@ export function canOpen(path) {
   if (parts.join("/") === "ap/price-variances") return can("ap.ppv");
   if (parts.slice(0, 2).join("/") === "crm/pipeline") return can("crm.pipeline"); // the kanban, the list, a lead
   if (parts.join("/") === "crm/activities") return can("crm.activities");
+  if (parts.join("/") === "crm/contacts") return can("crm.contacts");
   if (parts.join("/") === "crm/import") return can("crm.import");
   if (parts.join("/") === "crm/duplicates") return can("crm.duplicates");
   if (parts.join("/") === "crm/report") return can("crm.report");
@@ -202,7 +203,7 @@ export function activeMenuRoute(path) {
   if (path === "/ap/price-variances") return "/ap/price-variances";
   if (path === "/crm/pipeline" || path.startsWith("/crm/pipeline/")) return "/crm/pipeline";
   if (path === "/crm/activities") return "/crm/activities";
-  if (path === "/crm/import" || path === "/crm/duplicates" || path === "/crm/report") return path;
+  if (path === "/crm/contacts" || path === "/crm/import" || path === "/crm/duplicates" || path === "/crm/report") return path;
   if (path === "/sales/quotes" || path.startsWith("/sales/quotes/")) return "/sales/quotes";
   const hit = routeOf(path);
   if (!hit) return path;

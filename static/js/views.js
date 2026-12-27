@@ -4,11 +4,28 @@ import { RES } from "./registry.js";
 
 // ------------------------------------------------------------------ Views
 export const listState = {};
-// On logout: the next user starts with fresh lists (no search, page or filter of the previous one)
-export function clearListState() { Object.keys(listState).forEach((k) => delete listState[k]); }
+// What a screen keeps while the app is open (its filters, its page): the object fresh() makes. The same object is put
+// back as it was by clearListState(), so the screens hold it as they like.
+const kept = [];
+export function keptState(fresh) {
+  const o = fresh();
+  kept.push([o, fresh]);
+  return o;
+}
+// On logout and in another company: the next one starts with fresh lists (no search, page or filter of the previous one)
+export function clearListState() {
+  Object.keys(listState).forEach((k) => delete listState[k]);
+  kept.forEach(([o, fresh]) => { Object.keys(o).forEach((k) => delete o[k]); Object.assign(o, fresh()); });
+}
+
+// The icon (<svg>) of the module of the screen shown, "" for none: router.js sets it at each navigation, so every page
+// head draws it on a tile (its color: the .mod-<key> class of #view) without the screens knowing of it.
+let pageIcon = "";
+export function setPageIcon(svg) { pageIcon = svg; }
 
 export function pageHead(title, sub, actions, crumbs) {
-  return `<div class="page-head"><div>${crumbs ? `<div class="crumbs">${crumbs}</div>` : ""}<h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div>
+  const tile = pageIcon ? `<span class="head-tile" aria-hidden="true">${pageIcon}</span>` : "";
+  return `<div class="page-head">${tile ? `<div class="head-main">${tile}` : ""}<div>${crumbs ? `<div class="crumbs">${crumbs}</div>` : ""}<h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div>${tile ? "</div>" : ""}
     <div class="actions">${actions || ""}</div></div>`;
 }
 

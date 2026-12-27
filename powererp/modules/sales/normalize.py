@@ -25,10 +25,17 @@ def normalize_name(value: Any) -> str:
     return " ".join(w for w in words if w not in LEGAL_SUFFIXES)
 
 
+# an extension at the end of a phone: "ext 204", "x204", "#204", "poste 204"
+EXTENSION = re.compile(r"(?:extension|ext|poste|post|x|#)[\s.:]*\d{1,6}\s*$", re.IGNORECASE)
+
+
 def normalize_phone(value: Any) -> str:
-    """The phone compared by the duplicate detection (0041 §2.4): its last 10 digits ("+1 (514) 555-0101" ->
-    "5145550101"; the same rule as the leads' cPhoneNorm). Migration 0059 has it in SQL for the existing rows."""
-    return re.sub(r"\D", "", text(value))[-10:]
+    """The phone compared by the duplicate detection, of a customer and of a lead (0041 §2.4): its last 10 digits
+    without the extension ("+1 (514) 555-0101 ext. 204" -> "5145550101"); what looks like an extension is kept when
+    fewer than 7 digits are left before it. Migration 0067 has the same rule in SQL for the existing rows."""
+    v = text(value)
+    number = re.sub(r"\D", "", EXTENSION.sub("", v))
+    return (number if len(number) >= 7 else re.sub(r"\D", "", v))[-10:]
 
 
 def normalize_business_no(value: Any) -> str:

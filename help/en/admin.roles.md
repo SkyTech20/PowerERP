@@ -43,7 +43,7 @@ Short code in capitals, with digits, `-` or `_` (up to 30 characters, for exampl
 
 ### Copy from role {#admin.roles.cCopyFrom}
 
-New role only. The role starts with the permissions of the role chosen, and you change what differs before saving. *— start empty —* starts with no permission.
+New role only. The role starts with the permissions and the *Records seen* of the role chosen, and you change what differs before saving. *— start empty —* starts with no permission.
 
 ### Start from a preset {#admin.roles.cPreset}
 
@@ -51,15 +51,15 @@ New role only. The roles of the sales team come ready: **Sales representative** 
 
 ### Records seen {#admin.roles.cRecordScope}
 
-Which sales and CRM records (customers, leads and opportunities, quotes) the users of the role see:
+Which sales and CRM records (customers, leads, opportunities, activities, quotes) the users of the role see:
 
 | Records seen | What the user sees |
 |---|---|
-| Own | The records whose salesperson is the user, and those of nobody. |
+| Own | The records whose salesperson is the user, and those of nobody; also the activities assigned to the user. |
 | Team | The same, plus the records of the sales teams the user leads or is a member of. |
 | All | Every record of the company (and of the branches the user may open). |
 
-A record outside it is answered as *not found*, in lists, forms and reports. The administrator role always sees all. A new role starts with **Own**; the roles that existed before always see all.
+A record outside it does not appear in lists and reports, and opening it answers *not found*. When a user cannot find the record of a colleague, check this field first. The explanation under the field follows the value chosen. The administrator role always sees all, so the field is not shown for it. A new role starts with **Own**; the roles that existed before always see all.
 
 ### Description (French) {#admin.roles.cDescFR}
 
@@ -140,7 +140,7 @@ Every change of the role, newest first.
 | Date | Date and time of the change. |
 | User | Who made the change. |
 | Change | *Created*, *Description / status*, *Permissions*, *Demo data restored* or *Deleted*. |
-| Details | What changed: the role it was copied from, the old and new description or Active, or the permissions added (+) and removed (−), such as *Sales › Invoices: Credit note*. |
+| Details | What changed: the role it was copied from, the old and new description, *Records seen* or Active, or the permissions added (+) and removed (−), such as *Sales › Invoices: Credit note*. |
 
 ## Preview menu {#admin.roles.preview}
 

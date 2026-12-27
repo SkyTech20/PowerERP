@@ -31,6 +31,27 @@ def test_csv_comma_and_windows_1252():
     assert headers == ["Name", "City"] and rows == [(2, ["École", "Montréal"])]
 
 
+def test_csv_control_characters_are_removed_and_the_breaks_of_a_quoted_cell_kept():
+    content = b'\x00Na\x00me;Notes\x1f\nAl\x00pha;"a\tb\r\nc\x0b\nd"\n\x00;\x00\n'
+    headers, rows = parsing.read_table("x.csv", content)
+    assert headers == ["Name", "Notes"]
+    assert rows == [(2, ["Alpha", "a\tb\r\nc\nd"])]
+    assert parsing._cell("a\x00b\nc") == "ab\nc"  # an Excel cell too
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-be", "utf-32"])
+def test_a_utf_16_file_is_read_by_its_mark_or_refused(encoding):
+    content = "Nom;Ville\r\nÉlan Œuvre;Québec\r\n"
+    raw = content.encode(encoding)
+    if encoding == "utf-16-be":
+        raw = b"\xfe\xff" + raw
+    assert parsing.read_table("x.csv", raw) == (["Nom", "Ville"], [(2, ["Élan Œuvre", "Québec"])])
+    for bad in (b"\xff\xfe\x00", content.encode("utf-16-le")):  # cut in a character; no mark
+        with pytest.raises(AppError) as e:
+            parsing.read_table("x.csv", bad)
+        assert (e.value.code, e.value.detail) == ("invalid_file", "unreadable")
+
+
 def test_excel_numbers_dates_and_empty_rows():
     from datetime import date
 

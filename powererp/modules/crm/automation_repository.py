@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from powererp import database
@@ -39,6 +39,10 @@ SETTINGS_COLUMNS = (
 
 # posts that are not real submissions: they count toward their own, higher cap, never the company's rate (0043)
 REFUSED_OUTCOMES = ("rejected", "spam")
+ASSIGN_LOCK = 4501  # first key of the advisory lock of lock_assignment(), the second is the company
+# the condition of uq_crm_web_submissions_key, written in the statement: as a parameter, PostgreSQL does not recognize
+# the index once the statement has a generic plan
+ONE_LEAD_PER_KEY = text("outcome = 'created'")
 
 
 class AutomationRepository:
@@ -67,6 +71,19 @@ class AutomationRepository:
         clean = {k: v for k, v in values.items() if k in SETTINGS_COLUMNS}
         if clean:
             database.current().execute(update(t).where(*tenant.scope(t)).values(**clean))
+
+    @staticmethod
+    def savepoint() -> Any:
+        """A savepoint of the request's transaction (a context manager): an error raised inside undoes its writes
+        only."""
+        return database.current().begin_nested()
+
+    @staticmethod
+    def lock_assignment() -> None:
+        """One request at a time gives several leads of the company ("Assign now", an import of leads), until the end
+        of its transaction: two of them would lock the teams' cursors in opposite orders. A single new lead does not
+        take it: it locks one cursor and nothing after it."""
+        database.current().execute(select(func.pg_advisory_xact_lock(ASSIGN_LOCK, tenant.company_id())))
 
     # ------------------------------------------------------------ round robin
     def cursor_for_update(self, team_ci: str) -> str:
@@ -102,14 +119,22 @@ class AutomationRepository:
         )
         return {str(r["u"]): int(r["n"]) for r in database.current().execute(q).mappings()}
 
-    def unassigned(self, team: str = "", limit: int = 500) -> list[int]:
-        """The numbers of the open, active, unassigned leads (oldest first; one team, or all with "")."""
+    def unassigned(self, team: str = "", after_id: int = 0, limit: int = 100) -> list[tuple[int, int]]:
+        """(id, number) of the open, active, unassigned leads of the caller's branches (and of no branch) whose id is
+        above `after_id`, in id order, at most `limit`; one team, or all with ""."""
         t = crm_leads
-        conds = [*tenant.scope(t), t.c.salesperson == "", t.c.status == "open", t.c.active.is_(True)]
+        conds = [
+            *tenant.scope(t),
+            *tenant.branch_scope(t, shared=True),
+            t.c.salesperson == "",
+            t.c.status == "open",
+            t.c.active.is_(True),
+            t.c.id > after_id,
+        ]
         if team:
             conds.append(func.lower(t.c.team) == team.lower())
-        q = select(t.c.no).where(*conds).order_by(t.c.created_at, t.c.id).limit(limit)
-        return [int(n) for n in database.current().execute(q).scalars()]
+        q = select(t.c.id, t.c.no).where(*conds).order_by(t.c.id).limit(limit)
+        return [(int(i), int(n)) for i, n in database.current().execute(q).all()]
 
     def set_scores(self, scores: Mapping[int, int]) -> None:
         """score of the leads (by id) whose score changed."""
@@ -132,7 +157,7 @@ class AutomationRepository:
         q = (
             pg_insert(t)
             .values(company_id=tenant.company_id(), idem_key=key, ip_hash=ip_hash, outcome="created", created_at=at)
-            .on_conflict_do_nothing(index_elements=[t.c.company_id, t.c.idem_key], index_where=t.c.outcome == "created")
+            .on_conflict_do_nothing(index_elements=[t.c.company_id, t.c.idem_key], index_where=ONE_LEAD_PER_KEY)
             .returning(t.c.id)
         )
         found = database.current().execute(q).scalar()

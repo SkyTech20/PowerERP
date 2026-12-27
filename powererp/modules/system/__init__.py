@@ -265,7 +265,27 @@ class DashboardRegistry(list):
         return {k: v for fn in self for k, v in fn().items()}
 
 
-def _blueprint(dashboard: DashboardRegistry, lookups: LookupRegistry) -> Blueprint:
+class SalesDashboard:
+    """The blocks of GET /api/v1/dashboard/sales (docs/decisions/0046 D3): each module registers its own, with the
+    screen whose view shows it. A block the caller may not see is not computed. cCurrency, the company's main
+    currency, is always there (`currency`: set by the sales module, which has the company profile)."""
+
+    def __init__(self) -> None:
+        self.currency: Callable[[], str] = lambda: "CAD"
+        self._blocks: dict[str, tuple[str, Callable[[], dict]]] = {}
+
+    def register(self, name: str, screen: str, fn: Callable[[], dict]) -> None:
+        self._blocks[name] = (screen, fn)
+
+    def view(self, can: Callable[[str], bool], readable: Callable[[str], bool]) -> dict[str, Any]:
+        """can(permission): the role's; readable(screen): the plan's."""
+        blocks = {
+            name: fn() for name, (screen, fn) in self._blocks.items() if can(f"{screen}:view") and readable(screen)
+        }
+        return {"cCurrency": self.currency(), **blocks}
+
+
+def _blueprint(dashboard: DashboardRegistry, sales: SalesDashboard, lookups: LookupRegistry) -> Blueprint:
     bp = Blueprint("system", __name__)
 
     @bp.route("/")
@@ -293,6 +313,14 @@ def _blueprint(dashboard: DashboardRegistry, lookups: LookupRegistry) -> Bluepri
 
         return jsonify(dashboard_for(dashboard.summary(), current_can, caller_readable()))
 
+    @bp.route("/api/v1/dashboard/sales")
+    def sales_dashboard():
+        """The pipeline, the sales and the day of the user: the blocks its role and the company's plan may see."""
+        from powererp.core.entitlements import caller_readable
+        from powererp.core.security import current_can
+
+        return jsonify(sales.view(current_can, caller_readable()))
+
     @bp.route("/api/lookups/<kind>")
     def lookup(kind):
         if kind not in lookups:
@@ -309,5 +337,6 @@ def _blueprint(dashboard: DashboardRegistry, lookups: LookupRegistry) -> Bluepri
 def register(app: Flask, c: Container) -> None:
     c.register("lifecycle", DataLifecycle())
     dashboard = c.register("dashboard", DashboardRegistry())
+    sales = c.register("sales_dashboard", SalesDashboard())
     lookups = c.register("lookups", LookupRegistry())
-    app.register_blueprint(_blueprint(dashboard, lookups))
+    app.register_blueprint(_blueprint(dashboard, sales, lookups))

@@ -29,17 +29,18 @@ across currencies (0041 §7.1).
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import datetime, time, timedelta
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from flask import Blueprint, Flask, jsonify, request
+from flask import Blueprint, Flask, jsonify
 from sqlalchemy import ColumnElement, and_, case, func, or_, select
 
 from powererp import database
 from powererp.container import Container
 from powererp.core import clock, tenant
 from powererp.core.errors import AppError, NotFound
+from powererp.core.http import query_args
 from powererp.core.record_scope import RecordScope, current_record_scope
 from powererp.core.security import current_can
 from powererp.core.values import amount, business_tz, text
@@ -48,7 +49,7 @@ from powererp.models.crm import crm_leads
 from powererp.models.master import SPECS
 from powererp.models.records import activities, record_message_changes, record_messages
 
-from ..records.service import ActivityService, RecordLog, _cursor_in, day_in, ts_out
+from ..records.service import ActivityService, RecordLog, _cursor_in, limit_in, period_in, ts_out
 from .repository import LeadRepository, _branch_scope
 from .service import MODEL, LeadService, TeamService
 
@@ -78,13 +79,6 @@ def _before(at_col: Any, id_col: Any, rank: int, cursor: Cursor) -> ColumnElemen
     if rank > c_rank:
         return at_col < at
     return or_(at_col < at, and_(at_col == at, id_col < c_id))
-
-
-def _limit(args: Mapping[str, str]) -> int:
-    try:
-        return max(1, min(int(args.get("limit") or 50), MAX_PAGE))
-    except ValueError:
-        raise AppError("invalid_value", "limit") from None
 
 
 def _op_of(path: str, method: str) -> str:
@@ -265,7 +259,7 @@ class CrmInsights:
     # ------------------------------------------------------------ timelines
     def lead_history(self, no: int, args: Mapping[str, str]) -> Row:
         row = self.lead(no)
-        limit, cursor = _limit(args), _cursor_in(text(args.get("before")))
+        limit, cursor = limit_in(args), _cursor_in(text(args.get("before")))
         ids = [int(row["id"])]
         items = [
             *self._messages(MODEL, ids, cursor, limit + 1),
@@ -277,7 +271,7 @@ class CrmInsights:
     def customer_timeline(self, code: str, args: Mapping[str, str]) -> Row:
         cust = self.customer_scoped(code)
         code = text(cust["cCode"])
-        limit, cursor = _limit(args), _cursor_in(text(args.get("before")))
+        limit, cursor = limit_in(args), _cursor_in(text(args.get("before")))
         leads = self._customer_leads(code, self.scope()) if current_can("crm.pipeline:view") else []
         ids = [int(r["id"]) for r in leads]
         pairs: list[tuple[str, Sequence[str]]] = [("crm.pipeline", [str(r["no"]) for r in leads])]
@@ -472,12 +466,9 @@ class CrmInsights:
         value), won and lost (closed between ?from= and ?to=, business days, both included: count and value, each
         lead once); the overdue activities of the CRM per assignee. Record scope of the caller; ?team=, ?salesperson=
         narrow it."""
-        tz = business_tz()
-        start_day, end_day = day_in(args.get("from"), "from"), day_in(args.get("to"), "to")
+        start_day, end_day, start, end = period_in(args)
         if start_day and end_day and end_day < start_day:
             raise AppError("invalid_range", "to")
-        start = datetime.combine(start_day, time.min, tz) if start_day else None
-        end = datetime.combine(end_day + timedelta(days=1), time.min, tz) if end_day else None
         team, person = text(args.get("team")).strip(), text(args.get("salesperson")).strip()
         scope = self.scope()
         t = crm_leads
@@ -602,7 +593,7 @@ def register(app: Flask, c: Container, leads: LeadService, repo: LeadRepository,
 
     @bp.route("/api/v1/crm/leads/<int:no>/history")
     def lead_history(no):
-        return jsonify(insights.lead_history(no, request.args))
+        return jsonify(insights.lead_history(no, query_args()))
 
     @bp.route("/api/v1/crm/leads/<int:no>/related")
     def lead_related(no):
@@ -610,7 +601,7 @@ def register(app: Flask, c: Container, leads: LeadService, repo: LeadRepository,
 
     @bp.route("/api/v1/customers/<code>/timeline")
     def customer_timeline(code):
-        return jsonify(insights.customer_timeline(code, request.args))
+        return jsonify(insights.customer_timeline(code, query_args()))
 
     @bp.route("/api/v1/customers/<code>/summary")
     def customer_summary(code):
@@ -618,7 +609,7 @@ def register(app: Flask, c: Container, leads: LeadService, repo: LeadRepository,
 
     @bp.route("/api/v1/crm/reports/owners")
     def owner_report():
-        return jsonify(insights.owner_report(request.args))
+        return jsonify(insights.owner_report(query_args()))
 
     app.register_blueprint(bp)
     return insights

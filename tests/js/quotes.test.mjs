@@ -215,6 +215,21 @@ test("a 422 on a line is shown on its cell (lines[0].dQty), the lines kept", asy
   assert.equal(Q.quoteErrorText({ code: "positive", field: "lines[0].dQty" }), "Must be greater than zero. (line 1, Qty)");
 });
 
+test("an error of the form is read aloud once: by the toast, not by the text under its field too", async () => {
+  const v = await openEditor(REP, (url, method) => (method === "PUT" ? { status: 422, data: { error: "positive", field: "lines[0].dQty" } } : null));
+  const said = [];
+  el("#toasts").appendChild = (n) => said.push(n.textContent);
+  await v.save();
+  assert.equal(said.length, 1);
+  assert.match(el("#view").innerHTML, /class="err"[^>]*>Must be greater/);
+  assert.doesNotMatch(el("#view").innerHTML, /role="alert"/);
+  v.state().m.cCustomer = "";
+  await v.save();
+  assert.equal(said.length, 2);
+  assert.match(el("#view").innerHTML, /class="err" id="qt_cCustomer_e">\w/);
+  assert.doesNotMatch(el("#view").innerHTML, /role="alert"/);
+});
+
 test("a new quote: the first save uses the plan's quota; 409 quota_exhausted links to My plan", async () => {
   S.setUser(REP);
   S.nextNav();

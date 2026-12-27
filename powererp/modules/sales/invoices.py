@@ -58,11 +58,12 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Callable, Mapping, Sequence
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
 from powererp import schemas as S
-from powererp.core import versioning
+from powererp.core import clock, versioning
 from powererp.core.errors import AppError, NotFound
 from powererp.core.values import amount, now, number, quantity, round_half_up, text, to_decimal, today, unit_cost
 from powererp.modules.common.forms import RecordForm, Row
@@ -82,6 +83,7 @@ CENT = Decimal("0.01")
 MONEY_DECIMALS = calc.DEFAULT_DECIMALS  # (inside the class, `calc` is the method)
 ZERO = Decimal(0)
 Rows = list[Row]
+SALES_MONTHS = 6  # the sales of the dashboard
 # what the snapshot of a posted invoice keeps (printing.context reads these)
 ADDRESS_PRINTED = ("cName", "cAddress1", "cAddress2", "cCity", "cProvince", "cZipCode", "cCountry")
 CUSTOMER_PRINTED = (*ADDRESS_PRINTED, "cLegalName", "cTaxExemptNo")
@@ -93,6 +95,12 @@ def number_of(no: Any, lead: str = "") -> int | None:
     "MTL-NC-4"); None for a number typed otherwise."""
     found = re.fullmatch(BRANCH_PREFIXED + re.escape(lead) + r"(\d+)", text(no))
     return int(found.group(1)) if found else None
+
+
+def _month(first: date, months: int) -> date:
+    """The first day of the month `months` after (before, when negative) the one of `first`."""
+    year, month = divmod(first.year * 12 + first.month - 1 + months, 12)
+    return date(year, month + 1, 1)
 
 
 def _net(price: Any, discount: Any) -> Decimal:
@@ -150,6 +158,30 @@ class SalesInvoiceService:
     def headers(self) -> list[Row]:
         """Every invoice and credit note without its lines (the reports)."""
         return list(self.repo.headers())
+
+    def monthly_sales(self) -> Row:
+        """The sales of the last SALES_MONTHS business months, oldest first, a month without a sale included (0046
+        D3): {"months": [{cMonth, totals: [{cCurrency, dAmount}]}]}. Before taxes, credit notes deducted, by invoice
+        date, one total per currency, for the customers of the caller's record scope."""
+        this = clock.today().replace(day=1)
+        firsts = [_month(this, n) for n in range(1 - SALES_MONTHS, 2)]  # the last one: where the period ends
+        sums: dict[str, dict[str, Decimal]] = {f"{d:%Y-%m}": {} for d in firsts[:-1]}
+        for r in self.repo.sales_by_month(firsts[0], firsts[-1], self.refs["customers"].scope()):
+            month, currency = sums[r["month"]], text(r["currency"]).upper() or self.company_currency()
+            month[currency] = month.get(currency, ZERO) + to_decimal(r["amount"])
+        places = {cur: self._decimals({"cCurrency": cur}) for month in sums.values() for cur in month}
+        return {
+            "months": [
+                {
+                    "cMonth": key,
+                    "totals": [
+                        {"cCurrency": cur, "dAmount": calc.money_text(value, places[cur])}
+                        for cur, value in sorted(month.items())
+                    ],
+                }
+                for key, month in sums.items()
+            ]
+        }
 
     def list(self) -> list[Row]:
         """Every invoice with its lines (prefer page() or headers())."""
@@ -324,7 +356,8 @@ class SalesInvoiceService:
         return inv
 
     # ---------------------------------------------------------- money (decision 0041 §7)
-    def _company_currency(self) -> str:
+    def company_currency(self) -> str:
+        """The main currency of the company (its profile's), CAD without one."""
         fn = self.refs.get("company_currency")
         return (text(fn()) if fn is not None else "").upper() or "CAD"
 
@@ -372,7 +405,7 @@ class SalesInvoiceService:
         if changed or not inv["cTermCode"]:
             inv["cTermCode"], inv["cTermDesc"] = customer.get("cTermCode", ""), customer.get("cTermDesc", "")
         if changed or not text(inv.get("cCurrency")):  # the customer's at creation, copied (decision 0041 §7.1)
-            inv["cCurrency"] = text(customer.get("cCurrency")).upper() or self._company_currency()
+            inv["cCurrency"] = text(customer.get("cCurrency")).upper() or self.company_currency()
         return dict(customer)
 
     def _line(
@@ -499,7 +532,7 @@ class SalesInvoiceService:
             raise AppError("unknown_ref", "cOrigInvoice")
         for f in ("cCustomer", "cCustomerName", "cShipTo", "cWarehouse", "cLang", "cTaxGroup", "cCustomerPO"):
             inv[f] = orig[f]
-        inv["cCurrency"] = text(orig.get("cCurrency")).upper() or self._company_currency()
+        inv["cCurrency"] = text(orig.get("cCurrency")).upper() or self.company_currency()
         inv["cTermCode"], inv["cTermDesc"] = "", ""
         inv["dDate"] = inv["dDate"] or max(today(), text(orig["dDate"])[:10])  # never before the invoice
         if text(inv["dDate"])[:10] < text(orig["dDate"])[:10]:

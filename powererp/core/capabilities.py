@@ -689,9 +689,10 @@ def used(company_id: int, name: str) -> int:
 
 def check_limit(company_id: int, name: str, adding: int = 1) -> None:
     """Before adding `adding` rows counted by the limit `name`: 409 limit_reached (field = the limit, detail =
-    {"limit", "used"}) when they would go over it. Locks the company row first (SELECT ... FOR UPDATE, in the
-    caller's transaction): two additions at once cannot both pass. Nothing in single-tenant mode, nor for a company
-    without a live tier (the 0038 account limits apply)."""
+    {"limit", "used"}) when they would go over it. Locks the company row first (SELECT ... FOR NO KEY
+    UPDATE, in the caller's transaction): two additions at once cannot both pass, and the inserts of the company, whose
+    foreign key takes a shared lock on this row, do not wait (nor dead lock) as with FOR UPDATE. Nothing in single-
+    tenant mode, nor for a company without a live tier (the 0038 account limits apply)."""
     from powererp.models import Company
 
     if not config.is_saas():
@@ -702,7 +703,7 @@ def check_limit(company_id: int, name: str, adding: int = 1) -> None:
     value = caps.limit(name)
     if value is None:
         return
-    database.current().execute(select(Company.id).where(Company.id == company_id).with_for_update())
+    database.current().execute(select(Company.id).where(Company.id == company_id).with_for_update(key_share=True))
     count = used(company_id, name)
     if count + adding > value:
         raise AppError("limit_reached", name, status=409, detail=cast(Any, {"limit": value, "used": count}))

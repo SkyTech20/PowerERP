@@ -6,16 +6,18 @@ utm/mediums, utm/campaigns (crm.setup).
 Leads (crm.pipeline):
 GET  /api/v1/crm/leads ?type=&team=&stage=&salesperson=&status=&active=&q=&tag=&sort=&page=&size= (SQL paging)
 POST /api/v1/crm/leads                          a lead or an opportunity (Idempotency-Key)
-GET / PUT / DELETE /api/v1/crm/leads/<no>
+GET / PUT / DELETE /api/v1/crm/leads/<no>       PUT: iVersion or If-Match, 409 stale_version (decision 0045 C1)
 POST /api/v1/crm/leads/<no>/stage {cStage}      drag and drop (a won stage wins it and leaving one reopens it:
                                                 crm.pipeline:close, else 403 forbidden, detail close_required)
-POST /api/v1/crm/leads/<no>/convert             lead -> opportunity {cTeam, cSalesperson, cCustomer, cStage}
+POST /api/v1/crm/leads/<no>/convert             lead -> opportunity {action, cTeam, cSalesperson, cCustomer, cStage}
+                                                (action create: makes the customer, sales.customers:create)
 POST /api/v1/crm/leads/<no>/win | /lose {cLostReason, cCloseNote} | /restore
 GET  /api/v1/crm/leads/<no>/timeline ?before=&limit=   messages and activities, newest first
 POST /api/v1/crm/leads/<no>/messages {cBody, cSubject} a note
 GET / POST /api/v1/crm/leads/<no>/activities    its follow-ups / plan one {cType, cSummary, cAssignedUser,
                                                 dDeadline, dRemindAt, cNote}
 GET  /api/v1/crm/pipeline ?team=&salesperson=   the kanban
+GET  /api/v1/crm/reports/funnel ?team=&salesperson=   the open opportunities per stage (crm.report, 0046 D3)
 GET  /api/v1/crm/reports/won ?from=&to=&team=&salesperson=   the leads won (each once), per currency
 Every lead route applies the caller's record scope (own / team / all, decision 0039 §5): the list, the kanban and the
 won report are filtered, one lead outside it is 404. The rows of the list and the cards of the kanban carry `score` and
@@ -32,8 +34,9 @@ from flask import Blueprint, Flask, jsonify, request
 
 from powererp import schemas as S
 from powererp.container import Container
-from powererp.core import tenant
-from powererp.core.http import json_payload
+from powererp.core import capabilities, permissions, tenant
+from powererp.core.errors import NotFound
+from powererp.core.http import if_match, json_payload, query_args, versioned
 from powererp.core.idempotency import idempotent
 from powererp.core.record_scope import current_record_scope
 from powererp.core.security import current_can, current_username
@@ -44,11 +47,11 @@ from powererp.store import store
 
 from .. import views as saved_views
 from ..records import RecordModel
-from ..records import user_exists as _user_exists
+from ..records import user_name as _user_name
 from . import insights
 from .automation import register_automation
 from .repository import SORTS as LEAD_SORTS
-from .repository import LeadRepository
+from .repository import LeadRepository, SalespersonRepository
 from .service import (
     MODEL,
     LeadService,
@@ -63,6 +66,7 @@ __all__ = ["LeadService", "register"]
 
 DESC = ("cDescFR",), ("cDescEN", "cDescFR")
 SEARCH = ("cCode", "cDescFR", "cDescEN")
+LOOKUP_LIMIT = 200
 # ---- wave W2 task B: what a saved view of the pipeline (kanban and list) may hold (decision 0041 §2.3)
 PIPELINE_VIEWS = saved_views.ViewScreen(
     "crm.pipeline",
@@ -100,8 +104,8 @@ PIPELINE_VIEWS = saved_views.ViewScreen(
 
 def register(app: Flask, c: Container) -> None:
     refs = c.get("references")
-    user_exists = _user_exists(c)
-    teams = c.register("crm_teams", TeamService(store("crm_teams"), refs, user_exists))
+    user_name = _user_name(c)
+    teams = c.register("crm_teams", TeamService(store("crm_teams"), refs, user_name))
     stages = c.register("crm_stages", StageService(store("crm_stages"), refs, teams))
     tags = c.register("crm_tags", TagService(store("crm_tags"), refs))
     reasons = c.register("crm_lost_reasons", LostReasonService(store("crm_lost_reasons"), refs))
@@ -110,6 +114,20 @@ def register(app: Flask, c: Container) -> None:
     campaigns = c.register("utm_campaigns", UtmService(store("utm_campaigns"), refs, "utm_campaign"))
     repo = LeadRepository()
     customers = c.get("customers")
+
+    def customer(code: str) -> dict | None:
+        """The customer inside the caller's customer scope: outside it, a lead reveals nothing of it (0045 C2)."""
+        try:
+            return customers.get(code)
+        except NotFound:
+            return None
+
+    def create_customer(payload: dict) -> dict:
+        """A customer made by a conversion (0045 C8), through the customers service as the import does: its code
+        sequence and contact limit; the plan is checked here, since the route's gate is the pipeline's."""
+        capabilities.check(tenant.company_id(), permissions.SCREEN_FEATURES["sales.customers"], "create")
+        return customers.create(payload)
+
     leads = c.register(
         "crm",
         LeadService(
@@ -127,8 +145,11 @@ def register(app: Flask, c: Container) -> None:
             c.get("activities"),
             c.get("numbering"),
             {
-                "user_exists": user_exists,
-                "customer": customers.find,
+                "user_name": user_name,
+                "customer": customer,
+                "can_create_customer": lambda: current_can("sales.customers:create"),
+                "create_customer": create_customer,
+                "decimals": lambda currency: c.get("currencies").decimals(currency),
                 "currency": lambda: text(c.get("company_profile").get().get("cCurrency")) or "CAD",
                 **(
                     {"contacts_limit": lambda n: c.get("usage").check_limit(tenant.company_id(), "contacts", n)}
@@ -145,7 +166,14 @@ def register(app: Flask, c: Container) -> None:
     if "usage" in c:  # open leads with no customer count as contacts (decision 0041 §2.2)
         c.get("usage").register_counter("contacts", repo.open_prospects)
     c.get("activities").register_model(
-        MODEL, RecordModel(branch_of=repo.branch_of, on_done=leads.activity_done, labels=leads.labels)
+        MODEL,
+        RecordModel(
+            branch_of=repo.branch_of,
+            lock=repo.lock,
+            on_done=leads.activity_done,
+            labels=leads.labels,
+            visible=lambda: repo.visible(leads.record_scope()),
+        ),
     )
     # a master a lead names cannot be deleted (409 in_use); a customer a lead names neither
     for kind, field in (
@@ -171,7 +199,7 @@ def register(app: Flask, c: Container) -> None:
 
     @bp.route("/api/v1/crm/leads", methods=["GET"])
     def leads_list():
-        page = leads.search(request.args)
+        page = leads.search(query_args())
         res = jsonify(page)
         res.headers["X-Total-Count"] = str(page["total"])
         return res
@@ -179,46 +207,46 @@ def register(app: Flask, c: Container) -> None:
     @bp.route("/api/v1/crm/leads", methods=["POST"])
     @idempotent
     def leads_create():
-        return jsonify(leads.create(json_payload())), 201
+        return versioned(leads.create(json_payload()), 201)
 
     @bp.route("/api/v1/crm/leads/<int:no>", methods=["GET", "PUT", "DELETE"])
     def lead_item(no):
         if request.method == "GET":
-            return jsonify(leads.item(no))
+            return versioned(leads.item(no))
         if request.method == "DELETE":
             leads.delete(no)
             return jsonify({"ok": True})
-        return jsonify(leads.update(no, json_payload()))
+        return versioned(leads.update(no, json_payload(), if_match()))
 
     @bp.route("/api/v1/crm/leads/<int:no>/stage", methods=["POST"])
     @idempotent
     def lead_stage(no):
-        return jsonify(leads.move(no, text(json_payload().get("cStage"))))
+        return versioned(leads.move(no, text(json_payload().get("cStage"))))
 
     @bp.route("/api/v1/crm/leads/<int:no>/convert", methods=["POST"])
     @idempotent
     def lead_convert(no):
-        return jsonify(leads.convert(no, json_payload()))
+        return versioned(leads.convert(no, json_payload()))
 
     @bp.route("/api/v1/crm/leads/<int:no>/win", methods=["POST"])
     @idempotent
     def lead_win(no):
-        return jsonify(leads.win(no))
+        return versioned(leads.win(no))
 
     @bp.route("/api/v1/crm/leads/<int:no>/lose", methods=["POST"])
     @idempotent
     def lead_lose(no):
         body = json_payload()
-        return jsonify(leads.lose(no, text(body.get("cLostReason")), text(body.get("cCloseNote"))))
+        return versioned(leads.lose(no, text(body.get("cLostReason")), text(body.get("cCloseNote"))))
 
     @bp.route("/api/v1/crm/leads/<int:no>/restore", methods=["POST"])
     @idempotent
     def lead_restore(no):
-        return jsonify(leads.restore(no))
+        return versioned(leads.restore(no))
 
     @bp.route("/api/v1/crm/leads/<int:no>/timeline")
     def lead_timeline(no):
-        return jsonify(leads.timeline(no, request.args))
+        return jsonify(leads.timeline(no, query_args()))
 
     @bp.route("/api/v1/crm/leads/<int:no>/messages", methods=["POST"])
     @idempotent
@@ -236,11 +264,18 @@ def register(app: Flask, c: Container) -> None:
 
     @bp.route("/api/v1/crm/pipeline")
     def crm_pipeline():
-        return jsonify(leads.pipeline(text(request.args.get("team")), text(request.args.get("salesperson"))))
+        args = query_args()
+        return jsonify(leads.pipeline(text(args.get("team")), text(args.get("salesperson"))))
+
+    @bp.route("/api/v1/crm/reports/funnel")
+    def crm_funnel_report():
+        args = query_args()
+        found = leads.funnel(text(args.get("team")).strip(), text(args.get("salesperson")).strip())
+        return jsonify({"stages": found["stages"]})
 
     @bp.route("/api/v1/crm/reports/won")
     def crm_won_report():
-        return jsonify(leads.won_report(request.args))
+        return jsonify(leads.won_report(query_args()))
 
     register_automation(bp, c, leads, teams, sources)
     app.register_blueprint(bp)
@@ -249,6 +284,7 @@ def register(app: Flask, c: Container) -> None:
     views = saved_views.register(app, c, teams.teams_of, lambda code: teams.find(code) is not None)
     views.register_screen(PIPELINE_VIEWS)
     # ---- end task B
+    c.get("sales_dashboard").register("pipeline", "crm.pipeline", leads.funnel)
     lookups = c.get("lookups")
     for kind, service in (
         ("crm_teams", teams),
@@ -260,6 +296,10 @@ def register(app: Flask, c: Container) -> None:
         ("utm_campaigns", campaigns),
     ):
         lookups.register(kind, label_lookup(service, *DESC, keep=lambda r: r.get("lActive")))
+    people = SalespersonRepository()
+    lookups.register(
+        "salespersons", lambda: ([{"code": u["username"], "label": u["name"]} for u in people.all()], LOOKUP_LIMIT)
+    )
     lifecycle = c.get("lifecycle")
     for service, key in (
         (teams, "crm_teams"),

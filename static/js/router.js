@@ -1,6 +1,7 @@
 /* PowerERP: Hash router: the URL -> the screen. */
 import { $, esc, t } from "./core.js";
-import { renderSidebar } from "./menu.js";
+import { icon } from "./icons.js";
+import { moduleOfPath, renderSidebar } from "./menu.js";
 import { RES } from "./registry.js";
 import { setContextChangedHandler, syncContext } from "./context.js";
 import { canOn, currentPath, lockedModuleOf, planRoute, platformRedirect, redirectOf, routeOf } from "./routes.js";
@@ -20,6 +21,7 @@ import { quotesListView } from "./screens/quotes.js";
 import { ppvView } from "./screens/ppv.js";
 import { pipelineView } from "./screens/pipeline.js";
 import { crmAutomationView } from "./screens/crm-setup.js";
+import { crmContactsView } from "./screens/crm-contacts.js";
 import { crmImportView } from "./screens/crm-import.js";
 import { crmDuplicatesView } from "./screens/crm-duplicates.js";
 import { crmReportView } from "./screens/crm-report.js";
@@ -39,7 +41,7 @@ import {
   can, hasContext, hasPlans, isAdmin, isPlatform, isSaas, navGuard, navSeq, nextNav, noBranch, noPlan, platformShell, setReturnTo, setView,
   user,
 } from "./state.js";
-import { listRoute, pageHead } from "./views.js";
+import { listRoute, pageHead, setPageIcon } from "./views.js";
 
 // ------------------------------------------------------------------ Router
 // The routes and the permission helpers are in routes.js (no import cycle); re-exported for the older importers.
@@ -122,6 +124,7 @@ export function resolve(path) {
     return /^\d+$/.test(parts[2]) && parts.length === 3 ? leadView(Number(parts[2]), params) : dashboardView();
   }
   if (parts.join("/") === "crm/activities") return can("crm.activities") ? activitiesView() : dashboardView();
+  if (parts.join("/") === "crm/contacts") return can("crm.contacts") ? crmContactsView(params) : dashboardView(); // (?customer=)
   // CRM wave 6 (decision 0041 §2.4, §2.5): the import wizard, the duplicates to review, the pipeline by owner
   if (parts.join("/") === "crm/import") return can("crm.import") ? crmImportView() : dashboardView();
   if (parts.join("/") === "crm/duplicates") return can("crm.duplicates") ? crmDuplicatesView() : dashboardView();
@@ -148,6 +151,34 @@ export function resolve(path) {
   return formView(hit.key, hit.rest.join("/"));
 }
 
+// The entrance of a screen (decision 0046 D2): `view-enter` on #view after the first render of a route, for 500 ms. The
+// screens draw their HTML again at each filter or keystroke: a redraw meanwhile takes the class off before it is
+// painted (a MutationObserver runs before the next frame), so nothing plays twice.
+const ENTER_MS = 500;
+let endEntrance = () => {};
+export function enterView(view) {
+  endEntrance();
+  view.classList.add("view-enter");
+  const redraw = typeof MutationObserver === "function" ? new MutationObserver(() => endEntrance()) : null;
+  if (redraw) redraw.observe(view, { childList: true });
+  const timer = setTimeout(() => endEntrance(), ENTER_MS);
+  endEntrance = () => {
+    endEntrance = () => {};
+    clearTimeout(timer);
+    if (redraw) redraw.disconnect();
+    view.classList.remove("view-enter");
+  };
+}
+
+// The module of the screen: its color on #view (.mod-<key>), its icon in the page head
+let shownModule = null;
+function showModule(view, m) {
+  if (shownModule) view.classList.remove("mod-" + shownModule);
+  shownModule = m ? m.k : null;
+  if (shownModule) view.classList.add("mod-" + shownModule);
+  setPageIcon(m ? icon(m.icon, 22) : "");
+}
+
 // Each navigation bumps navSeq (state.js) before the screen is created: the screen keeps that value (navGuard), and
 // an answer of the previous screen that arrives later is not rendered over this one. Neither is this one's answer
 // (or its error) once the user has moved on again.
@@ -164,18 +195,22 @@ export async function route() {
   const console_ = platformRedirect(currentPath()); // the operator: the platform screens, never a client one
   if (console_) history.replaceState(null, "", "#" + console_);
   renderSidebar();
+  endEntrance();
+  showModule($("#view"), moduleOfPath(currentPath()));
   const v = resolve(currentPath());
   setReturnTo(null); // formView (synchronous, inside resolve) has taken it already: it never outlives one navigation
-  $("#view").innerHTML = `<div class="empty">${esc(t("common.loading"))}</div>`;
+  // shown after 150 ms only (.is-late): a screen that loads at once does not blink. A list draws its skeleton.
+  $("#view").innerHTML = `<div class="is-late">${v.loading ? v.loading() : `<div class="loading"><span class="spin" aria-hidden="true"></span><span role="status">${esc(t("common.loading"))}</span></div>`}</div>`;
   try {
     await v.load();
     if (token !== navSeq) return;
     setView(v);
     v.render();
+    enterView($("#view"));
     window.scrollTo(0, 0);
   } catch (e) {
     if (token !== navSeq) return; // a failure of a screen the user already left
-    $("#view").innerHTML = `<div class="card"><div class="empty">${esc(t("err.generic"))}</div></div>`;
+    $("#view").innerHTML = `<div class="card"><div class="empty is-error">${esc(t("err.generic"))}</div></div>`;
   }
 }
 

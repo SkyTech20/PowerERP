@@ -7,7 +7,9 @@
 import { $, $$, api, enc, esc, lang, setPolicyRequiredHandler, t } from "./core.js";
 import { POLICIES, legalFrame } from "./legal.js";
 import { showLogin } from "./login.js";
+import { busy as spin } from "./motion.js";
 import { fmtDay } from "./screens/plan.js";
+import { dialogOpens } from "./state.js";
 
 let open = false;
 let pending = []; // [{ policy, version, effectiveAt? }]
@@ -58,6 +60,7 @@ function setInert(on) {
 function host() {
   let el = $("#policyGate");
   if (!el) {
+    dialogOpens();
     el = document.createElement("div");
     el.id = "policyGate";
     el.className = "policy-gate";
@@ -117,6 +120,7 @@ export async function acceptAll() {
   if (busy) return;
   busy = true;
   $("#pgAccept").disabled = true;
+  spin($("#pgAccept")); // drawn again, or gone, when the answer is there
   try {
     for (const p of pending) {
       await api("legal/accept", { method: "POST", body: { policy: p.policy, version: p.version, locale: lang }, noAuthRedirect: true });

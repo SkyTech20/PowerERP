@@ -3,7 +3,8 @@
      expected / weighted revenue per currency of each stage. A card moves by drag and drop, or from the keyboard
      (Shift + ← / →). Entering a won stage wins the opportunity and leaving one reopens it: both need the close
      permission (crm.pipeline:close); without it the move is refused here, with the same message as the server's 403.
-     Folded stages are drawn narrow until opened.
+     Folded stages are drawn narrow until opened. An inactive stage that still has cards and the cards without a usable
+     stage ("No stage", cCode "") have a column that cards leave and none enters (decision 0045 §C6).
    - the list (#/crm/pipeline?view=list): every lead and opportunity, filtered (type, team, stage, salesperson,
      status, archived, tag, text), sorted and paged by the server.
    The form of one lead is screens/lead.js (#/crm/pipeline/<no>, #/crm/pipeline/new).
@@ -11,30 +12,31 @@
      the sort and the columns of the list (or the team / owner of the kanban), private or shared with the company or a
      team (crm.pipeline:edit_shared_views). The default view opens the first time the pipeline is opened. The score
      (task C) and the duplicates count (task A) are drawn as badges when the server gives them. */
-import { $, $$, api, enc, esc, fmtInt, money, t, toast } from "../core.js";
+import { $, $$, api, enc, esc, fmtInt, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { lookupRows } from "../lookups.js";
 import { bindPager, pagerHtml } from "../pager.js";
 import { can, debouncer, navGuard, user } from "../state.js";
-import { pageHead } from "../views.js";
+import { keptState, pageHead } from "../views.js";
 import { confirmDialog, formDialog } from "./crm-dialog.js";
 import {
-  API, LEAD_ROUTE, PIPELINE, STATUSES, TYPES, colon, crmErrorText, descOf, lookupLabel, moveCard, moveCheck, moveRefusalText,
-  neighbourStage, probText, stars, statusBadgeCrm, totalsText, typeLabel,
+  API, LEAD_ROUTE, PIPELINE, SALESPERSONS, STATUSES, TYPES, acceptsCards, colon, crmErrorText, crmMoney, dayText, initials, lookupLabel, moment,
+  moveCard, moveCheck, moveRefusalText, neighbourStage, nextActivityOf, nextActivityText, probText, redraw, stageColors, stageName, stars, statusBadgeCrm,
+  totalsText, typeLabel, userControl, userName,
 } from "./crm-common.js";
 import {
   LIST_COLUMNS, VIEWS_API, applyView, defaultView, duplicateBadge, duplicatesOf, scoreBadge, viewColumns, viewDialogFields,
   viewPayload, viewsBarHtml,
 } from "./crm-views.js";
 
-// What the user chose, kept while the app is open (back from a lead: the same team, filters, page)
-export const boardState = { team: null, salesperson: "", unfolded: new Set() };
-export const listFilters = { type: "", team: "", stage: "", salesperson: "", status: "", active: "true", tag: "", q: "", sort: "-iNo", page: 1, size: 25 };
+// What the user chose, kept until another user or company (back from a lead: the same team, filters, page)
+export const boardState = keptState(() => ({ team: null, salesperson: "", unfolded: new Set() }));
+export const listFilters = keptState(() => ({ type: "", team: "", stage: "", salesperson: "", status: "", active: "true", tag: "", q: "", sort: "-iNo", page: 1, size: 25 }));
 export const SORTS = ["-iNo", "iNo", "cName", "-dExpectedRevenue", "dExpectedClose", "-dCreated", "cStage", "-cPriority", "cSalesperson"];
 // The saved views (task B): the list of the server, the one applied, its columns; `applied`: the default view was
 // opened once (it is not forced again when the user comes back)
-export const viewState = { views: null, error: null, current: null, columns: null, applied: false };
+export const viewState = keptState(() => ({ views: null, error: null, current: null, columns: null, applied: false }));
 const routeOfMode = (m) => (m === "list" ? `#${LEAD_ROUTE}?view=list` : `#${LEAD_ROUTE}`);
 
 export async function loadViews() {
@@ -72,7 +74,7 @@ function bindViews(mode, reload, rerender) {
     if (m !== mode) { location.hash = routeOfMode(m); return; }
     reload("#crmView");
   });
-  if ($("#crmViewsRetry")) $("#crmViewsRetry").addEventListener("click", async () => { await loadViews(); rerender(); });
+  if ($("#crmViewsRetry")) $("#crmViewsRetry").addEventListener("click", async () => { await loadViews(); rerender("#crmView"); });
   const save = async (view) => {
     const teams = canShare ? await lookupRows("crm_teams") : [];
     const r = await formDialog({
@@ -124,14 +126,40 @@ const errorCard = (e) => `<div class="card"><div class="empty crm-error" role="a
   <button type="button" class="btn primary" id="crmRetry">${icon("rotate", 16)} ${esc(t("crm.retry"))}</button></div></div>`;
 
 // ------------------------------------------------------------------ the kanban
+// A card (decision 0046 §D4): title, company, amount and owner, the next activity on one line, the probability as a thin
+// bar under its figure. Its accessible name says it all, the owner by the full name. land, since: the class and the style
+// of a card that has just been moved.
+export function cardHtml(c, s, { people = [], canEdit = false, land = "", since = "" } = {}) {
+  const next = nextActivityOf(c.nextActivity);
+  const owner = c.cSalesperson ? userName(people, c.cSalesperson) : "";
+  const prob = probText(c.dProbability), amount = c.dExpectedRevenue ? crmMoney(c.dExpectedRevenue, c.cCurrency) : "";
+  const share = Math.max(0, Math.min(100, Number(c.dProbability) || 0)) / 100;
+  const partner = c.cPartnerName || c.cCustomer || "";
+  const label = [c.cName, stageName(s), partner, amount, prob ? t("crm.pipe.prob", { p: prob }) : "", nextActivityText(next),
+    owner ? t("crm.pipe.ownedBy", { u: owner }) : ""].filter(Boolean).join(", ");
+  return `<a class="crm-card ${land}" ${since} href="#${LEAD_ROUTE}/${c.iNo}" draggable="${canEdit}" data-card="${c.iNo}" data-stage="${esc(s.cCode)}"
+      aria-describedby="crmMoveHint" aria-label="${esc(label)}">
+    <b class="crm-card-name">${esc(c.cName)}</b>
+    ${partner ? `<span class="crm-card-partner">${esc(partner)}</span>` : ""}
+    ${scoreBadge(c) || duplicatesOf(c) ? `<span class="crm-card-badges">${scoreBadge(c)}${duplicateBadge(duplicatesOf(c))}</span>` : ""}
+    ${amount || owner ? `<span class="crm-card-meta">${amount ? `<span class="crm-money">${esc(amount)}</span>` : ""}
+      ${owner ? `<span class="crm-owner" title="${esc(t("crm.pipe.ownedBy", { u: owner }))}">${esc(initials(owner))}</span>` : ""}</span>` : ""}
+    ${next ? `<span class="crm-card-next ${next.cls}">${icon(next.icon, 14)}${next.state ? `<b>${esc(next.state)}</b>` : ""}<span class="crm-card-act" title="${esc(next.summary)}">${esc(next.summary)}</span>${next.day ? `<span class="crm-card-day">${esc(next.day)}</span>` : ""}</span>` : ""}
+    <span class="crm-card-foot">${stars(c.cPriority)}${c.dExpectedClose ? `<span class="muted" title="${esc(t("crm.lead.dExpectedClose"))}">${esc(dayText(c.dExpectedClose))}</span>` : ""}
+      ${prob ? `<span class="crm-card-prob">${esc(prob)}</span>` : ""}</span>
+    ${prob ? `<span class="crm-prob" aria-hidden="true"><i style="--p:${share}"></i></span>` : ""}</a>`;
+}
+
 function boardView() {
-  let board = null, teams = [], error = null, loading = false, busy = false;
+  let board = null, teams = [], people = [], error = null, loading = false, busy = false;
   let dragged = null; // the card being dragged: { no, from }
   let seq = 0;
+  const landed = moment(320), won = moment(400); // the card just moved, the stage just won (decision 0046 §D2)
   const live = navGuard();
   const canEdit = () => can(PIPELINE, "edit");
   const canClose = () => can(PIPELINE, "close");
   const stageOf = (code) => (board ? board.stages.find((s) => s.cCode === code) : null);
+  // What no toast says (a toast is read aloud by itself)
   const announce = (msg) => { const el = $("#crmLive"); if (el) el.textContent = msg; };
   return {
     async load() {
@@ -141,7 +169,8 @@ function boardView() {
         if (!viewState.views) await loadViews();
         const goTo = openDefault("board");
         if (goTo) { location.hash = routeOfMode(goTo); return false; }
-        teams = await lookupRows("crm_teams");
+        [teams, people] = await Promise.all([lookupRows("crm_teams"), lookupRows(SALESPERSONS)]); // people: the owners' full names
+        if (!Array.isArray(people)) people = [];
         if (boardState.team === null) boardState.team = teams.length ? teams[0].code : "";
         const r = await api(`${API}pipeline?team=${enc(boardState.team)}&salesperson=${enc(boardState.salesperson)}`);
         if (n !== seq || !live()) return false;
@@ -172,26 +201,20 @@ function boardView() {
         return;
       }
       const stages = board.stages;
-      const cardHtml = (c, s) => `<a class="crm-card" href="#${LEAD_ROUTE}/${c.iNo}" draggable="${canEdit()}" data-card="${c.iNo}" data-stage="${esc(s.cCode)}"
-          aria-describedby="crmMoveHint" aria-label="${esc(`${c.cName}, ${descOf(s)}${c.dExpectedRevenue ? ", " + money(c.dExpectedRevenue, c.cCurrency) : ""}`)}">
-        <b class="crm-card-name">${esc(c.cName)}</b>
-        ${c.cPartnerName || c.cCustomer ? `<span class="crm-card-partner">${esc(c.cPartnerName || c.cCustomer)}</span>` : ""}
-        ${scoreBadge(c) || duplicatesOf(c) ? `<span class="crm-card-badges">${scoreBadge(c)}${duplicateBadge(duplicatesOf(c))}</span>` : ""}
-        <span class="crm-card-meta">${c.dExpectedRevenue ? `<span class="crm-money">${esc(money(c.dExpectedRevenue, c.cCurrency))}</span>` : ""}
-          ${c.dProbability !== "" && c.dProbability != null ? `<span class="muted">${esc(probText(c.dProbability))}</span>` : ""}</span>
-        <span class="crm-card-foot">${stars(c.cPriority)}${c.dExpectedClose ? `<span class="muted">${esc(c.dExpectedClose)}</span>` : ""}
-          ${c.cSalesperson ? `<span class="crm-owner" title="${esc(c.cSalesperson)}">${esc(c.cSalesperson)}</span>` : ""}</span></a>`;
+      const colors = stageColors(stages);
+      const drawCard = (c, s) => cardHtml(c, s, { people, canEdit: canEdit(), land: landed.cls(c.iNo, "crm-land"), since: landed.style(c.iNo) });
       const column = (s) => {
         const folded = s.lFold && !boardState.unfolded.has(s.cCode);
-        const name = descOf(s);
-        const add = can(PIPELINE, "create") && !s.lWon ? `<a class="btn small crm-add" href="#${LEAD_ROUTE}/new?type=opportunity&team=${enc(boardState.team)}&stage=${enc(s.cCode)}" aria-label="${esc(t("crm.pipe.addIn", { s: name }))}" title="${esc(t("crm.pipe.addIn", { s: name }))}">${icon("plus", 14)}</a>` : "";
+        const name = stageName(s);
+        const add = can(PIPELINE, "create") && !s.lWon && acceptsCards(s) ? `<a class="btn small crm-add" href="#${LEAD_ROUTE}/new?type=opportunity&team=${enc(boardState.team)}&stage=${enc(s.cCode)}" aria-label="${esc(t("crm.pipe.addIn", { s: name }))}" title="${esc(t("crm.pipe.addIn", { s: name }))}">${icon("plus", 14)}</a>` : "";
         const fold = s.lFold ? `<button type="button" class="btn small crm-fold" data-fold="${esc(s.cCode)}" aria-expanded="${!folded}" aria-label="${esc(t(folded ? "crm.pipe.unfold" : "crm.pipe.fold", { s: name }))}">${icon(folded ? "chevron-right" : "chevron-left", 14)}</button>` : "";
-        return `<section class="crm-col ${folded ? "folded" : ""} ${s.lWon ? "won" : ""}" data-col="${esc(s.cCode)}" aria-label="${esc(name)}">
-          <header class="crm-col-head"><div><h2>${esc(name)}${s.lWon ? ` <span class="badge crm-won">${esc(t("crm.status.won"))}</span>` : ""}</h2>
+        return `<section class="crm-col ${folded ? "folded" : ""} ${s.lWon ? "won" : ""} ${acceptsCards(s) ? "" : "closed"} ${colors[s.cCode]} ${won.cls(s.cCode, "just-won")}" ${won.style(s.cCode)} data-col="${esc(s.cCode)}" aria-label="${esc(name)}">
+          <header class="crm-col-head"><div><h2>${esc(name)}${s.lWon ? ` <span class="badge crm-won">${esc(t("crm.status.won"))}</span>` : ""}${s.lActive === false ? ` <span class="badge off">${esc(t("crm.pipe.inactive"))}</span>` : ""}</h2>
+            ${acceptsCards(s) || folded ? "" : `<p class="crm-col-note">${esc(t(s.cCode === "" ? "crm.pipe.noStageHelp" : "crm.pipe.inactiveHelp"))}</p>`}
             <div class="crm-col-sum"><span class="crm-count">${esc(t("crm.pipe.count", { n: fmtInt(s.count) }))}</span>
-            ${s.totals.length && !folded ? `<span title="${esc(t("crm.pipe.weighted") + colon() + " " + totalsText(s.totals, "dWeighted"))}">${esc(totalsText(s.totals))}</span>` : ""}</div></div>
+            ${s.totals.length && !folded ? `<span class="crm-col-total" title="${esc(t("crm.pipe.weighted") + colon() + " " + totalsText(s.totals, "dWeighted"))}">${esc(totalsText(s.totals))}</span><span class="sr-only">${esc(t("crm.pipe.weighted") + colon() + " " + totalsText(s.totals, "dWeighted"))}</span>` : ""}</div></div>
             <div class="crm-col-tools">${folded ? "" : add}${fold}</div></header>
-          ${folded ? "" : `<div class="crm-col-body" data-drop="${esc(s.cCode)}">${s.cards.map((c) => cardHtml(c, s)).join("") || `<p class="crm-col-empty muted">${esc(t(s.lWon ? "crm.pipe.wonHere" : "crm.pipe.emptyStage"))}</p>`}</div>`}
+          ${folded ? "" : `<div class="crm-col-body" data-drop="${esc(s.cCode)}">${s.cards.map((c) => drawCard(c, s)).join("") || `<p class="crm-col-empty muted">${esc(t(s.lWon ? "crm.pipe.wonHere" : "crm.pipe.emptyStage"))}</p>`}</div>`}
         </section>`;
       };
       const body = !stages.length
@@ -210,47 +233,51 @@ function boardView() {
       if (busy) return;
       const card = board.stages.flatMap((s) => s.cards).find((c) => c.iNo === no);
       if (!card) return;
-      const from = stageOf(card.cStage), target = stageOf(to);
+      const from = board.stages.find((s) => s.cards.includes(card)), target = stageOf(to);
       const why = moveCheck(from, target, { canEdit: canEdit(), canClose: canClose() });
       if (why === "same") return;
-      if (why) { toast(moveRefusalText(why), "error", 5000); announce(moveRefusalText(why)); return; }
-      const before = board;
+      if (why) { toast(moveRefusalText(why), "error", 5000); return; }
+      const before = board, asked = seq;
       board = moveCard(board, no, to);
       busy = true;
-      this.render();
+      landed.mark(no);
+      // moved from the keyboard: the focus follows the card, else (a folded stage, a won card) its column's button
+      const draw = () => redraw(() => this.render(), { to: focusAfter ? `[data-card="${no}"]` : "", or: [`[data-fold="${CSS.escape(to)}"]`, "#crmTeam"] });
+      draw();
       try {
         await api(`${API}leads/${no}/stage`, { method: "POST", body: { cStage: to } });
         busy = false;
         if (!live()) return;
-        const msg = target.lWon ? t("crm.pipe.wonMsg", { n: card.cName }) : t("crm.pipe.moved", { n: card.cName, s: descOf(target) });
-        announce(msg);
-        if (target.lWon) toast(msg, "success");
+        if (target.lWon) { toast(t("crm.pipe.wonMsg", { n: card.cName }), "success"); won.mark(to); }
         // the server computed the probability and the totals again
-        if (await this.load()) { this.render(); if (focusAfter) focusCard(no); }
+        if (!(await this.load())) return;
+        draw();
+        // said on the screen just drawn: the previous live region is gone
+        if (!target.lWon) announce(t("crm.pipe.moved", { n: card.cName, s: stageName(target) }));
       } catch (e) {
         busy = false;
         if (!live()) return;
-        board = before;
-        this.render();
+        // another team or filter was chosen meanwhile: its own answer (come or coming) is the board, not the one before
+        if (asked === seq) {
+          board = before;
+          landed.mark(no);
+          redraw(() => this.render(), { to: focusAfter ? `[data-card="${no}"]` : "" });
+        }
         toast(crmErrorText(e), "error", 5000);
-        announce(crmErrorText(e));
-        if (focusAfter) focusCard(no);
       }
     },
     bind() {
-      const reload = async () => { loading = true; this.render(); if (await this.load()) this.render(); };
-      const focusOn = (sel) => { const el = sel ? $(sel) : null; if (el) el.focus(); };
-      bindViews("board", async (sel) => { await reload(); focusOn(sel); }, (sel) => { this.render(); focusOn(sel); });
-      if ($("#crmRetry")) $("#crmRetry").addEventListener("click", reload);
+      const draw = (to) => redraw(() => this.render(), { to: to || "", or: "#crmTeam" });
+      const reload = async (sel) => { loading = true; draw(sel); if (await this.load()) draw(sel); };
+      bindViews("board", reload, draw);
+      if ($("#crmRetry")) $("#crmRetry").addEventListener("click", () => reload());
       $("#crmTeam").addEventListener("change", (e) => { boardState.team = e.target.value; reload(); });
       $("#crmAll").addEventListener("click", () => { if (boardState.salesperson) { boardState.salesperson = ""; reload(); } });
       $("#crmMine").addEventListener("click", () => { const me = user ? user.username : ""; if (boardState.salesperson !== me) { boardState.salesperson = me; reload(); } });
       $$("[data-fold]").forEach((b) => b.addEventListener("click", () => {
         const code = b.dataset.fold;
         if (boardState.unfolded.has(code)) boardState.unfolded.delete(code); else boardState.unfolded.add(code);
-        this.render();
-        const again = $(`[data-fold="${CSS.escape(code)}"]`);
-        if (again) again.focus();
+        draw(`[data-fold="${CSS.escape(code)}"]`);
       }));
       // drag and drop (a mouse, a pen): the columns that refuse the card are marked while it is dragged
       $$("[data-card]").forEach((el) => {
@@ -262,13 +289,14 @@ function boardView() {
           el.classList.add("dragging");
           $$("[data-col]").forEach((col) => {
             const why = moveCheck(stageOf(dragged.from), stageOf(col.dataset.col), { canEdit: true, canClose: canClose() });
-            col.classList.toggle("drop-no", why === "close_required");
+            col.classList.toggle("drop-no", !!why && why !== "same");
+            col.classList.toggle("drop-ok", !why);
           });
         });
         el.addEventListener("dragend", () => {
           dragged = null;
           el.classList.remove("dragging");
-          $$("[data-col]").forEach((col) => col.classList.remove("drop-no", "drop-over"));
+          $$("[data-col]").forEach((col) => col.classList.remove("drop-no", "drop-ok", "drop-over"));
         });
         // from the keyboard: Shift + ← / → moves the card to the previous / next stage
         el.addEventListener("keydown", (e) => {
@@ -299,11 +327,11 @@ function boardView() {
     },
   };
 }
-function focusCard(no) { const el = $(`[data-card="${no}"]`); if (el) el.focus(); }
+
 
 // ------------------------------------------------------------------ the list
 function leadListView() {
-  let data = null, teams = [], stages = [], tags = [], error = null, loading = false;
+  let data = null, teams = [], stages = [], tags = [], people = [], error = null, loading = false;
   let seq = 0;
   const live = navGuard();
   const debounce = debouncer(live);
@@ -316,7 +344,8 @@ function leadListView() {
         if (!viewState.views) await loadViews();
         const goTo = openDefault("list");
         if (goTo) { location.hash = routeOfMode(goTo); return false; }
-        [teams, stages, tags] = await Promise.all([lookupRows("crm_teams"), lookupRows("crm_stages"), lookupRows("crm_tags")]);
+        [teams, stages, tags, people] = await Promise.all(["crm_teams", "crm_stages", "crm_tags", SALESPERSONS].map((k) => lookupRows(k)));
+        if (!Array.isArray(people)) people = [];
         const r = await api(`${API}leads?${listQuery(f)}`);
         if (n !== seq || !live()) return false;
         data = r;
@@ -340,7 +369,8 @@ function leadListView() {
         ${sel("crmFStatus", "status", t("crm.lead.cStatus"), STATUSES.map((v) => opt(v, t("crm.status." + v), f.status)).join(""))}
         <select id="crmFActive" data-filter="active" data-help-f="active" aria-label="${esc(t("crm.list.archived"))}">${opt("true", t("crm.list.activeOnly"), f.active)}${opt("false", t("crm.list.archivedOnly"), f.active)}${opt("", t("crm.list.activeAll"), f.active)}</select>
         ${tags.length ? sel("crmFTag", "tag", t("crm.lead.tags"), tags.map((r) => opt(r.code, r.label || r.code, f.tag)).join("")) : ""}
-        <input type="text" id="crmFSales" data-help-f="salesperson" aria-label="${esc(t("crm.lead.cSalesperson"))}" placeholder="${esc(t("crm.lead.cSalesperson"))}" value="${esc(f.salesperson)}" autocomplete="off">
+        ${userControl({ id: "crmFSales", rows: people, value: f.salesperson, empty: t("crm.lead.cSalesperson") + colon() + " " + t("common.all"),
+          attrs: `data-help-f="salesperson" aria-label="${esc(t("crm.lead.cSalesperson"))}" ${people.length ? "" : `placeholder="${esc(t("crm.lead.cSalesperson"))}"`}` })}
         <select id="crmSort" data-help-f="sort" aria-label="${esc(t("common.sortBy"))}">${SORTS.map((s) => opt(s, t("crm.sort." + s), f.sort)).join("")}${SORTS.includes(f.sort) ? "" : opt(f.sort, f.sort, f.sort)}</select>
         ${viewsBar("list")}
         <span class="count" role="status">${loading ? esc(t("common.loading")) : data ? esc(t("common.records", { n: fmtInt(data.total) })) : ""}</span></div>`;
@@ -362,12 +392,12 @@ function leadListView() {
           cStage: (r) => esc(r.cStage ? lookupLabel(stages, r.cStage) : "—"),
           cSalesperson: (r) => esc(r.cSalesperson || "—"),
           cCustomer: (r) => esc(r.cCustomer || "—"),
-          dExpectedRevenue: (r) => (r.dExpectedRevenue ? esc(money(r.dExpectedRevenue, r.cCurrency)) : ""),
+          dExpectedRevenue: (r) => (r.dExpectedRevenue ? esc(crmMoney(r.dExpectedRevenue, r.cCurrency)) : ""),
           dProbability: (r) => esc(probText(r.dProbability)),
-          dExpectedClose: (r) => esc(r.dExpectedClose || ""),
+          dExpectedClose: (r) => esc(dayText(r.dExpectedClose)),
           cPriority: (r) => stars(r.cPriority),
           cSource: (r) => esc(r.cSource || ""),
-          dCreated: (r) => esc(String(r.dCreated || "").slice(0, 10)),
+          dCreated: (r) => esc(dayText(r.dCreated)),
           cStatus: (r) => statusBadgeCrm(r.cStatus) + (r.lActive ? "" : ` <span class="badge off">${esc(t("crm.list.archivedOne"))}</span>`),
         };
         const rows = data.items.map((r) => `<tr class="clickable" data-href="#${LEAD_ROUTE}/${r.iNo}">
@@ -380,19 +410,24 @@ function leadListView() {
       this.bind();
     },
     bind() {
-      const reload = async (keepFocus) => {
+      // the focus stays where it is (a filter, a page button), with what is typed in the search meanwhile
+      const draw = (to) => {
+        const typed = $("#crmQ") ? $("#crmQ").value : "";
+        redraw(() => this.render(), { to: to || "", or: ["[data-page]", "#crmSort"] });
+        if ($("#crmQ") && document.activeElement === $("#crmQ") && $("#crmQ").value !== typed) $("#crmQ").value = typed;
+      };
+      const reload = async (to) => {
         loading = true;
-        if (!(await this.load())) return;
-        this.render();
-        const el = keepFocus ? $(keepFocus) : null;
-        if (el) { el.focus(); if (el.tagName === "INPUT") el.setSelectionRange(el.value.length, el.value.length); }
+        if (await this.load()) draw(to);
       };
       if ($("#crmRetry")) $("#crmRetry").addEventListener("click", () => reload());
-      bindViews("list", (sel) => reload(sel), (sel) => { this.render(); const el = sel ? $(sel) : null; if (el) el.focus(); });
-      $$("[data-filter]").forEach((s) => s.addEventListener("change", () => { f[s.dataset.filter] = s.value; f.page = 1; reload("#" + s.id); }));
-      $("#crmSort").addEventListener("change", (e) => { f.sort = e.target.value; f.page = 1; reload("#crmSort"); });
-      $("#crmQ").addEventListener("input", (e) => debounce(() => { f.q = e.target.value; f.page = 1; reload("#crmQ"); }, 350));
-      $("#crmFSales").addEventListener("input", (e) => debounce(() => { f.salesperson = e.target.value.trim(); f.page = 1; reload("#crmFSales"); }, 450));
+      bindViews("list", reload, draw);
+      $$("[data-filter]").forEach((s) => s.addEventListener("change", () => { f[s.dataset.filter] = s.value; f.page = 1; reload(); }));
+      $("#crmSort").addEventListener("change", (e) => { f.sort = e.target.value; f.page = 1; reload(); });
+      $("#crmQ").addEventListener("input", (e) => debounce(() => { f.q = e.target.value; f.page = 1; reload(); }, 350));
+      const bySales = (e) => { f.salesperson = e.target.value.trim(); f.page = 1; reload(); };
+      if (people.length) $("#crmFSales").addEventListener("change", bySales);
+      else $("#crmFSales").addEventListener("input", (e) => debounce(() => bySales(e), 450));
       bindPager($("#view"), f.page, (p) => { f.page = p; reload(); });
       $$("tr[data-href]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = tr.dataset.href; }));
     },

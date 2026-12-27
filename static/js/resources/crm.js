@@ -1,7 +1,10 @@
 /* PowerERP: CRM masters, list / form definitions (decisions 0039 §2 and task 9, 0041 §2): the generic screens.
    - CRM > Sales teams (crm.teams): the teams (leader, members and their capacity, "use leads") and the stages of the
      pipeline (a stage of one team, or of every team when its team is empty; won, folded, default probability).
-   - CRM > CRM setup (crm.setup): tags, loss reasons, the UTM sources / mediums / campaigns, the activity types. */
+   - CRM > CRM setup (crm.setup): tags, loss reasons, the UTM sources / mediums / campaigns, the activity types.
+   Not shown until something uses them (decision 0045 §C10), kept in the tables and the API: the target and the e-mail
+   address of a team (dMonthlyTarget, cAlias), the requirements of a stage (cRequirements), the colour of a tag
+   (iColor). A save sends the whole record as it was read, so their stored values stay. */
 import { esc, t, yesNo } from "../core.js";
 import { probText } from "../screens/crm-common.js";
 import { RES } from "../registry.js";
@@ -50,16 +53,14 @@ Object.assign(RES, {
         { f: "cCode", l: "f.cCode", req: true, key: true }, { f: "iSeq", l: "crm.f.iSeq", type: "number", int: true, help: "crm.f.iSeq.help" },
         { f: "lActive", l: "opt.active", type: "check" }, { f: "lUseLeads", l: "crm.team.lUseLeads", type: "check", help: "crm.team.lUseLeads.help" },
         ...descFields,
-        { f: "cLeader", l: "crm.team.cLeader", help: "crm.team.cLeader.help" },
-        { f: "dMonthlyTarget", l: "crm.team.dMonthlyTarget", type: "number", help: "crm.team.dMonthlyTarget.help" },
-        { f: "cAlias", l: "crm.team.cAlias", help: "crm.team.cAlias.help" },
+        { f: "cLeader", l: "crm.team.cLeader", lookup: "salespersons", orText: true, help: "crm.team.cLeader.help" },
         { f: "lAssignEnabled", l: "crm.team.lAssignEnabled", type: "check", help: "crm.team.lAssignEnabled.help" },
       ] },
     ],
     grids: [
       { key: "members", title: "crm.team.members", help: "crm.team.members.help",
         cols: [
-          { f: "cUser", l: "crm.team.cUser", w: "w-md" }, { f: "iCapacity", l: "crm.team.iCapacity", w: "w-sm", n: true },
+          { f: "cUser", l: "crm.team.cUser", w: "w-md", lookup: "salespersons", orText: true }, { f: "iCapacity", l: "crm.team.iCapacity", w: "w-sm", n: true },
           { f: "lPaused", l: "crm.team.lPaused", w: "w-xs", type: "check" }, { f: "lActive", l: "opt.active", w: "w-xs", type: "check" },
         ],
         newLine: () => ({ cUser: "", iCapacity: 0, lPaused: false, lActive: true }) },
@@ -84,19 +85,11 @@ Object.assign(RES, {
         { f: "dDefaultProbability", l: "crm.stage.dDefaultProbability", type: "number", help: "crm.stage.dDefaultProbability.help" },
         { f: "lWon", l: "crm.stage.lWon", type: "check", help: "crm.stage.lWon.help" },
         { f: "lFold", l: "crm.stage.lFold", type: "check", help: "crm.stage.lFold.help" },
-        { f: "cRequirements", l: "crm.stage.cRequirements", type: "textarea", span: 4, help: "crm.stage.cRequirements.help" },
+
       ] },
     ],
   },
-  crmtags: codeList("crmtags", "v1/crm/tags", "/crm/setup/tags", "crm.tag.one", {
-    menu: "/crm/setup",
-    columns: [{ f: "cCode", l: "f.cCode" }, descCol("cDesc"), { f: "iColor", l: "crm.tag.iColor", n: true }, active],
-    defaults: { lActive: true, iColor: 0 },
-    sections: [{ t: "common.general", fields: [
-      { f: "cCode", l: "f.cCode", req: true, key: true }, { f: "iColor", l: "crm.tag.iColor", type: "number", int: true, help: "crm.tag.iColor.help" },
-      { f: "lActive", l: "opt.active", type: "check" }, ...descFields,
-    ] }],
-  }),
+  crmtags: codeList("crmtags", "v1/crm/tags", "/crm/setup/tags", "crm.tag.one", { menu: "/crm/setup" }),
   // CRM automation (wave W2 task C): settings screens, not lists (router.js: R.screen opens screens/crm-setup.js)
   crmassign: { route: "/crm/setup/assignment", tabset: "crmsetup", title: "crm.setup.title", sub: "crm.setup.subtitle", screen: "crm-automation", noNew: true },
   crmscoring: { route: "/crm/setup/scoring", tabset: "crmsetup", title: "crm.setup.title", sub: "crm.setup.subtitle", screen: "crm-automation", noNew: true },

@@ -16,6 +16,7 @@ ASSIGNMENT = {
         {"cKind": "source", "cValue": "web", "cTeam": "", "cUser": "julie"},
     ],
 }
+ASSIGNMENT_ANSWER = {**ASSIGNMENT, "warnings": [{"error": "unknown_ref", "field": "cUser", "detail": "julie"}]}
 ASSIGNMENT_BODY = obj(
     {
         "lEnabled": "boolean The rules run on every new unassigned lead.",
@@ -81,6 +82,7 @@ WEB_FORM = {
     "cEndpoint": "https://erp.example.ca/api/v1/public/crm/web-leads",
     "lCaptcha": False,
     "refused": {"count": 0, "dLast": ""},
+    "warnings": [],
     "snippetFR": '<form class="powererp-lead" data-endpoint="https://erp.example.ca/api/v1/public/crm/web-leads" ...',
     "snippetEN": '<form class="powererp-lead" data-endpoint="https://erp.example.ca/api/v1/public/crm/web-leads" ...',
 }
@@ -99,18 +101,22 @@ def areas() -> list[Area]:
                     "Assignment rules",
                     "The rules in their order; the first that matches a new unassigned lead decides (territory: its "
                     "province; source: its UTM source). No rule matched: its team, else the default team. A team "
-                    "shares its leads by round robin among its active, not paused members (alphabetical, fair when "
-                    "leads arrive at the same time), within their capacity of leads per 30 days (0 = no cap), when "
-                    "the team has `lAssignEnabled`.",
-                    response=ASSIGNMENT,
+                    "shares its leads by round robin among its active, not paused members with an active account "
+                    "(alphabetical, fair when leads arrive at the same time), within their capacity of leads per 30 days (0 = no cap), when "
+                    "the team has `lAssignEnabled`. `warnings`: the teams and users of the settings that are no longer "
+                    "active, `[{error, field, detail}]` with `unknown_ref` and `cDefaultTeam`, `cTeam` or `cUser`; they "
+                    "take no lead.",
+                    response=ASSIGNMENT_ANSWER,
                 ),
                 Op(
                     "PUT /api/v1/crm/settings/assignment",
                     "Save the assignment rules",
-                    "Checked and kept; they apply to the leads created from now on (and to *Assign now*).",
+                    "Checked and kept; they apply to the leads created from now on (and to *Assign now*). A team or a "
+                    "user is checked active when it changes: one that is inactive since does not block the save, it is "
+                    "in `warnings`.",
                     body=ASSIGNMENT_BODY,
                     request=ASSIGNMENT,
-                    response=ASSIGNMENT,
+                    response=ASSIGNMENT_ANSWER,
                     errors=(
                         "400 invalid_body/rules",
                         "422 out_of_range/rules",
@@ -125,13 +131,17 @@ def areas() -> list[Area]:
                 Op(
                     "POST /api/v1/crm/assign",
                     "Assign now",
-                    "The open, active, unassigned leads (oldest first, 500 at most; one team or all) go through the "
-                    "rules: `assigned`, and `left` (no member could take them).",
+                    "The open, active, unassigned leads of the caller's branches (oldest first; one team or all) go "
+                    "through the rules: `assigned` (100 at most, among 500 read), `left` (no member could take them) and `failed` "
+                    "(refused by a rule: the others go on). `iNext` is 0 when every lead was read, else the `after` "
+                    "of the next call.",
                     params=(IDEMPOTENCY_KEY,),
-                    body=obj({"team": "string A team (empty: every lead)."}),
+                    body=obj(
+                        {"team": "string A team (empty: every lead).", "after": "integer The `iNext` of the last call."}
+                    ),
                     request={"team": ""},
-                    response={"assigned": 12, "left": 1},
-                    errors=("409 invalid_status/lEnabled", *IDEMPOTENCY_ERRORS),
+                    response={"assigned": 12, "left": 1, "failed": 0, "iNext": 0},
+                    errors=("409 invalid_status/lEnabled", "422 invalid_value/after", *IDEMPOTENCY_ERRORS),
                 ),
                 Op(
                     "POST /api/v1/crm/leads/<int:no>/assign",
@@ -183,7 +193,9 @@ def areas() -> list[Area]:
                     "The public form of the company: on / off, the team of its leads, the consent texts (FR / EN; "
                     "a default text when empty), the rate per hour, its token and address, the HTML snippet to paste "
                     "on the site (FR / EN), and the requests refused in the last 30 days because the plan's "
-                    "contacts were full.",
+                    "contacts were full. `warnings`: what is wrong with the settings, `[{error, field, detail}]`: "
+                    "`unknown_ref` / `cTeam` (the team was deactivated) or `required` / `cStage` (the team has no "
+                    "open stage). The form still takes the requests, without the team.",
                     response=WEB_FORM,
                 ),
                 Op(

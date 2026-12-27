@@ -17,6 +17,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import clock
 from .errors import AppError
 
+MAX_INT = 2**31 - 1  # the largest number of an integer column
+MAX_ID = 2**63 - 1  # the largest row id
+MAX_DIGITS = 60  # of an amount, MAX_WHOLE of them before its decimals: what _CTX can quantize
+MAX_WHOLE = 40
+
 TRUE_VALUES = (True, "true", "True", 1, "1", "on", "yes")
 
 # Wide enough for any amount quantized to 8 decimals (the default context has 28 digits).
@@ -78,6 +83,29 @@ def to_decimal(value: Any, field: str | None = None) -> Decimal:
     except (InvalidOperation, ValueError):
         return Decimal(0)
     return d if d.is_finite() else Decimal(0)
+
+
+def readable(value: str) -> bool:
+    """A text PostgreSQL can keep or compare: no NUL character, no lone surrogate (half of an emoji)."""
+    if "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def int_in(value: Any, field: str, highest: int = MAX_INT) -> int:
+    """A whole number sent by a client (a page, an id...): 422 invalid_value/<field> when it is not one or is over
+    `highest`."""
+    try:
+        out = int(text(value))
+    except ValueError:
+        raise AppError("invalid_value", field) from None
+    if abs(out) > highest:
+        raise AppError("invalid_value", field)
+    return out
 
 
 def _quantize(d: Decimal, exp: Decimal, field: str | None) -> Decimal:

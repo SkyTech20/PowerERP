@@ -52,7 +52,7 @@ api (Flask routes)  ->  service (business rules)  ->  repository (database)  -> 
 - Type hints on public functions and methods.
 - No real client data in the repository or in an image: fictitious data only in `data/demo`, `data/maple` and the
   shared `data/*.json` that are tracked (docs/decisions/0015).
-- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest -n auto`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs tests/js/saas.test.mjs tests/js/platform.test.mjs tests/js/crm.test.mjs tests/js/capabilities.test.mjs tests/js/onboarding.test.mjs tests/js/trial.test.mjs tests/js/crm-import.test.mjs tests/js/quotes.test.mjs tests/js/account-shell.test.mjs tests/js/layout.test.mjs tests/js/saas-only.test.mjs` (the CI runs the same).
+- Before a commit: `ruff check .`, `black .`, `mypy`, `python -m pytest -n auto`, `node --test tests/js/forms.test.mjs tests/js/access.test.mjs tests/js/help.test.mjs tests/js/dates.test.mjs tests/js/core.test.mjs tests/js/nav.test.mjs tests/js/imports.test.mjs tests/js/icons.test.mjs tests/js/lists.test.mjs tests/js/apidocs.test.mjs tests/js/saas.test.mjs tests/js/platform.test.mjs tests/js/crm.test.mjs tests/js/capabilities.test.mjs tests/js/onboarding.test.mjs tests/js/trial.test.mjs tests/js/crm-import.test.mjs tests/js/crm-contacts.test.mjs tests/js/dashboard.test.mjs tests/js/motion.test.mjs tests/js/production.test.mjs tests/js/quotes.test.mjs tests/js/account-shell.test.mjs tests/js/layout.test.mjs tests/js/saas-only.test.mjs tests/js/privacy.test.mjs` (the CI runs the same).
 - Tests: the API tests in `tests/` are the contract (screens, SkyAI); add unit tests in `tests/unit/` for every service.
 - Test databases (docs/decisions/0037): `-n auto` (pytest-xdist) runs the suite on every CPU; plain `python -m pytest`
   works too. Every run, and every worker of a run, gets its own database on the `TEST_DATABASE_URL` server, named
@@ -105,6 +105,9 @@ Plain ES modules loaded by the browser (`<script type="module" src="assets/js/ma
 - **Look** (decision 0032): `styles.css` rules use the color variables only (light in `:root`, dark in
   `html[data-theme="dark"]`), never a color of their own; icons come from `icons.js` (`icon("cart")`), not emojis.
   `icons.js` and `theme.js` (theme, collapsed sidebar) import nothing. Check a new screen in both themes and at 390 px.
+- **Colors of the modules and motion** (decision 0046): a new module needs `--mod-<key>` and `--mod-<key>-soft` in both
+  themes and its `.mod-<key>` rule; motion uses `--ease`, `--t-fast`, `--t-mid` and `motion.js` (`busy`, `countUp`,
+  `reducedMotion`), and nothing lasts more than 400 ms.
 - **resources/*.js**: a new screen of an existing kind is a list / form definition added to `RES`
   (`Object.assign(RES, {...})`), not new rendering code.
 - **screens/*.js**: one file per screen that is not a generic list or form.

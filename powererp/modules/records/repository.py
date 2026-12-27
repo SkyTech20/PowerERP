@@ -7,17 +7,22 @@ the API view.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, delete, func, insert, or_, select, update
+from sqlalchemy import BigInteger, ColumnElement, and_, any_, delete, func, insert, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from powererp import database
 from powererp.core import tenant
+from powererp.core.values import MAX_ID
 from powererp.models.records import activities, record_message_changes, record_messages
 
 Row = dict[str, Any]
+# what the caller may see of the activities (0045 C3): (its user name, {res_model: condition on res_id, None = every
+# record of the model}). An activity of the caller, or of a record it may see.
+Access = tuple[str, Mapping[str, Callable[[Any], ColumnElement[bool]] | None]]
 
 
 def _branch_scope(t: Any) -> list[ColumnElement[bool]]:
@@ -28,6 +33,17 @@ def _branch_scope(t: Any) -> list[ColumnElement[bool]]:
 
 def scope(t: Any) -> list[ColumnElement[bool]]:
     return [*tenant.scope(t), *_branch_scope(t)]
+
+
+def _access(t: Any, access: Access | None) -> list[ColumnElement[bool]]:
+    if access is None:
+        return []
+    user, models = access
+    records = [
+        t.c.res_model == model if visible is None else and_(t.c.res_model == model, visible(t.c.res_id))
+        for model, visible in models.items()
+    ]
+    return [or_(func.lower(t.c.assigned_user) == user.lower(), *records)]
 
 
 class MessageRepository:
@@ -93,8 +109,10 @@ class ActivityRepository:
         )
         return dict(row)
 
-    def get(self, activity_id: int, lock: bool = False) -> Row | None:
-        q = select(self.t).where(*scope(self.t), self.t.c.id == activity_id)
+    def get(self, activity_id: int, lock: bool = False, access: Access | None = None) -> Row | None:
+        if activity_id > MAX_ID:
+            return None
+        q = select(self.t).where(*scope(self.t), *_access(self.t, access), self.t.c.id == activity_id)
         if lock:
             q = q.with_for_update()
         row = database.current().execute(q).mappings().first()
@@ -135,11 +153,19 @@ class ActivityRepository:
         day_to: date | None = None,
         page: int = 1,
         size: int = 50,
+        models: Sequence[str] | None = None,
+        access: Access | None = None,
+        reminded: bool = False,
     ) -> tuple[int, list[Row]]:
         """(total, rows of the page) of the activities matching, by due date then id. due: overdue / today /
-        planned against `today` (the business day)."""
+        planned against `today` (the business day); models: only the records of these tables; access: what the
+        caller may see (None: everything); reminded: only those whose reminder was sent."""
         t = self.t
-        conds: list[Any] = [*scope(t)]
+        conds: list[Any] = [*scope(t), *_access(t, access)]
+        if models is not None:
+            conds.append(t.c.res_model.in_(list(models)))
+        if reminded:
+            conds.append(t.c.reminded_at.is_not(None))
         if user is not None:
             conds.append(func.lower(t.c.assigned_user) == user.lower())
         if statuses:
@@ -174,19 +200,19 @@ class ActivityRepository:
         return [dict(r) for r in database.current().execute(q).mappings()]
 
     def next_open(self, res_model: str, res_ids: Sequence[int]) -> dict[int, Row]:
-        """The open activity due first of each record."""
+        """The open activity due first of each record (id, res_id, type_code, summary, deadline, status), in one
+        query. The ids go as one array: a kanban may hold more of them than a statement takes parameters."""
         if not res_ids:
             return {}
         t = self.t
+        ids = literal(list(res_ids), ARRAY(BigInteger))
         q = (
-            select(t)
-            .where(*scope(t), t.c.res_model == res_model, t.c.res_id.in_(list(res_ids)), t.c.status == "open")
+            select(t.c.id, t.c.res_id, t.c.type_code, t.c.summary, t.c.deadline, t.c.status)
+            .distinct(t.c.res_id)
+            .where(*scope(t), t.c.res_model == res_model, t.c.res_id == any_(ids), t.c.status == "open")
             .order_by(t.c.res_id, t.c.deadline, t.c.id)
         )
-        out: dict[int, Row] = {}
-        for r in database.current().execute(q).mappings():
-            out.setdefault(r["res_id"], dict(r))
-        return out
+        return {int(r["res_id"]): dict(r) for r in database.current().execute(q).mappings()}
 
     def due_reminders(self, now: datetime, limit: int = 500) -> list[Row]:
         """The open activities of the tenant's company whose reminder time has come and was not sent, locked (SKIP

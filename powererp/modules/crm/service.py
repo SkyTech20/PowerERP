@@ -7,7 +7,7 @@ LeadService (container "crm"), one row per lead or opportunity (cType; convertin
     create / update / delete, move(no, stage), convert(no, ...), win(no), lose(no, reason, note), restore(no)
     mark_won(no, order_id) -> "won" | "already_won"   the quotes / orders wave: an order confirmed wins it once
     for_quote(no)                                     the quotes wave: what a quotation takes from the opportunity
-    pipeline(team, salesperson), won_report(...)
+    pipeline(team, salesperson), funnel(team, salesperson), won_report(...)
 Rules: a stage must be one of the lead's team (or of every team): 422 stage_not_in_team/cStage. A won stage makes it
 won (probability 100), leaving it reopens. Losing needs a reason (always, 0041 §2.1): 422 required/cLostReason. Every
 status change locks the row first and checks the status on what it read (decision 0003): 409 invalid_status. Winning
@@ -18,28 +18,32 @@ Record scope (decision 0039 §5, powererp/core/record_scope.py): every route of 
 lead outside it answers 404 not_found (never 403). What the service reads back after its own write (the answer of a
 create, of a change that hands the lead to someone else) and the system's calls (mark_won by an order, an activity done,
 the labels) do not go through it.
+Hardening (decision 0045): iVersion rises with every change of the lead and a PUT from an older one is 409 stale_version
+(C1); a reference is checked only when it changes, so a lead of a team or a user since deactivated can still be saved
+(C6); convert() can create the customer (C8).
 """
 
 from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, time, timedelta
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from powererp import schemas as S
-from powererp.core import clock
+from powererp.core import clock, versioning
 from powererp.core.errors import AppError, NotFound
 from powererp.core.record_scope import EVERYTHING, RecordScope
-from powererp.core.values import business_tz, text
+from powererp.core.values import round_half_up, text
 from powererp.modules.common.crud import CrudService
 from powererp.modules.common.forms import RecordForm, Row
 from powererp.modules.common.registry import ReferenceRegistry
+from powererp.modules.sales.normalize import normalize_phone
 from powererp.store import Store
 
-from ..records.service import ActivityService, RecordLog, day_in
+from ..records.service import ActivityService, RecordLog, limit_in, page_in, period_in
 from .repository import SORTS, LeadRepository
 
 MODEL = "crm_leads"  # res_model of the leads' messages and activities
@@ -61,6 +65,21 @@ TRACKED = {
 # what PUT may not change (the routes of their own do: convert, stage, win / lose / restore)
 READ_ONLY = ("cType",)
 CURRENCY = re.compile(r"^[A-Z]{3}$")
+MAX_TEXT = {"cName": 200, "cNotes": 10_000}  # the longest texts taken (422 out_of_range, detail "0..200")
+MAX_NOTE = 10_000  # the longest note typed on a lead
+CREATING = "*"  # the customer of a lead while convert() creates it (never seen: the same transaction)
+CONVERT_ACTIONS = ("create", "link", "none")
+# the prospect's fields a customer made from it takes as they are
+TO_CUSTOMER = ("cAddress1", "cAddress2", "cCity", "cProvince", "cZipCode", "cCountry", "cEmail", "cCurrency", "cTeam")
+
+
+def _money(value: Decimal, places: int) -> str:
+    """A total, rounded half up to the decimals of its currency (0045 C7, 0004)."""
+    return f"{round_half_up(value, places):.{places}f}"
+
+
+# the last column of the kanban: the cards without a usable stage (nothing can be moved into it)
+NO_STAGE: Row = {"cCode": "", "cDescFR": "", "cDescEN": "", "lFold": False, "lWon": False, "lActive": False}
 
 
 # ---------------------------------------------------------------- masters
@@ -91,20 +110,17 @@ class TeamService(CrmMasterService):
     children = {"members": S.CRM_TEAM_MEMBER}
     used_kind = "crm_team"
 
-    def __init__(self, repo: Store, refs: ReferenceRegistry, user_exists: Callable[[str], bool]) -> None:
+    def __init__(self, repo: Store, refs: ReferenceRegistry, user_name: Callable[[str], str]) -> None:
+        """user_name(name): the name of the active user of the account as its account writes it, "" when unknown."""
         super().__init__(repo, refs, {"lUseLeads": True, "iSeq": 10})
-        self.user_exists = user_exists
+        self.user_name = user_name
 
     def keep_child(self, key: str, line: Row) -> bool:
         return bool(text(line.get("cUser")))
 
     def validate(self, row: Row, is_new: bool) -> None:
-        if row["cLeader"] and not self.user_exists(row["cLeader"]):
-            raise AppError("unknown_ref", "cLeader")
         seen = set()
         for m in row.get("members", []):
-            if not self.user_exists(m["cUser"]):
-                raise AppError("unknown_ref", "members", detail=m["cUser"])
             if m["cUser"].lower() in seen:
                 raise AppError("duplicate", "members", detail=m["cUser"])
             seen.add(m["cUser"].lower())
@@ -112,6 +128,23 @@ class TeamService(CrmMasterService):
                 raise AppError("negative", "members", detail=m["cUser"])
         if row["dMonthlyTarget"] and Decimal(row["dMonthlyTarget"]) < 0:
             raise AppError("negative", "dMonthlyTarget")
+
+    def _fill(self, row: Row, payload: Row, is_new: bool) -> Row:
+        """The leader and the members must be active users, unless they were already in the team (0045 C6)."""
+        known = {} if is_new else {u.lower(): u for u in (row["cLeader"], *(m["cUser"] for m in row["members"])) if u}
+        super()._fill(row, payload, is_new)
+
+        def name_of(user: str, field: str) -> str:
+            found = known.get(user.lower()) or self.user_name(user)
+            if not found:
+                raise AppError("unknown_ref", field, detail=user if field == "members" else None)
+            return found
+
+        if row["cLeader"]:
+            row["cLeader"] = name_of(row["cLeader"], "cLeader")
+        for m in row.get("members", []):
+            m["cUser"] = name_of(m["cUser"], "members")
+        return row
 
     def teams_of(self, user: str) -> list[str]:
         """The codes of the active teams this user leads or is an active member of (the `team` record scope)."""
@@ -189,8 +222,18 @@ def email_norm(value: str) -> str:
     return text(value).strip().lower()
 
 
-def phone_norm(value: str) -> str:
-    return re.sub(r"\D", "", text(value))[-10:]
+# the leads and the customers compare their phones with one rule, or the same phone would not match
+phone_norm = normalize_phone
+
+
+def check_length(value: str, field: str, longest: int) -> None:
+    """422 out_of_range/<field> (detail "0..200") for a text longer than `longest`."""
+    if len(value) > longest:
+        raise AppError("out_of_range", field, detail=f"0..{longest}")
+
+
+def _same(a: Any, b: Any) -> bool:
+    return text(a).lower() == text(b).lower()
 
 
 class LeadService:
@@ -205,9 +248,11 @@ class LeadService:
         username: Callable[[], str],
         can_close: Callable[[], bool],
     ) -> None:
-        """masters: teams, stages, tags, lost_reasons, sources, mediums, campaigns; refs: user_exists(name) -> bool,
-        customer(code) -> row | None, currency() -> the company's currency, optionally contacts_limit(adding) (the plan's
-        limit of active contacts: 409 limit_reached); can_close() -> the caller has
+        """masters: teams, stages, tags, lost_reasons, sources, mediums, campaigns; refs: user_name(name) -> the name of
+        the active user, "" when unknown, customer(code) -> row | None (None too outside the caller's customer scope),
+        currency() -> the company's currency, decimals(currency) -> its decimals, can_create_customer() -> bool,
+        create_customer(payload) -> row (the customers service), optionally contacts_limit(adding) (the plan's limit
+        of active contacts: 409 limit_reached); can_close() -> the caller has
         crm.pipeline:close (winning or reopening through a stage needs it, as /win and /restore do)."""
         self.repo = repo
         self.teams: TeamService = masters["teams"]  # type: ignore[assignment]
@@ -233,12 +278,7 @@ class LeadService:
     def view(self, row: Row, full: bool = True) -> Row:
         out = {k: v for k, v in row.items() if k != "id"}
         if full:
-            nxt = self.activities.next_open(MODEL, [row["id"]]).get(row["id"])
-            out["nextActivity"] = (
-                {"id": nxt["id"], "cType": nxt["cType"], "dDeadline": nxt["dDeadline"], "cState": nxt["cState"]}
-                if nxt
-                else None
-            )
+            out["nextActivity"] = self.activities.next_open(MODEL, [row["id"]]).get(row["id"])
         return out
 
     def card(self, row: Row) -> Row:
@@ -253,7 +293,15 @@ class LeadService:
             "tags": row.get("tags", []),
             "score": int(row.get("score") or 0),
             "iDuplicates": int(row.get("iDuplicates") or 0),
+            "nextActivity": row.get("nextActivity"),
         }
+
+    def _with_next(self, rows: list[Row]) -> list[Row]:
+        """nextActivity on each row: its earliest open activity, None without one (0046 D3), in one query."""
+        found = self.activities.next_open(MODEL, [int(r["id"]) for r in rows])
+        for r in rows:
+            r["nextActivity"] = found.get(int(r["id"]))
+        return rows
 
     def _with_duplicates(self, rows: list[Row]) -> list[Row]:
         """iDuplicates on each row: its open possible duplicates (0 without crm_data or its feature)."""
@@ -286,11 +334,7 @@ class LeadService:
 
     def search(self, args: Mapping[str, str]) -> dict[str, Any]:
         """?type=&team=&stage=&salesperson=&status=&active=&q=&tag=&sort=&page=&size= (SQL paging, at most 200)."""
-        try:
-            page = max(1, int(args.get("page") or 1))
-            size = max(1, min(int(args.get("size") or 25), MAX_PAGE))
-        except ValueError:
-            raise AppError("invalid_value", "page") from None
+        page, size = page_in(args, 25)
         sort = text(args.get("sort")) or "-iNo"
         if sort.lstrip("-") not in SORTS:
             raise AppError("invalid_choice", "sort")
@@ -310,23 +354,35 @@ class LeadService:
         if filters["status"] and filters["status"] not in S.LEAD_STATUSES:
             raise AppError("invalid_choice", "status")
         total, rows = self.repo.search(filters, page, size, sort, scope=self.record_scope())
-        items = [self.view(r, full=False) for r in self._with_duplicates(rows)]
+        items = [self.view(r, full=False) for r in self._with_next(self._with_duplicates(rows))]
         return {"total": total, "page": page, "size": size, "items": items}
 
     # ------------------------------------------------------------ checks shared by create / update / convert
-    def _team(self, row: Row) -> Row | None:
+    def _team(self, row: Row, before: Row | None = None) -> Row | None:
+        """The lead's team, active when the lead enters it (one it was already in may be inactive since)."""
         if not row["cTeam"]:
             return None
+        if before is not None and _same(row["cTeam"], before["cTeam"]):
+            row["cTeam"] = before["cTeam"]
+            return self.teams.find(row["cTeam"])
         team = self.teams.active(row["cTeam"], "cTeam")
         row["cTeam"] = team["cCode"]
         return team
 
     def _check_refs(self, row: Row, before: Row | None) -> None:
-        sp = row["cSalesperson"]
-        if sp and (before is None or sp.lower() != before["cSalesperson"].lower()):
-            if not self.refs["user_exists"](sp):
+        """The other fields. A reference is checked only when it changes (0045 C6)."""
+        for field, longest in MAX_TEXT.items():
+            if before is None or row[field] != before[field]:
+                check_length(row[field], field, longest)
+        if before is not None:
+            for field in ("cSalesperson", "cCustomer", "cSource", "cMedium", "cCampaign"):
+                if _same(row[field], before[field]):
+                    row[field] = before[field]  # the same one typed in another case
+        if row["cSalesperson"] and (before is None or row["cSalesperson"] != before["cSalesperson"]):
+            row["cSalesperson"] = self.refs["user_name"](row["cSalesperson"])
+            if not row["cSalesperson"]:
                 raise AppError("unknown_ref", "cSalesperson")
-        if row["cCustomer"] and (before is None or row["cCustomer"].lower() != before["cCustomer"].lower()):
+        if row["cCustomer"] and (before is None or row["cCustomer"] != before["cCustomer"]):
             customer = self.refs["customer"](row["cCustomer"])
             if customer is None:
                 raise AppError("unknown_ref", "cCustomer")
@@ -334,7 +390,7 @@ class LeadService:
             if not row["cPartnerName"]:
                 row["cPartnerName"] = text(customer.get("cName"))
         for field, key in (("cSource", "sources"), ("cMedium", "mediums"), ("cCampaign", "campaigns")):
-            if row[field] and (before is None or row[field].lower() != before[field].lower()):
+            if row[field] and (before is None or row[field] != before[field]):
                 row[field] = self.masters[key].active(row[field], field)["cCode"]
         tags = []
         for tg in row.get("tags", []):
@@ -358,6 +414,24 @@ class LeadService:
             raise AppError("out_of_range", "dProbability")
         row["cEmailNorm"] = email_norm(row["cEmail"])
         row["cPhoneNorm"] = phone_norm(row["cPhone"] or row["cMobile"])
+
+    @staticmethod
+    def _tags_in(payload: Mapping[str, Any]) -> list[Row]:
+        """The tags sent, [{"cTag": code}] (null or absent: none); 422 invalid_value/tags for anything else."""
+        tags = payload.get("tags")
+        if tags is None:
+            return []
+        if not isinstance(tags, list) or not all(isinstance(tg, Mapping) for tg in tags):
+            raise AppError("invalid_value", "tags")
+        return tags
+
+    def _first_stage(self, team: str) -> Row | None:
+        """The stage of an opportunity that enters `team`: its first open one, 422 required/cStage when it has none
+        (0045 C6). Without a team: None when no stage is every team's."""
+        stage = self.stages.first(team)
+        if stage is None and team:
+            raise AppError("required", "cStage")
+        return stage
 
     def _default_probability(self, row: Row, stage: Row | None) -> str:
         """The automatic probability: the stage's default (the predictive scoring of 0039 §2.8 comes later)."""
@@ -421,6 +495,8 @@ class LeadService:
             limit(1)  # the customer cleared, a lost one restored, a won one reopened: one more contact (409)
         changes = {k: v for k, v in after.items() if k not in ("id", "branchId") and before.get(k) != v}
         if changes:
+            if set(changes) != {"score"}:  # a recomputed score alone is not a change of the lead (0045 C1)
+                changes[versioning.FIELD] = versioning.bump(after)
             self.repo.update(before["id"], changes)
             self.records.track(MODEL, before["id"], before, after, TRACKED)
         return self._find(after["iNo"])  # a change may hand it to someone outside the caller's scope
@@ -430,7 +506,7 @@ class LeadService:
         """A lead or an opportunity (cType; default: a lead, an opportunity when its team does not use leads).
         created_by: who made it when not the caller (the public web form: "web")."""
         row = self.form.apply(self.form.blank(), dict(payload))
-        row["tags"] = payload.get("tags") if isinstance(payload.get("tags"), list) else []
+        row["tags"] = self._tags_in(payload)
         if not row["cName"]:
             raise AppError("required", "cName")
         team = self._team(row)
@@ -461,12 +537,13 @@ class LeadService:
                 "cCloseNote": "",
                 "iMergedInto": 0,
                 "iWonOrder": 0,
+                versioning.FIELD: 1,
             }
         )
         stage = None
         if row["cType"] == "opportunity":
             stage = (
-                self.stages.in_team(row["cStage"], row["cTeam"]) if row["cStage"] else self.stages.first(row["cTeam"])
+                self.stages.in_team(row["cStage"], row["cTeam"]) if row["cStage"] else self._first_stage(row["cTeam"])
             )
         elif row["cStage"]:
             raise AppError("invalid_value", "cStage", detail="lead")  # a lead enters the pipeline when converted
@@ -484,44 +561,49 @@ class LeadService:
                 hook(created)
         return self.view(self._find(row["iNo"]))  # the caller may have given it to someone else
 
-    def update(self, no: int, payload: Mapping[str, Any]) -> Row:
-        """Change an open lead (locked; 409 invalid_status once won or lost: restore it first). A stage sent moves it
-        as POST .../stage does; lProbabilityManual false puts the automatic probability back."""
+    def update(self, no: int, payload: Mapping[str, Any], if_match: str | None = None) -> Row:
+        """Change an open lead (locked; 409 invalid_status once won or lost: restore it first). The version read by
+        the client (iVersion, or the If-Match header) must still be the lead's when it is sent: 409 stale_version. A
+        stage sent moves it as POST .../stage does; lProbabilityManual false puts the automatic probability back."""
         before = self.get(no, lock=True)
+        versioning.check(before, versioning.expected(payload, if_match))
         if before["cStatus"] != "open":
             raise AppError("invalid_status", "cStatus", status=409, detail=before["cStatus"])
         after = copy.deepcopy(before)
         sent = {k: v for k, v in payload.items() if k not in READ_ONLY}
         self.form.apply(after, sent)
         if "tags" in payload:
-            after["tags"] = payload["tags"] if isinstance(payload["tags"], list) else []
+            after["tags"] = self._tags_in(payload)
         if not after["cName"]:
             raise AppError("required", "cName")
-        self._team(after)
+        self._team(after, before)
         self._check_refs(after, before)
         now = clock.utcnow()
-        if after["cSalesperson"].lower() != before["cSalesperson"].lower():
+        if after["cSalesperson"] != before["cSalesperson"]:
             after["dAssigned"] = now if after["cSalesperson"] else None
         if "dProbability" in sent and text(sent["dProbability"]) != before["dProbability"]:
             after["lProbabilityManual"] = bool(after["dProbability"])
         if payload.get("lProbabilityManual") is False:
             after["lProbabilityManual"] = False
         if after["cType"] == "opportunity":
-            stage_sent = after["cStage"] != before["cStage"]
-            team_changed = after["cTeam"].lower() != before["cTeam"].lower()
+            stage_sent = not _same(after["cStage"], before["cStage"])
+            team_changed = after["cTeam"] != before["cTeam"]
             stage: Row | None = None
             if stage_sent:
                 stage = self.stages.in_team(after["cStage"], after["cTeam"]) if after["cStage"] else None
-                stage = stage or self.stages.first(after["cTeam"])
+                if stage is None:
+                    stage = self._first_stage(after["cTeam"]) if team_changed else self.stages.first(after["cTeam"])
             elif team_changed:  # its stage may not be one of the new team: the team's first one then
                 current = self.stages.find(before["cStage"]) if before["cStage"] else None
-                fits = current is not None and (
-                    not current["cTeam"] or current["cTeam"].lower() == after["cTeam"].lower()
+                fits = (
+                    current is not None
+                    and bool(current.get("lActive"))
+                    and (not current["cTeam"] or _same(current["cTeam"], after["cTeam"]))
                 )
-                stage = current if fits else self.stages.first(after["cTeam"])
+                stage = current if fits else self._first_stage(after["cTeam"])
+            after["cStage"] = before["cStage"]
             if stage_sent or team_changed:
                 self._check_close(before["cStatus"], stage)
-                after["cStage"] = before["cStage"]
                 self._enter_stage(after, stage, now)
         elif after["cStage"]:
             raise AppError("invalid_value", "cStage", detail="lead")
@@ -557,24 +639,65 @@ class LeadService:
 
     def convert(self, no: int, payload: Mapping[str, Any]) -> Row:
         """Qualify a lead into an opportunity (same row: number, chatter and activities stay): optional cTeam,
-        cSalesperson, cCustomer (an existing customer), cStage (default: the first stage of its team)."""
+        cSalesperson, cStage (default: the first stage of its team). `action` (0045 C8): link (to the existing
+        customer cCustomer), create (the customer is made from the prospect, in this transaction; cPartnerName: its
+        name, else the lead's) or none; absent: link when cCustomer is sent, else none."""
         before = self.get(no, lock=True)
         if before["cType"] != "lead" or before["cStatus"] != "open":
             raise AppError("invalid_status", "cType", status=409, detail=f"{before['cType']}/{before['cStatus']}")
+        action = text(payload.get("action")) or ("link" if text(payload.get("cCustomer")) else "none")
+        if action not in CONVERT_ACTIONS:
+            raise AppError("invalid_choice", "action")
+        if action == "create":
+            if not self.refs["can_create_customer"]():
+                raise AppError("forbidden", "action", status=403)
+            if before["cCustomer"]:
+                raise AppError("invalid_status", "cCustomer", status=409, detail=before["cCustomer"])
         after = copy.deepcopy(before)
-        self.form.apply(after, {k: v for k, v in payload.items() if k in ("cTeam", "cSalesperson", "cCustomer")})
-        self._team(after)
+        taken = ("cTeam", "cSalesperson", *{"link": ("cCustomer",), "create": ("cPartnerName",)}.get(action, ()))
+        self.form.apply(after, {k: v for k, v in payload.items() if k in taken})
+        if action == "link" and not after["cCustomer"]:
+            raise AppError("required", "cCustomer")
+        if action == "create" and not after["cPartnerName"]:
+            raise AppError("required", "cPartnerName")
+        self._team(after, before)
         self._check_refs(after, before)
         now = clock.utcnow()
-        if after["cSalesperson"].lower() != before["cSalesperson"].lower():
+        if after["cSalesperson"] != before["cSalesperson"]:
             after["dAssigned"] = now if after["cSalesperson"] else None
         stage_code = text(payload.get("cStage"))
-        stage = self.stages.in_team(stage_code, after["cTeam"]) if stage_code else self.stages.first(after["cTeam"])
+        stage = self.stages.in_team(stage_code, after["cTeam"]) if stage_code else self._first_stage(after["cTeam"])
         self._check_close(before["cStatus"], stage)
+        if action == "create":  # last: everything else was accepted (a refusal rolls the request back anyway)
+            # the prospect stops counting in the contacts limit first: the customer takes its place (0045 C8). The
+            # limit is still checked under the lock of the company, so another creation cannot take that place
+            self.repo.update(before["id"], {"cCustomer": CREATING})
+            customer = self.refs["create_customer"](self._customer_of(after))
+            after["cCustomer"] = customer["cCode"]
+            contacts = customer.get("contacts") or []
+            after["cContactUid"] = text(contacts[0].get("cUid")) if contacts else ""
         after["cType"] = "opportunity"
         after["dConverted"] = now
         self._enter_stage(after, stage, now)
         return self.view(self._save(before, after))
+
+    @staticmethod
+    def _customer_of(lead: Row) -> Row:
+        """The customer a prospect becomes, for the customers service (an empty field takes the service's default)."""
+        lang = lead["cLang"].lower()[:2]
+        out = {
+            "cName": lead["cPartnerName"],
+            "cPhone": lead["cPhone"] or lead["cMobile"],
+            "cSalesperson": lead["cSalesperson"],
+            "cLang": lang if lang in S.LANGS else "",
+            **{f: lead[f] for f in TO_CUSTOMER},
+        }
+        out = {k: v for k, v in out.items() if v}
+        if lead["cContactName"]:
+            contact = {f: lead[f] for f in ("cEmail", "cPhone", "cMobile")}
+            title = lead["cFunction"] or lead["cTitle"]
+            out["contacts"] = [{**contact, "cName": lead["cContactName"], "cTitle": title, "lPrimary": True}]
+        return out
 
     def win(self, no: int) -> Row:
         """Won by hand (crm.pipeline:close): the first won stage of its team, probability 100, no order
@@ -652,21 +775,19 @@ class LeadService:
         return self.records_timeline(self.lead_id(no), args)
 
     def records_timeline(self, lead_id: int, args: Mapping[str, str]) -> dict[str, Any]:
-        try:
-            limit = max(1, min(int(args.get("limit") or 50), MAX_PAGE))
-        except ValueError:
-            raise AppError("invalid_value", "limit") from None
-        return self.records.timeline(MODEL, lead_id, self.activities, text(args.get("before")), limit)
+        return self.records.timeline(MODEL, lead_id, self.activities, text(args.get("before")), limit_in(args))
 
     def note(self, no: int, payload: Mapping[str, Any]) -> Row:
-        return self.records.note(MODEL, self.lead_id(no), text(payload.get("cBody")), text(payload.get("cSubject")))
+        lead_id = int(self.get(no, lock=True)["id"])  # locked: a delete at the same time leaves no orphan note
+        check_length(text(payload.get("cBody")), "cBody", MAX_NOTE)
+        return self.records.note(MODEL, lead_id, text(payload.get("cBody")), text(payload.get("cSubject")))
 
     def lead_activities(self, no: int) -> list[Row]:
         return self.activities.of_record(MODEL, self.lead_id(no))
 
     def plan_activity(self, no: int, payload: Mapping[str, Any]) -> Row:
-        """A follow-up of the lead (its assignee, due date, reminder)."""
-        row = self.get(no)
+        """A follow-up of the lead (its assignee, due date, reminder). The lead is locked, as by note()."""
+        row = self.get(no, lock=True)
         return self.activities.create(MODEL, int(row["id"]), payload)
 
     def activity_done(self, lead_id: int) -> None:
@@ -700,44 +821,98 @@ class LeadService:
     # ------------------------------------------------------------ the kanban and the won report
     def pipeline(self, team: str, salesperson: str) -> dict[str, Any]:
         """The stages of the team (folded flag, won flag) with their open opportunities (light cards), the count and
-        the expected and weighted revenue per currency of each stage."""
-        cards = self._with_duplicates(self.repo.board(team, salesperson, scope=self.record_scope()))
-        stages = self.stages.of_team(team) if team else [r for r in self.stages.repo.all(lines=False) if r["lActive"]]
+        the expected and weighted revenue per currency of each stage. Every open opportunity is in one column (0045
+        C6): an inactive stage that still has some is there (lActive false), and a last column with no code holds those
+        without a usable stage. Each card has its next activity (0046 D3)."""
+        cards = self._with_next(self._with_duplicates(self.repo.board(team, salesperson, scope=self.record_scope())))
+        places = self._places(c["cCurrency"] for c in cards)
+        by_stage: dict[str, list[Row]] = {}
+        for c in cards:
+            by_stage.setdefault(c["cStage"].lower(), []).append(c)
         out = []
-        for st in stages:
-            mine = [c for c in cards if c["cStage"] == st["cCode"]]
-            totals: dict[str, dict[str, Decimal]] = {}
-            for c in mine:
-                rev = Decimal(c["dExpectedRevenue"] or 0)
-                prob = Decimal(c["dProbability"] or 0)
-                t = totals.setdefault(c["cCurrency"], {"revenue": Decimal(0), "weighted": Decimal(0)})
-                t["revenue"] += rev
-                t["weighted"] += rev * prob / 100
+        for st, codes in self._columns(team, by_stage):
+            mine = by_stage.get(codes[0], []) if len(codes) == 1 else [c for c in cards if c["cStage"].lower() in codes]
+            sums = [
+                (c["cCurrency"], rev, rev * Decimal(c["dProbability"] or 0) / 100)
+                for c in mine
+                for rev in [Decimal(c["dExpectedRevenue"] or 0)]
+            ]
             out.append(
                 {
-                    "cCode": st["cCode"],
-                    "cDescFR": st["cDescFR"],
-                    "cDescEN": st["cDescEN"],
+                    **self._stage_head(st),
                     "lFold": st["lFold"],
-                    "lWon": st["lWon"],
                     "count": len(mine),
-                    "totals": [
-                        {"cCurrency": cur, "dRevenue": _money(v["revenue"]), "dWeighted": _money(v["weighted"])}
-                        for cur, v in sorted(totals.items())
-                    ],
+                    "totals": self._totals(sums, places),
                     "cards": [self.card(c) for c in mine],
                 }
             )
         return {"team": team, "salesperson": salesperson, "stages": out}
 
+    def _columns(self, team: str, used: Iterable[str]) -> list[tuple[Row, list[str]]]:
+        """The columns of the kanban and the funnel, in order: [(stage, the lower-case codes it holds)]. used: the
+        codes that have cards. An inactive stage is there only when used; NO_STAGE, last, holds the codes left.
+        iPos: the place of the stage among all those of the company, whatever is left out here (its color on the
+        screens); for NO_STAGE, how many there are."""
+        left = dict.fromkeys(used)
+        out: list[tuple[Row, list[str]]] = []
+        stages = self.stages.repo.all(lines=False)
+        for pos, st in enumerate(stages):
+            if team and st["cTeam"] and not _same(st["cTeam"], team):
+                continue
+            code = st["cCode"].lower()
+            if st.get("lActive") or code in left:
+                out.append(({**st, "iPos": pos}, [code]))
+                left.pop(code, None)
+        return [*out, ({**NO_STAGE, "iPos": len(stages)}, list(left))] if left else out
+
+    @staticmethod
+    def _stage_head(st: Row) -> Row:
+        return {
+            **{k: st[k] for k in ("cCode", "cDescFR", "cDescEN", "lWon", "iPos")},
+            "lActive": bool(st.get("lActive")),
+        }
+
+    @staticmethod
+    def _totals(sums: Iterable[tuple[str, Decimal, Decimal]], places: Mapping[str, int]) -> list[Row]:
+        """The (currency, expected, weighted) amounts summed per currency, each sum rounded once (0045 C7)."""
+        totals: dict[str, list[Decimal]] = {}
+        for cur, revenue, weighted in sums:
+            t = totals.setdefault(cur, [Decimal(0), Decimal(0)])
+            t[0] += revenue
+            t[1] += weighted
+        return [
+            {"cCurrency": cur, "dRevenue": _money(v[0], places[cur]), "dWeighted": _money(v[1], places[cur])}
+            for cur, v in sorted(totals.items())
+        ]
+
+    def funnel(self, team: str = "", salesperson: str = "") -> dict[str, Any]:
+        """The open opportunities per stage (the columns of the kanban, in the same order) and all together, summed by
+        the database: {"count", "totals", "stages": [{cCode, cDescFR, cDescEN, lWon, iPos, lActive, count,
+        totals}]}."""
+        rows = self.repo.funnel(team, salesperson, scope=self.record_scope())
+        places = self._places(r["currency"] for r in rows)
+        by_stage: dict[str, list[Row]] = {}
+        for r in rows:
+            by_stage.setdefault(r["stage"].lower(), []).append(r)
+
+        def figures(mine: list[Row]) -> Row:
+            sums = ((r["currency"], r["revenue"], r["weighted"]) for r in mine)
+            return {"count": sum(r["n"] for r in mine), "totals": self._totals(sums, places)}
+
+        return {
+            **figures(rows),
+            "stages": [
+                {**self._stage_head(st), **figures([r for code in codes for r in by_stage.get(code, [])])}
+                for st, codes in self._columns(team, by_stage)
+            ],
+        }
+
     def won_report(self, args: Mapping[str, str]) -> dict[str, Any]:
         """The leads won between ?from= and ?to= (business days, both included), per currency: each lead counted
         once (won by hand or by its first order), its expected revenue."""
-        tz = business_tz()
-        start_day, end_day = day_in(args.get("from"), "from"), day_in(args.get("to"), "to")
-        start = datetime.combine(start_day, time.min, tz) if start_day else None
-        end = datetime.combine(end_day + timedelta(days=1), time.min, tz) if end_day else None
+        _first, _last, start, end = period_in(args)
         rows = self.repo.won(start, end, text(args.get("team")), text(args.get("salesperson")), self.record_scope())
+        places = self._places(r["currency"] for r in rows)
         return {
             "count": sum(int(r["n"]) for r in rows),
             "byCurrency": [
@@ -745,11 +920,15 @@ class LeadService:
                     "cCurrency": r["currency"],
                     "count": int(r["n"]),
                     "byOrder": int(r["by_order"]),
-                    "dRevenue": _money(Decimal(r["revenue"])),
+                    "dRevenue": _money(Decimal(r["revenue"]), places[r["currency"]]),
                 }
                 for r in rows
             ],
         }
+
+    def _places(self, currencies: Iterable[str]) -> dict[str, int]:
+        """{currency: its decimals}, each currency read once for all the totals of a call."""
+        return {cur: int(self.refs["decimals"](cur)) for cur in set(currencies)}
 
     # ------------------------------------------------------------ demo data life cycle
     def clear(self) -> None:
@@ -757,7 +936,3 @@ class LeadService:
         self.records.forget(MODEL, ids)
         self.activities.forget(MODEL, ids)
         self.repo.clear()
-
-
-def _money(value: Decimal) -> str:
-    return format(value.quantize(Decimal("0.01")), "f")

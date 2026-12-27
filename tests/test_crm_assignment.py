@@ -12,7 +12,9 @@
 
 from __future__ import annotations
 
+import base64
 import threading
+import time
 from collections import Counter
 
 import pytest
@@ -171,7 +173,12 @@ def test_off_capacity_paused_and_assign_now(admin, team):
     assert _lead(admin)["cSalesperson"] == team[2]
     assert _lead(admin)["cSalesperson"] == team[2]  # u2 is full
     # Assign now: the lead made while the rules were off
-    assert _ok(admin.post(f"{API}/assign", json={"team": "DIRECT"})) == {"assigned": 1, "left": 0}
+    assert _ok(admin.post(f"{API}/assign", json={"team": "DIRECT"})) == {
+        "assigned": 1,
+        "left": 0,
+        "failed": 0,
+        "iNext": 0,
+    }
     assert _ok(admin.get(f"{API}/leads/{off['iNo']}"))["cSalesperson"] == team[2]
 
 
@@ -200,6 +207,353 @@ def test_manual_override_is_logged_notified_and_scoped(admin, login, team):
     # without crm.pipeline:edit: 403
     viewer = login(["crm.pipeline:view"])
     assert viewer.post(f"{API}/leads/{lead['iNo']}/assign", json={"cSalesperson": team[1]}).status_code == 403
+
+
+# ---- the refusals (decision 0045): inactive accounts, a bad lead, the branches, many leads, two runs at once
+def _inactive(*names):
+    """The accounts switched off after the team or the rule was saved."""
+    from sqlalchemy import update
+
+    from powererp.models import User
+
+    with database.session_scope() as s:
+        s.execute(update(User).where(User.username.in_(names)).values(active=False))
+
+
+def _sql(statement, **params):
+    from sqlalchemy import text as sql
+
+    cid = _company_id()
+    with database.unit_of_work():
+        return database.current().execute(sql(statement), {"c": cid, **params})
+
+
+def test_round_robin_skips_an_inactive_account(admin, team):
+    _rules(admin)
+    _inactive(team[1])
+    assert [_lead(admin)["cSalesperson"] for _ in range(4)] == [team[0], team[2], team[0], team[2]]
+
+
+def test_all_members_inactive_the_lead_is_created_unassigned(admin, anon, team):
+    _rules(admin, rules=[{"cKind": "territory", "cValue": "QC", "cTeam": "EST", "cUser": team[3]}])
+    token = _enable(admin, cTeam="DIRECT")["cToken"]
+    _inactive(*team)
+    for body in ({}, {"cTeam": "DIRECT"}, {"cProvince": "QC"}):
+        assert _lead(admin, **body)["cSalesperson"] == "", body
+    assert _post(anon, token, key="nobody").status_code == 201
+    assert [x["cSalesperson"] for x in _web_leads(admin)] == [""]
+    assert _ok(admin.post(f"{API}/assign", json={})) == {"assigned": 0, "left": 4, "failed": 0, "iNext": 0}
+
+
+def test_a_rule_that_names_an_inactive_team_still_gives_the_lead_to_its_user(admin, team):
+    _rules(admin, rules=[{"cKind": "territory", "cValue": "QC", "cTeam": "EST", "cUser": team[3]}])
+    _ok(admin.put(f"{API}/teams/EST", json={"cCode": "EST", "lActive": False}))
+    lead = _lead(admin, cProvince="QC")
+    assert (lead["cSalesperson"], lead["cTeam"]) == (team[3], "")
+
+
+def test_a_refused_assignment_never_cancels_the_creation(app, admin, team, monkeypatch, caplog):
+    """A business error in the assignment leaves the lead unassigned and is logged; any other error is not hidden."""
+    from powererp.container import container_of
+    from powererp.core.errors import AppError
+
+    _rules(admin)
+    assignment = container_of(app).get("crm_assignment")
+
+    def refuse(*_a, **_k):
+        raise AppError("unknown_ref", "cSalesperson")
+
+    with monkeypatch.context() as m:
+        m.setattr(assignment.records, "log", refuse)  # after the salesperson and the cursor are written
+        lead = _lead(admin, cName="Kept")
+    assert lead["cSalesperson"] == "" and "unknown_ref/cSalesperson" in caplog.text
+    assert _ok(admin.get(f"{API}/leads/{lead['iNo']}"))["dAssigned"] == ""
+    assert _lead(admin)["cSalesperson"] == team[0]  # the turn was given back
+
+    with monkeypatch.context() as m:  # the activity only: the assignment stays
+        m.setattr(assignment.activities, "create", refuse)
+        lead = _lead(admin)
+    assert lead["cSalesperson"] == team[1]
+    assert _ok(admin.get(f"{API}/leads/{lead['iNo']}/activities"))["items"] == []
+
+    def broken(*_a, **_k):
+        raise RuntimeError("a bug")
+
+    before = _ok(admin.get(f"{API}/leads"))["total"]
+    monkeypatch.setitem(app.config, "PROPAGATE_EXCEPTIONS", False)
+    monkeypatch.setattr(assignment.records, "log", broken)
+    assert admin.post(f"{API}/leads", json={"cName": "Bug"}).status_code == 500
+    assert _ok(admin.get(f"{API}/leads"))["total"] == before
+
+
+def test_assign_now_goes_on_after_a_bad_lead(admin, team):
+    leads = [_lead(admin, cName=f"Batch {i}")["iNo"] for i in range(5)]
+    _sql("UPDATE crm_leads SET currency = '??' WHERE company_id = :c AND no = :n", n=leads[2])  # refused on save
+    _rules(admin)
+    out = _ok(admin.post(f"{API}/assign", json={}))
+    assert out == {"assigned": 4, "left": 0, "failed": 1, "iNext": 0}
+    got = [_ok(admin.get(f"{API}/leads/{no}"))["cSalesperson"] for no in leads]
+    assert got == [team[0], team[1], "", team[2], team[0]]
+
+
+def test_assign_now_reaches_the_leads_behind_those_nobody_can_take(admin, team, monkeypatch):
+    from powererp.modules.crm import assign
+
+    _ok(admin.post(f"{API}/teams", json={"cCode": "SHUT", "cDescFR": "Fermée", "lAssignEnabled": False}), 201)
+    for _ in range(5):
+        _lead(admin, cTeam="SHUT")
+    last = [_lead(admin)["iNo"] for _ in range(3)]
+    _rules(admin)
+    monkeypatch.setattr(assign, "RUN_PAGE", 2)
+    monkeypatch.setattr(assign, "RUN_LIMIT", 2)
+    first = _ok(admin.post(f"{API}/assign", json={}))
+    assert (first["assigned"], first["left"], first["failed"]) == (2, 5, 0) and first["iNext"] > 0
+    assert _ok(admin.post(f"{API}/assign", json={"after": first["iNext"]})) == {
+        "assigned": 1,
+        "left": 0,
+        "failed": 0,
+        "iNext": 0,
+    }
+    assert all(_ok(admin.get(f"{API}/leads/{no}"))["cSalesperson"] for no in last)
+    # the leads read by one run are bounded too
+    monkeypatch.setattr(assign, "SCAN_LIMIT", 4)
+    assert _ok(admin.post(f"{API}/assign", json={}))["iNext"] > 0
+    for bad in ("x", -1, 2**70, 1.9, True, float("inf")):
+        r = admin.post(f"{API}/assign", json={"after": bad})
+        assert (r.status_code, r.get_json()["field"]) == (422, "after")
+
+
+def test_assign_now_of_a_branch_user_leaves_the_other_branches_alone(tenants, admin, sub_user):
+    user = _username(admin)
+    _ok(
+        admin.post(
+            f"{API}/teams",
+            json={
+                "cCode": "DIRECT",
+                "cDescFR": "Directes",
+                "lAssignEnabled": True,
+                "members": [{"cUser": user, "lActive": True}],
+            },
+        ),
+        201,
+    )
+    hidden, own, shared = (_lead(admin, cName=n)["iNo"] for n in ("Branch Y", "Branch X", "No branch"))
+    for no, branch in ((hidden, tenants.branch_y), (own, tenants.branch_x)):
+        _sql("UPDATE crm_leads SET branch_id = :b WHERE company_id = :c AND no = :n", b=branch, n=no)
+    _rules(admin)
+    assert _ok(sub_user.post(f"{API}/assign", json={})) == {"assigned": 2, "left": 0, "failed": 0, "iNext": 0}
+    got = {no: _ok(admin.get(f"{API}/leads/{no}"))["cSalesperson"] for no in (hidden, own, shared)}
+    assert got == {hidden: "", own: user, shared: user}
+
+
+def test_two_assign_now_at_the_same_time_share_the_leads_once_and_fairly(app, admin, team):
+    leads = [_lead(admin, cName=f"Twice {i}")["iNo"] for i in range(12)]
+    _rules(admin)
+    clients = []
+    for _ in range(2):
+        c = app.test_client()
+        _ok(c.post("/api/auth/login", json={"username": "admin", "password": _admin_password()}))
+        clients.append(c)
+    start, answers = threading.Barrier(2), []
+
+    def run(c):
+        start.wait()
+        r = c.post(f"{API}/assign", json={}, headers={"X-Requested-With": "PowerERP"})
+        answers.append((r.status_code, r.get_json()))
+
+    threads = [threading.Thread(target=run, args=(c,)) for c in clients]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    assert [s for s, _b in answers] == [200, 200], answers
+    assert sum(b["assigned"] for _s, b in answers) == 12 and not any(b["left"] + b["failed"] for _s, b in answers)
+    got = Counter(_ok(admin.get(f"{API}/leads/{no}"))["cSalesperson"] for no in leads)
+    assert got == {team[0]: 4, team[1]: 4, team[2]: 4}
+    for no in leads:  # one activity each: no lead was assigned twice
+        assert len(_ok(admin.get(f"{API}/leads/{no}/activities"))["items"]) == 1
+
+
+def test_assign_now_and_a_new_lead_under_a_contacts_limit_do_not_dead_lock(app, admin, team, plan_tier):
+    """ "Assign now" holds the team's turn, then writes rows of the company; a creation under a contacts limit holds the
+    company's row, then waits for the turn. The turn is held here until both wait, "Assign now" first."""
+    from sqlalchemy import text as sql
+
+    cid, waiting = _company_id(), _lead(admin)["iNo"]
+    _rules(admin)
+    _lead(admin)  # the cursor of the team exists
+    clients = []
+    for _ in range(2):
+        c = app.test_client()
+        _ok(c.post("/api/auth/login", json={"username": "admin", "password": _admin_password()}))
+        clients.append(c)
+    plan_tier(cid, "TEAM", features={"limit.contacts": 10_000})
+    answers = {}
+
+    def call(key, c, path, body):
+        r = c.post(f"{API}/{path}", json=body, headers={"X-Requested-With": "PowerERP"})
+        answers[key] = (r.status_code, r.get_json())
+
+    def blocked():
+        q = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        with database.engine.connect() as con:
+            return con.execute(sql(q)).scalar_one()
+
+    threads = [
+        threading.Thread(target=call, args=("assign", clients[0], "assign", {})),
+        threading.Thread(target=call, args=("create", clients[1], "leads", {"cName": "At once"})),
+    ]
+    with database.engine.connect() as holder:
+        holder.execute(sql("SELECT 1 FROM crm_assign_cursors WHERE company_id = :c FOR UPDATE"), {"c": cid})
+        for n, t in enumerate(threads, 1):
+            t.start()
+            end = time.monotonic() + 30
+            while blocked() < n:
+                assert time.monotonic() < end, answers
+                time.sleep(0.01)
+        holder.rollback()
+    for t in threads:
+        t.join(60)
+    assert (answers["assign"][0], answers["create"][0]) == (200, 201), answers
+    assert answers["assign"][1]["assigned"] == 1
+    assert _ok(admin.get(f"{API}/leads/{waiting}"))["cSalesperson"] and answers["create"][1]["cSalesperson"]
+
+
+def _contend(app, statement, params, *requests):
+    """The answers of these requests (each client -> response), started one after the other while `statement` holds
+    its rows, which are given back once all of them wait for a lock."""
+    from sqlalchemy import text as sql
+
+    clients = []
+    for _ in requests:
+        c = app.test_client()
+        _ok(c.post("/api/auth/login", json={"username": "admin", "password": _admin_password()}))
+        clients.append(c)
+    answers = [None] * len(requests)
+
+    def call(i):
+        r = requests[i](clients[i])
+        answers[i] = (r.status_code, r.get_json())
+
+    def blocked():
+        q = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        with database.engine.connect() as con:
+            return con.execute(sql(q)).scalar_one()
+
+    threads = [threading.Thread(target=call, args=(i,)) for i in range(len(requests))]
+    with database.engine.connect() as holder:
+        holder.execute(sql(statement), params)
+        for n, t in enumerate(threads, 1):
+            t.start()
+            end = time.monotonic() + 30
+            while blocked() < n:
+                assert time.monotonic() < end, answers
+                time.sleep(0.01)
+        holder.commit()
+    for t in threads:
+        t.join(60)
+    return answers
+
+
+HEADERS = {"X-Requested-With": "PowerERP"}
+CURSORS = "SELECT 1 FROM crm_assign_cursors WHERE company_id = :c FOR UPDATE"
+
+
+def _two_teams(admin, team):
+    """A second team that shares its leads; the cursors of both exist, and one unassigned lead of each."""
+    body = {"cCode": "EST", "cDescFR": "Est", "lAssignEnabled": True, "members": [{"cUser": team[3], "lActive": True}]}
+    _ok(admin.put(f"{API}/teams/EST", json=body))
+    _rules(admin)
+    for code in ("DIRECT", "EST"):
+        _lead(admin, cTeam=code)
+    _rules(admin, lEnabled=False)
+    out = [_lead(admin, cTeam=code)["iNo"] for code in ("DIRECT", "EST")]
+    _rules(admin)
+    return out
+
+
+def test_assign_now_and_an_import_that_takes_the_teams_the_other_way_do_not_dead_lock(app, admin, team):
+    leads = _two_teams(admin, team)
+    content = b"External ID;Title;Team\nDL-1;Import one;EST\nDL-2;Import two;DIRECT\n"
+    sent = {"kind": "leads", "cFileName": "x.csv", "cContent": base64.b64encode(content).decode()}
+    job = _ok(admin.post("/api/v1/imports", json=sent), 201)
+    assert job["cStatus"] == "ready", job
+    run, done = _contend(
+        app,
+        CURSORS,
+        {"c": _company_id()},
+        lambda c: c.post(f"{API}/assign", json={}, headers=HEADERS),
+        lambda c: c.post(f"/api/v1/imports/{job['id']}/confirm", headers=HEADERS),
+    )
+    assert run == (200, {"assigned": 2, "left": 0, "failed": 0, "iNext": 0})
+    assert done[0] == 200 and done[1]["counts"]["create"] == 2, done
+    items = _ok(admin.get(f"{API}/leads", query_string={"q": "Import"}))["items"]
+    assert len(items) == 2 and all(x["cSalesperson"] for x in items)
+    assert all(_ok(admin.get(f"{API}/leads/{no}"))["cSalesperson"] for no in leads)
+
+
+def test_two_assign_now_that_take_the_teams_in_opposite_orders_do_not_dead_lock(app, admin, team):
+    first, second = _two_teams(admin, team)  # DIRECT, then EST
+    _rules(admin, lEnabled=False)
+    third = _lead(admin, cTeam="DIRECT")["iNo"]
+    _rules(admin)
+    after = _sql("SELECT id FROM crm_leads WHERE company_id = :c AND no = :n", n=first).scalar_one()
+    answers = _contend(
+        app,
+        CURSORS,
+        {"c": _company_id()},
+        lambda c: c.post(f"{API}/assign", json={}, headers=HEADERS),
+        lambda c: c.post(f"{API}/assign", json={"after": after}, headers=HEADERS),
+    )
+    assert [s for s, _b in answers] == [200, 200], answers
+    assert sum(b["assigned"] for _s, b in answers) == 3
+    assert all(_ok(admin.get(f"{API}/leads/{no}"))["cSalesperson"] for no in (first, second, third))
+
+
+def test_one_run_stops_after_a_hundred_leads(admin, team):
+    """One transaction holds the teams' turns: it stays short, iNext continues."""
+    from powererp.modules.crm import assign
+
+    assert (assign.RUN_LIMIT, assign.SCAN_LIMIT) == (100, 500)
+
+
+def test_the_settings_are_saved_while_an_unchanged_rule_names_an_inactive_user_or_team(admin, team):
+    """0045 C6: a reference is checked when it changes; the rules can always be switched off."""
+    url = f"{API}/settings/assignment"
+    rules = [
+        {"cKind": "territory", "cValue": "QC", "cTeam": "EST", "cUser": team[3]},
+        {"cKind": "source", "cValue": "web", "cTeam": "", "cUser": team[0]},
+    ]
+    _ok(admin.post(f"{API}/teams", json={"cCode": "OLD", "cDescFR": "Ancienne"}), 201)
+    saved = _rules(admin, cDefaultTeam="OLD", rules=rules)
+    assert saved["warnings"] == []
+    for code in ("EST", "OLD"):
+        _ok(admin.put(f"{API}/teams/{code}", json={"cCode": code, "lActive": False}))
+    _inactive(team[3])
+    warnings = [
+        {"error": "unknown_ref", "field": "cDefaultTeam", "detail": "OLD"},
+        {"error": "unknown_ref", "field": "cTeam", "detail": "EST"},
+        {"error": "unknown_ref", "field": "cUser", "detail": team[3]},
+    ]
+    now = _ok(admin.get(url))
+    assert now == {**saved, "warnings": warnings}
+    off = _ok(admin.put(url, json={**now, "lEnabled": False}))  # the screen sends back all it read
+    assert off == {**now, "lEnabled": False}
+    # the rules moved, or changed elsewhere, keep their references
+    moved = [rules[1], {**rules[0], "cValue": "QC,ON"}]
+    assert _ok(admin.put(url, json={**now, "rules": moved}))["rules"] == moved
+    # a reference that changes is still checked: another rule for the inactive user or team, a new default team
+    for bad, field in (
+        ({"rules": [*moved, {"cKind": "source", "cValue": "x", "cUser": team[3]}]}, "cUser"),
+        ({"rules": [*moved, {"cKind": "source", "cValue": "x", "cTeam": "EST"}]}, "cTeam"),
+        ({"cDefaultTeam": "EST"}, "cDefaultTeam"),
+    ):
+        r = admin.put(url, json={**now, "rules": moved, **bad})
+        assert (r.status_code, r.get_json()["error"], r.get_json()["field"]) == (422, "unknown_ref", field)
+    # taken away, they cannot come back
+    clean = _ok(admin.put(url, json={"lEnabled": True, "cDefaultTeam": "DIRECT", "rules": [rules[1]]}))
+    assert clean["warnings"] == []
+    assert admin.put(url, json={**clean, "rules": rules}).status_code == 422
 
 
 # ------------------------------------------------------------------ scoring
@@ -321,6 +675,51 @@ def test_web_form_wrong_token_disabled_honeypot_and_checks(admin, anon, team):
     for body, field in (({"cTeam": "NOPE"}, "cTeam"), ({"iRatePerHour": 0}, "iRatePerHour")):
         r = admin.put(f"{API}/settings/web-form", json={"lEnabled": True, **body})
         assert (r.status_code, r.get_json()["field"]) == (422, field)
+
+
+def test_web_form_with_a_deactivated_team_still_takes_the_lead(admin, anon, team):
+    form = _enable(admin, cTeam="EST")
+    assert form["warnings"] == []
+    _rules(admin)
+    _ok(admin.put(f"{API}/teams/EST", json={"cCode": "EST", "lActive": False}))
+    assert _post(anon, form["cToken"], key="no-team").status_code == 201
+    [lead] = _web_leads(admin)
+    assert (lead["cTeam"], lead["cSalesperson"]) == ("DIRECT", team[0])  # the default team of the rules
+    assert ("k:no-team", "created") in [(k, o) for k, _h, o in _submissions()]
+    warning = {"error": "unknown_ref", "field": "cTeam", "detail": "EST"}
+    assert _ok(admin.get(f"{API}/settings/web-form"))["warnings"] == [warning]
+    # the other settings can still be changed; the team is checked when it changes
+    assert _enable(admin, cTeam="EST", iRatePerHour=40)["warnings"] == [warning]
+    assert _enable(admin, cTeam="DIRECT")["warnings"] == []
+    assert admin.put(f"{API}/settings/web-form", json={"lEnabled": True, "cTeam": "EST"}).status_code == 422
+
+
+def test_two_first_posts_that_make_the_web_source_at_once_both_make_a_lead(app, admin, anon, team):
+    """The other visitor's request has written the source "web" and is not finished: this one waits, then uses it."""
+    token = _enable(admin)["cToken"]
+    _sql("DELETE FROM utm_sources WHERE company_id = :c AND code_ci = 'web'")
+    [(status, body)] = _contend(
+        app,
+        "INSERT INTO utm_sources (company_id, code, desc_fr, desc_en, active) VALUES (:c, 'web', 'Web', 'Web', true)",
+        {"c": _company_id()},
+        lambda _c: _post(anon, token, key="first"),
+    )
+    assert (status, body["ok"]) == (201, True)
+    assert [x["cSource"] for x in _web_leads(admin)] == ["web"]
+
+
+def test_web_form_never_refuses_for_an_inactive_source_nor_a_team_without_stage(admin, anon, team):
+    _ok(admin.put("/api/v1/utm/sources/WEB", json={"cCode": "WEB", "lActive": False}))
+    _ok(
+        admin.post(f"{API}/teams", json={"cCode": "OPP", "cDescFR": "Opportunités", "lUseLeads": False}),
+        201,
+    )
+    form = _enable(admin, cTeam="OPP")
+    _ok(admin.put(f"{API}/stages/NEW", json={"cCode": "NEW", "lActive": False}))
+    assert _post(anon, form["cToken"], key="no-stage").status_code == 201
+    assert len(_web_leads(admin)) == 1
+    warnings = _ok(admin.get(f"{API}/settings/web-form"))["warnings"]
+    assert warnings == [{"error": "required", "field": "cStage", "detail": "OPP"}]
 
 
 def test_web_form_rate_limit_429(admin, anon, team):

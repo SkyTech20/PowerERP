@@ -6,6 +6,15 @@ For each owner (salesperson) and each currency: the **open pipeline** (the open 
 
 You see the leads your role may see: a role limited to its own records counts its leads and the leads nobody owns; a team role adds the leads of its teams. Click an owner to open the pipeline list of that owner's open opportunities.
 
+## The charts {#crm.report.charts}
+
+Above the table, one group of bars per currency:
+
+- **Funnel of the open opportunities**: the open value of each stage today, in the order of the pipeline and with the colours of the stages.
+- **Open pipeline by owner**: the open value of each owner, the largest first (the 10 largest values; the table shows every owner).
+
+The whole bar is the open value, its darker part the weighted value; both are written beside it. The **From** and **To** dates do not change the charts: the open pipeline is always today's.
+
 ## From {#crm.report.from}
 
 The first day of the period: the won and lost leads closed on or after that day. The open pipeline is always today's.
@@ -20,4 +29,4 @@ The leads of one sales team only, or of every team.
 
 ## Owner {#crm.report.salesperson}
 
-The user name of one owner: only that owner's leads and overdue activities.
+One owner: only that owner's leads and overdue activities. A list of the salespersons when your role can read it, else a user name to type.

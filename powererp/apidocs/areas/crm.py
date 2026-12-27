@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from ..model import IDEMPOTENCY_ERRORS, IDEMPOTENCY_KEY, Area, Op, P, crud, obj
+from ..model import IDEMPOTENCY_ERRORS, IDEMPOTENCY_KEY, IF_MATCH, Area, Op, P, crud, obj
 
 NO = {"no": "The lead / opportunity number (`iNo`)."}
 ACT = {"activity_id": "The activity id."}
@@ -57,9 +57,20 @@ LEAD_ERRORS = (
     "422 invalid_choice/cType",
     "422 numeric/dExpectedRevenue",
     "422 invalid_date/dExpectedClose",
+    "422 required/cStage",
+    "422 out_of_range/cName",
+    "422 out_of_range/cNotes",
 )
+NEXT_ACTIVITY = {
+    "id": 5531,
+    "cType": "CALL",
+    "cSummary": "Call back about the demo",
+    "dDeadline": "2026-12-22",
+    "cState": "today",
+}
 LEAD_EXAMPLE = {
     "iNo": 1042,
+    "iVersion": 4,
     "cType": "opportunity",
     "cName": "ERP for 3 plants",
     "cStatus": "open",
@@ -85,7 +96,24 @@ LEAD_EXAMPLE = {
     "iWonOrder": 0,
     "branchId": None,
     "tags": [{"cTag": "MANUFACTURING"}],
-    "nextActivity": {"id": 5531, "cType": "CALL", "dDeadline": "2026-12-22", "cState": "today"},
+    "nextActivity": NEXT_ACTIVITY,
+}
+FUNNEL_STAGE = {
+    "cCode": "PROPOSAL",
+    "cDescFR": "Proposition",
+    "cDescEN": "Proposal",
+    "lWon": False,
+    "iPos": 1,
+    "lActive": True,
+    "count": 1,
+    "totals": [{"cCurrency": "CAD", "dRevenue": "45000.00", "dWeighted": "18000.00"}],
+}
+LEAD_PUT = {
+    **LEAD,
+    "properties": {
+        **LEAD["properties"],
+        "iVersion": {"type": "integer", "description": "The version read: 409 `stale_version` when it changed since."},
+    },
 }
 ACTIVITY = obj(
     {
@@ -137,13 +165,14 @@ def areas() -> list[Area]:
             "their pipeline, and the CRM lists (*CRM*; plan module `crm`). A won stage wins an opportunity; losing "
             "one needs a reason; an opportunity is won once, whatever the number of orders. Every lead route applies the "
             "caller's record scope (own / team / all of its role, decision 0039 §5): lists, the kanban and the won "
-            "report hold only the leads in it, and one lead outside it answers 404 `not_found` (never 403).",
+            "report hold only the leads in it, and one lead outside it answers 404 `not_found` (never 403). A lead has "
+            "a version (`iVersion`, also the `ETag` of the answers), one more on each change.",
             [
                 Op(
                     "GET /api/v1/crm/leads",
                     "List leads and opportunities",
-                    "Filtered and paged in the database (header `X-Total-Count`), without the follow-up, within the "
-                    "caller's record scope. Each row has `score` and `iDuplicates` (its open possible duplicates; 0 "
+                    "Filtered and paged in the database (header `X-Total-Count`), within the caller's record "
+                    "scope. Each row has `nextActivity` (its earliest open activity, or null), `score` and `iDuplicates` (its open possible duplicates; 0 "
                     "without the plan feature `crm.advanced`).",
                     params=(
                         P("type", "lead or opportunity.", enum=("lead", "opportunity")),
@@ -193,12 +222,16 @@ def areas() -> list[Area]:
                     "PUT /api/v1/crm/leads/<int:no>",
                     "Update a lead",
                     "Changes the fields sent of an open lead (won or lost: restore it first). `cType` changes only "
-                    "by converting. The changes of the stage, team, salesperson, customer, expected revenue, "
+                    "by converting. Send the `iVersion` you read (body, or the header `If-Match`): when the lead has "
+                    "changed since, nothing is saved (409 `stale_version`, `detail` its version). A team, salesperson "
+                    "or other reference is checked only when it changes (one deactivated since can stay); the customer "
+                    "must be one the caller may see. The changes of the stage, team, salesperson, customer, expected revenue, "
                     "probability and expected close are written on its history.",
                     path_params=NO,
-                    body=LEAD,
+                    params=(IF_MATCH,),
+                    body=LEAD_PUT,
                     response=LEAD_EXAMPLE,
-                    errors=(*LEAD_ERRORS, STATE),
+                    errors=(*LEAD_ERRORS, STATE, "409 stale_version/iVersion", "422 invalid_value/iVersion"),
                 ),
                 Op(
                     "DELETE /api/v1/crm/leads/<int:no>",
@@ -230,12 +263,34 @@ def areas() -> list[Area]:
                     "POST /api/v1/crm/leads/<int:no>/convert",
                     "Qualify a lead",
                     "The lead becomes an opportunity (same number, history and activities), in the stage sent or "
-                    "the first stage of its team.",
+                    "the first stage of its team. `action`: `link` to the existing customer `cCustomer`; `create` the "
+                    "customer from the prospect (name, address, e-mail, phone, language, currency, salesperson, team, "
+                    "and one primary contact when the lead has a contact name), which also needs "
+                    "`sales.customers:create`; `none`. Without it: `link` when `cCustomer` is sent, else `none`. Any "
+                    "refusal leaves nothing written.",
                     path_params=NO,
                     params=(IDEMPOTENCY_KEY,),
-                    body=obj({"cTeam": "string", "cSalesperson": "string", "cCustomer": "string", "cStage": "string"}),
+                    body=obj(
+                        {
+                            "action": ("create", "link", "none"),
+                            "cTeam": "string",
+                            "cSalesperson": "string",
+                            "cCustomer": "string The customer to link.",
+                            "cPartnerName": "string create: the customer's name (the lead's when absent).",
+                            "cStage": "string",
+                        }
+                    ),
+                    request={"action": "create", "cTeam": "DIRECT", "cSalesperson": "mbenali"},
                     response=LEAD_EXAMPLE,
                     errors=(
+                        "422 invalid_choice/action",
+                        "403 forbidden/action",
+                        "409 invalid_status/cCustomer",
+                        "422 required/cCustomer",
+                        "422 required/cPartnerName",
+                        "422 required/cStage",
+                        "422 invalid_email/cEmail",
+                        "409 limit_reached/contacts",
                         "409 invalid_status/cType",
                         "422 unknown_ref/cTeam",
                         "422 unknown_ref/cSalesperson",
@@ -316,7 +371,7 @@ def areas() -> list[Area]:
                     params=(IDEMPOTENCY_KEY,),
                     body=obj({"cBody": "string", "cSubject": "string"}, ("cBody",)),
                     status=201,
-                    errors=("422 required/cBody", *IDEMPOTENCY_ERRORS),
+                    errors=("422 required/cBody", "422 out_of_range/cBody", *IDEMPOTENCY_ERRORS),
                 ),
                 Op(
                     "GET /api/v1/crm/leads/<int:no>/activities",
@@ -342,8 +397,53 @@ def areas() -> list[Area]:
                     "Pipeline (kanban)",
                     "The stages of a team (all when no team) with their open opportunities as light cards, the count "
                     "and the expected and weighted revenue per currency of each stage (the caller's record scope). A "
-                    "card has `score` and `iDuplicates`.",
+                    "card has `score` and `iDuplicates`. Every open opportunity is in one column: an inactive stage that "
+                    "still has some comes with `lActive` false, and a last column with an empty `cCode` holds those "
+                    "without a usable stage (only when there are some); neither takes a card. The totals have the "
+                    "decimals of their currency. `iPos`: as in the funnel. `nextActivity`: the earliest open activity of the lead, whoever it is "
+                    "assigned to (`cState`: `overdue`, `today` or `planned`), null without one.",
                     params=(P("team", "A sales team."), P("salesperson", "A user name.")),
+                    response={
+                        "team": "",
+                        "salesperson": "",
+                        "stages": [
+                            {
+                                **FUNNEL_STAGE,
+                                "lFold": False,
+                                "cards": [
+                                    {
+                                        "iNo": 1042,
+                                        "cName": "ERP for 3 plants",
+                                        "cPartnerName": "Usinage Tremblay inc.",
+                                        "cCustomer": "C0012",
+                                        "cSalesperson": "mbenali",
+                                        "cPriority": "2",
+                                        "iColor": 0,
+                                        "cStage": "PROPOSAL",
+                                        "dExpectedRevenue": "45000.00",
+                                        "cCurrency": "CAD",
+                                        "dProbability": "40",
+                                        "dExpectedClose": "2027-02-15",
+                                        "tags": [],
+                                        "score": 60,
+                                        "iDuplicates": 0,
+                                        "nextActivity": NEXT_ACTIVITY,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                ),
+                Op(
+                    "GET /api/v1/crm/reports/funnel",
+                    "Funnel",
+                    "The open opportunities per stage: count, expected and weighted revenue per currency, with the "
+                    "columns of the kanban, in the same order (an inactive stage that still has some, and a last one "
+                    "with an empty `cCode`, included). `iPos`: the position (from 0) of the stage among all the stages of the "
+                    "company, inactive ones and other teams' included, whatever the filter; the number of stages for the "
+                    "one with an empty `cCode`. The caller's record scope. Feature `crm.advanced`.",
+                    params=(P("team", "A sales team."), P("salesperson", "A user name.")),
+                    response={"stages": [FUNNEL_STAGE]},
                 ),
                 Op(
                     "GET /api/v1/crm/reports/won",
@@ -425,15 +525,17 @@ def areas() -> list[Area]:
             "Activities",
             "The follow-ups of a record (a lead today): an assignee, a due date, a reminder, and their completion "
             "kept with who and when (*CRM > Activities*). Overdue, today and planned are computed against the "
-            "business day.",
+            "business day. A caller whose role does not see every record (record scope own / team) has the activities "
+            "assigned to it and those of the leads it may see; another one answers 404. One activity also opens with "
+            "the permissions of the pipeline (`crm.pipeline`).",
             [
                 Op(
                     "GET /api/v1/activities",
                     "List activities",
-                    "The caller's open activities by default, due first, with the caller's counts (`counts`: "
-                    "overdue, today, planned).",
+                    "The caller's open activities by default, due first, with the caller's own counts, whatever the "
+                    "filter (`counts`: overdue, today, planned).",
                     params=(
-                        P("user", "A user name; * = everyone's (default: the caller's)."),
+                        P("user", "A user name; * = everyone's the caller may see (default: the caller's)."),
                         P("status", "open (default), done, cancelled, all.", enum=("open", "done", "cancelled", "all")),
                         P("due", "overdue, today or planned.", enum=("overdue", "today", "planned")),
                         P("model", "The table of the records (crm_leads)."),
@@ -492,7 +594,7 @@ def areas() -> list[Area]:
                     "POST /api/v1/activities/<int:activity_id>/done",
                     "Mark done",
                     "Kept with who and when and the feedback, written on its record's history; the type's next "
-                    "activity is planned (`next`).",
+                    "activity is planned (`next`), for its default user, else the same assignee, else the caller.",
                     path_params=ACT,
                     params=(IDEMPOTENCY_KEY,),
                     body=obj({"cFeedback": "string"}),

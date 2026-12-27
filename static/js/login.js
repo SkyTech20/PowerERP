@@ -2,11 +2,12 @@
 import { $, I18N, api, lang, setApiContext, setLangValue, setUnauthorizedHandler, t } from "./core.js";
 import { applyStaticI18n, closeNav, renderSidebar, resetNavGroups } from "./menu.js";
 import { closeHelpPanel } from "./helpui.js";
+import { busy } from "./motion.js";
 import { forgetApiDocs } from "./screens/apidocs.js";
 import { currentLoginKind, showSignupLink } from "./signup-link.js";
 import { route } from "./router.js";
-import { clearLookups, nextNav, setUser, setView, user, view } from "./state.js";
-import { clearListState } from "./views.js";
+import { clearLookups, mayLeave, nextNav, setUser, setView, user, view } from "./state.js";
+import { clearListState, setPageIcon } from "./views.js";
 
 // ------------------------------------------------------------------ Login
 export function setLang(l, remember) {
@@ -33,6 +34,7 @@ export function showLogin() {
   nextNav(); // the screen shown is left: its pending answers are dropped, its timers and observers stopped
   setUser(null);
   setView(null);
+  setPageIcon("");
   setApiContext(null); // the company / branch of this tab was the previous user's
   $("#view").innerHTML = "";
   closeHelpPanel();
@@ -60,13 +62,17 @@ export function enterApp(u) {
   route();
 }
 
+let signingIn = false; // one sign-in at a time: a second Enter does nothing
 $("#loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (signingIn) return;
   const err = $("#loginError");
   err.hidden = true;
   const username = $("#loginUser").value.trim(), password = $("#loginPass").value;
   const byEmail = currentLoginKind() === "email"; // the online service signs in with the e-mail
   if (!username || !password) { err.textContent = t(byEmail ? "auth.missingEmail" : "auth.missing"); err.hidden = false; return; }
+  signingIn = true;
+  const done = busy($("#loginForm .login-submit"));
   try {
     enterApp(await api("auth/login", { method: "POST", body: { username, password }, noAuthRedirect: true }));
   } catch (ex) {
@@ -74,10 +80,14 @@ $("#loginForm").addEventListener("submit", async (e) => {
     err.textContent = ex.code === "locked" ? t("auth.locked", { n: ex.detail || "15" }) : t(known[ex.code] || "err.generic");
     err.hidden = false;
     $("#loginPass").select();
+  } finally {
+    signingIn = false;
+    done();
   }
 });
 
 $("#logoutBtn").addEventListener("click", async () => {
+  if (!(await mayLeave())) return; // typed values that are not saved
   try { await api("auth/logout", { method: "POST", noAuthRedirect: true }); } catch (e) { /* ignore */ }
   showLogin();
   history.replaceState(null, "", "#/");
