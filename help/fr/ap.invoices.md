@@ -32,11 +32,11 @@ Date sur la facture. Obligatoire. Aujourd'hui par défaut.
 
 ### No de BC {#ap.invoices.cNoCommAch}
 
-Le bon de commande facturé. Il doit exister et être du fournisseur de la facture, sinon l'enregistrement est refusé (SkyAI reçoit le même refus). Avec un fournisseur choisi, seuls ses bons de commande sont proposés ; sans fournisseur, tous. Le choisir remplit le fournisseur, la devise et une ligne par ligne de réception reçue et pas encore facturée (article, description, quantité restante, coût unitaire de la réception, sinon celui du bon de commande, compte GL, centres de coûts et numéro de réception). Les lignes déjà saisies ne sont remplacées qu'après confirmation. Quand aucune ligne ne donne de numéro de réception, la facture facture toutes les réceptions de cette commande ; quand toutes ses réceptions sont facturées, la commande n'est plus *Non facturé*. Sans bon de commande, la facture est saisie à la main (compte GL sur chaque ligne) et n'est pas rapprochée.
+Le bon de commande facturé. Il doit exister et être du fournisseur de la facture, sinon l'enregistrement est refusé (SkyAI reçoit le même refus). Avec un fournisseur choisi, seuls ses bons de commande sont proposés ; sans fournisseur, tous. Le choisir remplit le fournisseur, la devise et une ligne par ligne de réception reçue et pas encore facturée (article, description, quantité restante, coût unitaire de la réception, sinon celui du bon de commande, compte GL, centres de coûts et numéro de réception). Les lignes déjà saisies ne sont remplacées qu'après confirmation. La facture facture les quantités de ses lignes : une ligne sans numéro de réception est prise sur ce qui reste à facturer des réceptions de cette commande, et le reste peut aller sur une autre facture. Une ligne sans article et le transport ne facturent aucune marchandise. Quand toutes les réceptions de la commande sont facturées, elle n'est plus *Non facturé*. Une facture dont les lignes nomment les réceptions d'une seule commande prend cette commande quand ce champ est laissé vide. Sans bon de commande, la facture est saisie à la main (compte GL sur chaque ligne) et n'est pas rapprochée.
 
 ### Devise {#ap.invoices.cDevise}
 
-*CAD*, *USD* ou *EUR* : la devise des montants.
+*CAD*, *USD* ou *EUR* : la devise des montants. Elle doit être celle des réceptions facturées (sinon du bon de commande) : autrement un avertissement s'affiche sous les totaux et la facture ne peut pas devenir *Comptabilisée*.
 
 ### Reprendre une réception {#ap.invoices.cFromReception}
 
@@ -58,11 +58,11 @@ Ce qui est facturé.
 
 ### Qté {#ap.invoices.lines.dQuantite}
 
-Quantité facturée. Vide = 1.
+Quantité facturée. Vide = 1. Une quantité négative est retirée des autres lignes du même article et du même genre (même réception, ou même bon de commande sans numéro de réception). Un crédit sur une réception déjà facturée au complet n'est pas encore géré.
 
 ### Coût unitaire {#ap.invoices.lines.dCoutUnitaire}
 
-Prix d'une unité.
+Prix d'une unité, gardé avec 4 décimales. Le montant est celui du prix saisi : avec plus de décimales, il reste tel quel quand la facture est enregistrée de nouveau. Retaper les 4 décimales affichées ne le change pas non plus : pour changer le montant, changez la quantité ou le prix.
 
 ### GL {#ap.invoices.lines.cGL}
 
@@ -86,7 +86,7 @@ La réception que cette ligne facture, choisie parmi les réceptions du fourniss
 
 ### Rapprochement {#ap.invoices.lines.match}
 
-Affiché quand la facture a un bon de commande ; calculé par le serveur. ✓ : la ligne concorde avec le bon de commande et la réception. Sinon ce qui diffère : *Qté au-delà du reçu* (la quantité qui reste à facturer sur la réception, ou sur toutes les réceptions du bon de commande sans numéro de réception), *Prix % vs BC* (au-delà de la tolérance), *Absent du BC*, ou le prix de la réception (information). Une quantité au-delà du restant, ou un prix au-delà de la tolérance, empêche de *Comptabiliser* la facture. Une ligne sans article n'est pas rapprochée.
+Affiché quand la facture a un bon de commande ou une réception ; calculé par le serveur. ✓ : la ligne concorde avec le bon de commande et la réception. Sinon ce qui diffère : *Qté au-delà du reçu* (la quantité qui reste à facturer sur la réception, ou sur toutes les réceptions du bon de commande sans numéro de réception), *Prix % vs BC* (au-delà de la tolérance ; pour un article commandé à plusieurs prix, chaque quantité est comparée à la quantité commandée à son prix), *Absent du BC*, ou le prix de la réception (information). Une quantité au-delà du restant, ou un prix au-delà de la tolérance, empêche de *Comptabiliser* la facture. Une ligne sans article n'est pas rapprochée. Un article non stocké (transport, palette, service) qui n'est pas sur le bon de commande et n'a pas été reçu sur celui-ci affiche *Non vérifiée* et *Absent du BC* : il n'empêche pas de comptabiliser la facture.
 
 ## Totaux {#ap.invoices.totals}
 

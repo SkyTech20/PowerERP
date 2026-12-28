@@ -24,11 +24,11 @@ Le serveur qui envoie, utilisé seulement avec *Envoyer par notre propre serveur
 
 ### Serveur SMTP {#admin.mail.smtpHost}
 
-Le nom du serveur (`smtp.exemple.com`). Obligatoire avec votre propre serveur.
+Le nom du serveur (`smtp.exemple.com`). Obligatoire avec votre propre serveur. Il doit avoir une adresse publique : un serveur situé dans un réseau privé est refusé.
 
 ### Port {#admin.mail.smtpPort}
 
-Habituellement 587 avec STARTTLS, 465 avec SSL / TLS.
+Habituellement 587 avec STARTTLS, 465 avec SSL / TLS. Seuls 25, 465, 587 et 2525 sont acceptés.
 
 ### Sécurité {#admin.mail.smtpSecurity}
 
@@ -68,7 +68,7 @@ Conservé chiffré et jamais réaffiché; vide le conserve.
 
 ## Envoyer un essai {#admin.mail.test}
 
-Envoie un court courriel avec les paramètres **enregistrés** (enregistrez d'abord). La réponse du serveur est affichée quand il refuse.
+Envoie un court courriel avec les paramètres **enregistrés** (enregistrez d'abord). En cas d'échec, la raison n'est pas affichée : vérifiez le serveur, le port, la sécurité, le nom d'utilisateur et le mot de passe, ou demandez au soutien de PowerERP.
 
 ### Envoyer à {#admin.mail.testTo}
 

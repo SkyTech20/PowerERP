@@ -12,9 +12,9 @@ Filters: Status and Warehouse. **New** creates a count.
 
 ## How a count goes {#inv.count.cycle}
 
-1. **New:** choose the warehouse, and if needed the locations or products to count. When saved, the count sheet is filled with the stock of the warehouse (or of the locations / products chosen).
+1. **New:** choose the warehouse, and if needed the locations or products to count. When saved, the count sheet is filled with the stock of the warehouse (or of the locations / products chosen) at the end of the count's date.
 2. **Count:** type the quantity found on each line. A line left empty is not counted and changes nothing. Add a line for a product found where the system has none.
-3. **Refresh from stock** if stock moved since the sheet was made: see [Refresh from stock](#inv.count.generate).
+3. **Refresh from stock** if movements dated on or before the count's date were entered since the sheet was made: see [Refresh from stock](#inv.count.generate).
 4. **Post the count:** see [Post](#inv.count.post).
 
 ## General {#inv.count.general}
@@ -25,7 +25,7 @@ The warehouse counted. Required. It cannot be changed once the count is created.
 
 ### Date {#inv.count.dDate}
 
-Date of the count. Today by default.
+Date of the count. Today by default. Never in the future. The count says what was there **at the end of that day**, the movements dated that day included: count after the last movement of the day, or enter that day's movements first. When the date of a draft changes, the expected quantities follow.
 
 ### Description {#inv.count.cDescription}
 
@@ -73,7 +73,7 @@ The serial number counted, for products followed by serial number.
 
 ### Expected {#inv.count.lines.dQtyExpected}
 
-The quantity the system has. Read-only. At posting it is taken again from the stock of that moment.
+The quantity the system has at the end of the count's date. Read-only. At posting it is calculated again for that date.
 
 ### Counted {#inv.count.lines.dQtyCounted}
 
@@ -87,11 +87,18 @@ Counted − expected. Read-only, filled in when the count is posted.
 
 ### Refresh from stock {#inv.count.generate}
 
-Drafts only. Rebuilds the sheet from the current stock, after a confirmation. The quantities already counted are kept.
+Drafts only. Rebuilds the sheet from the stock at the end of the count's date, after a confirmation. The quantities already counted are kept, even for a line that has no more stock: check them if goods moved since you counted.
 
 ### Post the count {#inv.count.post}
 
-Asks for confirmation, then makes one *Count* movement for each counted line whose quantity differs from the stock at that moment. All or nothing: every movement is checked before the first is posted. The count is then read-only. At least one line must have a counted quantity. A counted quantity below what is reserved is posted and shown as a warning: the reservations of that stock are then more than the stock.
+Asks for confirmation, then makes one *Count* movement for each counted line whose quantity differs from the stock **at the count's date**, dated that day. The movements made since stay: with 100 in stock on November 1, an issue of 30 on December 15 and a count of 100 dated November 30, there is no difference and 70 stay on hand today. All or nothing: every movement is checked before the first is posted. The count is then read-only. At least one line must have a counted quantity. A counted quantity below what is reserved is posted and shown as a warning: the reservations of that stock are then more than the stock.
+
+**The stock changed since the sheet.** When a movement dated on or before the count's date was entered since the sheet was made, the program cannot know if you counted before or after it. It posts nothing and shows the lines, with the quantity expected on the sheet and the one of now. Goods counted **after** those movements: confirm, the count is posted against the new quantity. Counted **before**: cancel, choose [Refresh from stock](#inv.count.generate) and correct the counted quantities. Example: 100 on the sheet and 100 counted, then 30 go out the same day. Confirming says that 100 are still there after the issue (a gain of 30); if not, refresh and type 70.
+
+Refused when:
+
+- a later count of the same product, location, lot and serial number is already posted: it has fixed the stock since. Date the count after it.
+- more went out since the count's date than what was counted, in a warehouse without *Allow negative stock*: check the quantity, the date and the movements made since.
 
 ### Delete {#inv.count.delete}
 

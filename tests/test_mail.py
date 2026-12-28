@@ -192,6 +192,7 @@ def test_a_business_mail_names_the_company_and_is_capped(service, smtp, monkeypa
 
 
 def test_a_company_with_its_own_server_is_not_capped(service, smtp, monkeypatch):
+    monkeypatch.setenv("ERP_MAIL_ALLOW_PRIVATE", "1")  # a stub server, its name does not resolve (0051)
     monkeypatch.delenv("ERP_MAIL_FILE_DIR", raising=False)
     monkeypatch.setenv("ERP_SECRETS_KEY", SECRETS_KEY)
     cid = company_id()

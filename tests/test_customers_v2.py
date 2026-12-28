@@ -175,6 +175,7 @@ def test_automatic_customer_code(client, admin):
     r = admin.put("/api/admin/company", json={**company, "cCustomerPrefix": "cl", "iCustomerDigits": 3})
     assert r.status_code == 200, r.get_json()
     assert client.get(f"{V1}/customers/next-code").get_json() == {"cCode": "CL005"}
+    company = admin.get("/api/company").get_json()  # the save above changed its version
     r = admin.put("/api/admin/company", json={**company, "iCustomerDigits": 11})
     assert (r.status_code, r.get_json()["field"]) == (422, "iCustomerDigits")
 

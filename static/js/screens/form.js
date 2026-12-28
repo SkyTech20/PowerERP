@@ -1,12 +1,14 @@
 /* PowerERP: Generic form screen of a resource (create / edit). */
-import { $, $$, api, decimalShown, enc, esc, isDecimalField, money, num, numOnly, sourceBadge, t, toast } from "../core.js";
+import { changeTracker, differences } from "../changes.js";
+import { $, $$, api, decimalShown, detailWords, enc, esc, isDecimalField, money, newIdempotencyKey, num, numOnly, setSavingHandler, sourceBadge, t, toast } from "../core.js";
 import { bindDatalist, bindLookup, expandSelect, lookupOptions, lookupRows, shortenSelect } from "../lookups.js";
 import { decorateHelp, helpButton } from "../helpui.js";
 import { icon } from "../icons.js";
 import { confirmDialog } from "../dialog.js";
+import { guardLeave } from "../leave.js";
 import { canOn } from "../routes.js";
 import { RES } from "../registry.js";
-import { clearLookups, formTab, navGuard, prefill, returnTo, setFormTab, setPrefill, setReturnTo } from "../state.js";
+import { clearLookups, formTab, navGuard, onLeave, prefill, returnTo, setFormTab, setPrefill, setReturnTo } from "../state.js";
 import { busy as spin } from "../motion.js";
 import { listRoute, pageHead, tabLabel } from "../views.js";
 
@@ -261,6 +263,13 @@ export function formView(key, id) {
   clearLookups();
   const live = navGuard(); // false once the user has moved to another screen: nothing is drawn any more
   let openRecalcDone = false; // R.recalcOnOpen: asked once, at the first drawing of the record
+  // What the user changed and has not saved (changes.js): leaving asks first (leave.js), never for a read-only record
+  const changes = changeTracker();
+  let guard = null;
+  const dirty = () => !locked && !missing && changes.dirty(model);
+  // A field, or a cell of a line, the user typed or picked (touch / touchLine alone: filled by a pick)
+  const typed = (f, numeric) => { changes.field(f, numeric); touch(f); };
+  const typedLine = (key, ln, f, numeric) => { changes.cell(ln, f, numeric); touchLine(key, ln, f); };
   let busy = false; // a save or a delete is out: its buttons are disabled, a second click does nothing
   // R.needsFirst: the lines were touched while its field is empty (the customer of a sales invoice): its message shows
   let needFirst = false;
@@ -296,41 +305,45 @@ export function formView(key, id) {
     await Promise.all(all.filter((fd) => fd.orText).map(async (fd) => { if (!(await lookupRows(fd.lookup)).length) emptyLists.add(fd.lookup); }));
   }
 
+  // The error of an input is read with it by a screen reader
+  const describe = (id, bad) => (bad ? `aria-invalid="true" aria-describedby="${id}-err"` : "");
+
   function fieldHtml(fd) {
     if (!visible(fd)) return "";
     const v = model[fd.f];
     const ro = locked || (typeof fd.readonly === "function" ? fd.readonly(model) : fd.readonly) || (fd.key && !isNew);
     const required = !locked && (fd.req || (fd.reqNew && isNew));
     const label = `<label for="f-${fd.f}">${esc(t(fd.l))}${required ? '<span class="req">*</span>' : ""}</label>`;
-    const err = errors[fd.f] ? `<span class="err">${esc(errorMessage(errors[fd.f], fd.f))}</span>` : "";
+    const err = errors[fd.f] ? `<span class="err" id="f-${fd.f}-err">${esc(errorMessage(errors[fd.f], fd.f))}</span>` : "";
     const help = fd.help ? `<span class="help">${esc(t(fd.help))}</span>` : "";
+    const aria = describe(`f-${fd.f}`, !!err);
     // a field the lines need first is marked (no error: nothing is blocked)
     const need = needsNow() && R.needsFirst.f === fd.f;
     const cls = `field ${fd.span === 4 ? "span-4" : fd.span >= 2 ? "span-2" : ""} ${errors[fd.f] || need ? "invalid" : ""}`;
     if (fd.type === "check") {
-      return `<div class="${cls}"><label class="check"><input type="checkbox" id="f-${fd.f}" data-f="${fd.f}" ${v ? "checked" : ""} ${ro ? "disabled" : ""}> ${esc(t(fd.l))}</label>${help}${err}</div>`;
+      return `<div class="${cls}"><label class="check"><input type="checkbox" id="f-${fd.f}" data-f="${fd.f}" ${aria} ${v ? "checked" : ""} ${ro ? "disabled" : ""}> ${esc(t(fd.l))}</label>${help}${err}</div>`;
     }
     let input;
     const blank = (x) => (x == null ? "" : String(x));
     if (fd.lookup && isFree(fd, model) && !ro) {
       // a code typed freely, with the codes already used as suggestions (e.g. payment terms)
-      input = `<input type="text" id="f-${fd.f}" data-f="${fd.f}" value="${esc(v)}" list="dl-${fd.f}" autocomplete="off"><datalist id="dl-${fd.f}"></datalist>`;
+      input = `<input type="text" id="f-${fd.f}" data-f="${fd.f}" ${aria} value="${esc(v)}" list="dl-${fd.f}" autocomplete="off"><datalist id="dl-${fd.f}"></datalist>`;
     } else if (fd.lookup && !ro && !asText(fd)) {
-      input = `<select id="f-${fd.f}" data-f="${fd.f}">${lookupOptions([], v)}</select>`;
+      input = `<select id="f-${fd.f}" data-f="${fd.f}" ${aria}>${lookupOptions([], v)}</select>`;
     } else if (fd.suggestions && !ro) {
       const opts = ["", ...fd.suggestions, ...(blank(v) && !fd.suggestions.includes(blank(v)) ? [blank(v)] : [])];
-      input = `<select id="f-${fd.f}" data-f="${fd.f}">${opts.map((o) => `<option value="${esc(o)}" ${blank(v) === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+      input = `<select id="f-${fd.f}" data-f="${fd.f}" ${aria}>${opts.map((o) => `<option value="${esc(o)}" ${blank(v) === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
     } else if (fd.type === "select") {
-      input = `<select id="f-${fd.f}" data-f="${fd.f}" ${ro ? "disabled" : ""}>${fd.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(v == null ? "" : v) === ov ? "selected" : ""}>${esc(fd.raw ? ol : t(ol))}</option>`).join("")}</select>`;
+      input = `<select id="f-${fd.f}" data-f="${fd.f}" ${aria} ${ro ? "disabled" : ""}>${fd.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(v == null ? "" : v) === ov ? "selected" : ""}>${esc(fd.raw ? ol : t(ol))}</option>`).join("")}</select>`;
     } else if (fd.type === "textarea") {
-      input = `<textarea id="f-${fd.f}" data-f="${fd.f}" ${ro ? "readonly" : ""}>${esc(v)}</textarea>`;
+      input = `<textarea id="f-${fd.f}" data-f="${fd.f}" ${aria} ${ro ? "readonly" : ""}>${esc(v)}</textarea>`;
     } else {
       const type = ["date", "time", "password", "email"].includes(fd.type) ? fd.type : "text";
       const auto = fd.type === "password" ? 'autocomplete="new-password"' : fd.autocomplete ? `autocomplete="${fd.autocomplete}"` : "";
       const mode = fd.type === "number" ? 'inputmode="decimal" style="text-align:right"' : fd.inputmode ? `inputmode="${fd.inputmode}"` : "";
       // fmt: how a read-only value is shown (e.g. a date and time); a decimal field with its decimals (decimalShown)
       const shown = ro && fd.fmt ? fd.fmt(v) : fd.type === "number" && !fd.int && isDecimalField(fd.f) ? decimalShown(v) : v;
-      input = `<input type="${type}" id="f-${fd.f}" data-f="${fd.f}" value="${esc(shown)}" ${ro ? "readonly" : ""} ${auto} ${mode}>`;
+      input = `<input type="${type}" id="f-${fd.f}" data-f="${fd.f}" ${aria} value="${esc(shown)}" ${ro ? "readonly" : ""} ${auto} ${mode}>`;
     }
     const warn = R.warnings ? `<span class="warn" data-warn="${fd.f}" hidden></span>` : "";
     return `<div class="${cls}">${label}${input}${help}${warn}${err}</div>`;
@@ -352,13 +365,13 @@ export function formView(key, id) {
   }
 
   // A cell of a line (id: the input's id, for the label of a field of the secondary row)
-  function lineCell(c, ln, id) {
+  function lineCell(c, ln, id, bad = false) {
     if (c.fmt) return `<span class="cell-calc" data-cell="${c.f}">${c.fmt(ln[c.f], ln, model)}</span>`;
     const shown = c.n && isDecimalField(c.f) ? decimalShown(ln[c.f]) : ln[c.f];
     // calculated by the server (net price, amount, tax...): text, not a grey input
     if (c.ro && c.type !== "check" && c.type !== "select") return `<span class="cell-ro" data-ro="${c.f}">${esc(shown)}</span>`;
     const ro = locked || c.ro;
-    const aria = `${id ? `id="${id}" ` : ""}aria-label="${esc(c.raw ? c.l : t(c.l))}"`;
+    const aria = `${id ? `id="${id}" ` : ""}aria-label="${esc(c.raw ? c.l : t(c.l))}"${bad ? ` aria-invalid="true"${id ? ` aria-describedby="${id}-err"` : ""}` : ""}`;
     if (c.type === "check") return `<input type="checkbox" data-lf="${c.f}" ${ln[c.f] ? "checked" : ""} ${ro ? "disabled" : ""} ${aria}>`;
     if (c.type === "select") {
       return `<select data-lf="${c.f}" ${ro ? "disabled" : ""} ${aria}>${c.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ln[c.f] == null ? "" : ln[c.f]) === ov ? "selected" : ""}>${esc(c.rawOpt ? ol : t(ol))}</option>`).join("")}</select>`;
@@ -374,11 +387,12 @@ export function formView(key, id) {
     const id = `d-${key}-${fd.f}`;
     const bad = lineError && lineError.key === key && lineError.i === i && lineError.f === fd.f;
     const label = `<label for="${id}">${esc(t(fd.l))}${fd.req && !locked ? '<span class="req">*</span>' : ""}</label>`;
-    const err = bad ? `<span class="err">${esc(t("err." + lineError.code))}</span>` : "";
+    const err = bad ? `<span class="err" id="${id}-err">${esc(t("err." + lineError.code))}</span>` : "";
     const help = fd.help ? `<span class="help">${esc(t(fd.help))}</span>` : "";
+    const aria = describe(id, bad);
     const cls = `field ${fd.span === 4 ? "span-4" : fd.span >= 2 ? "span-2" : ""} ${bad ? "invalid" : ""}`;
     if (fd.type === "check") {
-      return `<div class="${cls}"><label class="check"><input type="checkbox" id="${id}" data-lf="${fd.f}" ${v ? "checked" : ""} ${ro ? "disabled" : ""}> ${esc(t(fd.l))}</label>${help}${err}</div>`;
+      return `<div class="${cls}"><label class="check"><input type="checkbox" id="${id}" data-lf="${fd.f}" ${aria} ${v ? "checked" : ""} ${ro ? "disabled" : ""}> ${esc(t(fd.l))}</label>${help}${err}</div>`;
     }
     let input;
     if (fd.type === "select") {
@@ -386,13 +400,13 @@ export function formView(key, id) {
       const known = fd.options.some(([ov]) => ov === cur);
       const label = ([ov, ol]) => (fd.raw || !known && ov === cur ? ol : t(ol)); // a value not in the list is shown as is
       const options = known ? fd.options : [...fd.options, [cur, cur]];
-      input = `<select id="${id}" data-lf="${fd.f}" ${ro ? "disabled" : ""}>${options.map((o) => `<option value="${esc(o[0])}" ${cur === o[0] ? "selected" : ""}>${esc(label(o))}</option>`).join("")}</select>`;
+      input = `<select id="${id}" data-lf="${fd.f}" ${aria} ${ro ? "disabled" : ""}>${options.map((o) => `<option value="${esc(o[0])}" ${cur === o[0] ? "selected" : ""}>${esc(label(o))}</option>`).join("")}</select>`;
     } else if (fd.type === "textarea") {
-      input = `<textarea id="${id}" data-lf="${fd.f}" rows="2" ${ro ? "readonly" : ""}>${esc(v)}</textarea>`;
+      input = `<textarea id="${id}" data-lf="${fd.f}" ${aria} rows="2" ${ro ? "readonly" : ""}>${esc(v)}</textarea>`;
     } else {
       const mode = fd.type === "number" ? 'inputmode="decimal" data-num="1" style="text-align:right"' : "";
       const shown = fd.type === "number" && !fd.int && isDecimalField(fd.f) ? decimalShown(v) : v;
-      input = `<input type="text" id="${id}" data-lf="${fd.f}" value="${esc(shown)}" ${ro ? "readonly" : ""} ${mode}>`;
+      input = `<input type="text" id="${id}" data-lf="${fd.f}" ${aria} value="${esc(shown)}" ${ro ? "readonly" : ""} ${mode}>`;
     }
     return `<div class="${cls}">${label}${input}${help}${err}</div>`;
   }
@@ -445,7 +459,7 @@ export function formView(key, id) {
       + (subs.length ? `<th class="sub-col btn-col">${esc(t("common.accounting"))}</th>` : "") + (locked ? "" : `<th class="del-col btn-col">${esc(t("common.delete"))}</th>`);
     const span = cols.length + (amount ? 1 : 0) + (subs.length ? 1 : 0) + (locked ? 0 : 1);
     const bad = (i, f) => !!lineError && lineError.key === key && lineError.i === i && (f === undefined || lineError.f === f);
-    const errText = () => `<span class="err">${esc(t("err." + lineError.code))}</span>`;
+    const errText = (id) => `<span class="err" id="${id}-err">${esc(t("err." + lineError.code))}</span>`;
     const subBad = (i) => bad(i) && subs.some((c) => c.f === lineError.f); // a save error in the row of the line
     const body = rows.map((ln, i) => {
       const isOpen = open.has(i);
@@ -455,9 +469,9 @@ export function formView(key, id) {
         title="${esc(tg.title)}" aria-label="${esc(tg.label)}">${icon(tg.icon, 16)}</button></td>` : "";
       const subRow = subs.length ? `<tr class="sub-row" data-sub="${i}" id="sub-${key}-${i}" ${isOpen ? "" : "hidden"}><td colspan="${span}"><div class="sub-fields">${subs.map((c) => {
         const id = `sl-${key}-${i}-${c.f}`;
-        return `<div class="field ${bad(i, c.f) ? "invalid" : ""}"><label for="${id}">${label(c)}</label>${lineCell(c, ln, id)}${bad(i, c.f) ? errText() : ""}</div>`;
+        return `<div class="field ${bad(i, c.f) ? "invalid" : ""}"><label for="${id}">${label(c)}</label>${lineCell(c, ln, id, bad(i, c.f))}${bad(i, c.f) ? errText(id) : ""}</div>`;
       }).join("")}</div></td></tr>` : "";
-      return `<tr data-line="${i}" class="${L.rowClass ? L.rowClass(ln) : ""} ${bad(i) ? "invalid" : ""}">${cols.map((c) => `<td class="${c.w || ""} ${c.n ? "num" : ""} ${bad(i, c.f) ? "invalid" : ""}" data-label="${label(c)}">${lineCell(c, ln)}</td>`).join("")}
+      return `<tr data-line="${i}" class="${L.rowClass ? L.rowClass(ln) : ""} ${bad(i) ? "invalid" : ""}">${cols.map((c) => `<td class="${c.w || ""} ${c.n ? "num" : ""} ${bad(i, c.f) ? "invalid" : ""}" data-label="${label(c)}">${lineCell(c, ln, "", bad(i, c.f))}</td>`).join("")}
       ${amount ? `<td class="num" data-amount data-label="${esc(t(L.amountLabel))}">${esc(money(L.amount(ln), cur()))}</td>` : ""}${toggle}
       ${locked ? "" : `<td class="del-col"><button type="button" class="link-btn" data-remove="${i}" title="${esc(t("common.removeLine"))}" aria-label="${esc(t("common.removeLine"))}">${icon("x", 15)}</button></td>`}</tr>${subRow}`;
     }).join("");
@@ -561,14 +575,14 @@ export function formView(key, id) {
 
   function bindTotals() {
     $$("#totals input[data-f]").forEach((el) => {
-      const save = () => { model[el.dataset.f] = numOnly(el); touch(el.dataset.f); refreshAmounts(); };
+      const save = () => { model[el.dataset.f] = numOnly(el); typed(el.dataset.f, true); refreshAmounts(); };
       el.addEventListener("input", save);
       // leaving the field: the same number, only shown with its decimals; the totals are not drawn again here
       // (that would replace the field while the focus moves on to the next one). A total the server's calculation
       // depends on (totals.recalc: the freight of a PO, for its taxes) asks for it. The input is never replaced
       // while it has the focus (refreshAmounts updates in place), so this change event does fire.
       el.addEventListener("change", () => {
-        formatDecimal(el, () => { model[el.dataset.f] = numOnly(el); touch(el.dataset.f); });
+        formatDecimal(el, () => { model[el.dataset.f] = numOnly(el); typed(el.dataset.f, true); });
         if ((R.totals.recalc || []).includes(el.dataset.f)) recalc(el.dataset.f, null);
       });
     });
@@ -582,6 +596,7 @@ export function formView(key, id) {
       if (!model.CodeFournisseur) { model.CodeFournisseur = p.cSupplierCode; model.Fournisseur = p.cSupplierName; }
       if (!(model.lines || []).some((l) => l.CodeArticle || l.Description)) {
         model.lines = receptionLinesFromPo(p.lines);
+        changes.adopt(model);
         delete subOpen.lines; // other lines: none open
       }
       render();
@@ -605,15 +620,50 @@ export function formView(key, id) {
       const done = applyFill(model, fd.f, before, res, typed, () => replace);
       // declined: the field is back to its value, so it is no longer an edit made during a recalculation
       if (!done.applied && pending) pending.fields.delete(fd.f);
-      if (done.applied && res.lines && res.lines.length) delete subOpen.lines; // other lines: none open
+      if (done.applied && res.lines && res.lines.length) { // other lines: none open
+        delete subOpen.lines;
+        changes.replaced("lines");
+        changes.adopt(model);
+      }
       if (done.empty) toast(t(done.empty));
       render();
     }
     recalc(fd.f, null);
   }
 
+  // Once, at the first drawing: asks before a changed form is left, follows the saves made by an action, and the values
+  // a panel writes in the record (e.g. the companies of a user)
+  function watch() {
+    guard = guardLeave({ dirty, stay: render });
+    setSavingHandler((path) => {
+      if (isNew || missing || path !== apiPath()) return null;
+      const saved = changes.sending(model);
+      return (res) => {
+        saved(model, res);
+        // "Post" saves, then posts: when the posting is refused, the next save is made from the version just saved
+        if (res && res.iVersion != null) model.iVersion = res.iVersion;
+      };
+    });
+    const root = $("#view");
+    let before = null;
+    const outside = (e) => !(e.target && e.target.closest && e.target.closest("#form")) && !!model;
+    const keep = (e) => { before = outside(e) ? Object.fromEntries(Object.entries(model).map(([k, v]) => [k, JSON.stringify(v)])) : null; };
+    const compare = (e) => {
+      if (before && outside(e)) Object.keys(model).forEach((k) => { if (JSON.stringify(model[k]) !== before[k]) changes.field(k); });
+      before = null;
+    };
+    root.addEventListener("change", keep, true);
+    root.addEventListener("change", compare);
+    onLeave(() => {
+      setSavingHandler(null);
+      root.removeEventListener("change", keep, true);
+      root.removeEventListener("change", compare);
+    });
+  }
+
   function render() {
     if (!live()) return; // an answer that arrived once the user had moved to another screen
+    if (!guard) watch();
     if (missing) {
       const back = (opener && opener.route) || (R.parent && R.parent(keyModel())) || listRoute(R);
       $("#view").innerHTML = pageHead(t(R.one), "", `<a class="btn" href="#${back}" data-home>${icon("arrow-left", 16)} ${esc(t("common.back"))}</a>`) + `<div class="card"><div class="empty">${esc(t("common.notFound"))}</div></div>`;
@@ -686,7 +736,7 @@ export function formView(key, id) {
     const panelCtx = {
       path: isNew ? null : apiPath(),
       live,
-      reload: (res) => { if (!live()) return false; model = res; render(); return true; },
+      reload: (res) => { if (!live()) return false; take(res); render(); return true; },
       error: (e) => { if (live()) showError(e); },
       action: (id) => runAction(shownAction(id)),
     };
@@ -724,7 +774,7 @@ export function formView(key, id) {
       const typedCode = free && el.tagName === "INPUT";
       const update = () => {
         model[fd.f] = fd.type === "check" ? el.checked : fd.int ? parseInt(el.value, 10) : fd.type === "number" ? numOnly(el) : el.value;
-        touch(fd.f);
+        typed(fd.f, fd.type === "number");
         if (fd.f === "cDevise" || fd.f === "Devise") refreshAmounts();
         if (fd.rerender) render(); else if (!typedCode) refresh();
       };
@@ -751,7 +801,7 @@ export function formView(key, id) {
         const fill = bindLookup(el, fd.lookup, (code, label, row) => {
           const before = model[fd.f]; // a fill the user declines puts it back (applyFill)
           model[fd.f] = code;
-          touch(fd.f);
+          typed(fd.f);
           if (fd.fill && label) {
             model[fd.fill] = label;
             touch(fd.fill);
@@ -787,6 +837,7 @@ export function formView(key, id) {
     // the app's dialog, not the browser's confirm(); a second click meanwhile finds the dialog open (busy stays false)
     if (a.confirm && !(await confirmDialog({ title: t(a.l), text: t(a.confirm), ok: t(a.l) }))) return;
     if (busy || !live()) return;
+    if (Object.keys(errors).length || lineError) { errors = {}; lineError = null; render(); } // those of the last attempt
     setBusy(true); // one request at a time: no save, delete or other action while this one is out
     const done = spin($(`[data-action="${a.id}"]`));
     try {
@@ -796,14 +847,14 @@ export function formView(key, id) {
         // an action that moved the record to a status with another tab of its own (R.defaultTab: Release -> the shop
         // floor, Complete -> the order) opens that tab; else (and for a panel's reload) the tab stays
         const before = model;
-        model = res;
+        take(res);
         if (R.formTabs && R.defaultTab && before && res.cStatus !== before.cStatus) {
           const was = R.defaultTab(before);
           const now = R.defaultTab(res);
           if (now !== was && R.formTabs.some(([k]) => k === now)) activeTab = now;
         }
       }
-      if (a.done) toast(t(a.done), "success");
+      if (a.done) toast(t(a.doneOf ? a.doneOf(model) : a.done), "success");
       setBusy(false);
       render();
       done(true); // a record drawn again has new buttons: nothing is left to mark
@@ -813,6 +864,18 @@ export function formView(key, id) {
       setBusy(false);
       showError(e);
     }
+  }
+
+  // The record an action answered with: what is typed and not saved stays over it. A record that can no longer be changed
+  // (posted meanwhile) shows what it holds; the user is told when that is not what was typed.
+  function take(res) {
+    if (!dirty()) { model = res; changes.start(model); return; }
+    if (R.locked && R.locked(res, false)) {
+      const late = changes.missing(model, res);
+      model = res;
+      changes.start(model);
+      if (late) toast(t("common.typedTooLate"), "warning", 8000);
+    } else model = changes.rebase(res, model);
   }
 
   // Events of a grid with a detail: pick a line, edit the fields of its panel, remove a line, add a line
@@ -834,11 +897,11 @@ export function formView(key, id) {
         if (el.type === "checkbox" || el.tagName === "SELECT") {
           el.addEventListener("change", () => {
             ln[fd.f] = el.type === "checkbox" ? el.checked : fd.int ? parseInt(el.value, 10) || 0 : el.value;
-            touchLine(key, ln, fd.f);
+            typedLine(key, ln, fd.f);
             if (fd.rerender) render(); else relabel();
           });
         } else {
-          const onInput = () => { ln[fd.f] = el.dataset.num ? numOnly(el) : el.value; touchLine(key, ln, fd.f); relabel(); };
+          const onInput = () => { ln[fd.f] = el.dataset.num ? numOnly(el) : el.value; typedLine(key, ln, fd.f, !!el.dataset.num); relabel(); };
           el.addEventListener("input", onInput);
           if (el.dataset.num && !fd.int && isDecimalField(fd.f)) el.addEventListener("change", () => formatDecimal(el, onInput));
           if (fd.rerender) el.addEventListener("change", render);
@@ -847,6 +910,7 @@ export function formView(key, id) {
     }
     $$("[data-remove]", card).forEach((b) => b.addEventListener("click", () => {
       const r = +b.dataset.remove;
+      changes.removed(key, model[key][r]);
       model[key].splice(r, 1);
       touchRows();
       if (picked[key] > r || picked[key] >= model[key].length) picked[key] -= 1;
@@ -858,6 +922,7 @@ export function formView(key, id) {
       add.addEventListener("click", () => {
         model[key] = model[key] || [];
         model[key].push(L.newLine ? L.newLine(model, model[key][picked[key]]) : {});
+        changes.added(model[key][model[key].length - 1]);
         touchRows();
         picked[key] = model[key].length - 1;
         render();
@@ -904,11 +969,11 @@ export function formView(key, id) {
           el.addEventListener("change", () => shortenSelect(el));
         }
         if (el.type === "checkbox" || el.tagName === "SELECT") {
-          el.addEventListener("change", () => { ln[el.dataset.lf] = el.type === "checkbox" ? el.checked : el.value; touchLine(key, ln, el.dataset.lf); changed(); });
+          el.addEventListener("change", () => { ln[el.dataset.lf] = el.type === "checkbox" ? el.checked : el.value; typedLine(key, ln, el.dataset.lf); changed(); });
         } else {
           const onInput = () => {
             ln[el.dataset.lf] = el.dataset.num ? numOnly(el) : el.value;
-            touchLine(key, ln, el.dataset.lf);
+            typedLine(key, ln, el.dataset.lf, !!el.dataset.num);
             refreshAmounts();
             changed();
           };
@@ -919,7 +984,7 @@ export function formView(key, id) {
         if (el.dataset.lookup) {
           const fill = bindLookup(el, el.dataset.lookup, (code, label) => {
             ln[el.dataset.lf] = code;
-            touchLine(key, ln, el.dataset.lf);
+            typedLine(key, ln, el.dataset.lf);
             if (col.fill && label) {
               ln[col.fill] = label;
               touchLine(key, ln, col.fill);
@@ -937,6 +1002,7 @@ export function formView(key, id) {
     });
     $$("[data-remove]", card).forEach((b) => b.addEventListener("click", () => {
       const r = +b.dataset.remove;
+      changes.removed(key, model[key][r]);
       model[key].splice(r, 1);
       subOpen[key] = shiftOpen(subOpen[key], r); // the open rows follow their lines
       if (lineError && lineError.key === key) lineError = null;
@@ -949,6 +1015,7 @@ export function formView(key, id) {
       add.addEventListener("click", () => {
         model[key] = model[key] || [];
         model[key].push(L.newLine ? L.newLine(model) : {});
+        changes.added(model[key][model[key].length - 1]);
         touchRows();
         if (key === "lines") askFirst();
         render();
@@ -991,7 +1058,10 @@ export function formView(key, id) {
         recalc(field, still ? line : null);
         return;
       }
+      const version = model.iVersion; // the version that was read, whatever the calculation answers
+      changes.carry(sent, res);
       model = mergeEdits(res, model, edits, sent);
+      if (version != null) model.iVersion = version;
       errors = {};
       lineError = null;
       // the user went on typing (Tab to the next field): the redraw keeps the focus and the selection there
@@ -1023,7 +1093,63 @@ export function formView(key, id) {
     return R.api + "/" + String(id).split("/").map(enc).join("/");
   }
 
+  // Somebody else saved the record since it was read (409 stale_version, on a save or an action): nothing was saved, the
+  // typed values stay. The box lists what differs; "Reload" takes the other version, else the user copies the values.
+  let staleOpen = false;
+  async function askStale() {
+    if (staleOpen) return;
+    staleOpen = true;
+    try {
+      let theirs = null;
+      try { theirs = await api(apiPath()); } catch (e) { /* the question is asked without the list */ }
+      if (!live()) return;
+      const reload = await confirmDialog({
+        title: t("stale.title"), text: t("stale.text"), html: theirs ? differencesHtml(theirs) : "",
+        ok: t("stale.reload"), cancel: t("stale.stay"), danger: true,
+      });
+      if (!reload || !live()) return;
+      let now = null;
+      try { now = await api(apiPath()); } catch (e) { if (e.status !== 404) { if (live()) showError(e); return; } missing = true; }
+      if (!live()) return;
+      recalcToken++; // a calculation of the version given up
+      pending = null;
+      errors = {};
+      lineError = null;
+      if (now) { model = now; changes.start(model); openRecalcDone = false; }
+      render();
+    } finally {
+      staleOpen = false;
+    }
+  }
+
+  // Mine and theirs, field by field: only what the user can change here
+  const SHOWN = 12;
+  function differencesHtml(theirs) {
+    const show = (c) => (v) => {
+      if (c.type === "check") return t(v ? "common.yes" : "common.no");
+      const text = v == null ? "" : String(v);
+      if (!text) return "—";
+      const option = c.type === "select" && (c.options || []).find(([code]) => String(code) === text);
+      if (option) return c.raw || c.rawOpt ? option[1] : t(option[1]);
+      return (c.type === "number" || c.n) && isDecimalField(c.f) ? decimalShown(text) : text;
+    };
+    const as = (c) => ({ f: c.f, l: c.raw && !c.type ? c.l : t(c.l), numeric: c.type === "number" || !!c.n, show: show(c) });
+    const can = (fd) => visible(fd) && !fd.key && fd.type !== "password" && !(typeof fd.readonly === "function" ? fd.readonly(model) : fd.readonly);
+    const fields = R.sections.flatMap((s) => s.fields).filter(can).map(as);
+    if (R.totals) fields.push(...R.totals.extras.filter((f) => !(R.totals.readonly || []).includes(f)).map((f) => as({ f, l: "f." + f, type: "number" })));
+    const cols = (G) => (G.detail ? G.detail.sections((model[G.key || "lines"] || [])[0] || {}, model).flatMap((s) => s.fields).filter((fd) => !fd.readonly) : G.cols.filter((c) => !c.ro && !c.fmt && (!c.show || c.show(model))));
+    const grids = [...(R.lines ? [{ ...R.lines, key: "lines" }] : []), ...(R.grids || [])].filter((G) => !G.show || G.show(model, isNew))
+      .map((G) => ({ key: G.key, title: t(G.title || "common.lines"), cols: cols(G).map(as) }));
+    const all = differences(fields, grids, model, theirs, (n) => t("stale.lines", { n }));
+    if (!all.length) return `<p class="help">${esc(t("stale.none"))}</p>`;
+    const rows = all.slice(0, SHOWN).map((d) => `<tr><th scope="row">${esc(d.label)}</th><td>${esc(d.mine)}</td><td>${esc(d.theirs)}</td></tr>`).join("");
+    return `<div class="table-wrap"><table class="grid stale-diff"><thead><tr><th scope="col">${esc(t("stale.field"))}</th><th scope="col">${esc(t("stale.mine"))}</th><th scope="col">${esc(t("stale.theirs"))}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      + (all.length > SHOWN ? `<p class="help">${esc(t("stale.more", { n: all.length - SHOWN }))}</p>` : "");
+  }
+
   function showError(e) {
+    if (e.code === "stale_version" && !isNew) { askStale(); return; }
+    if (e.status === 401 && e.code === "unauthorized") return; // the sign-in box over the form says it (login.js)
     // a line of a grid with a detail refused on save: its panel is opened, on the field named in the detail
     const G = e.field && (R.grids || []).find((g) => g.key === e.field && g.detail && g.detail.errorAt);
     const at = G && e.detail ? G.detail.errorAt(e.detail, model[G.key] || [], e.code) : null;
@@ -1037,7 +1163,7 @@ export function formView(key, id) {
     }
     if (e.field) { errors[e.field] = e.code; render(); }
     let msg = errorMessage(e.code, e.field);
-    if (e.detail) msg += " (" + e.detail + ")";
+    if (e.detail) msg += " (" + detailWords(e.detail) + ")";
     toast(msg, "error");
   }
 
@@ -1047,6 +1173,15 @@ export function formView(key, id) {
     busy = on;
     ["#saveBtn", "#deleteBtn"].forEach((sel) => { const b = $(sel); if (b) b.disabled = on; });
     $$("[data-action]").forEach((b) => { b.disabled = on; });
+  }
+
+  // Creating a record of a resource with R.idempotentCreate: a creation without an answer, or refused because the session
+  // ended, is sent again with the same key while the body is the same, so it creates one record (decision 0042)
+  let creation = { text: "", key: "" };
+  function creationHeaders() {
+    const text = JSON.stringify(model);
+    if (creation.text !== text) creation = { text, key: newIdempotencyKey() };
+    return { "Idempotency-Key": creation.key };
   }
 
   async function save() {
@@ -1062,10 +1197,12 @@ export function formView(key, id) {
     setBusy(true);
     const done = spin($("#saveBtn"));
     try {
-      const saved = await api(isNew ? R.api : apiPath(), { method: isNew ? "POST" : "PUT", body: model });
+      const saved = await api(isNew ? R.api : apiPath(), { method: isNew ? "POST" : "PUT", body: model, headers: isNew && R.idempotentCreate ? creationHeaders() : undefined });
+      creation = { text: "", key: "" };
       toast(t(isNew ? (R.createdText && R.createdText(model)) || "common.created" : "common.saved"), "success"); // createdText: e.g. "Invitation sent" (A-18)
       if (!live()) return; // saved, but the user is on another screen now: leave them there
       done(true);
+      guard.allow(); // saved: nothing to ask
       // busy stays on: another screen opens, a second click must not save (or create) it again
       if (afterSave(R, isNew) === "record") {
         location.hash = "#" + R.route + "/" + String(R.id(saved)).split("/").map(enc).join("/");
@@ -1093,6 +1230,7 @@ export function formView(key, id) {
       toast(t("common.deleted"), "success");
       if (!live()) return;
       done(true);
+      guard.allow(); // deleted: nothing to ask
       if (homeTab) setFormTab(homeTab);
       location.hash = "#" + home();
     } catch (e) {
@@ -1125,9 +1263,11 @@ export function formView(key, id) {
         const given = prefill && prefill.key === key ? prefill.values : {};
         if (prefill && prefill.key === key) { Object.assign(model, prefill.values); setPrefill(null); }
         await dropUnknownDefaults(given);
+        changes.start(model);
         return;
       }
       try { model = await api(apiPath()); } catch (e) { if (e.status === 404) missing = true; else throw e; }
+      changes.start(model);
       if (model) activeTab = initialTab(R, askedTab, model); // the record's own tab, unless the opener asked for one
     },
     render,

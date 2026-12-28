@@ -67,7 +67,7 @@ def test_the_list_gives_the_companies_of_the_account(admin):
     r = admin.get("/api/companies")
     assert r.status_code == 200
     [main] = r.get_json()
-    assert set(main) == {"id", *NEW}
+    assert set(main) == {"id", "iVersion", *NEW}
     assert main["active"] is True and main["currency"] == "CAD"
     assert admin.get(f"/api/companies/{main['id']}").get_json() == main
 
@@ -123,7 +123,7 @@ def test_an_edit_keeps_what_is_not_sent(admin):
     co = admin.post("/api/companies", json=NEW).get_json()
     r = admin.put(f"/api/companies/{co['id']}", json={"name": "Gestion Sud inc.", "timezone": ""})
     assert r.status_code == 200, r.get_json()
-    assert r.get_json() == {**co, "name": "Gestion Sud inc.", "timezone": None}
+    assert r.get_json() == {**co, "name": "Gestion Sud inc.", "timezone": None, "iVersion": co["iVersion"] + 1}
 
 
 def test_the_last_active_company_stays_active(admin):
@@ -220,10 +220,12 @@ def test_the_mail_settings_start_empty(admin):
         "imapUsername": "",
         "hasSmtpPassword": False,
         "hasImapPassword": False,
+        "iVersion": 0,
     }
 
 
-def test_the_passwords_are_kept_encrypted_and_never_returned(admin, mail):
+def test_the_passwords_are_kept_encrypted_and_never_returned(admin, mail, monkeypatch):
+    monkeypatch.setenv("ERP_MAIL_ALLOW_PRIVATE", "1")  # a stub server, its name does not resolve (0051)
     cid = _main(admin)
     body = {
         "useOwn": True,
@@ -272,6 +274,7 @@ def test_the_mail_settings_are_checked(admin, body, error):
 
 
 def test_the_test_mail_goes_through_the_company_server(admin, mail, monkeypatch):
+    monkeypatch.setenv("ERP_MAIL_ALLOW_PRIVATE", "1")  # a stub server, its name does not resolve (0051)
     cid = _main(admin)
     assert admin.post(f"/api/companies/{cid}/mail/test", json={"to": "a@example.com"}).status_code == 503
     body = {"useOwn": True, "smtpHost": "smtp.example.com", "smtpUsername": "u", "smtpPassword": "pw-123"}
@@ -335,6 +338,7 @@ def test_the_company_test_mail_is_sent_by_the_mail_service(admin, monkeypatch):
     logged in mail_log as a company mail (never through the platform sender)."""
     from cryptography.fernet import Fernet
 
+    monkeypatch.setenv("ERP_MAIL_ALLOW_PRIVATE", "1")  # a stub server, its name does not resolve (0051)
     monkeypatch.setenv("ERP_SECRETS_KEY", Fernet.generate_key().decode())
     monkeypatch.delenv("ERP_MAIL_FILE_DIR", raising=False)
     FakeSMTP.sent = []

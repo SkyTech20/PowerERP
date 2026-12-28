@@ -10,6 +10,7 @@ Platform operator (PLATFORM_ENDPOINTS: a session of a platform_role "operator" u
   GET  /api/platform/accounts, GET /api/platform/accounts/<id>
   POST /api/platform/accounts/<id>/subscriptions          activate a plan (manual, until Stripe)
   POST /api/platform/accounts/<id>/suspend|resume
+  POST /api/platform/accounts/<id>/cancel-closing         a closing account goes on (docs/decisions/0051)
   POST /api/platform/subscriptions/<id>/suspend|resume|renew|cancel
   GET|PUT /api/platform/settings, POST /api/platform/settings/mail-test
 
@@ -139,6 +140,12 @@ def _blueprint(c: Container) -> Blueprint:
     @bp.route("/api/platform/accounts/<int:account_id>/<any(suspend, resume):action>", methods=["POST"])
     def platform_account_action(account_id: int, action: str):
         return jsonify(accounts.act(account_id, action))
+
+    # under /api/platform/ like its neighbours: the guard of the operator's routes is on that path
+    @bp.route("/api/platform/accounts/<int:account_id>/cancel-closing", methods=["POST"])
+    def platform_account_cancel_closing(account_id: int):
+        c.get("account_closure").cancel_by_operator(account_id, current_username())
+        return jsonify(accounts.get(account_id))
 
     @bp.route("/api/platform/subscriptions/<int:sub_id>/<any(suspend, resume, renew, cancel):action>", methods=["POST"])
     def platform_subscription_action(sub_id: int, action: str):

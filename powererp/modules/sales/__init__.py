@@ -190,7 +190,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
 
     @bp.route("/api/admin/company", methods=["PUT"])
     def company_save():
-        company.save(json_payload())
+        company.save(json_payload(), if_match())
         return jsonify(company.view())
 
     @bp.route("/api/company/logo")
@@ -203,9 +203,9 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     @bp.route("/api/admin/company/logo", methods=["PUT", "DELETE"])
     def company_logo_save():
         if request.method == "DELETE":
-            company.remove_logo()
+            company.remove_logo(if_match())
         else:
-            company.set_logo(str(json_payload().get("cLogo") or ""))
+            company.set_logo(str(json_payload().get("cLogo") or ""), if_match())
         return jsonify(company.view())
 
     _register_invoices(bp, c, customers, pricing, seed.get("sales_invoices", []))
@@ -300,31 +300,35 @@ def _register_invoices(
     references.register("currency", lambda code: invoices.repo.uses("cCurrency", code))
     references.register("payment_term", lambda code: invoices.repo.uses("cTermCode", code))
 
+    @idempotent  # a retry with the same Idempotency-Key answers the same draft (decision 0042)
+    def create_invoice():
+        return jsonify(invoices.for_screen(invoices.create(json_payload()))), 201
+
     @bp.route("/api/sales-invoices", methods=["GET", "POST"])
     def sales_invoices():
         if request.method == "GET":
             return jsonify(invoices.page(request.args, INVOICE_SEARCH))
-        return jsonify(invoices.create(json_payload())), 201
+        return create_invoice()
 
     @bp.route("/api/sales-invoices/<int:no>", methods=["GET", "PUT", "DELETE"])
     def sales_invoice(no):
         inv = invoices.get(no)
         if request.method == "GET":
-            return versioned(inv)
+            return versioned(invoices.for_screen(inv))
         if request.method == "DELETE":
             invoices.delete(no, if_match())
             return jsonify({"ok": True})
-        return versioned(invoices.update(no, json_payload(), if_match()))
+        return versioned(invoices.for_screen(invoices.update(no, json_payload(), if_match())))
 
     @bp.route("/api/sales-invoices/calc", methods=["POST"])
     @bp.route("/api/sales-invoices/<int:no>/calc", methods=["POST"])
     def sales_invoice_calc(no=None):
-        return jsonify(invoices.preview(json_payload(), no))
+        return jsonify(invoices.for_screen(invoices.preview(json_payload(), no)))
 
     @bp.route("/api/sales-invoices/<int:no>/credit", methods=["POST"])
     @idempotent  # a retry with the same Idempotency-Key answers the same draft (decision 0042)
     def sales_invoice_credit(no):
-        return jsonify(invoices.credit_from(no)), 201
+        return jsonify(invoices.for_screen(invoices.credit_from(no))), 201
 
     @bp.route("/api/v1/sales-invoices/<int:no>/reprice", methods=["POST"])
     def sales_invoice_reprice(no):
@@ -336,7 +340,9 @@ def _register_invoices(
         inv = invoices.get(no)
         company, customer, ship_to, codes = invoices.print_sources(inv)  # a posted one: what it printed then
         lang = (request.args.get("lang") or inv.get("cLang") or "fr").lower()
-        ctx = printing.context(inv, company, customer, ship_to, codes, lang)
+        money = invoices.print_money(inv)
+        money["currency_name"] = c.get("currencies").name(money["currency"], lang)
+        ctx = printing.context(inv, company, customer, ship_to, codes, lang, **money)
         ctx["logo"] = c.get("company_profile").logo_url()
         fmt = (request.args.get("format") or "html").strip().lower()
         if fmt == "pdf":  # decision 0041 §4.6: the shared print templates, rendered by the PDF renderer (not stored)

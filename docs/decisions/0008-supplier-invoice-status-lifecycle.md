@@ -1,6 +1,6 @@
 # 0008 - The statuses of a supplier invoice, and what each one allows
 
-- **Status:** Accepted
+- **Status:** Accepted. Partly superseded by 0047 (what an invoice without reception numbers bills)
 - **Date:** 2026-11-29
 - **Decided by:** user (fix all review findings), powererp-developer
 

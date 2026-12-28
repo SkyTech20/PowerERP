@@ -6,7 +6,7 @@
    the generic ones (GET / POST / PUT / DELETE /api/v1/saved-views, screen "sales.quotes", decision 0041 §2.3).
    Errors {"error", "field"?, "detail"?}: 403 upgrade_required (the plan, a link to My plan), 409 quota_exhausted (the
    Free plan's 10 quotes a month, consumed at the first save), 409 stale_version, 422 on a field ("lines[0].dQty"). */
-import { $, $$, api, enc, esc, fmtInt, lang, localDate, money, t, toast } from "../core.js";
+import { $, $$, api, enc, esc, fmtInt, lang, localDate, money, newIdempotencyKey as newKey, t, toast } from "../core.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { lookupRows } from "../lookups.js";
@@ -46,19 +46,7 @@ const tOr = (k, d) => (t(k) !== k ? t(k) : d);
 export const colon = () => t("qt.colon");
 
 // ------------------------------------------------------------------ API helpers
-// A new Idempotency-Key (decision 0042): one per dialog opened, or per button click; the same key is sent again when
-// the same action is retried after an answer that never came
-export function newIdempotencyKey() {
-  const c = globalThis.crypto;
-  if (c && typeof c.randomUUID === "function") return c.randomUUID();
-  const b = new Uint8Array(16);
-  if (c && typeof c.getRandomValues === "function") c.getRandomValues(b);
-  else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
+export const newIdempotencyKey = newKey; // core.js: also for the screens that take it from here
 // POST /quotes/<id>/<action> with its Idempotency-Key
 export const quoteAction = (id, action, body, key) => api(`${QAPI}/${enc(id)}/${action}`, { method: "POST", body, headers: { "Idempotency-Key": key } });
 
@@ -103,6 +91,7 @@ export const HEADER_FIELDS = [
   "cCustomer", "cContactUid", "iOpportunity", "cCurrency", "cLang", "cReference", "dDate", "dValidUntil", "cBillTo",
   "cShipTo", "cPriceList", "cTermCode", "cDeliveryTerms", "cTermsText", "cCustomerNotes", "cNotes",
 ];
+// (cPriceSource goes with them: whether the price was typed by hand, asked when the customer changes, decision 0050)
 export const LINE_FIELDS = ["cLineType", "cProduct", "cDescription", "dQty", "cUOM", "dPrice", "dDiscountPct", "cTaxGroup"];
 // The values the server computes on a line (shown, never sent back as typed)
 export const LINE_COMPUTED = ["dNetPrice", "dAmount", "taxes", "cPriceSource"];
@@ -135,6 +124,7 @@ export function modelOf(q) {
   HEADER_FIELDS.forEach((f) => { m[f] = f in r ? r[f] : f in q ? q[f] : ""; });
   m.iOpportunity = Number(q.iOpportunity || 0);
   m.cLang = m.cLang || "fr";
+  m.cPricedFor = m.cCustomer;
   m.lines = (r.lines || []).map((ln) => ({ ...newLine(ln.cLineType || "product"), ...ln, taxes: ln.taxes || [] }));
   m.totals = totalsOf(r);
   m.approval = approvalOf(r); // lApprovalRequired and dApprovalThreshold of the stored revision (the calc updates it)
@@ -178,6 +168,8 @@ export function linesPayload(lines) {
     const o = { iSeq: i + 1 };
     if (ln.id) o.id = ln.id;
     LINE_FIELDS.forEach((f) => { o[f] = str(ln[f]); });
+    const source = ln._typedPrice ? "manual" : str(ln.cPriceSource);
+    if (source && !isTextLine(ln)) o.cPriceSource = source;
     if (isTextLine(ln)) { o.dQty = ""; o.dPrice = ""; o.dDiscountPct = ""; o.cProduct = ""; o.cUOM = ""; o.cTaxGroup = ""; }
     return o;
   });
@@ -187,6 +179,7 @@ export function calcPayload(m) {
   const body = {};
   HEADER_FIELDS.forEach((f) => { body[f] = f === "iOpportunity" ? Number(m[f] || 0) : str(m[f]); });
   if (m.id) body.id = m.id;
+  if (m.cPricedFor) body.cPricedFor = m.cPricedFor; // the customer the prices of the lines were made for
   body.lines = linesPayload(m.lines);
   return body;
 }
@@ -207,10 +200,17 @@ export function applyCalc(m, res, sent) {
   m.totals = totalsOf(res);
   m.warnings = calcWarnings(res);
   m.approval = approvalOf(res);
+  if (res.cCurrency) m.cCurrency = res.cCurrency;
+  // another customer: the prices of the old one the server did not keep are replaced by its own (decision 0050)
+  const released = new Set(((res.customerChange || {}).lines || []).filter((r) => r.cAction !== "kept").map((r) => r.iLine - 1));
   (res.lines || []).forEach((rl, i) => {
     const before = sent ? sent[i] : null;
     const ln = before ? m.lines.find((x) => x === before.ref) : m.lines[i];
     if (!ln) return;
+    if (released.has(i)) {
+      ["dPrice", "dDiscountPct"].forEach((f) => { if (!before || str(ln[f]) === str(before[f])) { ln[f] = ""; if (before) before[f] = ""; } });
+      if (ln.dPrice === "") delete ln._typedPrice;
+    }
     LINE_COMPUTED.forEach((f) => { if (f in rl) ln[f] = f === "taxes" ? rl.taxes || [] : str(rl[f]); });
     ["dPrice", "dDiscountPct", "cUOM", "cDescription", "cTaxGroup"].forEach((f) => {
       const was = before ? str(before[f]) : str(ln[f]);
@@ -222,9 +222,14 @@ export function applyCalc(m, res, sent) {
 // A snapshot of the lines sent with a calc: their cells, and the line object itself (ref) to find it again
 export const snapshotLines = (lines) => (lines || []).map((ln) => ({ ...ln, ref: ln }));
 
+// "unknown_ref: cTermCode (NET99)": the code, the field and the detail of a warning written by the server
+function warningParts(w) {
+  const p = /^(\w+): ([\w.[\]]+)(?: \((.*)\))?$/.exec(w);
+  return p ? { code: p[1], field: p[2], detail: p[3] || "" } : { code: w, field: "", detail: "" };
+}
 // The warnings of a calc answer: [{ code, field, detail }] (texts or objects)
 export function calcWarnings(res) {
-  return ((res && res.warnings) || []).map((w) => (typeof w === "string" ? { code: w, field: "", detail: "" } : { code: w.error || w.code || "", field: w.field || "", detail: w.detail ?? "" }));
+  return ((res && res.warnings) || []).map((w) => (typeof w === "string" ? warningParts(w) : { code: w.error || w.code || "", field: w.field || "", detail: w.detail ?? "" }));
 }
 // The discount approval of a calc answer or a revision: { required, pct } (decision 0041 §4.4: held above the
 // threshold, 15 % by default)

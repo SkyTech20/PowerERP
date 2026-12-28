@@ -1,6 +1,6 @@
 # 0010 - Co-products and by-products of a production order
 
-- **Status:** Accepted
+- **Status:** Partly superseded by 0049 (the cost of a report and the variance)
 - **Date:** 2026-11-29
 - **Decided by:** user (implement co-products fully), powererp-developer (production review)
 

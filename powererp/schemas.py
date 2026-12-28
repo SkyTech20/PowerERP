@@ -40,6 +40,7 @@ SUPPLIER = {
     "cDeptSauv": "s",
     "iTypePO": "i",
     "iStatutAch": "i",
+    "iVersion": "i",  # 1 at creation, + 1 on each save (docs/decisions/0047)
 }
 
 # --------------------------------------------------------------------------- choices
@@ -431,6 +432,7 @@ RECIPE_EXTRA = {
     "cSubmittedBy": "s",
     "cApprovedBy": "s",
     "dApprovedAt": "ts",
+    "iVersion": "i",  # stale check: a PUT that sends another iVersion is 409 stale_version
 }
 RECIPE_HISTORY = {"dAt": "ts", "cUser": "s", "cAction": "s", "cFrom": "s", "cTo": "s", "cComment": "s"}
 RECIPE_MATERIAL = {
@@ -537,8 +539,11 @@ PRODUCTION_ORDER_EXTRA = {
     "dActOperationCost": "d",  # the estimated operation cost for the quantity made (no labour reporting yet)
     "dActCost": "d",
     "dActUnitCost": "d",
-    "dVariance": "d",  # actual cost - estimated cost of the whole order x made / quantity (decision 0010)
-    "dReportedCost": "d",  # the cost the reports took so far, before its split between the outputs (0010)
+    # the actual cost no output carries (0049): goods gone when the cost came, materials issued and not needed...
+    "dVariance": "d",
+    "dReportedCost": "d",  # the cost the outputs carry so far, before its split between them (0010, 0049)
+    "dEstVariance": "d",  # actual cost - estimated cost of the whole order x made / quantity (0010), at closing
+    "iVersion": "i",  # stale check: a PUT that sends another iVersion is 409 stale_version
 }
 ORDER_MATERIAL = {  # the materials of the recipe for the quantity of the order, in stock units
     "iSeq": "i",
@@ -604,8 +609,11 @@ ORDER_ISSUE = {  # M3b: a material taken out of the stock for the order (or give
     "dQty": "d",  # in stock units; a return is negative
     "cUOM": "s",
     "dValue": "d",  # the cost of the stock (negative for a return)
+    "iReport": "i",  # the report that backflushed it (0: issued by hand, or before 0049)
 }
-ORDER_OUTPUT = {  # M3b: the product made, put into the stock: the lots made
+# M3b: the product made, put into the stock: the lots made. A report reversed has a second set of rows, with the
+# quantities and values negative; a cost that came after the report is a row with a value and no quantity (0049).
+ORDER_OUTPUT = {
     "iMovement": "i",
     "dDate": "date",
     "cUser": "s",
@@ -619,6 +627,8 @@ ORDER_OUTPUT = {  # M3b: the product made, put into the stock: the lots made
     "dValue": "d",
     "cProduct": "s",  # the product made: the order's, or a co-product / by-product of the recipe
     "cKind": OUTPUT_ROLES,
+    "iReport": "i",  # the number of the report on the order (0: a value adjustment, or a report before 0049)
+    "dQtyReported": "d",  # the main product only: the quantity typed, in the unit of the recipe
 }
 ORDER_COPRODUCT = {  # the co-products and by-products of the recipe for the quantity of the order (0010)
     "cProduct": "s",
@@ -662,6 +672,7 @@ COMPANY_PROFILE = {  # one row (cCode MAIN): the header of the invoices; the GST
     # the tier price list of the customers without one of their own (decision 0041 §3; kind "tier"; empty = none)
     "cDefaultTierList": "s",
 }
+COMPANY_PROFILE_EXTRA = {"iVersion": "i"}  # stale check of the profile (decision 0051); read only in the API
 CUSTOMER_PREFIX, CUSTOMER_DIGITS = "C-", 5  # when not set
 # ---- customers v2 (docs/decisions/0041 section 2.2)
 CUSTOMER_STATUS = ("active", "prospect", "on_hold", "archived")  # lActive is false only when archived

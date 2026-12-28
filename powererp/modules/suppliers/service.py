@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from powererp.core import versioning
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import require
 from powererp.core.values import number, text
@@ -73,13 +74,20 @@ class SupplierService:
             raise AppError("duplicate", "cCode", 409)
         row: Row = {"cCode": code, **{f: "" for f in TEXT_FIELDS}, "iTypePO": 1, "iStatutAch": 1}
         self._apply(row, payload)
+        versioning.bump(row)
         self.repo.insert(row)
         return row
 
-    def update(self, code: str, payload: Row) -> Row:
-        row = self.get(code)
+    def update(self, code: str, payload: Row, if_match: str | None = None) -> Row:
+        """Save a supplier: its row read locked, 409 stale_version when the version sent (iVersion or If-Match) is not
+        the current one (decision 0047)."""
+        row = self.repo.get_for_update(text(code)) if text(code) else None
+        if row is None:
+            raise NotFound()
+        versioning.check(row, versioning.expected(payload, if_match))
         require(payload, "cName")
         self._apply(row, payload)
+        versioning.bump(row)
         self.repo.update(row)
         return row
 

@@ -2,7 +2,7 @@
 
 Staff routes (/api/v1, screen sales.quotes; IK = Idempotency-Key required, V = iVersion / If-Match required):
     GET  /api/v1/quotes                       the list (?status=&customer=&salesperson=&opportunity=&q=&sort=&page=&size=)
-    POST /api/v1/quotes                       a new quote (revision 1 in draft); 409 quota_exhausted on Free
+    POST /api/v1/quotes                       a new quote (revision 1 in draft; IK optional); 409 quota_exhausted on Free
     GET|PUT|DELETE /api/v1/quotes/<id>        the quote; PUT (V) = header + lines of the current draft revision
     POST /api/v1/quotes/calc                  the calculation without saving (lenient: warnings)
     POST /api/v1/quotes/<id>/submit|approve|reject   (IK, V) {revision, reason?}  feature approvals (module.40)
@@ -160,11 +160,15 @@ def register(bp: Blueprint, c: Container) -> QuoteService:
         c.get("outbox_handlers").register(ACCEPTED_EVENT, accepted_handler)
 
     # ------------------------------------------------------------ the quotes
+    @idempotent  # optional here: a retry with the same Idempotency-Key answers the same quote (decision 0042)
+    def create_quote():
+        return versioned(quotes.create(json_payload()), 201)
+
     @bp.route("/api/v1/quotes", methods=["GET", "POST"])
     def quotes_collection():
         if request.method == "GET":
             return jsonify(quotes.page(request.args))
-        return versioned(quotes.create(json_payload()), 201)
+        return create_quote()
 
     @bp.route("/api/v1/quotes/calc", methods=["POST"])
     def quote_calc():

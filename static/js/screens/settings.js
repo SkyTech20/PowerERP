@@ -77,7 +77,7 @@ export function settingsView() {
       decorateScreen(SCREEN);
       $("#companyForm").addEventListener("submit", async (e) => {
         e.preventDefault();
-        const body = {};
+        const body = { iVersion: company.iVersion }; // the version read: 409 stale_version when somebody saved since
         $$("[data-co]").forEach((el) => { body[el.dataset.co] = el.value; });
         try {
           company = await api("admin/company", { method: "PUT", body });

@@ -1,8 +1,9 @@
 /* PowerERP: My plan (decision 0038 §5, GET /api/account/plan): the account's subscriptions, the modules they open
    (in write or read only), the limits used, the purge date; the plans on offer with their prices (the account
    administrator asks for one: the operator activates it), the export of a company's data (Law 25), handing the
-   account over to another administrator (the owner, POST /api/account/owner) and closing the account. Every user
-   reads it; the requests are the account administrator's.
+   account over to another administrator (the owner, POST /api/account/owner) and closing the account (the owner, with
+   the password; cancelled the same way until the purge date, docs/decisions/0051). Every user reads it; the requests
+   are the account administrator's.
    In the online service (SaaS v2, decision 0040) the plan of the company, what it opens and its limits come from ONE
    source, the capabilities of the company (GET /api/account/capabilities, the same body as the menu reads): the 0038
    subscriptions and limits are shown only when the account has some (UI report A-02). */
@@ -12,7 +13,7 @@ import { confirmDialog } from "../dialog.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { icon } from "../icons.js";
 import { MENU } from "../routes.js";
-import { allowedCompanies, currentCompany, isAdmin, navGuard, onLeave, user } from "../state.js";
+import { accountStatus, allowedCompanies, currentCompany, isAdmin, navGuard, onLeave, user } from "../state.js";
 import { pageHead } from "../views.js";
 import { bindTrial, isOwner, trialCards } from "./plan-trial.js";
 
@@ -192,11 +193,23 @@ function ownerCard(trial, candidates) {
     : `<p class="help">${esc(t("plan.owner.none"))}</p>`}</div></div>`;
 }
 
-function closeCard() {
-  if (!isAdmin()) return "";
-  return `<div class="card"><div class="card-head"><h2>${esc(t("plan.close"))}</h2></div><div class="card-body">
-    <p class="help">${esc(t("plan.closeHelp"))}</p>
-    <button type="button" class="btn danger" id="closeBtn">${icon("trash", 16)} ${esc(t("plan.closeButton"))}</button></div></div>`;
+// Closing the account is its owner's (`trial`: GET /api/account/trial, {} on a single-client server: no card); while it
+// is closing, the owner keeps it from the same place
+export function closeCard(trial, status, purgeAfter) {
+  if (!isAdmin() || !(trial && trial.owner)) return "";
+  const mine = isOwner(trial), name = trial.owner.name || "";
+  const card = (title, body) => `<div class="card" id="closeCard"><div class="card-head"><h2>${esc(t(title))}</h2></div><div class="card-body">${body}</div></div>`;
+  if (status === "closing") {
+    return card("plan.closing.title", mine
+      ? `<p class="help">${esc(t("plan.closing.keepHelp", { d: fmtDay(purgeAfter) }))}</p>
+        <button type="button" class="btn primary" id="keepBtn">${icon("check", 16)} ${esc(t("plan.closing.keep"))}</button>`
+      : `<p class="help">${esc(t("plan.closing.keepOwner", { name }))}</p>`);
+  }
+  if (!mine) return card("plan.close", `<p class="help">${esc(t("plan.closing.ownerOnly", { name }))}</p>`);
+  return card("plan.close", `<p class="help">${esc(t("plan.closing.help"))}</p>
+    <form id="closeForm" novalidate><div class="form-grid"><div class="field span-2"><label for="closePassword">${esc(t("plan.closing.password"))}</label>
+      <input type="password" id="closePassword" data-help-f="password" autocomplete="current-password"></div></div>
+    <button type="submit" class="btn danger" id="closeBtn">${icon("trash", 16)} ${esc(t("plan.closeButton"))}</button></form>`);
 }
 
 export function planView(mod) {
@@ -225,7 +238,7 @@ export function planView(mod) {
       const owned = subscribedCodes(subs);
       const lockedNote = mod && !(data.modules || []).includes(mod)
         ? `<div class="alert warn">${esc(t("plan.moduleLocked", { m: moduleName(mod) }))}</div>` : "";
-      const purge = data.purgeAfter ? `<div class="alert error">${esc(t("plan.purgeAfter", { d: fmtDay(data.purgeAfter) }))}</div>` : "";
+      const purge = data.purgeAfter ? `<div class="alert error">${esc(t(accountStatus() === "closing" ? "plan.closing.on" : "plan.purgeAfter", { d: fmtDay(data.purgeAfter) }))}</div>` : "";
       // SaaS v2: the capabilities say what the plan opens; the 0038 subscriptions only when the account has some, and
       // no "plans on offer" card without any (its "choose one below" would lead nowhere)
       const v2 = !!caps;
@@ -233,7 +246,7 @@ export function planView(mod) {
       $("#view").innerHTML = pageHead(t("plan.title"), (user.account && user.account.name) || t("plan.subtitle"), helpButtonOf(SCREEN))
         + (v2 ? upgradeNote(caps, mod) + purge : lockedNote + purge) + trialCards(trial, fmtDay)
         + (v2 ? (subs.length ? subscriptionsCard(subs) : "") + capsCard(caps) : subscriptionsCard(subs) + accessCard(data))
-        + offers + exportCard(exportsList) + ownerCard(trial, candidates) + closeCard();
+        + offers + exportCard(exportsList) + ownerCard(trial, candidates) + closeCard(trial, accountStatus(), data.purgeAfter);
       decorateScreen(SCREEN);
       if (exportsList.some(exportPending) && !poll) {
         poll = setTimeout(async () => {
@@ -290,24 +303,42 @@ export function planView(mod) {
         busy = false;
         if (live()) owner.disabled = false;
       });
-      const close = $("#closeBtn");
-      if (close) close.addEventListener("click", async () => {
+      const keep = $("#keepBtn");
+      if (keep) keep.addEventListener("click", async () => {
         if (busy) return;
+        busy = true; keep.disabled = true;
+        try {
+          await api("v1/account/close/cancel", { method: "POST", body: {} });
+          toast(t("plan.closing.kept"), "success", 6000);
+          busy = false;
+          applyContext(await api("auth/me")); // the account works again: the menu and this screen read it
+          return;
+        } catch (err) { toast(errorText(err), "error"); }
+        busy = false;
+        if (live()) keep.disabled = false;
+      });
+      const closeForm = $("#closeForm"), close = $("#closeBtn");
+      if (closeForm) closeForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const password = $("#closePassword").value;
+        if (!password) { toast(t("plan.closing.passwordNeeded"), "error"); $("#closePassword").focus(); return; }
         const name = (user.account && user.account.name) || "";
         const confirmText = await confirmDialog({
-          title: t("plan.close"), text: t("plan.closeSure"), ok: t("plan.closeButton"), danger: true,
+          title: t("plan.close"), text: t("plan.closing.sure"), ok: t("plan.closeButton"), danger: true,
           field: { label: t("plan.closeConfirm", { name }), check: (v) => (!v ? t("err.required") : name && !sameName(v, name) ? t("plan.closeMismatch") : "") },
         });
         if (!confirmText || !live()) return;
         busy = true; close.disabled = true;
         try {
-          await api("account/close", { method: "POST", body: { confirm: confirmText } });
-          toast(t("plan.closed"), "success", 9000);
+          const r = await api("account/close", { method: "POST", body: { confirm: confirmText, password } });
+          toast(t("plan.closing.done", { d: fmtDay(r.purgeOn) }), "success", 9000);
           busy = false;
           applyContext(await api("auth/me")); // the account is closing now: read only, the banner says so
           return;
         } catch (err) {
-          toast(err.field === "confirm" ? t("plan.closeMismatch") : errorText(err), "error");
+          toast(err.field === "confirm" ? t("plan.closeMismatch") : err.code === "bad_password" ? t("plan.closing.badPassword") : errorText(err), "error");
+          if (live() && err.field === "password") { $("#closePassword").value = ""; $("#closePassword").focus(); }
         }
         busy = false;
         if (live()) close.disabled = false;

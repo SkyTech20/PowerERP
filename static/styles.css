@@ -661,7 +661,7 @@ input[type=radio] { border-radius: 50%; }
 :is(input[type=checkbox], input[type=radio]):not(:disabled):hover { box-shadow: 0 0 0 4px var(--focus-ring); }
 :is(input[type=checkbox], input[type=radio]):not(:disabled):active { transform: scale(.88); }
 .check:has(> input:not(:disabled)) { cursor: pointer; }
-.field.invalid input, .field.invalid select { border-color: var(--danger); }
+.field.invalid input, .field.invalid select, .field.invalid textarea { border-color: var(--danger); }
 .check { display: flex; align-items: center; gap: 8px; padding-top: 20px; font-size: 13px; }
 .check input { width: 16px; height: 16px; }
 /* the 20 px above a checkbox levels it with the inputs of its row; alone on its row (span-4), in a group (fieldset)
@@ -777,6 +777,10 @@ table.grid.lines .sub-row select[data-lookup] { min-width: 0; }
 /* the line under it runs out with its time (core.js toast gives --toast-ms) */
 .toast::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: currentColor; opacity: .45; transform-origin: left; animation: run-out var(--toast-ms, 3200ms) linear forwards; }
 .toast.error { background: var(--danger-strong); color: var(--on-strong); }
+/* an error waits to be read: a button closes it (its cross is drawn here) */
+.toast-close { flex: none; width: 24px; height: 24px; margin: -4px -6px -4px auto; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
+.toast-close::before { content: "\00d7" / ""; }
+.toast-close:hover, .toast-close:focus-visible { background: color-mix(in srgb, currentColor 22%, transparent); }
 .toast.success { background: var(--success-strong); color: var(--on-strong); }
 @keyframes toast-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 
@@ -1539,6 +1543,16 @@ table.pf-prices tr.pf-inactive td { opacity: .6; }
 .modal.pf-modal { width: min(480px, calc(100vw - 32px)); }
 /* The app's confirmation dialog (static/js/dialog.js) and the policy gate's button bar, inside the box's edges */
 .modal.app-dialog { width: min(480px, calc(100vw - 32px)); }
+/* mine and theirs, when somebody else saved the record first */
+.modal.app-dialog:has(.stale-diff) { width: min(680px, calc(100vw - 32px)); }
+.app-dialog table.stale-diff { table-layout: fixed; min-width: 0; }
+.app-dialog table.stale-diff :is(th, td) { white-space: normal; overflow-wrap: anywhere; vertical-align: top; padding: 8px 10px; }
+table.stale-diff tbody th { background: none; color: var(--text); font-size: 13px; font-weight: 600; text-align: left; text-transform: none; letter-spacing: 0; }
+/* the sign-in over the screen when the session ended: above every other box */
+.signin-again > .modal-shade { z-index: 70; }
+.signin-again > .modal { z-index: 71; }
+.signin-again .field { margin-top: 12px; }
+.signin-again .login-error { margin-top: 12px; }
 .pg-bar { position: sticky; bottom: 0; background: var(--surface); border-radius: 0 0 var(--radius-card) var(--radius-card); }
 .login-forgot { margin: 0; text-align: right; font-size: 13px; }
 .pf-tabs { padding: 0 18px; margin-bottom: 0; }

@@ -17,6 +17,7 @@ export function moveKind(m) {
   const doc = m.cDocType;
   if (m.cType === "TRF") return m.dQtyIn ? t("stc.k.trfIn", { w: m.cFrom }) : t("stc.k.trfOut", { w: m.cTo });
   if (doc === "REC" && m.cType === "IN") return t("stc.k.reception");
+  if (doc === "PROD" && m.cType === "ADJ" && num(m.dQtyOut) > 0) return t("stc.k.reversed"); // the goods of a report undone
   if (doc === "PROD") return t(m.cType === "IN" ? "stc.k.made" : m.cType === "ADJ" ? "stc.k.returned" : "stc.k.used");
   if (doc === "SO") return t(m.cType === "ADJ" ? "stc.k.credit" : "stc.k.invoice");
   if (doc === "CNT" || m.cType === "CNT") return t("stc.k.count");

@@ -56,6 +56,8 @@ services:
       # ERP_MAIL_FILE_DIR instead of sending them; empty (production) everywhere else
       ERP_ENV: ${ERP_ENV:-}
       ERP_MAIL_FILE_DIR: ${ERP_MAIL_FILE_DIR:-}
+      # 1: a company's own mail server may be inside this server's network (README; never on the online service)
+      ERP_MAIL_ALLOW_PRIVATE: ${ERP_MAIL_ALLOW_PRIVATE:-0}
       ERP_SECRET_KEY: ${ERP_SECRET_KEY:-}
       ERP_TRUSTED_PROXIES: ${ERP_TRUSTED_PROXIES:-1}  # nginx before the ERP; 0 without a proxy
       ERP_LOGIN_IP_ATTEMPTS: ${ERP_LOGIN_IP_ATTEMPTS:-20}  # failed logins from one address before 429 (0: off)

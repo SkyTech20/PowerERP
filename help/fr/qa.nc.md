@@ -17,7 +17,8 @@ Filtres : Statut, Constatée à, Gravité et Produit. **Nouveau** enregistre une
    - **Utiliser tel quel :** le lot est libéré à nouveau (seulement si cette non-conformité l'avait mis en attente ; un lot retenu par autre chose garde son statut).
    - **Rebut** et **Retour au fournisseur :** le lot est rejeté : il ne sort jamais. Sortez-le du stock dans Inventaire > Mouvements de stock (rebut) ou retournez-le au fournisseur.
    - **Retouche :** le lot reste en attente jusqu'à ce qu'il soit retouché puis libéré dans Statut des lots.
-3. Une non-conformité fermée se lit seulement. **Rouvrir** (avec le motif) la rouvre ; le lot garde son statut.
+3. **Plusieurs non-conformités sur le même lot :** le lot reste en attente jusqu'à la fermeture de la dernière qui demande de le retenir (l'historique dit *Lot gardé en attente pour une autre non-conformité*), et la décision la plus stricte l'emporte : un lot rejeté par l'une n'est pas libéré en fermant une autre, et un lot à retoucher reste en attente jusqu'à ce que quelqu'un le libère dans Statut des lots (même si cette non-conformité n'avait pas demandé de le retenir).
+4. Une non-conformité fermée se lit seulement. **Rouvrir** (avec le motif) la rouvre ; le lot garde son statut.
 
 Une non-conformité n'est jamais effacée une fois son lot retenu : seule une non-conformité ouverte qui ne retient aucun lot peut être supprimée (une erreur).
 

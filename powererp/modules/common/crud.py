@@ -17,8 +17,9 @@ from typing import Any
 
 from flask import Blueprint, jsonify, request
 
+from powererp.core import versioning
 from powererp.core.errors import AppError, NotFound
-from powererp.core.http import json_payload
+from powererp.core.http import if_match, json_payload
 from powererp.core.pagination import paginate_request
 from powererp.core.values import text
 from powererp.store import Store
@@ -133,7 +134,11 @@ def register_crud_routes(bp: Blueprint, url: str, name: str, service: CrudServic
         if request.method == "DELETE":
             service.delete(parts)
             return jsonify({"ok": True})
-        return jsonify(service.view(service.update(parts, json_payload())))
+        payload = json_payload()
+        version = versioning.expected(payload, if_match())
+        if version is not None:  # If-Match or iVersion: checked by the services of versioned records
+            payload = {**payload, versioning.FIELD: version}
+        return jsonify(service.view(service.update(parts, payload)))
 
     for view in (collection, item):  # read by the API documentation (powererp/apidocs: the record's fields)
         setattr(view, "crud_service", service)  # noqa: B010 (an attribute of a function)

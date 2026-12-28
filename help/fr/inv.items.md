@@ -92,7 +92,7 @@ Lien vers la fiche de données de sécurité (FDS / SIMDUT). À titre d'informat
 
 ### Unité de stock {#inv.items.cStockUOM}
 
-L'unité dans laquelle le stock est compté (UN, KG, L...). Obligatoire. Tout solde, coût et mouvement est dans cette unité.
+L'unité dans laquelle le stock est compté (UN, KG, L...). Obligatoire. Tout solde, coût et mouvement est dans cette unité. Elle ne peut plus changer une fois que le produit a eu un mouvement de stock : les quantités et les coûts passés voudraient dire autre chose. Créez plutôt un autre produit, ou ajoutez une conversion.
 
 ### Unité d'achat {#inv.items.cPurchaseUOM}
 
@@ -152,15 +152,15 @@ Texte libre, par exemple la taille de l'emballage.
 
 ### Méthode de coût {#inv.items.cCostMethod}
 
-*Coût moyen* : le stock est évalué au coût moyen des entrées. *Standard* : le coût standard est utilisé quand il existe, sinon le coût moyen.
+*Coût moyen* : le stock est évalué au coût moyen des entrées. *Standard* : le coût standard est utilisé quand il existe, sinon le coût moyen. Changer la méthode avec du stock en main change la valeur de ce stock ; la différence est listée dans les [Écarts de valeur du stock](#ap.ppv.kind).
 
 ### Coût standard {#inv.items.dStdCost}
 
-Coût fixé par l'entreprise. Utilisé par la méthode *Standard* et par le calcul du coût des recettes.
+Coût fixé par l'entreprise. Utilisé par la méthode *Standard* et par le calcul du coût des recettes. Jamais négatif. Avec *Standard*, la marchandise reçue à un autre prix entre en stock au coût standard, et la différence est listée dans les [Écarts de valeur du stock](#ap.ppv.kind) ; un changement du coût standard avec du stock en main aussi.
 
 ### Coût moyen {#inv.items.dAvgCost}
 
-Calculé par le système à partir des entrées de stock. Lecture seule.
+Calculé par le système à partir des entrées de stock. Lecture seule. Affiché avec 4 décimales, gardé avec 10, pour que la valeur des grandes quantités à petit prix soit juste au cent près.
 
 ### Dernier coût {#inv.items.dLastCost}
 
@@ -262,11 +262,11 @@ Durée de conservation habituelle, en jours. Une réception mise en stock donne 
 
 ### Numéros de lot {#inv.items.lLotControl}
 
-Chaque entrée et chaque sortie demande un numéro de lot. Le solde est tenu par lot. Sur une note de crédit, la marchandise revient dans le même lot. Un emplacement contient un seul lot du produit à la fois.
+Chaque entrée et chaque sortie demande un numéro de lot. Le solde est tenu par lot. Sur une note de crédit, la marchandise revient dans le même lot. Un emplacement contient un seul lot du produit à la fois. On ne peut pas le cocher tant que du stock sans numéro de lot est en main : ramenez d'abord ce stock à zéro, puis entrez-le de nouveau avec son lot.
 
 ### Numéros de série {#inv.items.lSerialControl}
 
-Chaque unité demande un numéro de série. Le produit se déplace une unité à la fois (par exemple le portable LAP-14I7).
+Chaque unité demande un numéro de série. Le produit se déplace une unité à la fois (par exemple le portable LAP-14I7). On ne peut pas le cocher tant que du stock sans numéro de série est en main.
 
 ### Date d'expiration {#inv.items.lExpiryControl}
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..model import Area, Op, P, obj
+from ..model import IF_MATCH, VERSION_ERRORS, Area, Op, P, obj
 
 COMPANY = {
     "id": 31,
@@ -17,6 +17,7 @@ COMPANY = {
     "currency": "CAD",
     "timezone": None,
     "active": True,
+    "iVersion": 3,
 }
 BRANCH = {
     "id": 45,
@@ -35,6 +36,7 @@ BRANCH = {
     "timezone": None,
     "isMain": False,
     "active": True,
+    "iVersion": 3,
 }
 MAIL = {
     "useOwn": True,
@@ -50,7 +52,14 @@ MAIL = {
     "imapUsername": "",
     "hasSmtpPassword": True,
     "hasImapPassword": False,
+    "iVersion": 3,
 }
+NOT_TYPED = ("id", "iVersion")
+VERSION = "integer: the version read (or `If-Match`); a change only"
+VERSIONED = (
+    " Send the `iVersion` read (or `If-Match`): 409 `stale_version` when another change came first; without it the "
+    "save is accepted as is (decision 0051)."
+)
 
 COMPANY_BODY = obj(
     {
@@ -66,6 +75,7 @@ COMPANY_BODY = obj(
         "currency": "string: CAD",
         "timezone": "string: a time zone of Canada (America/Toronto...); null or empty = ERP_TIMEZONE",
         "active": "boolean",
+        "iVersion": VERSION,
     },
     ("code", "name"),
 )
@@ -104,6 +114,7 @@ BRANCH_BODY = obj(
         "timezone": "string: a time zone of Canada; null or empty = the company's",
         "isMain": "boolean: the company's main branch (one per company; making another one main moves the flag)",
         "active": "boolean",
+        "iVersion": VERSION,
     },
     ("code", "name"),
 )
@@ -136,6 +147,7 @@ MAIL_BODY = obj(
         "imapSecurity": "string: starttls or ssl",
         "imapUsername": "string",
         "imapPassword": 'string: not sent = kept, "" = cleared',
+        "iVersion": VERSION,
     }
 )
 
@@ -165,7 +177,7 @@ def areas() -> list[Area]:
                     "(detail `{limit, used}`; nothing is created).",
                     status=201,
                     body=COMPANY_BODY,
-                    request={k: v for k, v in COMPANY.items() if k != "id"},
+                    request={k: v for k, v in COMPANY.items() if k not in NOT_TYPED},
                     response=COMPANY,
                     errors=COMPANY_ERRORS,
                 ),
@@ -176,11 +188,12 @@ def areas() -> list[Area]:
                     "A field not sent keeps its value. Reactivating counts as creating (`max_companies`, and the seats "
                     "of the users of every company: 409 `limit_reached`/`seats`). The last "
                     "active company of the account cannot be deactivated (409 `in_use`/`active`, detail "
-                    "`last_company`).",
+                    "`last_company`)." + VERSIONED,
+                    params=(IF_MATCH,),
                     body=COMPANY_BODY,
                     request={k: v for k, v in COMPANY.items() if k != "id"},
                     response=COMPANY,
-                    errors=(*COMPANY_ERRORS, "409 in_use/active"),
+                    errors=(*COMPANY_ERRORS, "409 in_use/active", *VERSION_ERRORS),
                 ),
                 Op(
                     "GET /api/branches",
@@ -204,7 +217,7 @@ def areas() -> list[Area]:
                     '`{"error": "limit_reached", "field": "max_branches", "detail": {"limit": 1, "used": 1}}`.',
                     status=201,
                     body=BRANCH_BODY,
-                    request={k: v for k, v in BRANCH.items() if k != "id"},
+                    request={k: v for k, v in BRANCH.items() if k not in NOT_TYPED},
                     response=BRANCH,
                     errors=(*BRANCH_ERRORS, "422 unknown_ref/companyId", "422 invalid_value/companyId"),
                 ),
@@ -213,11 +226,12 @@ def areas() -> list[Area]:
                     "PUT /api/branches/<int:branch_id>",
                     "Change a branch",
                     "A field not sent keeps its value. The main branch stays active and main (make another branch "
-                    "main instead: 409 `main_branch`); reactivating counts as creating (`max_branches`).",
+                    "main instead: 409 `main_branch`); reactivating counts as creating (`max_branches`)." + VERSIONED,
+                    params=(IF_MATCH,),
                     body=BRANCH_BODY,
                     request={k: v for k, v in BRANCH.items() if k != "id"},
                     response=BRANCH,
-                    errors=(*BRANCH_ERRORS, "409 main_branch/isMain", "422 invalid_value/companyId"),
+                    errors=(*BRANCH_ERRORS, "409 main_branch/isMain", "422 invalid_value/companyId", *VERSION_ERRORS),
                 ),
                 Op(
                     "DELETE /api/branches/<int:branch_id>",
@@ -238,7 +252,10 @@ def areas() -> list[Area]:
                     "PUT /api/companies/<int:company_id>/mail",
                     "Change the mail settings",
                     'A field not sent keeps its value; a password not sent is kept, `""` clears it. Passwords are '
-                    "kept encrypted with `ERP_SECRETS_KEY` (503 `secrets_unavailable` without it, `field`: the password).",
+                    "kept encrypted with `ERP_SECRETS_KEY` (503 `secrets_unavailable` without it, `field`: the password). "
+                    "The SMTP server must have a public address and a mail port, 25, 465, 587 or 2525 (422 "
+                    "`mail_server_refused`; decision 0051)." + VERSIONED + " Settings never saved are version 0.",
+                    params=(IF_MATCH,),
                     body=MAIL_BODY,
                     request={**{k: v for k, v in MAIL.items() if not k.startswith("has")}, "smtpPassword": "secret"},
                     response=MAIL,
@@ -250,20 +267,30 @@ def areas() -> list[Area]:
                         "422 invalid_choice/imapSecurity",
                         "422 invalid_value/fromAddress",
                         "422 invalid_value/smtpHost",
+                        "422 mail_server_refused/smtpHost",
+                        "422 mail_server_refused/smtpPort",
                         "503 secrets_unavailable/smtpPassword",
                         "503 secrets_unavailable/imapPassword",
+                        *VERSION_ERRORS,
                     ),
                 ),
                 Op(
                     "POST /api/companies/<int:company_id>/mail/test",
                     "Send a test e-mail",
-                    "Sends a test message with the company's own server. 400 `mail_failed` with the server's answer "
-                    "in `detail` (never a password); 503 `mail_not_configured` when the company has no server of "
+                    "Sends a test message with the company's own server. 400 `mail_failed` when it "
+                    "fails (its answer is in the server's log only); 503 `mail_not_configured` when the company has no server of "
                     "its own.",
                     body=obj({"to": "string: an e-mail address"}, ("to",)),
                     request={"to": "marie@example.com"},
                     response={"ok": True},
-                    errors=("422 required/to", "422 invalid_value/to", "400 mail_failed", "503 mail_not_configured"),
+                    errors=(
+                        "422 required/to",
+                        "422 invalid_value/to",
+                        "422 mail_server_refused/smtpHost",
+                        "422 mail_server_refused/smtpPort",
+                        "400 mail_failed",
+                        "503 mail_not_configured",
+                    ),
                 ),
             ],
         )

@@ -139,7 +139,8 @@ def test_a_reception_in_the_company_currency_needs_no_rate(client, admin):
     company = admin.get("/api/company").get_json()
     saved = admin.put("/api/admin/company", json={**company, "cCurrency": "usd"})
     assert saved.status_code == 200 and saved.get_json()["cCurrency"] == "USD"
-    assert admin.put("/api/admin/company", json={**company, "cCurrency": "DOLLAR"}).get_json()["field"] == "cCurrency"
+    again = {**saved.get_json(), "cCurrency": "DOLLAR"}
+    assert admin.put("/api/admin/company", json=again).get_json()["field"] == "cCurrency"
     _rec(client, Devise="USD")
     assert client.post("/api/receptions/990201/check").get_json()["ok"] is True
     _rec(client, no="990202", Devise="CAD")  # now CAD is the foreign currency

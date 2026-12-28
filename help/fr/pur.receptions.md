@@ -1,6 +1,6 @@
 # Réceptions {#pur.receptions}
 
-Les marchandises reçues sur un bon de commande. Ce qui est reçu fait baisser la quantité *en commande* des produits. **Mettre en stock** fait ensuite entrer les marchandises en stock, avec leur lot, le lot du fournisseur, la date d'expiration et l'emplacement : c'est ce qui permet de remonter d'un lot à son fournisseur (une étape en arrière de la traçabilité des aliments, RSAC).
+Les marchandises reçues sur un bon de commande. **Mettre en stock** fait entrer les marchandises en stock et baisser la quantité *en commande* des produits, avec leur lot, le lot du fournisseur, la date d'expiration et l'emplacement : c'est ce qui permet de remonter d'un lot à son fournisseur (une étape en arrière de la traçabilité des aliments, RSAC).
 
 **Où :** **Achats > Réceptions**.
 
@@ -13,6 +13,8 @@ Colonnes : No de réception, Date de réception, No de BC, Code fournisseur, Nom
 1. **Nouveau**, choisissez le BC : le fournisseur et les lignes sont remplis. Changez les quantités reçues, saisissez le lot du fournisseur de chaque ligne, **Enregistrer**.
 2. **Vérifier** : montre où ira chaque ligne (emplacement, lot, expiration) et ce qu'il faut corriger d'abord. Rien n'est changé.
 3. **Mettre en stock** : les marchandises entrent en stock. La réception affiche *En stock* et ne peut plus être modifiée ni supprimée.
+
+Une réception nommée par une facture comptabilisée ou payée ne peut pas être supprimée, changée de bon de commande, ni réduite sous la quantité facturée.
 
 Une erreur trouvée plus tard se corrige par un mouvement dans **Inventaire > Mouvements de stock** (un ajustement ou un transfert).
 
@@ -28,7 +30,7 @@ Jour où les marchandises sont arrivées. Obligatoire. Aujourd'hui par défaut.
 
 ### No de BC {#pur.receptions.NoBonCommande}
 
-Le bon de commande reçu : il doit exister, et le fournisseur de la réception doit être celui de la commande (avec un fournisseur choisi, seuls ses bons de commande sont proposés). Obligatoire. Le choisir remplit le fournisseur (s'il est vide) et, quand la réception n'a pas encore de lignes, une ligne par ligne de la commande, avec la quantité reçue égale à la quantité commandée.
+Le bon de commande reçu : il doit exister, et le fournisseur de la réception doit être celui de la commande (avec un fournisseur choisi, seuls ses bons de commande sont proposés). Obligatoire. Le choisir remplit le fournisseur (s'il est vide), la devise de la commande et, quand la réception n'a pas encore de lignes, une ligne par ligne de la commande, avec la quantité reçue égale à la quantité commandée.
 
 ### Statut {#pur.receptions.Statut}
 
@@ -52,7 +54,7 @@ Qui a reçu les marchandises. Texte libre.
 
 ### Devise {#pur.receptions.Devise}
 
-*CAD*, *USD* ou *EUR* : la devise des montants. Une réception dans une autre devise que celle de l'entreprise (**Administration > Paramètres du système**, Devise) a besoin de son taux de change pour entrer en stock.
+*CAD*, *USD* ou *EUR* : la devise des montants, remplie à partir du bon de commande. **Vérifier** avertit quand ce n'est pas celle de la commande. Une réception dans une autre devise que celle de l'entreprise (**Administration > Paramètres du système**, Devise) a besoin de son taux de change pour entrer en stock.
 
 ### Taux de change {#pur.receptions.dTauxChange}
 
@@ -60,7 +62,7 @@ La devise de l'entreprise pour 1 unité de la devise de la réception, par exemp
 
 ### Non facturé {#pur.receptions.lUnbilled}
 
-Coché : la réception attend encore une facture fournisseur (coché sur une nouvelle réception). Lecture seule : les factures fournisseur le gèrent. Il est décoché quand les factures facturent tout ce qu'elle a reçu (pour chaque article, la quantité des lignes de facture avec son numéro de réception atteint la quantité reçue), ou quand une facture sur son bon de commande n'a pas de numéros de réception. Supprimer une facture, baisser ses quantités, ou corriger les quantités reçues le coche à nouveau (et les corriger à ce qui est facturé le décoche). Enregistrer la réception (Enregistrer, Vérifier, Mettre en stock) ne le change jamais de lui-même.
+Coché : la réception attend encore une facture fournisseur (coché sur une nouvelle réception). Lecture seule : les factures fournisseur le gèrent. Il est décoché quand les factures facturent tout ce qu'elle a reçu (pour chaque article, la quantité des lignes de facture avec son numéro de réception, et des lignes sans numéro de réception des factures de son bon de commande, atteint la quantité reçue). Supprimer une facture, baisser ses quantités, ou corriger les quantités reçues le coche à nouveau (et les corriger à ce qui est facturé le décoche). Enregistrer la réception (Enregistrer, Vérifier, Mettre en stock) ne le change jamais de lui-même.
 
 ### Commentaires {#pur.receptions.Commentaires}
 
@@ -96,11 +98,11 @@ Quantité sur le bon de commande. Pour comparer.
 
 ### Qté reçue {#pur.receptions.lines.QuantiteRecue}
 
-Quantité vraiment reçue, en unités de stock. Elle est retirée de la quantité en commande, et c'est la quantité qui entre en stock. 0 = rien de reçu sur cette ligne.
+Quantité vraiment reçue, en unités de stock. C'est la quantité qui entre en stock ; elle est alors retirée de la quantité en commande. 0 = rien de reçu sur cette ligne.
 
 ### Coût unitaire {#pur.receptions.lines.PrixUnitaire}
 
-Prix d'une unité, dans la devise de la réception. C'est le coût du stock reçu ; il met à jour le coût moyen et le dernier coût du produit ; dans une autre devise que celle de l'entreprise, il est converti avec le taux de change.
+Prix d'une unité, dans la devise de la réception. C'est le coût du stock reçu ; il met à jour le coût moyen et le dernier coût du produit ; dans une autre devise que celle de l'entreprise, il est converti avec le taux de change. Il ne peut pas être négatif ; un prix vide ou à 0 donne un avertissement à **Vérifier**.
 
 ### Lot fournisseur {#pur.receptions.lines.cSupplierLot}
 
@@ -112,7 +114,7 @@ Notre numéro de lot en stock. Laissez-le vide : pour un produit suivi par lot, 
 
 ### Expiration {#pur.receptions.lines.dExpiry}
 
-Date d'expiration des marchandises. Laissez-la vide : pour un produit avec date d'expiration, l'ERP prend la date de réception + la durée de conservation du produit (**Inventaire > Produits**, onglet Inventaire). Obligatoire quand le produit a une date d'expiration et pas de durée de conservation.
+Date d'expiration des marchandises. Laissez-la vide : pour un produit avec date d'expiration, l'ERP prend la date de réception + la durée de conservation du produit (**Inventaire > Produits**, onglet Inventaire). Obligatoire quand le produit a une date d'expiration et pas de durée de conservation. Un lot a une seule date : quand il est déjà en stock avec une autre, la plus proche des deux est gardée et un avertissement le dit.
 
 ### Emplacement {#pur.receptions.lines.cLocation}
 
@@ -162,7 +164,7 @@ Enregistre la réception. Rien n'entre encore en stock.
 
 ### Vérifier {#pur.receptions.check}
 
-Enregistre, puis montre *Ce qui entre en stock* : pour chaque ligne la quantité, l'emplacement, le lot, le lot fournisseur, l'expiration et le numéro de série qui seront utilisés, ou pourquoi la ligne est ignorée (sans article, produit non stocké, rien de reçu). Au-dessus, *Prête* ou *À corriger avant la mise en stock* avec les problèmes : par exemple un article qui n'est pas dans les produits, un numéro de série manquant, un emplacement bloqué, un emplacement qui contient déjà un autre lot. Rien n'est changé.
+Enregistre, puis montre *Ce qui entre en stock* : pour chaque ligne la quantité, l'emplacement, le lot, le lot fournisseur, l'expiration et le numéro de série qui seront utilisés, ou pourquoi la ligne est ignorée (sans article, produit non stocké, rien de reçu). Au-dessus, *Prête* ou *À corriger avant la mise en stock* avec les problèmes : par exemple un article qui n'est pas dans les produits, un numéro de série manquant, un emplacement bloqué, un emplacement qui contient déjà un autre lot. Avertissements (elle peut quand même être mise en stock) : un produit qui n'est pas sur le bon de commande, une quantité au-delà de ce que la commande attend encore, aucun prix ou un prix de 0, une autre devise que celle de la commande, la conversion d'une autre devise, un lot déjà en stock avec une autre date d'expiration. Rien n'est changé.
 
 ### Mettre en stock {#pur.receptions.post}
 
@@ -170,4 +172,4 @@ Demande une confirmation, vérifie de nouveau et met toutes les lignes en stock 
 
 ### Supprimer {#pur.receptions.delete}
 
-Seulement une réception qui n'est pas encore en stock.
+Seulement une réception qui n'est pas encore en stock et qu'aucune facture *Comptabilisée* ou *Payée* ne nomme.

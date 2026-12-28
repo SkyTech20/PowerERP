@@ -1,12 +1,13 @@
 /* PowerERP: Login screen, language, entering the app. */
-import { $, I18N, api, lang, setApiContext, setLangValue, setUnauthorizedHandler, t } from "./core.js";
+import { $, I18N, api, apiContext, lang, newSession, setApiContext, setLangValue, setUnauthorizedHandler, t, toast } from "./core.js";
 import { applyStaticI18n, closeNav, renderSidebar, resetNavGroups } from "./menu.js";
 import { closeHelpPanel } from "./helpui.js";
 import { busy } from "./motion.js";
 import { forgetApiDocs } from "./screens/apidocs.js";
 import { currentLoginKind, showSignupLink } from "./signup-link.js";
+import { signInAgain, signInError } from "./relogin.js";
 import { route } from "./router.js";
-import { clearLookups, mayLeave, nextNav, setUser, setView, user, view } from "./state.js";
+import { clearLookups, letLeave, mayLeave, nextNav, setUser, setView, user, view } from "./state.js";
 import { clearListState, setPageIcon } from "./views.js";
 
 // ------------------------------------------------------------------ Login
@@ -29,8 +30,12 @@ export function showUser() {
   $("#userLink").title = t("acc.title");
 }
 
-// Also what a 401 does: nothing of the previous session stays on the page or in memory for the next user
-export function showLogin() {
+let again = null; // the sign-in box shown over the screen (sessionEnded): { close() }
+// Nothing of the previous session stays on the page or in memory for the next user. why: the error that brought the
+// user here, if any (at start-up: the server cannot be reached)
+export function showLogin(why) {
+  if (again) again.close();
+  again = null;
   nextNav(); // the screen shown is left: its pending answers are dropped, its timers and observers stopped
   setUser(null);
   setView(null);
@@ -45,13 +50,16 @@ export function showLogin() {
   forgetApiDocs(); // the API documentation read by the administrator who leaves
   document.body.classList.add("logged-out");
   $("#login").hidden = false;
-  $("#loginError").hidden = true;
+  const unreachable = !!why && why.code === "network";
+  if (unreachable) $("#loginError").textContent = t("err.network");
+  $("#loginError").hidden = !unreachable;
   $("#loginPass").value = "";
   setTimeout(() => $("#loginUser").focus(), 0);
 }
 
 export let langPicked = false; // language chosen on the login screen: saved to the user instead of the stored one
 export function enterApp(u) {
+  newSession();
   setUser(u);
   if (langPicked) api("auth/lang", { method: "POST", body: { lang } }).catch(() => {});
   else if (u.lang && I18N[u.lang]) setLang(u.lang);
@@ -76,8 +84,7 @@ $("#loginForm").addEventListener("submit", async (e) => {
   try {
     enterApp(await api("auth/login", { method: "POST", body: { username, password }, noAuthRedirect: true }));
   } catch (ex) {
-    const known = { bad_login: byEmail ? "auth.badEmail" : "auth.bad", too_many_attempts: "auth.throttled" };
-    err.textContent = ex.code === "locked" ? t("auth.locked", { n: ex.detail || "15" }) : t(known[ex.code] || "err.generic");
+    err.textContent = signInError(ex, byEmail);
     err.hidden = false;
     $("#loginPass").select();
   } finally {
@@ -96,5 +103,34 @@ $("#logoutBtn").addEventListener("click", async () => {
 
 export function setLangPicked(v) { langPicked = v; }
 
-setUnauthorizedHandler(showLogin);
+// ------------------------------------------------------------------ The session ended while the user was working
+// (a 401, decision 0052): the screen stays as it is, with what is typed, under a sign-in box. The call that was refused
+// is never sent again by itself: the user presses Save again. Only a screen or a list that could not load asks again.
+export function sessionEnded() {
+  if (!user) { showLogin(); return; }
+  if (again) return;
+  again = signInAgain({ user, byEmail: currentLoginKind() === "email", done: signedInAgain, leave: () => { letLeave(); showLogin(); } });
+}
+// Somebody else, or the company of the screen is no longer the user's: nothing of the screen stays
+function startOver() {
+  letLeave();
+  setApiContext(null);
+  history.replaceState(null, "", "#/");
+  location.reload();
+}
+async function signedInAgain(me) {
+  again = null;
+  newSession();
+  if (!user || String(me.id) !== String(user.id)) { startOver(); return; }
+  // the rights of now, in the company and branch this tab works in
+  try { setUser(apiContext ? await api("auth/me", { noAuthRedirect: true, noContextRedirect: true }) : me); }
+  catch (e) { if (["context_forbidden", "no_branch"].includes(e.code)) { startOver(); return; } } // no longer theirs
+  showUser();
+  renderSidebar();
+  toast(t("auth.again.done"), "success", 6000);
+  const retry = $("#view [data-retry]");
+  if (retry) retry.click();
+}
+
+setUnauthorizedHandler(sessionEnded);
 showSignupLink(); // "Create an account" when the online service's sign-up is open

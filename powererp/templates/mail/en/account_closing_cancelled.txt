@@ -1,0 +1,9 @@
+Subject: The account $account is kept
+
+Hello,
+
+The closing of the account $account was cancelled by $by on $date. The account goes on as before and its data is not deleted.
+
+If you did not expect this message, reply to this e-mail.
+
+$product

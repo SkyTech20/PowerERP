@@ -33,9 +33,21 @@ Une ligne par ligne de facture comptabilisée sur une ligne de réception (une l
 
 Les totaux en bas additionnent les lignes affichées.
 
+## Raison (écarts de valeur du stock) {#ap.ppv.kind}
+
+Le deuxième tableau, **Écarts de valeur du stock**, liste ce que valent les mouvements de stock de la période et que la valeur du stock n'a pas pris. Il suit les dates ci-dessus (ici la date du mouvement), pas le fournisseur. La liste **Raison** en garde une seule :
+
+- **Coût différent du standard :** de la marchandise est entrée à un autre coût que le coût standard du produit. 100 unités achetées à 8,00 avec un coût standard de 5,00 entrent en stock pour 500,00 : l'écart est de 300,00.
+- **Entrée dans un stock négatif :** de la marchandise déjà sortie, à un coût estimé, est entrée à un autre coût.
+- **Coût standard modifié** et **Méthode de coût modifiée** sur un produit avec du stock en main : la valeur de ce stock a changé, sans mouvement.
+
+**Écart** = valeur du mouvement - changement de la valeur du stock. Au-dessus de zéro, on a payé plus que ce que le stock montre ; en dessous, moins. Pour chaque produit, les valeurs de ses mouvements moins ses écarts donnent le changement de la valeur de son stock.
+
+Ce n'est pas l'écart sur prix d'achat du premier tableau, qui compare la facture à la réception : un montant n'est jamais dans les deux. Les écarts sont enregistrés depuis que cette fonction existe ; les mouvements d'avant n'en ont pas.
+
 ## Exporter {#ap.ppv.export}
 
-**Exporter (CSV)** télécharge les lignes des filtres dans un fichier CSV (séparé par des virgules), avec plus de colonnes : la méthode de coût, le prix et la devise de la facture, le taux de change, la quantité en main et le mouvement de stock.
+**Exporter (CSV)** télécharge les lignes des filtres dans un fichier CSV (séparé par des virgules), chaque tableau avec son bouton ; le premier avec plus de colonnes : la méthode de coût, le prix et la devise de la facture, le taux de change, la quantité en main et le mouvement de stock.
 
 ## Comment l'écart est calculé {#ap.ppv.rules}
 

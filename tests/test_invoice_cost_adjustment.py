@@ -195,15 +195,19 @@ def test_an_invoice_in_the_receptions_currency_uses_its_rate(client):
     assert _get(client, code)["dAvgCost"] == "10.50"
 
 
-def test_an_invoice_in_a_third_currency_is_not_adjusted(client):
+def test_an_invoice_in_a_third_currency_is_not_posted(client):
+    """Decision 0047: refused on the screens' path (it was posted with a warning). SkyAI's path: see
+    test_phase1_purchasing.py."""
     code = _setup(
         client, po_price="8.40", rec_lines=[_rec_line("PPV-A", "10", "8.00")], Devise="USD", dTauxChange="1.25"
     )
-    inv = _invoice(client, [_ln(code, "10", "8.40")], cDevise="EUR")
-    assert inv["costAdjustments"] == []
-    assert [(w["iLine"], w["code"], w["detail"]) for w in inv["costWarnings"]] == [
-        (1, "currency_mismatch", "EUR / USD")
-    ]
+    inv = _invoice(client, [_ln(code, "10", "8.40")], cDevise="EUR", status="Draft")
+    assert inv["currencyGap"] == {"cDevise": "EUR", "cExpected": "USD"}
+    r = client.put(f"/api/invoices/{inv['id']}", json={**inv, "cStatut": "Posted"})
+    assert (r.status_code, r.get_json()) == (
+        409,
+        {"error": "currency_mismatch", "field": "cDevise", "detail": "EUR / USD"},
+    )
     assert _get(client, code)["dAvgCost"] == "10.00" and _vals(client, code) == []
 
 
@@ -371,7 +375,8 @@ def test_a_price_typed_with_four_decimals_is_no_variance(client):
     filled = client.get(f"/api/invoices/billable?reception={REC}").get_json()["lines"]
     assert filled[0]["dCoutUnitaire"] == "12.3456"
     inv = _invoice(client, filled)
-    assert inv["lines"][0]["dCoutUnitaire"] == "12.35" and inv["lines"][0]["dMontant"] == "1234.56"  # as stored
+    assert inv["lines"][0]["dCoutUnitaire"] == "12.3456"  # 4 decimals (decision 0047)
+    assert inv["lines"][0]["dMontant"] == "1234.56"
     [a] = inv["costAdjustments"]
     assert (a["dInvoicePrice"], a["dInvoiceUnitCost"], a["dUnitDiff"], a["dTotalDiff"], a["iMovement"]) == (
         "12.3456",

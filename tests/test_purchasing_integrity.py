@@ -71,7 +71,12 @@ def test_the_status_of_an_invoice_follows_its_lifecycle(client):
 
 
 def test_deleting_an_invoice_unbills_its_receptions_and_po(client):
-    inv = client.post("/api/invoices", json=_inv(cNoCommAch="500101")).get_json()
+    # all that was received, without reception numbers (decision 0047: an invoice bills its quantities)
+    lines = [
+        {"cCodeProduit": "LAP-14I7", "dQuantite": "4", "dCoutUnitaire": "1250"},
+        {"cCodeProduit": "DOCK-USBC", "dQuantite": "4", "dCoutUnitaire": "210"},
+    ]
+    inv = client.post("/api/invoices", json=_inv(cNoCommAch="500101", lines=lines)).get_json()
     assert not {"700101", "700102"} & _unbilled_recs(client) and "500101" not in _unbilled_pos(client)
     assert client.delete(f"/api/invoices/{inv['id']}").status_code == 200
     assert {"700101", "700102"} <= _unbilled_recs(client) and "500101" in _unbilled_pos(client)
@@ -223,7 +228,9 @@ def test_a_reception_and_the_delete_of_its_po_at_once_never_both_succeed(app, cl
 def test_an_unbilled_po_keeps_its_blanket_order_flag(client):
     assert new_po(client, cpo="990905", cSupplierCode="TECBUR", lBlanketOrder=True).status_code == 201
     assert new_reception(client, no="990906", po="990905", CodeFournisseur="TECBUR").status_code == 201
-    inv = client.post("/api/invoices", json=_inv(cNoCommAch="990905")).get_json()
+    [got] = client.get("/api/receptions/990906").get_json()["lines"]
+    line = {"cCodeProduit": got["CodeArticle"], "dQuantite": got["QuantiteRecue"], "dCoutUnitaire": "1"}
+    inv = client.post("/api/invoices", json=_inv(cNoCommAch="990905", lines=[line])).get_json()
     assert "990905" not in _unbilled_pos(client)  # its only reception is billed
     client.delete(f"/api/invoices/{inv['id']}")
     po = client.get("/api/purchase-orders/990905").get_json()

@@ -9,7 +9,7 @@ from __future__ import annotations
 from flask import Blueprint, Flask, jsonify, request
 
 from powererp.container import Container
-from powererp.core.http import json_payload
+from powererp.core.http import if_match, json_payload, versioned
 from powererp.core.pagination import paginate_request
 from powererp.store import store
 
@@ -27,17 +27,17 @@ def _blueprint(suppliers: SupplierService) -> Blueprint:
     def supplier_collection():
         if request.method == "GET":
             return jsonify(paginate_request(suppliers.list(), SEARCH))
-        return jsonify(suppliers.create(json_payload())), 201
+        return versioned(suppliers.create(json_payload()), 201)
 
     @bp.route("/api/suppliers/<code>", methods=["GET", "PUT", "DELETE"])
     def supplier_item(code):
         if request.method == "GET":
-            return jsonify(suppliers.get(code))
+            return versioned(suppliers.get(code))
         if request.method == "DELETE":
             suppliers.delete(code)
             return jsonify({"ok": True})
         suppliers.get(code)
-        return jsonify(suppliers.update(code, json_payload()))
+        return versioned(suppliers.update(code, json_payload(), if_match()))
 
     return bp
 
@@ -53,4 +53,5 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     c.get("dashboard").register(
         lambda: {"suppliers": suppliers.count(), "activeSuppliers": suppliers.count(active_only=True)}
     )
-    c.get("lifecycle").add(suppliers.repo, "suppliers", seed.get("supplier_terms_data", []))
+    seeded = [{**s, "iVersion": 1} for s in seed.get("supplier_terms_data", [])]
+    c.get("lifecycle").add(suppliers.repo, "suppliers", seeded)

@@ -934,17 +934,34 @@ class PrivacyService:
 
     # ---------------------------------------------------------------- anonymize
     @_as_owner
-    def anonymize(self, kind: str, ref: str, me: str = "") -> Row:
+    def anonymize(self, kind: str, ref: str, me: str = "", by_agent: bool = False) -> Row:
         if kind not in KINDS:
             raise NotFound()
         if kind == "lead":
             return self._anonymize_lead(self._lead(ref, lock=True), me)
-        done, person, names = self._anonymize(kind, ref, me)
+        done, person, names = self._anonymize(kind, ref, me, by_agent)
         return {**done, "left": self._left(person, names)}
 
-    def _anonymize(self, kind: str, ref: str, me: str) -> tuple[Row, Person, list[str]]:
+    def _not_by_agent(self, ref: str) -> None:
+        """An Agent Key anonymizes no administrator (active or not) and no platform operator, read on the locked row (a
+        promotion at the same time ran first): 403 agent_admin_protected (docs/decisions/0051)."""
+        s, p = self._s(), {"id": self._user(ref)["id"]}
+        s.execute(sql("SELECT 1 FROM users WHERE id = :id FOR UPDATE"), p)
+        found = s.execute(
+            sql(
+                "SELECT 1 FROM users u LEFT JOIN roles r ON r.id = u.role_id "
+                "WHERE u.id = :id AND (r.is_admin OR u.platform_role <> '')"
+            ),
+            p,
+        ).first()
+        if found is not None:
+            raise AppError("agent_admin_protected", status=403)
+
+    def _anonymize(self, kind: str, ref: str, me: str, by_agent: bool = False) -> tuple[Row, Person, list[str]]:
         """Anonymize anyone but a lead: (the answer, the person and the names to look for afterwards (_left): none for
         a user, whose name is replaced everywhere)."""
+        if by_agent and kind == "user":
+            self._not_by_agent(ref)
         identity, username = self._identity(kind, ref)
         refusal = self._refusal(kind, identity, ref)
         if kind == "user" and me and username.lower() == me.lower():
@@ -1257,13 +1274,14 @@ class PrivacyService:
         return {"months": months, "before": limit.isoformat(), "items": out}
 
     @_as_owner
-    def apply_retention(self, me: str = "") -> Row:
+    def apply_retention(self, me: str = "", by_agent: bool = False) -> Row:
         """Anonymize every person the retention rule lists (never a lead: due). left: what still has one of them, read
-        once at the end for all (_left reads whole tables)."""
+        once at the end for all (_left reads whole tables). By an Agent Key: 403 agent_admin_protected, and nobody is
+        anonymized, when the list has an administrator or a platform operator (a person applies it then)."""
         items = self.due()["items"]
         persons, names = [], []
         for p in items:
-            _done, person, found = self._anonymize(p["kind"], p["ref"], me)
+            _done, person, found = self._anonymize(p["kind"], p["ref"], me, by_agent)
             persons.append(person)
             names += found
         everyone = Person(

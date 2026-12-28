@@ -48,7 +48,7 @@ An issue, a transfer or a negative adjustment cannot take more than the availabl
 
 ### Unit cost {#inv.movements.dUnitCost}
 
-Cost of one stock unit of the stock that comes in. Empty: the average cost of the product. Shown for the movements that bring stock in. It changes the average cost of the product.
+Cost of one stock unit of the stock that comes in. Empty: the average cost of the product. Shown for the movements that bring stock in. It changes the average cost of the product. Never negative. For a product at standard cost, the stock stays valued at the standard cost: the difference is in [Stock value variances](#ap.ppv.kind).
 
 ### Value {#inv.movements.dValue}
 
@@ -100,6 +100,8 @@ Required when the product has *Serial numbers* checked. A serial number can be i
 ### Expiry date {#inv.movements.dExpiry}
 
 Required on a receipt when the product has *Expiry date* checked. An expired lot is never sold.
+
+A lot has one expiry date, the same everywhere. Empty: the date of the lot. While the lot is in stock, another date never makes it last longer: the whole lot keeps the **earliest** of the two dates, and a warning says so under the field. A transfer always keeps the date of the lot. For goods with a later date, use another lot number. An earlier date typed by mistake: adjust the lot to 0 everywhere, then bring it back in with the right date.
 
 ## Reference {#inv.movements.reference}
 

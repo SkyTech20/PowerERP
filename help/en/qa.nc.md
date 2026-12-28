@@ -17,7 +17,8 @@ Filters: Status, Found at, Severity and Product. **New** records a nonconformanc
    - **Use as is:** the lot is released again (only when this nonconformance had put it on hold; a lot held by something else keeps its status).
    - **Scrap** and **Return to supplier:** the lot is rejected: it never goes out. Take it out of the stock in Inventory > Stock movements (scrap) or return it to the supplier.
    - **Rework:** the lot stays on hold until it is reworked and released in Lot status.
-3. A closed nonconformance is read only. **Reopen** (with the reason) opens it again; the lot keeps its status.
+3. **Several nonconformances on the same lot:** the lot stays on hold until the last one that asks to hold it is closed (the history says *Lot kept on hold for another nonconformance*), and the strictest decision wins: a lot rejected by one is not released by closing another, and a lot to rework stays on hold until someone releases it in Lot status (even when that nonconformance had not asked to hold it).
+4. A closed nonconformance is read only. **Reopen** (with the reason) opens it again; the lot keeps its status.
 
 A nonconformance is never deleted once its lot is held: only an open one that holds no lot can be deleted (a mistake).
 

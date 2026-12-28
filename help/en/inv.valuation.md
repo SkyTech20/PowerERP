@@ -11,7 +11,7 @@ The value of the stock: quantity on hand × cost, by product and warehouse. Read
 - **Costing method:** *Moving average* or *Standard*, from the product (**Costs and prices** tab).
 - **On hand:** quantity in stock, with the stock unit.
 - **Unit cost:** the cost used. *Moving average*: the average cost. *Standard*: the standard cost when there is one, otherwise the average cost.
-- **Value:** on hand × unit cost.
+- **Value:** on hand × unit cost. The average cost is kept with more decimals than shown, and the cents of the roundings go to the largest warehouse: the lines of a product add up to its value.
 - **GL - inventory:** the inventory account of the product, for the accounting to come.
 
 **Total value** at the bottom adds up the lines shown. The filter **Warehouse** shows one warehouse.

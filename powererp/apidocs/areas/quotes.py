@@ -43,6 +43,8 @@ QUOTE_BODY = obj(
         "cNotes": "string Internal notes (never shown to the buyer).",
         "cCustomerNotes": "string",
         "iVersion": "integer PUT: the version read (or If-Match).",
+        "cPricedFor": "string The customer the prices of the lines were made for (empty: the quote's). Not stored. "
+        "Send `cPriceSource` = `manual` on a line whose price you change, or leave `cPricedFor` out.",
         "lines": {"type": "array", "items": LINE},
     },
     ("cCustomer",),
@@ -52,6 +54,7 @@ LINE_ERRORS = (
     "422 unknown_ref/cCustomer",
     "422 inactive/cCustomer",
     "422 unknown_ref/cShipTo",
+    "422 unknown_ref/cTermCode",
     "422 unknown_ref/cContactUid",
     "422 invalid_choice/cLang",
     "422 invalid_date/dDate",
@@ -190,7 +193,8 @@ def areas() -> list[Area]:
                     "A new quote with its revision 1 in draft, numbered now (`SALES_QUOTE`, the branch's prefix). "
                     "With `iOpportunity` the opportunity's customer, contact, currency, language, salesperson, team "
                     "and campaign are taken, and the quote shows on the opportunity "
-                    "(`GET /api/v1/crm/leads/<no>/quotes`).",
+                    "(`GET /api/v1/crm/leads/<no>/quotes`). Send an `Idempotency-Key` to retry safely (decision 0042).",
+                    params=(IDEMPOTENCY_KEY,),
                     body=QUOTE_BODY,
                     response=QUOTE_VIEW,
                     status=201,
@@ -201,6 +205,7 @@ def areas() -> list[Area]:
                         "409 invalid_status",
                         "409 quota_exhausted",
                         "403 no_branch",
+                        *IDEMPOTENCY_ERRORS,
                     ),
                 ),
                 Op(
@@ -211,7 +216,14 @@ def areas() -> list[Area]:
                     "(its customer, currency and stored prices).",
                     body=QUOTE_BODY,
                     response={**REVISION_VIEW, "cCurrency": "CAD", "warnings": []},
-                    errors=("422 required/cCustomer", "422 unknown_ref/cCustomer", "422 invalid_value/lines"),
+                    errors=(
+                        "422 required/cCustomer",
+                        "422 unknown_ref/cCustomer",
+                        "422 invalid_value/lines",
+                        "422 invalid_value/iOpportunity",
+                        "422 unknown_ref/iOpportunity",
+                        "409 invalid_status",
+                    ),
                 ),
                 Op("GET /api/v1/quotes/<int:quote_id>", "Read a quote", path_params=ID, response=QUOTE_VIEW),
                 Op(
@@ -219,7 +231,9 @@ def areas() -> list[Area]:
                     "Save the draft revision",
                     "The header and the lines of the current revision while it is Draft or Approved (an approved "
                     "revision goes back to Draft and its approval no longer matches: send answers `approval_stale` "
-                    "until it is approved again, unless no approval is needed any more). The version is required.",
+                    "until it is approved again, unless no approval is needed any more). The version is required. "
+                    "Another customer (decision 0050): its currency, language, terms, taxes and prices; the answer has "
+                    "`customerChange` (see the update of a sales invoice).",
                     path_params=ID,
                     params=(IF_MATCH,),
                     body=QUOTE_BODY,

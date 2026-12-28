@@ -1,8 +1,9 @@
 /* PowerERP: Sales: list / form definitions. V1: the customers (ship-to addresses and contacts); V2: the price lists,
    and the price check of a customer; V3: the invoices (drafts, calculated by the server as they are typed). */
-import { $, api, enc, esc, lang, money, num, onDateFilter, t, yesNo } from "../core.js";
+import { $, api, detailWords, enc, esc, lang, money, num, onDateFilter, t, toast, yesNo } from "../core.js";
 import { lookupOptions, lookupRows } from "../lookups.js";
 import { RES } from "../registry.js";
+import { customerChangeHtml, customerChangeText, headerOf, withHeader } from "../screens/customer-change.js";
 import { glWarnings } from "../screens/form.js";
 import { ACCOUNT_COLS } from "./erp.js";
 import { dl, opts, today } from "./inventory.js";
@@ -197,8 +198,15 @@ const statusBadge = (v) => (v ? `<span class="badge ${v === "posted" ? "yes" : "
 
 // What the server recalculates after a change: a new customer takes its own defaults; a new product, quantity or
 // unit takes the customer's price and discount again (a price or discount typed by hand is kept otherwise).
+// cPricedFor: the customer the prices on the screen were made for; when it is not cCustomer the server prices the lines
+// again for the new one (decision 0050). The server answers it with a saved draft and with every calculation; it is never
+// guessed from cCustomer later (another customer may be picked already, its calculation still out or refused): only a
+// new invoice has none, until its first calculation.
 export function prepareRecalc(m, field, line) {
   if (field === "cCustomer") Object.assign(m, { cShipTo: "", cWarehouse: "", cLang: "", cTermCode: "", cTermDesc: "" });
+  else if (!m.cPricedFor && !m.iNo) m.cPricedFor = m.cCustomer;
+  if (field === "cTermCode") m.cTermDesc = ""; // the text of the new term, in the language of the invoice
+  if (line && field === "dPrice" && line.dPrice !== "") line.cPriceSource = "manual";
   if (line && ["cProduct", "dQty", "cUOM"].includes(field)) {
     line.dPrice = "";
     line.dDiscountPct = "";
@@ -207,17 +215,48 @@ export function prepareRecalc(m, field, line) {
   return m;
 }
 
+// The calculation of the server for the screen, with what a change of customer did to the prices: said once (toast),
+// then shown while the lines are the same ones (their numbers)
+export async function recalcInvoice(m, { path, field, line }) {
+  if (!m.cCustomer) return null;
+  // what the header held for the old customer, kept until a calculation answers (the server knows only a saved one)
+  if (field === "cCustomer" && !m.headerBefore) m.headerBefore = headerOf(m);
+  const { customerChange: shown, headerBefore, ...body } = prepareRecalc(m, field, line);
+  const res = await api((path || "sales-invoices") + "/calc", { method: "POST", body });
+  if (res.customerChange) res.customerChange = withHeader(res.customerChange, headerBefore, res);
+  if (res.customerChange) toast(customerChangeText(res.customerChange), "", 6000);
+  else if (shown && shown.cTo === res.cCustomer && shown.lines.every((r) => ((m.lines || [])[r.iLine - 1] || {}).cProduct === r.cProduct)) res.customerChange = shown;
+  res.cPricedFor = res.cCustomer;
+  return res;
+}
+// What the user must read on a draft before saving or posting it: the change of customer, a payment term nobody knows,
+// the amounts a credit note gives back although they were kept back when the goods came in (a restocking fee)
+export function draftNoticesHtml(m) {
+  if (m.cStatus !== "draft") return "";
+  const alert = (text, name) => `<div class="alert warn" role="status" data-${name}><p>${esc(text)}</p></div>`;
+  const kept = (m.keptBack || []).map((n) => {
+    const ln = (m.lines || [])[n - 1] || {};
+    return `${t("sales.cc.line", { n, p: ln.cProduct || "" })} (${money(ln.dAmount || 0, m.cCurrency || "CAD")})`;
+  });
+  const term = (m.warnings || []).some((w) => String(w).startsWith("unknown_ref: cTermCode"));
+  return customerChangeHtml(m.customerChange)
+    + (term ? alert(t("sales.inv.termUnknown", { c: m.cTermCode }), "term-unknown") : "")
+    + (kept.length ? alert(t("sales.cn.keptBack", { list: kept.join("; ") }), "kept-back") : "");
+}
+const customerChanged = { onNew: true, html: draftNoticesHtml };
+
 // The totals of the invoice, at the bottom of its lines card (lines.foot): the table on the right, its help and the
 // lines without a GL account beside it
 export function invoiceTotalsHtml(m) {
-  const taxes = (m.taxes || []).map((x) => `<tr><td>${esc(x.cTaxCode)} ${esc(x.dRate)} %${x.cTaxGroup !== m.cTaxGroup ? ` (${esc(x.cTaxGroup)})` : ""}</td><td class="num">${esc(money(x.dTax))}</td></tr>`).join("");
+  const cur = m.cCurrency || "CAD";
+  const taxes = (m.taxes || []).map((x) => `<tr><td>${esc(x.cTaxCode)} ${esc(x.dRate)} %${x.cTaxGroup !== m.cTaxGroup ? ` (${esc(x.cTaxGroup)})` : ""}</td><td class="num">${esc(money(x.dTax, cur))}</td></tr>`).join("");
   return `<div class="totals" data-sales-totals><div class="totals-side">${glWarnings(m.lines, "cProduct").map((w) => `<p class="help warn">${esc(w)}</p>`).join("")}
       <p class="help tax-note">${esc(t("sales.inv.totals.help"))}</p></div>
     <table aria-label="${esc(t("sales.inv.totals"))}">
-      <tr><td>${esc(t("sales.inv.discountTotal"))}</td><td class="num">${esc(money(m.dDiscountTotal || 0))}</td></tr>
-      <tr><td>${esc(t("sales.inv.subTotal"))}</td><td class="num">${esc(money(m.dSubTotal || 0))}</td></tr>
-      ${taxes || `<tr><td>${esc(t("sales.inv.noTax"))}</td><td class="num">${esc(money(0))}</td></tr>`}
-      <tr class="grand"><td>${esc(t("sales.inv.total"))}</td><td class="num">${esc(money(m.dTotal || 0))}</td></tr>
+      <tr><td>${esc(t("sales.inv.discountTotal"))}</td><td class="num">${esc(money(m.dDiscountTotal || 0, cur))}</td></tr>
+      <tr><td>${esc(t("sales.inv.subTotal"))}</td><td class="num">${esc(money(m.dSubTotal || 0, cur))}</td></tr>
+      ${taxes || `<tr><td>${esc(t("sales.inv.noTax"))}</td><td class="num">${esc(money(0, cur))}</td></tr>`}
+      <tr class="grand"><td>${esc(t("sales.inv.total"))}</td><td class="num">${esc(money(m.dTotal || 0, cur))}</td></tr>
     </table></div>`;
 }
 
@@ -229,7 +268,7 @@ const invoiceStock = {
     if (!check && m.cStatus !== "posted") return "";
     const problems = check && check.problems.length
       ? `<div class="alert error"><b>${esc(t("sales.post.problems"))}</b><ul>${check.problems.map((p) =>
-        `<li>${esc(t("err." + p.code))}${p.detail ? " — " + esc(p.detail) : p.field && p.field !== "lines" ? " — " + esc(p.field) : ""}</li>`).join("")}</ul></div>`
+        `<li>${esc(t("err." + p.code))}${p.detail ? " — " + esc(detailWords(p.detail)) : p.field && p.field !== "lines" ? " — " + esc(p.field) : ""}</li>`).join("")}</ul></div>`
       : check ? `<div class="alert success">${esc(t("sales.post.ready"))}</div>` : "";
     const body = rows.length
       ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("sales.post.line"))}</th><th>${esc(t("sales.f.cProduct"))}</th>
@@ -260,6 +299,7 @@ const saveThen = async (m, ctx, step) => {
 
 Object.assign(RES, {
   salesinvoices: {
+    idempotentCreate: true, // Create sent again after a lost answer gives the same draft (decision 0042)
     stayAfterCreate: true, // after Create its form opens: print exists only once the invoice is saved (an edit goes back to the list)
     api: "sales-invoices", route: "/sales/invoices", title: "sales.inv.title", sub: "sales.inv.subtitle",
     // the card of a phone: its title, then these fields (docs/decisions/0032)
@@ -273,7 +313,7 @@ Object.assign(RES, {
       { f: "cInvoiceNo", l: "sales.inv.cInvoiceNo" }, { f: "cOrigInvoice", l: "sales.cn.cOrigInvoice" }, { f: "dDate", l: "sales.inv.dDate" },
       { f: "cCustomer", l: "sales.inv.cCustomer" }, { f: "cCustomerName", l: "f.cName", wrap: true },
       { f: "cCustomerPO", l: "sales.inv.cCustomerPO" }, { f: "iLines", l: "common.lineCount", n: true },
-      { f: "dTotal", l: "sales.inv.total", num: true, fmt: (v) => esc(money(v)) }, { f: "cStatus", l: "sales.inv.cStatus", fmt: statusBadge },
+      { f: "dTotal", l: "sales.inv.total", num: true, fmt: (v, r) => esc(money(v, (r && r.cCurrency) || "CAD")) }, { f: "cStatus", l: "sales.inv.cStatus", fmt: statusBadge },
     ],
     filters: [
       { f: "cStatus", l: "sales.inv.cStatus", options: INVOICE_STATUS.map((s) => [s, "sales.inv.status." + s]) },
@@ -285,7 +325,7 @@ Object.assign(RES, {
     badge: (m, isNew) => (isNew ? "" : (isCredit(m) ? typeBadge(m.cType) + " " : "") + statusBadge(m.cStatus)),
     // nothing is calculated without the customer (its prices, discounts, taxes): a line touched before says so
     needsFirst: { f: "cCustomer", msg: "sales.inv.customerFirst" },
-    recalc: (m, { path, field, line }) => (m.cCustomer ? api((path || "sales-invoices") + "/calc", { method: "POST", body: prepareRecalc(m, field, line) }) : Promise.resolve(null)),
+    recalc: recalcInvoice,
     sections: [
       { t: "common.general", help: "sales.inv.help", fields: [
         { f: "cOrigInvoice", l: "sales.cn.cOrigInvoice", readonly: true, show: isCredit, help: "sales.cn.cOrigInvoice.help" },
@@ -294,11 +334,13 @@ Object.assign(RES, {
         { f: "cCustomerPO", l: "sales.inv.cCustomerPO" },
         { f: "cShipTo", l: "sales.inv.cShipTo", lookup: "customer_addresses", lookupParams: (m) => ({ customer: m.cCustomer }), recalc: true, help: "sales.inv.cShipTo.help", readonly: isCredit },
         { f: "cTaxGroup", l: "sales.f.cTaxGroup", readonly: true, help: "sales.inv.cTaxGroup.help" },
+        { f: "cCurrency", l: "sales.inv.cCurrency", readonly: true, help: "sales.inv.cCurrency.help" },
         { f: "cWarehouse", l: "sales.f.cWarehouse", lookup: "warehouses", readonly: isCredit },
         { f: "cLang", l: "sales.f.cLang", type: "select", options: [["", "sales.inv.langCustomer"], ...opts("sales.o.lang.", LANGS)], recalc: true },
-        { f: "cTermCode", l: "f.cTermCode", lookup: "customer_terms", free: true, fill: "cTermDesc", show: (m) => !isCredit(m) },
+        { f: "cTermCode", l: "f.cTermCode", lookup: "payment_terms", free: true, recalc: true, show: (m) => !isCredit(m) },
         { f: "cTermDesc", l: "f.cTermDesc", show: (m) => !isCredit(m) },
         { f: "cNotes", l: "sales.f.cNotes", type: "textarea", span: 2 },
+        { f: "dDueDate", l: "sales.inv.dDueDate", readonly: true, show: (m) => m.cStatus === "posted" && !isCredit(m) },
         { f: "dPosted", l: "sales.inv.dPosted", readonly: true, show: (m) => m.cStatus === "posted" },
         { f: "cPostedBy", l: "sales.inv.cPostedBy", readonly: true, show: (m) => m.cStatus === "posted" },
         { f: "dCost", l: "sales.inv.dCost", readonly: true, show: (m) => m.cStatus === "posted" },
@@ -323,6 +365,7 @@ Object.assign(RES, {
       { id: "check", l: "sales.post.check", show: (m, isNew) => !isNew && m.cStatus === "draft",
         run: (m, ctx) => saveThen(m, ctx, "check") },
       { id: "post", l: "sales.post.post", perm: "post", show: (m, isNew) => !isNew && m.cStatus === "draft", confirm: "sales.post.confirm", done: "sales.post.done",
+        doneOf: (m) => (isCredit(m) ? "sales.post.doneCredit" : "sales.post.done"),
         run: (m, ctx) => saveThen(m, ctx, "post") },
     ],
     lines: {
@@ -346,6 +389,6 @@ Object.assign(RES, {
       product: "cProduct", // a line with a product and no GL account shows ⚠ (as the totals list it)
       foot: invoiceTotalsHtml, // the totals right under the lines
     },
-    panels: [invoiceStock],
+    panels: [customerChanged, invoiceStock],
   },
 });

@@ -23,6 +23,7 @@ import { lookupOptions, lookupRows } from "../lookups.js";
 import { can, debouncer, navGuard } from "../state.js";
 import { pageHead } from "../views.js";
 import { confirmDialog, formDialog } from "./crm-dialog.js";
+import { customerChangeHtml, customerChangeText, headerOf, withHeader } from "./customer-change.js";
 import { errorMessage } from "./form.js";
 import {
   LINE_TYPES, PLAN_CODES, QAPI, ROUTE, SCREEN, TEMPLATES, acceptPayload, acceptProblem, actionsOf, applyCalc, approvalHtml,
@@ -92,6 +93,8 @@ export function quoteEditorView(id, params) {
   let calcSeq = 0, calcBusy = false, calcError = null;
   let dragFrom = null;
   let shownCustomer = null; // the customer whose defaults the header shows
+  let headerBefore = null; // the header of the old customer, until a calculation answers
+  let createTry = null; // the first save sent: { body, key }, the same key while the same quote is sent again
   const retryKeys = {}; // action -> the key of an attempt whose answer never came
   const evidenceIds = new WeakMap(); // a file already uploaded -> its attachment id (a retried accept)
 
@@ -347,12 +350,15 @@ export function quoteEditorView(id, params) {
     if (!m.cCustomer) { calcError = null; return; }
     const n = ++calcSeq;
     const sent = snapshotLines(m.lines);
+    const customer = m.cCustomer;
     calcBusy = true;
     paintTotals();
     try {
       const res = await api(`${QAPI}/calc`, { method: "POST", body: calcPayload(m) });
       if (n !== calcSeq || !live()) return;
       applyCalc(m, res, sent);
+      m.cPricedFor = customer;
+      sayCustomerChange(res);
       calcError = null;
     } catch (e) {
       if (n !== calcSeq || !live()) return;
@@ -360,6 +366,16 @@ export function quoteEditorView(id, params) {
     }
     calcBusy = false;
     paintTotals();
+  }
+  // What the new customer did to the prices (decision 0050): the notice on top, and a toast
+  function sayCustomerChange(res) {
+    if (!res || !res.customerChange) return;
+    res.customerChange = withHeader(res.customerChange, headerBefore, m);
+    headerBefore = null;
+    toast(customerChangeText(res.customerChange), "", 6000);
+    setAlert(customerChangeHtml(res.customerChange));
+    const cur = $("#qt_cCurrency");
+    if (cur) cur.value = m.cCurrency;
   }
   const scheduleCalc = () => calcLater(recalc, CALC_DELAY);
 
@@ -428,7 +444,14 @@ export function quoteEditorView(id, params) {
     if (kept.length !== (m.lines || []).length) m.lines = kept;
     setBusy(true);
     try {
-      const res = await api(m.id ? `${QAPI}/${enc(m.id)}` : QAPI, { method: m.id ? "PUT" : "POST", body: savePayload(m) });
+      const body = savePayload(m);
+      let headers;
+      if (!m.id) { // sent again after a lost answer: the same quote, not a second one (decision 0042)
+        const sent = JSON.stringify(body);
+        if (!createTry || createTry.body !== sent) createTry = { body: sent, key: newIdempotencyKey() };
+        headers = { "Idempotency-Key": createTry.key };
+      }
+      const res = await api(m.id ? `${QAPI}/${enc(m.id)}` : QAPI, { method: m.id ? "PUT" : "POST", body, headers });
       toast(t(m.id ? "common.saved" : "qt.created", { n: quoteTitle(res || {}) }), "success");
       if (!live()) return;
       if (!m.id) { location.hash = `#${ROUTE}/${enc(res.id)}`; return; } // the editor of the saved quote
@@ -438,6 +461,7 @@ export function quoteEditorView(id, params) {
       if (res && res.revision) m = modelOf(res); else await fetchQuote();
       await loadEvents();
       view.render();
+      sayCustomerChange(res);
     } catch (e) {
       if (!live()) return;
       setBusy(false);
@@ -578,6 +602,7 @@ export function quoteEditorView(id, params) {
       const code = (rows.customers.find((r) => String(r.code).toUpperCase() === String(m.cCustomer).trim().toUpperCase()) || {}).code || m.cCustomer.trim();
       if (code === shownCustomer) return; // the "input" of a code of the list, then its "change": loaded once
       shownCustomer = code;
+      if (m.cPricedFor && !headerBefore) headerBefore = headerOf(m);
       loadCustomer(code, true).then((c) => {
         if (!live()) return;
         if (!c && code) { errors.cCustomer = "not_found"; }

@@ -48,6 +48,8 @@ Keeps the filters and the sort under a name, to open them again in one click. A 
 
 The customer of the quote. Required. When you choose it, the quote takes its currency, language, price list, payment terms and main contact.
 
+Changing the customer of a draft also calculates the prices of the lists again. A price typed by hand is kept only when the currency is the same; a notice lists what changed. An approval already given is lost.
+
 ### Contact {#sales.quotes.cContactUid}
 
 The person the quote is for, among the customer's contacts. Proposed in the Send dialog.

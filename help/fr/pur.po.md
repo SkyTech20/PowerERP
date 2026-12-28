@@ -6,7 +6,7 @@ Les commandes envoyées aux fournisseurs, avec leurs lignes et leurs totaux. Les
 
 ## Liste {#pur.po.list}
 
-Colonnes : No de BC, Date de commande, Code fournisseur, Nom du fournisseur, Nom de l'acheteur, Lignes, Total, Commande ouverte et Non facturé. Filtre : Non facturé. **Nouveau** crée un bon de commande. **Inventaire > Réapprovisionnement** peut aussi en créer à partir de sa suggestion.
+Colonnes : No de BC, Date de commande, Code fournisseur, Nom du fournisseur, Nom de l'acheteur, Lignes, Total, Commande ouverte, Non facturé et Solde fermé. Filtres : Non facturé, Solde fermé. **Nouveau** crée un bon de commande. **Inventaire > Réapprovisionnement** peut aussi en créer à partir de sa suggestion.
 
 ## Général {#pur.po.general}
 
@@ -42,13 +42,25 @@ Qui a demandé l'achat. Texte libre.
 
 La compagnie de la commande. Lecture seule.
 
+### Devise {#pur.po.cDevise}
+
+La devise des prix : *CAD*, *USD* ou *EUR*. Vide sur une nouvelle commande : la devise de l'entreprise. Les réceptions et les factures fournisseur de la commande la prennent, et elle ne peut plus changer dès qu'il y en a une. Vide sur une ancienne commande : sa devise n'est pas connue (choisissez-la avant de recevoir le reste).
+
 ### Commande ouverte {#pur.po.lBlanketOrder}
 
 Une commande ouverte pour une période, reçue et facturée en plusieurs fois.
 
 ### Non facturé {#pur.po.lUnbilled}
 
-Coché : la commande attend encore une facture fournisseur (coché sur une nouvelle commande). Lecture seule : les factures fournisseur le gèrent. Il est décoché quand les factures facturent toutes les réceptions de la commande, et coché à nouveau quand l'une d'elles attend de nouveau une facture (une facture supprimée, une réception corrigée). Enregistrer la commande ne le change jamais. La quantité *en commande* d'un produit (Stock en main, Réapprovisionnement) ne compte que les commandes non facturées, moins ce qui a été reçu.
+Coché : la commande attend encore une facture fournisseur (coché sur une nouvelle commande). Lecture seule : les factures fournisseur le gèrent. Il est décoché quand les factures facturent toutes les réceptions de la commande, et coché à nouveau quand l'une d'elles attend de nouveau une facture (une facture supprimée, une réception corrigée). Enregistrer la commande ne le change jamais. Les factures ne changent pas la quantité *en commande* (voir [Fermer le solde](#pur.po.close)).
+
+## Fermer le solde {#pur.po.close}
+
+La quantité *en commande* d'un produit (Stock en main, Réapprovisionnement) est ce qui reste à recevoir : pour chaque commande, la quantité commandée moins ce que ses réceptions ont mis en stock, facturé ou non. Une réception pas encore mise en stock ne la fait pas baisser, et recevoir trop sur une commande n'enlève rien aux autres.
+
+Quand le fournisseur ne livrera pas le reste, **Fermer le solde** (après confirmation) le retire de la quantité en commande ; la commande affiche *Solde fermé*. Elle peut encore être reçue et facturée. **Rouvrir le solde** le remet. Ces deux boutons n'enregistrent que cela : enregistrez d'abord les autres modifications du formulaire.
+
+L'ERP a fermé lui-même les commandes plus anciennes dont rien n'a jamais été mis en stock (facturées, ou reçues au complet avant que les réceptions entrent en stock) : elles affichent *Solde fermé par l'ERP*. Saisir, corriger, supprimer ou mettre en stock une réception d'une telle commande la rouvre ; une commande que vous avez fermée vous-même reste fermée.
 
 ## Lignes {#pur.po.lines}
 

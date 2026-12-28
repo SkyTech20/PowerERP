@@ -194,6 +194,7 @@ ROUTES = {
     "/api/platform/accounts/<int:account_id>/<any(suspend, resume):action>": R(
         {"account_id": Side("account_id"), "action": Lit("suspend")}, b_write=(403,)
     ),
+    "/api/platform/accounts/<int:account_id>/cancel-closing": R({"account_id": Side("account_id")}, b_write=(403,)),
     "/api/platform/accounts/<int:account_id>/subscriptions": R({"account_id": Side("account_id")}, b_write=(403,)),
     "/api/platform/subscriptions/<int:sub_id>/<any(suspend, resume, renew, cancel):action>": R(
         {"sub_id": Lit(1), "action": Lit("suspend")}
@@ -218,6 +219,7 @@ ROUTES = {
     "/api/account/exports": R(body={}),
     "/api/account/exports/<int:export_id>/file": R({"export_id": Lit(999999)}),
     "/api/account/close": R(body={"confirm": "not the name of the account"}),
+    "/api/v1/account/close/cancel": R(),
     # ---- legal policies (decision 0038 §4b): platform texts (no tenant data); an acceptance is the caller's own
     "/api/legal/terms": R(),
     "/api/legal/privacy": R(),
@@ -345,6 +347,8 @@ ROUTES = {
         b_get=(200, 422, 404),
     ),
     "/api/inventory/valuation": R(query={"size": 500}),
+    "/api/v1/inventory/value-variances": R(),
+    "/api/v1/inventory/value-variances/export": R(),
     "/api/inventory/replenishment": R(),
     "/api/inventory/replenishment/po": R(body={"lines": [{"cProduct": ONLY, "dQty": "1"}]}),
     # ---- quality
@@ -478,6 +482,9 @@ ROUTES = {
     "/api/production-orders/<int:no>/issue": R({"no": Row("production_orders", "no", missing=ONLY_NO)}),
     "/api/production-orders/<int:no>/issue/check": R({"no": Row("production_orders", "no", missing=ONLY_NO)}),
     "/api/production-orders/<int:no>/report": R({"no": Row("production_orders", "no", missing=ONLY_NO)}),
+    "/api/v1/production-orders/<int:no>/report/reverse": R(
+        {"no": Row("production_orders", "no", missing=ONLY_NO)}, body={"iMovement": 1}
+    ),
     "/api/production-orders/<int:no>/return": R({"no": Row("production_orders", "no", missing=ONLY_NO)}),
     "/api/production-orders/<int:no>/steps": R({"no": Row("production_orders", "no", missing=ONLY_NO)}),
     "/api/production-orders/<int:no>/steps/record": R({"no": Row("production_orders", "no", missing=ONLY_NO)}),

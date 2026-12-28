@@ -3,7 +3,18 @@ production orders on the shop floor, the traceability and the quality (lot statu
 
 from __future__ import annotations
 
-from ..model import Area, Op, P, crud, load_examples, obj
+from ..model import (
+    IDEMPOTENCY_ERRORS,
+    IDEMPOTENCY_KEY,
+    IF_MATCH,
+    VERSION_ERRORS,
+    Area,
+    Op,
+    P,
+    crud,
+    load_examples,
+    obj,
+)
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 ORDER_ACTIONS = ("release", "unrelease", "cancel", "complete", "reopen", "close")
@@ -286,6 +297,7 @@ def areas() -> list[Area]:
                         "422 component_is_product/materials",
                         "422 unknown_ref/outputs",
                         "422 cost_share_too_high/outputs",
+                        "422 out_of_range/outputs",
                         "422 invalid_param/steps",
                         "422 invalid_condition/steps",
                         "422 target_out_of_limits/steps",
@@ -395,10 +407,12 @@ def areas() -> list[Area]:
                 Op(
                     "PUT /api/production-orders/<int:no>",
                     "Update a production order",
-                    "Changes a draft order.",
+                    "Changes a draft order. With the version it was read at (`If-Match`, or `iVersion` in the body), it is "
+                    "refused when the order changed since.",
                     path_params=NO,
+                    params=(IF_MATCH,),
                     body=ORDER_BODY,
-                    errors=(*ORDER_ERRORS, "409 invalid_status"),
+                    errors=(*ORDER_ERRORS, *VERSION_ERRORS, "409 invalid_status"),
                 ),
                 Op(
                     "DELETE /api/production-orders/<int:no>",
@@ -411,11 +425,18 @@ def areas() -> list[Area]:
                     "POST /api/production-orders/<int:no>/<action>",
                     "Move a production order",
                     "`release` (draft to released), `unrelease`, `cancel` (while nothing has moved in the stock), "
-                    "`complete` (in progress to completed), `reopen`, `close`.",
+                    "`complete` (in progress to completed), `reopen`, `close`. Completing puts the cost still in work in "
+                    "progress in the variance; with materials never issued it needs `lConfirm`.",
                     path_enums={"action": ORDER_ACTIONS},
                     path_params={**NO, "action": "What to do."},
-                    body=obj({"cComment": "string"}),
-                    errors=("409 invalid_status", "409 nothing_made", "409 steps_missing", "409 step_blocked"),
+                    body=obj({"cComment": "string", "lConfirm": "boolean complete: even with materials never issued."}),
+                    errors=(
+                        "409 invalid_status",
+                        "409 nothing_made",
+                        "409 steps_missing",
+                        "409 step_blocked",
+                        "409 materials_never_issued/materials",
+                    ),
                 ),
                 Op(
                     "POST /api/production-orders/<int:no>/issue/check",
@@ -439,8 +460,10 @@ def areas() -> list[Area]:
                     "POST /api/production-orders/<int:no>/issue",
                     "Issue materials",
                     "Takes the materials out of the stock for the order (all that is left to issue, or the `lines` "
-                    "sent). The order goes in progress.",
+                    "sent). The order goes in progress. Materials the quantity already made needed raise the value of "
+                    "the goods still in the stock (the rest is a variance).",
                     path_params=NO,
+                    params=(IDEMPOTENCY_KEY,),
                     body=obj(
                         {
                             "dDate": "date",
@@ -458,13 +481,16 @@ def areas() -> list[Area]:
                         "409 nothing_to_issue",
                         "409 location_mixed",
                         "409 location_mixed_lots",
+                        *IDEMPOTENCY_ERRORS,
                     ),
                 ),
                 Op(
                     "POST /api/production-orders/<int:no>/return",
                     "Return materials",
-                    "Puts back in the stock part of a material issued (`iSeq`, the lot and location it came from).",
+                    "Puts back in the stock part of a material issued (`iSeq`, the lot and location it came from): at "
+                    "most what the quantity made did not need.",
                     path_params=NO,
+                    params=(IDEMPOTENCY_KEY,),
                     body=obj(
                         {
                             "iSeq": "integer",
@@ -475,15 +501,31 @@ def areas() -> list[Area]:
                         },
                         ("iSeq", "dQty"),
                     ),
-                    errors=(*FLOOR_DAY, "409 not_issued/iSeq", "409 over_return/dQty"),
+                    errors=(
+                        *FLOOR_DAY,
+                        "409 not_issued/iSeq",
+                        "409 over_return/dQty",
+                        "409 material_used/dQty",
+                        *IDEMPOTENCY_ERRORS,
+                    ),
                 ),
                 Op(
                     "POST /api/production-orders/<int:no>/report",
                     "Report production",
-                    "Puts the good quantity made into the stock (lot `MO<no>`, at the actual cost). The materials "
-                    "must be issued and the blocking steps recorded.",
+                    "Puts the good quantity made into the stock (lot `MO<no>`, at the actual cost of what it needed). "
+                    "The materials must be issued and the blocking steps recorded. More than what is left to make "
+                    "needs `lConfirmOver`, and is at most 25% above the order.",
                     path_params=NO,
-                    body=obj({"dQty": "decimal", "dDate": "date", "dExpiry": "date"}, ("dQty",)),
+                    params=(IDEMPOTENCY_KEY,),
+                    body=obj(
+                        {
+                            "dQty": "decimal",
+                            "dDate": "date",
+                            "dExpiry": "date",
+                            "lConfirmOver": "boolean More than what is left to make: confirmed.",
+                        },
+                        ("dQty",),
+                    ),
                     errors=(
                         *FLOOR_DAY,
                         "422 required/dExpiry",
@@ -493,6 +535,26 @@ def areas() -> list[Area]:
                         "409 materials_not_issued/materials",
                         "409 step_blocked",
                         "409 steps_missing",
+                        "409 over_production/dQty",
+                        "422 over_production_limit/dQty",
+                        *IDEMPOTENCY_ERRORS,
+                    ),
+                ),
+                Op(
+                    "POST /api/v1/production-orders/<int:no>/report/reverse",
+                    "Reverse a report",
+                    "Undoes one report (`iReport` of the `outputs`): the goods made go out of the same lot and "
+                    "location, the materials it backflushed come back at the cost they left, the order is as before it.",
+                    path_params=NO,
+                    params=(IDEMPOTENCY_KEY,),
+                    body=obj({"iReport": "integer", "cComment": "string"}, ("iReport",)),
+                    errors=(
+                        "422 required/iReport",
+                        "422 unknown_ref/iReport",
+                        "409 invalid_status",
+                        "409 report_reversed/iReport",
+                        "409 report_not_on_hand/iReport",
+                        *IDEMPOTENCY_ERRORS,
                     ),
                 ),
                 Op(
@@ -680,7 +742,8 @@ def areas() -> list[Area]:
                     "POST /api/nonconformances/<int:no>/close",
                     "Close a nonconformance",
                     "Closes it with the disposition of the product and the corrective action. The lot it held is "
-                    "released, or rejected when scrapped or returned.",
+                    "released, or rejected when scrapped or returned; it stays held while another nonconformance asks "
+                    "for it, and rejected when another one rejected it.",
                     path_params=NC,
                     body=obj(
                         {

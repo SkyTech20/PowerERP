@@ -18,7 +18,9 @@ Quantities that leave the stock keep the stock's precision (4 decimals; a positi
 
 from __future__ import annotations
 
+import copy
 import math
+from collections.abc import Callable, Iterable
 from decimal import Decimal
 from typing import Any, cast
 
@@ -26,6 +28,7 @@ from powererp import schemas as S
 from powererp.core.errors import AppError
 from powererp.core.http import require
 from powererp.core.values import number, round_half_up, text, to_decimal
+from powererp.core.versioning import bump, check, expected
 from powererp.modules.common.crud import CrudService
 from powererp.modules.common.forms import Row
 from powererp.modules.common.registry import ReferenceRegistry
@@ -97,6 +100,7 @@ class RecipeService(CrudService):
         resources, preferred first."""
         super().__init__(repo, S.RECIPE, S.DEFAULTS["recipes"])
         self.refs = refs
+        self.if_match: Callable[[], str | None] = lambda: None  # the If-Match header (set by the module)
         self.references = references
         references.register("product", self._uses_product)
         references.register("operation", lambda code: self._uses_in("operations", "cOperation", code))
@@ -104,6 +108,27 @@ class RecipeService(CrudService):
         references.register("resource", lambda code: self._uses_in("operations", "cResource", code))
         references.register("capability", lambda code: self._uses_in("operations", "cCapability", code))
         references.register("warehouse", lambda code: self._uses_in("materials", "cWarehouse", code))
+
+    # ---------------------------------------------------------- write (iVersion: core/versioning.py)
+    def locked(self, product: str, revision: str) -> Row:
+        """The version read with its row locked until the end of the request (a memory repository: a plain read)."""
+        get = getattr(self.repo, "get_for_update", None)
+        row = get(product, revision) if get is not None else None
+        return row if row is not None else self.get(product, revision)  # NotFound when unknown
+
+    def update(self, key_values: Iterable[str], payload: Row) -> Row:
+        """Change a draft; made from another version than the stored one: 409 stale_version."""
+        product, revision = key_values
+        current = self.locked(product, revision)
+        check(current, expected(payload, self.if_match()))
+        row = self._fill(copy.deepcopy(current), payload, False)
+        self.save(row)
+        return row
+
+    def save(self, row: Row) -> None:
+        """Store a change of a recipe (its header, its lines or its status): the next version."""
+        bump(row)
+        self.repo.update(row)
 
     # ---------------------------------------------------------- references
     def _uses_in(self, key: str, field: str, code: str) -> bool:
@@ -182,6 +207,8 @@ class RecipeService(CrudService):
         self._check_materials(row)
         self._check_outputs(row)
         validate_steps(row)
+        if is_new:
+            row["iVersion"] = 1
 
     def _check_operations(self, row: Row) -> None:
         ops = row.get("operations", [])
@@ -334,6 +361,8 @@ class RecipeService(CrudService):
             self._check_unit(o["cUOM"], prod, "outputs", f"line {i}")
             if number(o["dQtyPer"]) <= 0:
                 raise AppError("positive", "outputs", detail=f"line {i}: dQtyPer")
+            if not 0 <= number(o["dCostPct"]) <= 100:  # a negative share would give the main product more than 100 %
+                raise AppError("out_of_range", "outputs", detail=f"line {i}: dCostPct 0-100")
             total += number(o["dCostPct"])
         if total >= 100:
             raise AppError("cost_share_too_high", "outputs")

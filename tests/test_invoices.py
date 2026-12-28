@@ -58,7 +58,12 @@ def test_invoice_with_reception_bills_only_that_reception(client):
 
 
 def test_invoice_with_po_and_no_reception_bills_all_po_receptions(client):
-    client.post("/api/invoices", json=_inv(cNoCommAch="500101"))
+    # decision 0047: by its quantities, all that was received here (it billed the PO whole whatever its lines)
+    lines = [
+        {"cCodeProduit": "LAP-14I7", "dQuantite": "4", "dCoutUnitaire": "1250"},
+        {"cCodeProduit": "DOCK-USBC", "dQuantite": "4", "dCoutUnitaire": "210"},
+    ]
+    client.post("/api/invoices", json=_inv(cNoCommAch="500101", lines=lines))
     recs = _unbilled_recs(client)
     assert "700101" not in recs and "700102" not in recs
     assert "500101" not in _unbilled_pos(client)

@@ -48,7 +48,8 @@ class CompanyRepository:
     def company(self, account_id: int, company_id: int, lock: bool = False) -> Row | None:
         t = COMPANIES
         q = select(t).where(t.c.account_id == account_id, t.c.id == company_id)
-        r = database.current().execute(q.with_for_update() if lock else q).first()
+        # NO KEY UPDATE: the documents of the company (their foreign key) do not wait for a save of its form
+        r = database.current().execute(q.with_for_update(key_share=True) if lock else q).first()
         return _row(r) if r is not None else None
 
     def company_code_taken(self, account_id: int, code: str, exclude_id: int | None = None) -> bool:
@@ -120,7 +121,8 @@ class CompanyRepository:
         """The company's main branch is no longer main (another one becomes it: one main per company)."""
         b = BRANCHES
         s = database.current()
-        s.execute(update(b).where(b.c.company_id == company_id, b.c.is_main.is_(True)).values(is_main=False))
+        main = update(b).where(b.c.company_id == company_id, b.c.is_main.is_(True))
+        s.execute(main.values(is_main=False, version=b.c.version + 1))
 
     def delete_branch(self, branch_id: int) -> None:
         b = BRANCHES

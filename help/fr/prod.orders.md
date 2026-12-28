@@ -180,9 +180,11 @@ Dans la fenêtre de la sortie : la date des mouvements de stock, aujourd'hui, ou
 
 La carte montre ce qui a été fabriqué jusqu'ici (par exemple *Fabriqué jusqu'ici : 60 KG sur 100 KG*) avec une barre. Saisissez la **Quantité fabriquée** et cliquez sur **Déclarer**. Dessous, une ligne dit les valeurs que la déclaration utilisera, par exemple *Lot MO125 · Expiration automatique · Emplacement REC-01 (emplacement de réception) · Aujourd'hui* ; **Modifier** ouvre le lot, l'expiration, l'emplacement et la date. Quand l'entrepôt a des emplacements mais ni emplacement par défaut pour le produit ni emplacement de réception, ces champs sont ouverts dès le départ et un emplacement doit être choisi. Une valeur refusée est marquée en rouge sous son champ. Une fois la quantité de l'ordre fabriquée, la carte se replie en une ligne (par exemple *✓ 100 UN fabriqués*) ; **Déclarer plus** rouvre le formulaire, avec la quantité vide.
 
-Met la quantité fabriquée dans le stock de l'entrepôt de l'ordre. Les matières en consommation auto sortent en même temps, pour cette quantité (requis × quantité déclarée / quantité de l'ordre). Les [coproduits et sous-produits](#prod.orders.coproducts) de la recette entrent avec elle, avec le même lot. La déclaration met en stock le coût réel de l'ordre (matières sorties + opérations pour la quantité fabriquée, pour la part de l'ordre fabriquée), partagé selon la part du coût de chaque produit. On peut déclarer plusieurs fois (par exemple une fois par quart).
+Met la quantité fabriquée dans le stock de l'entrepôt de l'ordre. Les matières en consommation auto sortent en même temps, pour cette quantité (requis × quantité déclarée / quantité de l'ordre). Les [coproduits et sous-produits](#prod.orders.coproducts) de la recette entrent avec elle, avec le même lot. La déclaration met en stock le coût réel de ce dont la quantité fabriquée a eu besoin (sa part des matières sorties + les opérations), partagé selon la part du coût de chaque produit. Ce qui a été sorti pour le reste de l'ordre demeure [en cours de fabrication](#prod.orders.actual). Des matières sorties après la déclaration augmentent la valeur des produits encore en stock. On peut déclarer plusieurs fois (par exemple une fois par quart).
 
 Une matière suivie par lot qui n'a pas du tout été sortie donne un avertissement (le lot fabriqué ne la montrerait pas dans sa généalogie) ; la déclaration est refusée quand la recette le demande (*Sortir les matières suivies par lot avant de déclarer*).
+
+Plus que ce qui reste à fabriquer est demandé à nouveau avant d'être compté ; plus de 25 % au-dessus de la quantité de l'ordre est refusé (vérifiez la quantité, ou faites un autre ordre). Une déclaration faite par erreur peut être [annulée](#prod.orders.reverse).
 
 ### Quantité fabriquée {#prod.orders.floor.reportQty}
 
@@ -214,15 +216,21 @@ Ce que la recette fabrique avec le produit (par exemple de la chapelure avec le 
 
 ## Lots fabriqués et lots utilisés {#prod.orders.lots}
 
-La généalogie de l'ordre : les lots du produit fabriqués (date, lot, expiration, emplacement, quantité, valeur, mouvement de stock, qui) et les lots des matières utilisés (sortie, consommation auto ou retour). Un clic sur un numéro de mouvement l'ouvre dans **Inventaire > Mouvements de stock**.
+La généalogie de l'ordre : les lots du produit fabriqués (date, lot, expiration, emplacement, quantité, valeur, mouvement de stock, qui) et les lots des matières utilisés (sortie, consommation auto ou retour). Une ligne *Ajustement de coût* n'a pas de quantité : un coût arrivé après la déclaration, mis sur les produits encore en stock. Un clic sur un numéro de mouvement l'ouvre dans **Inventaire > Mouvements de stock**.
+
+### Annuler la déclaration {#prod.orders.reverse}
+
+Sur une déclaration des lots fabriqués, tant que l'ordre est en cours. Les produits sortent du même lot et du même emplacement, les matières consommées automatiquement reviennent au coût auquel elles sont sorties, et l'ordre retrouve sa quantité fabriquée, son coût et sa généalogie d'avant la déclaration. Les mouvements restent dans l'historique, chacun avec son contraire. Refusé quand les produits ne sont plus tous dans leur lot et leur emplacement (vendus, déplacés, utilisés). Une déclaration faite avant l'arrivée de cette fonction n'a pas de bouton **Annuler la déclaration**. Demande la permission *Déclarer*.
 
 ### Retourner {#prod.orders.return}
 
-Sur un lot utilisé, remet en stock une quantité qui n'a pas été consommée : elle revient dans le même lot et le même emplacement, au coût auquel elle est sortie. Au plus ce qui a été sorti de ce lot.
+Sur un lot utilisé, remet en stock une quantité qui n'a pas été consommée : elle revient dans le même lot et le même emplacement, au coût auquel elle est sortie. Au plus ce qui a été sorti de ce lot, et seulement ce dont la quantité fabriquée n'a pas eu besoin : pour plus, [annulez](#prod.orders.reverse) d’abord la déclaration.
 
 ## Coût réel {#prod.orders.actual}
 
-Affiché une fois que le stock a bougé : la valeur des matières sorties (moins les retours), le coût estimé des opérations pour la quantité fabriquée (la main-d'œuvre n'est pas encore déclarée), le coût réel et le coût réel par unité (la part du produit, sans ses coproduits), le coût estimé pour la quantité fabriquée et l'**écart** (réel − coût estimé de tout l'ordre pour la quantité fabriquée, coproduits compris : rouge quand l'ordre a coûté plus). Il est gardé tel quel à la fermeture de l'ordre.
+Affiché une fois que le stock a bougé : la valeur des matières sorties (moins les retours), le coût estimé des opérations pour la quantité fabriquée (la main-d'œuvre n'est pas encore déclarée), le coût réel et le coût réel par unité (la part du produit, sans ses coproduits), le coût estimé pour la quantité fabriquée et **Réel − estimé** (pour tout l'ordre et la quantité fabriquée, coproduits compris : rouge quand l'ordre a coûté plus).
+
+**En cours de fabrication** est ce qui a été sorti et dont la quantité fabriquée n'a pas encore eu besoin. **Coût hors du stock (écart)** est ce qu'aucun produit ne porte : les matières sorties et non utilisées une fois l'ordre terminé, ou un coût arrivé après le départ des produits. Le coût réel est toujours la valeur mise en stock + l'en-cours + cet écart. Les chiffres sont gardés tels quels à la fermeture de l'ordre.
 
 ## Opérations et coût {#prod.orders.operations}
 
@@ -252,7 +260,7 @@ Ordres brouillons ou lancés, tant que rien n'a été sorti ni produit. L'ordre 
 
 ### Terminer {#prod.orders.complete}
 
-Ordres en cours avec une quantité fabriquée. La production est finie : plus rien ne peut être sorti ni déclaré. Refusé tant qu'une étape critique qui bloque est hors limites, et tant qu'une étape obligatoire de la recette qui s'applique n'est pas faite (voir [Étapes de la recette](#prod.orders.steps)). Demande la permission *Terminer*.
+Ordres en cours avec une quantité fabriquée. La production est finie : plus rien ne peut être sorti ni déclaré. Refusé tant qu'une étape critique qui bloque est hors limites, et tant qu'une étape obligatoire de la recette qui s'applique n'est pas faite (voir [Étapes de la recette](#prod.orders.steps)). Quand une matière de l'ordre n'a jamais été sortie, elle est nommée et une confirmation est demandée : le coût et la traçabilité du produit ne l'ont pas. Ce qui reste en cours de fabrication va dans l'écart (retournez d'abord les matières qui restent). Demande la permission *Terminer*.
 
 ### Rouvrir {#prod.orders.reopen}
 

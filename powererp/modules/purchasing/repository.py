@@ -21,7 +21,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import delete, func, insert, or_, select, update
+from sqlalchemy import and_, case, delete, func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from powererp import database
@@ -196,6 +196,21 @@ def po_get(cpo):
     return _po_records(r, _lines_of(s, m.purchase_order_lines, [r["id"]])[r["id"]])
 
 
+def _version_of(table, key_col, key) -> int:
+    q = select(table.c.version).where(table.c.company_id == company_id(), table.c[key_col] == str(key))
+    return int(_session().scalar(q) or 0)
+
+
+def po_version(cpo) -> int:
+    """The version of a purchase order (its iVersion: + 1 at each po_put of an existing one; decision 0047)."""
+    return _version_of(m.purchase_orders, "po_no", cpo)
+
+
+def rec_version(no) -> int:
+    """The version of a reception (+ 1 at each rec_put of an existing one)."""
+    return _version_of(m.receptions, "reception_no", no)
+
+
 def po_exists(cpo) -> bool:
     """A purchase order with that number in the company, whatever its branch (the number is the company's)."""
     t = m.purchase_orders
@@ -238,7 +253,7 @@ def po_put(cpo, det, unb):
     if pid is None:
         pid = s.execute(insert(t).values(**_owner(), po_no=str(cpo), **vals).returning(t.c.id)).scalar()
     else:
-        s.execute(update(t).where(*mine, t.c.id == pid).values(**vals))
+        s.execute(update(t).where(*mine, t.c.id == pid).values(version=t.c.version + 1, **vals))
     _write_lines(s, m.purchase_order_lines, m.PO_LINE, pid, (det or {}).get("ttPOdetail"))
 
 
@@ -372,7 +387,7 @@ def rec_put(no, det, unb):
     if rid is None:
         rid = s.execute(insert(t).values(**_owner(), reception_no=str(no), **vals).returning(t.c.id)).scalar()
     else:
-        s.execute(update(t).where(*mine, t.c.id == rid).values(**vals))
+        s.execute(update(t).where(*mine, t.c.id == rid).values(version=t.c.version + 1, **vals))
     _write_lines(s, m.reception_lines, m.REC_LINE, rid, (det or {}).get("Articles"))
 
 
@@ -412,7 +427,35 @@ def po_set_billed(numbers):
     s.execute(delete(t).where(t.c.company_id == cid, t.c.po_no.in_(nums), t.c.has_detail.is_(False)))
 
 
+# These lists do not say what went into the stock. An order of which nothing did, already invoiced or received in full, is
+# supposed received: it is closed, like migration 0069 does (without its limit of 90 days: the dates of a data set are
+# fixed). It opens again when one of its receptions changes (PurchaseOrderService.reopen_auto, decision 0047).
+_CLOSE_RECEIVED = """
+UPDATE purchase_orders SET closed = true, closed_reason = 'import'
+WHERE has_detail AND closed IS NULL AND id IN (
+  WITH rec AS (
+    SELECT company_id, po_no, bool_or(stock_posted IS TRUE) AS posted
+    FROM receptions WHERE po_no IS NOT NULL AND company_id = :company GROUP BY 1, 2),
+  got AS (
+    SELECT r.company_id, r.po_no, upper(l.item_code) AS product, sum(l.qty_received) AS qty
+    FROM reception_lines l JOIN receptions r ON r.id = l.parent_id AND r.company_id = :company GROUP BY 1, 2, 3),
+  want AS (
+    SELECT p.id, p.company_id, p.po_no, upper(l.product_code) AS product, sum(l.quantity) AS qty
+    FROM purchase_order_lines l JOIN purchase_orders p ON p.id = l.parent_id
+    WHERE l.product_code <> '' AND p.company_id = :company GROUP BY 1, 2, 3, 4),
+  short AS (
+    SELECT DISTINCT w.id FROM want w
+    LEFT JOIN got g ON g.company_id = w.company_id AND g.po_no = w.po_no AND g.product = w.product
+    WHERE w.qty > coalesce(g.qty, 0))
+  SELECT p.id FROM purchase_orders p
+  LEFT JOIN rec ON rec.company_id = p.company_id AND rec.po_no = p.po_no
+  LEFT JOIN short ON short.id = p.id
+  WHERE rec.posted IS NOT TRUE AND (NOT p.unbilled OR (rec.po_no IS NOT NULL AND short.id IS NULL)) AND p.company_id = :company)
+"""
+
+
 def rec_replace_all(receiving_details, unbilled_receiving):
+    """Empty the receptions and load the two PowerWARE lists (after the purchase orders they receive)."""
     rec_clear()
     unb = {r["NoReception"]: r for r in unbilled_receiving}
     order = {r["NoReception"]: i for i, r in enumerate(unbilled_receiving, 1)}
@@ -428,6 +471,7 @@ def rec_replace_all(receiving_details, unbilled_receiving):
             seen.add(no)
             docs.append((no, {**_rec_values(None, r), "unbilled_order": order[no]}, []))
     _bulk_insert(m.receptions, "reception_no", docs, m.reception_lines, m.REC_LINE)
+    _session().execute(text(_CLOSE_RECEIVED), {"company": company_id()})
 
 
 def rec_clear():
@@ -446,11 +490,11 @@ def unbilled_receiving_list():
 
 # ------------------------------------------------------------------ supplier invoices
 
-_INV_SKIP = ("id", "lines")
+_INV_SKIP = ("id", "lines", "iVersion")
 
 
 def _inv_record(r, lines):
-    out = {"id": r["invoice_no"], **_join(r, m.INV_DOC, r["extra"])}
+    out = {"id": r["invoice_no"], "iVersion": r["version"], **_join(r, m.INV_DOC, r["extra"])}
     out["lines"] = [_join(ln, m.INV_LINE, ln["extra"]) for ln in lines]
     return out
 
@@ -521,7 +565,8 @@ def set_next_number(doc_type, value):
 
 def _inv_values(inv):
     cols, extra = _split(inv, m.INV_DOC, skip=_INV_SKIP)
-    return {**{c: cols.get(c) for c in _all_cols(m.INV_DOC)}, "extra": extra}
+    version = int(inv.get("iVersion") or 1)
+    return {**{c: cols.get(c) for c in _all_cols(m.INV_DOC)}, "extra": extra, "version": version}
 
 
 def inv_put(inv):
@@ -619,6 +664,33 @@ def inv_lock(no) -> bool:
     return lock_row(t, *_mine(t), t.c.invoice_no == int(no)) is not None
 
 
+def invoice_naming(reception_no, statuses) -> str | None:
+    """The supplier's number of an invoice of the company in one of these statuses whose line names the reception."""
+    t, ln = m.ap_invoices, m.ap_invoice_lines
+    q = (
+        select(t.c.invoice_number)
+        .select_from(ln.join(t, ln.c.parent_id == t.c.id))
+        .where(t.c.company_id == company_id(), t.c.status.in_(list(statuses)), ln.c.reception_no == str(reception_no))
+        .order_by(t.c.invoice_no)
+        .limit(1)
+    )
+    row = _session().execute(q).first()
+    return None if row is None else str(row[0] or "")
+
+
+def billed_of_reception(reception_no, statuses) -> dict:
+    """{PRODUCT: quantity} the invoices of the company in one of these statuses bill on the lines naming the reception."""
+    t, ln = m.ap_invoices, m.ap_invoice_lines
+    code = func.upper(ln.c.product_code)
+    q = (
+        select(code, func.coalesce(func.sum(ln.c.quantity), 0))
+        .select_from(ln.join(t, ln.c.parent_id == t.c.id))
+        .where(t.c.company_id == company_id(), t.c.status.in_(list(statuses)), ln.c.reception_no == str(reception_no))
+        .group_by(code)
+    )
+    return {r[0]: Decimal(r[1]) for r in _session().execute(q)}
+
+
 def _exists(table, *where) -> bool:
     q = select(table.c.id).where(table.c.company_id == company_id(), *where).limit(1)
     return _session().execute(q).first() is not None
@@ -653,30 +725,52 @@ def receptions_of_po(cpo, exclude=None):
     return [(r["reception_no"], *_rec_records(r, lines[r["id"]])) for r in rows]
 
 
-def received_by_po_product():
-    """{(cPO, PRODUCT): quantity received} over every reception detail, in one query."""
+def receptions_of_pos(pos):
+    """[(NoReception, cPO, det, unb)] of the receptions of several purchase orders, in creation order."""
+    pos = sorted({str(p) for p in pos if p})
+    if not pos:
+        return []
     s = _session()
-    t, lt = m.receptions, m.reception_lines
-    q = (
-        select(t.c.po_no, func.upper(lt.c.item_code), func.sum(lt.c.qty_received))
-        .select_from(lt.join(t, lt.c.parent_id == t.c.id))
-        .where(t.c.company_id == company_id(), t.c.has_detail.is_(True), t.c.po_no.is_not(None))
-        .group_by(t.c.po_no, func.upper(lt.c.item_code))
-    )
-    return {(r[0], r[1] or ""): float(r[2] or 0) for r in s.execute(q)}
+    t = m.receptions
+    q = select(t).where(t.c.company_id == company_id(), or_(t.c.po_no.in_(pos), t.c.unb_po_no.in_(pos)))
+    rows = s.execute(q.order_by(t.c.id)).mappings().all()
+    lines = _lines_of(s, m.reception_lines, [r["id"] for r in rows])
+    return [(r["reception_no"], r["po_no"] or r["unb_po_no"] or "", *_rec_records(r, lines[r["id"]])) for r in rows]
 
 
-def ordered_on_open_pos():
-    """{PRODUCT: quantity ordered} on the purchase orders still unbilled (open), in one query."""
-    s = _session()
-    t, lt = m.purchase_orders, m.purchase_order_lines
-    q = (
-        select(t.c.po_no, func.upper(lt.c.product_code), func.sum(lt.c.quantity))
-        .select_from(lt.join(t, lt.c.parent_id == t.c.id))
-        .where(t.c.company_id == company_id(), t.c.unbilled.is_(True), t.c.has_detail.is_(True))
-        .group_by(t.c.po_no, func.upper(lt.c.product_code))
+def on_order(product=None, cpo=None) -> dict:
+    """{PRODUCT: quantity} still to receive on the purchase orders not closed: ordered less what their receptions put in
+    the stock, never below 0 for a product of a PO (an over-delivery on one does not hide another). One query;
+    `product` / `cpo`: only that product (ignoring case) / that PO."""
+    p, pl, r, rl = m.purchase_orders, m.purchase_order_lines, m.receptions, m.reception_lines
+    cid = company_id()
+    ordered_code, received_code = func.upper(pl.c.product_code), func.upper(rl.c.item_code)
+    ordered = (
+        select(p.c.po_no, ordered_code.label("product"), func.sum(pl.c.quantity).label("qty"))
+        .select_from(pl.join(p, pl.c.parent_id == p.c.id))
+        .where(p.c.company_id == cid, p.c.has_detail.is_(True), p.c.closed.is_not(True), pl.c.product_code != "")
+        .group_by(p.c.po_no, ordered_code)
     )
-    return [(r[0], r[1] or "", float(r[2] or 0)) for r in s.execute(q)]
+    received = (
+        select(r.c.po_no, received_code.label("product"), func.sum(rl.c.qty_received).label("qty"))
+        .select_from(rl.join(r, rl.c.parent_id == r.c.id))
+        .where(r.c.company_id == cid, r.c.stock_posted.is_(True))
+        .group_by(r.c.po_no, received_code)
+    )
+    if product is not None:
+        ordered = ordered.where(ordered_code == str(product).upper())
+        received = received.where(received_code == str(product).upper())
+    if cpo is not None:
+        ordered = ordered.where(p.c.po_no == str(cpo))
+        received = received.where(r.c.po_no == str(cpo))
+    o, g = ordered.subquery(), received.subquery()
+    left = func.greatest(func.coalesce(o.c.qty, 0) - func.coalesce(g.c.qty, 0), 0)
+    q = (
+        select(o.c.product, func.sum(left))
+        .select_from(o.outerjoin(g, and_(g.c.po_no == o.c.po_no, g.c.product == o.c.product)))
+        .group_by(o.c.product)
+    )
+    return {row[0]: Decimal(row[1] or 0) for row in _session().execute(q)}
 
 
 def _set_unbilled(table, key_col, key, fmap, record, skip):
@@ -753,37 +847,30 @@ def _other_invoices(exclude_invoice):
     return where
 
 
-def invoiced_quantities(numbers, exclude_invoice=None) -> dict:
-    """{(NoReception, PRODUCT): quantity} the invoices (all but `exclude_invoice`) bill of these receptions: the sum
-    of their lines naming the reception, by product in upper case ("" for a line without a product). One query."""
-    nums = [str(n) for n in numbers]
-    if not nums:
-        return {}
+def billed_lines(numbers, pos, exclude_invoice=None) -> list:
+    """What the invoices (all but `exclude_invoice`) bill of these receptions and purchase orders: their lines naming one
+    of the receptions, and the lines without a reception number of the invoices of these POs (decision 0047):
+    [{"reception" ("" for none), "po" (of the invoice), "product", "qty", "unit", "amount"}], oldest invoice first. One
+    query."""
+    nums, pos = sorted({str(n) for n in numbers}), sorted({str(p) for p in pos if p})
+    if not nums and not pos:
+        return []
     i, lt = m.ap_invoices, m.ap_invoice_lines
-    product = func.upper(func.coalesce(lt.c.product_code, ""))
+    blank = or_(lt.c.reception_no.is_(None), lt.c.reception_no.in_(["", "0"]))
     q = (
-        select(lt.c.reception_no, product, func.sum(func.coalesce(lt.c.quantity, 1)))
+        select(
+            case((blank, ""), else_=lt.c.reception_no).label("reception"),
+            func.coalesce(i.c.po_no, "").label("po"),
+            func.coalesce(lt.c.product_code, "").label("product"),
+            func.coalesce(lt.c.quantity, 1).label("qty"),
+            func.coalesce(lt.c.unit_cost, 0).label("unit"),
+            func.coalesce(lt.c.amount, 0).label("amount"),
+        )
         .select_from(lt.join(i, lt.c.parent_id == i.c.id))
-        .where(*_other_invoices(exclude_invoice), lt.c.reception_no.in_(nums))
-        .group_by(lt.c.reception_no, product)
+        .where(*_other_invoices(exclude_invoice), or_(lt.c.reception_no.in_(nums), and_(blank, i.c.po_no.in_(pos))))
+        .order_by(i.c.invoice_no, lt.c.line_no)
     )
-    return {(r[0], r[1] or ""): Decimal(r[2] or 0) for r in _session().execute(q)}
-
-
-def po_wide_invoiced(pos, exclude_invoice=None) -> set:
-    """The POs of `pos` billed whole by another invoice than `exclude_invoice`: an invoice of that PO whose lines
-    name no reception (it bills every reception of the PO). One query."""
-    pos = sorted({str(p) for p in pos if p})
-    if not pos:
-        return set()
-    i, lt = m.ap_invoices, m.ap_invoice_lines
-    named = (
-        select(lt.c.id)
-        .where(lt.c.parent_id == i.c.id, lt.c.reception_no.is_not(None), lt.c.reception_no.not_in(["", "0"]))
-        .exists()
-    )
-    q = select(i.c.po_no).where(*_other_invoices(exclude_invoice), i.c.po_no.in_(pos), ~named)
-    return {r[0] for r in _session().execute(q)}
+    return [dict(r) for r in _session().execute(q).mappings()]
 
 
 # ------------------------------------------------------------------ purchase price variance (decision 0025)

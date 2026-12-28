@@ -30,6 +30,8 @@ from powererp.core import spreadsheet
 from powererp.core.errors import AppError, NotFound
 from powererp.core.values import number, quantity, text
 
+from .costs import live_outputs
+
 Row = dict[str, Any]
 Rows = list[Row]
 Key = tuple[str, str]  # (product, lot), upper case
@@ -110,8 +112,13 @@ class MemoryTraceData:
 class _Context:
     """What one trace reads, loaded lot by lot as the trace reaches it, and kept for the rest of the trace."""
 
-    def __init__(self, data: Any, find: Callable[[str], Row | None]):
+    def __init__(self, data: Any, find: Callable[[str], Row | None], balances: dict[Any, Row]):
         self.data = data
+        self.expiry: dict[Key, str] = {}  # the date of the lots in stock (the earliest: a lot has one)
+        for (p, _w, _loc, lot, _s), b in balances.items():
+            day = text(b.get("dExpiry"))[:10]
+            if day and b["qty"] > EPS:
+                self.expiry[p, lot] = min(day, self.expiry.get((p, lot), day))
         self.find = find
         self._moves: dict[Key, Rows] = {}
         self._made_by: dict[Key, list[tuple[Row, Row]]] = {}
@@ -142,7 +149,7 @@ class _Context:
                 self.lot_name.setdefault(k, m["cLot"])
         wanted = set(new)
         for o in self.data.orders_making(new):
-            for out in o.get("outputs", []):
+            for out in live_outputs(o):  # a report reversed made nothing (0049)
                 ok = output_key(o, out)
                 if text(out.get("cLot")) and ok in wanted:
                     self._made_by[ok].append((o, out))
@@ -221,7 +228,7 @@ class TraceService:
             raise AppError("required", "cProduct")
         if not text(lot):
             raise AppError("required", "cLot")
-        ctx = _Context(self._data(), self._get("products"))
+        ctx = _Context(self._data(), self._get("products"), self._get("stock").balances())
         k = key(product, lot)
         if not ctx.moves(k):
             raise AppError("unknown_lot", "cLot", 404)
@@ -255,7 +262,8 @@ class TraceService:
 
     def _node(self, ctx: _Context, k: Key) -> Row:
         prod = ctx.product(k[0])
-        expiry = next((text(m.get("dExpiry"))[:10] for m in ctx.moves(k) if text(m.get("dExpiry"))), "")
+        dated = (text(m.get("dExpiry"))[:10] for m in reversed(ctx.moves(k)) if text(m.get("dExpiry")))
+        expiry = ctx.expiry.get(k) or next(dated, "")  # nothing left in stock: the last date it had
         return {
             "cProduct": prod.get("cCode", k[0]),
             "cLot": ctx.lot_name.get(k, k[1]),
@@ -348,7 +356,7 @@ class TraceService:
         """The lots an order made: (product, lot), quantity, kind (main, coproduct, byproduct)."""
         made: dict[Key, float] = defaultdict(float)
         kinds: dict[Key, str] = {}
-        for out in o.get("outputs", []):
+        for out in live_outputs(o):
             if text(out.get("cLot")):
                 ok = output_key(o, out)
                 made[ok] += number(out["dQty"])

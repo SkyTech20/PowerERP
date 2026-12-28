@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import calendar
 import re
+from collections.abc import Sequence
 from datetime import date, timedelta
 from typing import Any
 
@@ -97,13 +98,36 @@ class CurrencyService(CrudService):
     def before_delete(self, row: Row) -> None:
         self.references.check("currency", row["cCode"])
 
-    def decimals(self, code: Any) -> int:
-        """The decimals of an amount in that currency: the company's row, else the standard one, else 2."""
+    def _row(self, code: Any) -> Row | None:
+        """The company's row of that currency, else the standard one."""
         c = text(code).upper()
         row = self.find(c) if c else None
-        if row is None:
-            row = next((r for r in STANDARD_CURRENCIES if r["cCode"] == c), None)
+        return row or next((r for r in STANDARD_CURRENCIES if r["cCode"] == c), None)
+
+    def decimals(self, code: Any) -> int:
+        """The decimals of an amount in that currency (2 when it is not known)."""
+        row = self._row(code)
         return int(row["iDecimals"]) if row is not None else 2
+
+    def name(self, code: Any, lang: str) -> str:
+        """The name of the currency in a language ("" when it is not known)."""
+        row = self._row(code) or {}
+        return (text(row.get("cDescEN")) if lang == "en" else "") or text(row.get("cDescFR"))
+
+
+def check_term(
+    terms: PaymentTermService | None, code: Any, accepted: Sequence[Any], strict: bool, warnings: list[str]
+) -> None:
+    """The payment term of a sales document (docs/decisions/0050): a new code must be known, its due date could not be
+    calculated (422 unknown_ref/cTermCode; a warning in a preview). accepted: the code already on the document and the
+    customer's own, never refused: with an unknown one the document is due on its date (due_date())."""
+    c = text(code).upper()
+    if terms is None or not c or terms.term(c) is not None:
+        return
+    if strict and c not in {text(a).upper() for a in accepted}:
+        raise AppError("unknown_ref", "cTermCode", detail=text(code))
+    if not strict:
+        warnings.append(f"unknown_ref: cTermCode ({text(code)})")
 
 
 class PaymentTermService(CrudService):

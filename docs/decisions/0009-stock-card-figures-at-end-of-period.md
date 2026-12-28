@@ -1,6 +1,6 @@
 # 0009 - The figures of the stock card are those at the end of its period
 
-- **Status:** Accepted (clarifies 0001, which stays Accepted)
+- **Status:** Accepted (clarifies 0001, which stays Accepted). Partly superseded by 0048 (a past count posts the difference with the stock at its date)
 - **Date:** 2026-11-29
 - **Decided by:** user (fix all review findings), powererp-developer
 

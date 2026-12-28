@@ -543,7 +543,7 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
         if request.method == "GET":
             return jsonify(public(existing))
         if request.method == "DELETE":
-            users.delete(user_id, _current_user_id())
+            users.delete(user_id, _current_user_id(), by_agent=current_agent() is not None)
             return jsonify({"ok": True})
         row = users.update(user_id, json_payload(), by_agent=current_agent() is not None, me_id=_current_user_id())
         if user_id == _current_user_id():  # own password changed here: this session goes on
@@ -552,13 +552,13 @@ def _blueprint(auth: AuthService, users: UserService, roles: RoleService) -> Blu
 
     @bp.route("/api/users/<int:user_id>/unlock", methods=["POST"])
     def user_unlock(user_id):
-        row = users.unlock(user_id)
+        row = users.unlock(user_id, by_agent=current_agent() is not None)
         auth.audit("unlocked", row["username"], by=current_username())
         return jsonify(row)
 
     @bp.route("/api/users/<int:user_id>/invite", methods=["POST"])
     def user_invite(user_id):
-        row = users.resend_invite(user_id)
+        row = users.resend_invite(user_id, by_agent=current_agent() is not None)
         auth.audit("invite_sent", row["username"], by=current_username())
         return jsonify({"status": "invitation_sent"}), 202
 

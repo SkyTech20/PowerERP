@@ -62,6 +62,7 @@ LINE_ERRORS = (
     "422 before_invoice/dDate",
     "422 not_invoiced/lines",
     "422 over_credit/lines",
+    "422 over_credit_amount/lines",
     "422 above_invoice_price/lines",
 )
 NO = {"no": "The invoice number (`iNo`)."}
@@ -306,17 +307,23 @@ def areas() -> list[Area]:
                 Op(
                     "POST /api/sales-invoices/calc",
                     "Calculate a sales invoice",
-                    "Prices, discounts, taxes and totals of an invoice being edited, without saving it.",
+                    "Prices, discounts, taxes and totals of an invoice being edited, without saving it. `cPricedFor` "
+                    "(optional): the code of the customer the prices sent were made for; when `cCustomer` is another "
+                    "one, the lines are priced again as in the update, and `customerChange` says how (decision 0050). "
+                    "Send `cPriceSource` = `manual` on a line whose price you change, or leave `cPricedFor` out.",
                     body=SALES_INVOICE,
                     errors=LINE_ERRORS,
                 ),
                 Op(
                     "POST /api/sales-invoices",
                     "Create a sales invoice",
-                    "Creates a draft invoice (or credit note). Prices come from the customer's price list unless sent.",
+                    "Creates a draft invoice (or credit note). Prices come from the customer's price list unless sent. "
+                    "`cTermCode`: the customer's when empty, else a term of the company or `N<days>`.\n\n"
+                    "Send an `Idempotency-Key` to retry safely (decision 0042).",
+                    params=(IDEMPOTENCY_KEY,),
                     status=201,
                     body=SALES_INVOICE,
-                    errors=("422 required/cCustomer", *LINE_ERRORS),
+                    errors=("422 required/cCustomer", "422 unknown_ref/cTermCode", *LINE_ERRORS, *IDEMPOTENCY_ERRORS),
                 ),
                 Op(
                     "GET /api/sales-invoices/<int:no>",
@@ -341,11 +348,19 @@ def areas() -> list[Area]:
                     "Update a sales invoice",
                     "Changes a draft invoice. The lines sent replace its lines. With `If-Match` (or `iVersion` in "
                     "the body), refused with 409 `stale_version` when another request changed it since that version. "
-                    "Answers the invoice with its new `ETag`.",
+                    "Answers the invoice with its new `ETag`.\n\n"
+                    "Another `cCustomer` (decision 0050): the currency, language, ship-to, taxes and terms become the "
+                    "new customer's and the lines are priced again; a price typed by hand is kept only in the same "
+                    "currency; a line without a price in the new currency is refused (422 `required` / `lines`). The "
+                    "answer then has `customerChange`: `cFrom`, `cTo`, `cCurrencyFrom`, `cCurrencyTo`, `kept` (line "
+                    "numbers), `header` (`cField`, `before`, `after`: the header fields replaced) and `lines` (`iLine`, `cProduct`, `cAction` = `repriced` / `kept` / `no_price`, "
+                    "`before`, `after`).\n\n"
+                    "A draft is answered with `cPricedFor`, the customer its prices were made for; sent back, it says whose "
+                    "prices the lines carry. Send `cPriceSource` = `manual` on a line whose price you change, or leave `cPricedFor` out.",
                     path_params=NO,
                     params=(IF_MATCH,),
                     body=SALES_INVOICE,
-                    errors=(*LINE_ERRORS, "409 posted", *VERSION_ERRORS),
+                    errors=(*LINE_ERRORS, "422 unknown_ref/cTermCode", "409 posted", *VERSION_ERRORS),
                 ),
                 Op(
                     "DELETE /api/sales-invoices/<int:no>",
@@ -391,7 +406,11 @@ def areas() -> list[Area]:
                 Op(
                     "POST /api/sales-invoices/<int:no>/credit",
                     "Credit a sales invoice",
-                    "Creates a draft credit note of a posted invoice, with the quantities not credited yet.\n\n"
+                    "Creates a draft credit note of a posted invoice, with what is left to credit: the quantities not "
+                    "returned yet, at the price left after the price adjustments (a line with `lReturn` false and a "
+                    "net price below the invoice's credits an amount only, decision 0050). When all the goods of a line came "
+                    "back at a lower price, the amount kept back then is proposed too, on a line without return whose "
+                    "number is in `keptBack`: delete it to keep that amount.\n\n"
                     "Send an `Idempotency-Key` to retry safely: the same key with the same request answers the same "
                     "draft again (header `Idempotent-Replayed: true`) instead of a second one (decision 0042).",
                     path_params=NO,

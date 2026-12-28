@@ -18,13 +18,13 @@ e-mail and name of the duplicate detection (a trigram GIN index on name_norm, pg
 stable uid (unique), billing / purchasing / primary flags.
 """
 
-from sqlalchemy import Index
+from sqlalchemy import DefaultClause, Index
 
 from .. import schemas as S
 from .master import SPECS, TableSpec, ci_column, register_specs
 
 register_specs(
-    TableSpec("company_profile", S.COMPANY_PROFILE),
+    TableSpec("company_profile", S.COMPANY_PROFILE, extra=S.COMPANY_PROFILE_EXTRA),
     TableSpec(
         "price_lists",
         S.PRICE_LIST,
@@ -53,6 +53,8 @@ register_specs(
     TableSpec("currencies", S.CURRENCY, order=("cCode",)),
     TableSpec("payment_terms", S.PAYMENT_TERM, order=("cCode",)),
 )
+
+SPECS["company_profile"].table.c.version.server_default = DefaultClause("1")  # the first version (migration 0073)
 
 _customers = SPECS["customers"].table
 _customers.append_column(ci_column("external_id"))

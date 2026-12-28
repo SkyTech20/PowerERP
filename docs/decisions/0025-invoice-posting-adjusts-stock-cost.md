@@ -1,6 +1,7 @@
 # 0025 - Posting a supplier invoice adjusts the stock cost and records the purchase price variance
 
-- **Status:** Accepted
+- **Status:** Accepted. Partly superseded by 0047 (an invoice in the company currency on a reception in another one)
+  and 0048 (precision of the average cost; standard cost receipts have a stock value variance)
 - **Date:** 2026-11-30
 - **Decided by:** user (rules), orchestrator (open risks), powererp-developer (purchasing, inventory)
 - **Refines:** 0008 (what Posted does; Posted / Paid read only on the form), 0018 (a new movement type, VAL; lock

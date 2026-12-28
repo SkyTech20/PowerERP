@@ -58,7 +58,10 @@ from powererp.core.record_scope import RecordScope
 from powererp.core.values import business_tz, quantity, text, to_decimal, unit_cost
 
 from . import calc
+from .customer_change import REPORT, CustomerChange, header_changes, priced_for, same_code, stale
 from .invoices import _unchanged_price
+from .money import check_term
+from .printing import money
 from .quotes_repository import Q, QuoteRepository
 
 logger = logging.getLogger(__name__)
@@ -106,6 +109,8 @@ DEFAULT_THRESHOLD = Decimal("15")
 DEFAULT_VALIDITY = 30
 MAX_ATTACHMENT = 10 * 1024 * 1024
 MAX_TEXT = 4000
+# the header fields a customer gives, reported when another one changes them (customerChange.header)
+CUSTOMER_FIELDS = ("cShipTo", "cTaxGroup", "cLang", "cTermCode", "cTermDesc")
 HEADER_TEXTS = {  # API field -> (column, max length)
     "cReference": ("reference", 120),
     "cDeliveryTerms": ("delivery_terms", 500),
@@ -113,23 +118,9 @@ HEADER_TEXTS = {  # API field -> (column, max length)
     "cCustomerNotes": ("customer_notes", MAX_TEXT),
     "cTermsText": ("terms_text", MAX_TEXT),
 }
-SYMBOLS = {"CAD": "$", "USD": "$", "AUD": "$", "EUR": "€", "GBP": "£"}
 
 
 # ---------------------------------------------------------------- formatting (pure)
-
-
-def money_for(value: Any, lang: str, currency: str = "CAD", decimals: int = 2) -> str:
-    """An amount for a document in its language (0041 §7.1, QA-24): FR "1 241,73 $", EN "$1,241.73"; a currency
-    without a symbol here shows its code ("1 241,73 CHF", "CHF 1,241.73")."""
-    n = calc.round_money(value, decimals)
-    s = f"{abs(n):,.{decimals}f}"
-    sign = "-" if n < 0 else ""
-    symbol = SYMBOLS.get(currency.upper(), "")
-    if lang == "fr":
-        s = s.replace(",", "\u00a0").replace(".", ",")
-        return f"{sign}{s}\u00a0{symbol or currency.upper()}"
-    return f"{sign}{symbol}{s}" if symbol else f"{sign}{currency.upper()}\u00a0{s}"
 
 
 def number_for(value: Any, lang: str) -> str:
@@ -812,7 +803,7 @@ class QuoteService:
         out["amount"] = calc.line_amount(out["qty"], out["price"], out["discount_pct"], decimals)
         out["tax_group"] = self._line_tax_group(doc_group, doc_taxable, prod) if doc_group else ""
         cost = prod.get("dAvgCost") or prod.get("dCost")
-        out["cost_snapshot"] = to_decimal(cost) if text(cost) else None
+        out["cost_snapshot"] = to_decimal(unit_cost(cost)) if text(cost) else None  # the average has more decimals
         return out
 
     def _content_hash(self, rev: Row, lines: Sequence[Row], currency: str) -> str:
@@ -839,16 +830,21 @@ class QuoteService:
         lang, currency = "fr", ""
         stored: list[Row] = []
         header = dict(payload)
+        root: Row = {}
         if quote_id is not None:
             root = self._root(quote_id)
             lang, currency = root["lang"], root["currency"]
-            header.setdefault("cCustomer", root["customer"])
+            header["cCustomer"] = text(header.get("cCustomer")) or root["customer"]
             stored = [self._line_view(ln, currency) for ln in self.repo.lines(int(self._current(root)["id"]))]
-        if not currency:
-            customer = self._customer(header.get("cCustomer", ""))
-            currency = text(customer.get("cCurrency")).upper() or self._company_currency()
+        customer = self._customer(header.get("cCustomer", ""))
+        same = same_code(root.get("customer"), customer["cCode"])
+        if not same:  # a new quote, or another customer on this one: its currency and language
+            currency = self._currency_of(customer)
             lang = (text(header.get("cLang")) or text(customer.get("cLang")) or "fr").lower()
-        rev, rows, warnings = self.compute(header, payload.get("lines") or [], currency, lang, False, stored)
+        if quote_id is None:  # the currency of its opportunity, as create(): never a CAD price shown, then saved in USD
+            currency = text(self._opportunity(header).get("cCurrency")).upper() or currency
+        lines, change = self._customer_change(payload, root, stored, customer, currency, payload.get("lines") or [])
+        rev, rows, warnings = self.compute(header, lines, currency, lang, False, stored if same else None)
         rev.update({"id": 0, "revision": 0, "status": "draft", "approval_status": "not_required"})
         for k in ("approved_by", "approval_hash", "reject_reason", "sent_by", "accepted_name", "accept_method"):
             rev.setdefault(k, "")
@@ -857,39 +853,96 @@ class QuoteService:
         rev.update({"decline_reason": "", "pdf_attachment_id": None, "pdf_sha256": "", "version": 0, "created_by": ""})
         out = self._revision_view(rev, [{**r, "id": 0} for r in rows], currency)
         out["cCurrency"] = currency
+        own = customer.get("cTermCode")
+        check_term(self.refs.get("payment_terms"), header.get("cTermCode"), (own,), False, warnings)
         out["warnings"] = warnings
+        if change is not None:
+            if root and not same:
+                saved = self._current(root)
+                was = {**self._header_of(saved), "cLang": root["lang"], "cTaxGroup": saved["tax_group"]}
+                change.header = header_changes(was, {**out, "cLang": lang}, CUSTOMER_FIELDS)
+            out[REPORT] = change.report(out["lines"])
         return out
 
     def _company_currency(self) -> str:
         fn = self.refs.get("company_currency")
         return (text(fn()) if fn is not None else "").upper() or "CAD"
 
+    def _currency_of(self, customer: Row) -> str:
+        return text(customer.get("cCurrency")).upper() or self._company_currency()
+
+    def _customer_change(
+        self,
+        payload: Mapping[str, Any],
+        root: Mapping[str, Any],
+        stored: Sequence[Row],
+        customer: Row,
+        currency: str,
+        lines: Any,
+    ) -> tuple[Any, CustomerChange | None]:
+        """The lines (copied) without the prices `customer` does not take over from the one they were priced for
+        (customer_change.py, docs/decisions/0050), and what to report; the lines as sent when it is the same one."""
+        declared = priced_for(payload)
+        prior = declared or text(root.get("customer"))
+        if not prior or not isinstance(lines, list):
+            return lines, None
+        if same_code(prior, customer["cCode"]):
+            old_currency = text(root.get("currency")).upper()
+            if not root or same_code(root["customer"], customer["cCode"]) or old_currency == currency:
+                return lines, None
+            change = CustomerChange(root["customer"].upper(), customer["cCode"], old_currency, currency)
+            rows = [dict(ln) if isinstance(ln, Mapping) else ln for ln in lines]
+            pricing = self.refs["pricing"]
+            on = (_parse_day(payload.get("dDate"), "dDate") or clock.today()).isoformat()
+
+            def price_of(ln: Row) -> str:
+                p = pricing.price(
+                    customer["cCode"], text(ln["cProduct"]), text(ln.get("dQty")), text(ln.get("cUOM")), on, currency
+                )
+                return text(p.get("dPrice"))
+
+            return rows, change if change.release_unmoved(rows, stored, price_of) else None
+        if same_code(prior, root.get("customer")):
+            before = text(root["currency"]).upper()
+        else:
+            old = self.refs["customers"].find(prior)
+            before = self._currency_of(old) if old is not None else ""  # unknown: never the same currency
+        change = CustomerChange(prior.upper(), customer["cCode"], before, currency)
+        rows = [dict(ln) if isinstance(ln, Mapping) else ln for ln in lines]
+        change.release(rows, stored, bool(declared))
+        return rows, change
+
     # ------------------------------------------------------------ create / update / delete
     def _store_revision(self, revision_id: int, rev: Row, rows: list[Row]) -> None:
         self.repo.update_revision(revision_id, rev)
         self.repo.replace_lines(revision_id, rows)
+
+    def _opportunity(self, body: Mapping[str, Any]) -> Row:
+        """The open opportunity a new quote is made from (iOpportunity), with its campaign; {} without one."""
+        raw = text(body.get("iOpportunity"))
+        if not raw or raw == "0":
+            return {}
+        if not raw.isdigit():
+            raise AppError("invalid_value", "iOpportunity")
+        crm_of = self.refs.get("crm")
+        crm = crm_of() if crm_of is not None else None
+        if crm is None:
+            raise AppError("unknown_ref", "iOpportunity")
+        try:
+            lead = crm.for_quote(int(raw))
+            full = crm.get(int(raw))
+        except NotFound:
+            raise AppError("unknown_ref", "iOpportunity") from None
+        return {**lead, "cCampaign": text(full.get("cCampaign"))}
 
     def create(self, payload: Mapping[str, Any]) -> Row:
         """A new quote with its revision 1 in draft (0041 §4.1): numbered now (SALES_QUOTE), which is its first save:
         the Free plan's quota of quotes is consumed now (request id quote_root:<id>), never given back."""
         body = dict(payload)
         opportunity = 0
-        lead: Row = {}
-        raw_opp = text(body.get("iOpportunity"))
-        if raw_opp and raw_opp != "0":
-            if not raw_opp.isdigit():
-                raise AppError("invalid_value", "iOpportunity")
-            crm_of = self.refs.get("crm")
-            crm = crm_of() if crm_of is not None else None
-            if crm is None:
-                raise AppError("unknown_ref", "iOpportunity")
-            try:
-                lead = crm.for_quote(int(raw_opp))
-                full = crm.get(int(raw_opp))
-            except NotFound:
-                raise AppError("unknown_ref", "iOpportunity") from None
+        lead = self._opportunity(body)
+        if lead:
             opportunity = int(lead["iNo"])
-            lead = {**lead, "cCampaign": text(full.get("cCampaign"))}
             body["cCustomer"] = lead["cCustomer"]  # the opportunity's customer, always (QA-02)
         customer = self._customer(body.get("cCustomer", ""))
         currency = (text(lead.get("cCurrency")) or text(customer.get("cCurrency"))).upper() or self._company_currency()
@@ -905,7 +958,9 @@ class QuoteService:
             or self._user()
         )
         team = text(body.get("cTeam")) or text(lead.get("cTeam")) or text(customer.get("cTeam"))
-        rev, rows, _w = self.compute(body, body.get("lines") or [], currency, lang, True)
+        check_term(self.refs.get("payment_terms"), body.get("cTermCode"), (customer.get("cTermCode"),), True, [])
+        lines, change = self._customer_change(body, {}, [], customer, currency, body.get("lines") or [])
+        rev, rows, _w = self.compute(body, lines, currency, lang, True)
         branch_id = tenant.branch_id()
         if branch_id is None:
             raise AppError("no_branch", status=403)
@@ -946,8 +1001,14 @@ class QuoteService:
             }
         )
         self.repo.replace_lines(rev_id, rows)
-        root = self._root(quote_id)
-        return self.view(root)
+        return self._view_after(quote_id, change)
+
+    def _view_after(self, quote_id: int, change: CustomerChange | None) -> Row:
+        """The quote as saved, with what its new customer did to its prices (customerChange) when it changed."""
+        out = self.view(self._root(quote_id))
+        if change is not None:
+            out[REPORT] = change.report(out["revision"]["lines"])
+        return out
 
     def _check_contact(self, customer: Row, uid: str) -> None:
         if uid and not any(text(c.get("cUid")) == uid for c in customer.get("contacts", [])):
@@ -955,7 +1016,9 @@ class QuoteService:
 
     def update(self, quote_id: int, payload: Mapping[str, Any], if_match: str | None) -> Row:
         """PUT: the header and the lines of the current revision, while it is Draft or Approved (an approved one goes
-        back to Draft; its approval is kept but no longer matches: send answers approval_stale). Version required."""
+        back to Draft; its approval is kept but no longer matches: send answers approval_stale). Version required.
+        Another customer: the quote takes its currency, language, ship-to address, taxes, terms and prices
+        (docs/decisions/0050); an approval given for the old customer no longer holds."""
         sent = versioning.expected(payload, if_match)
         root = self._root(quote_id, lock=True)
         versioning.check({"iVersion": root["version"]}, sent, required=True)
@@ -965,7 +1028,8 @@ class QuoteService:
         body = dict(payload)
         values: Row = {}
         customer_code = text(body.get("cCustomer")) or root["customer"]
-        if customer_code.upper() != root["customer"].upper():
+        same = same_code(customer_code, root["customer"])
+        if not same:
             if int(root["opportunity"] or 0) or int(rev["revision"]) > 1:
                 raise AppError("invalid_value", "cCustomer", detail="the customer of a revised or opportunity quote")
             customer = self._customer(customer_code)
@@ -973,35 +1037,58 @@ class QuoteService:
                 {
                     "customer": customer["cCode"],
                     "customer_name": text(customer.get("cName")),
-                    "currency": text(customer.get("cCurrency")).upper() or self._company_currency(),
+                    "currency": self._currency_of(customer),
+                    "contact_uid": "",
+                    "lang": (text(customer.get("cLang")) or root["lang"]).lower(),
                 }
             )
         else:
             customer = self._customer(root["customer"])
         currency = values.get("currency", root["currency"])
-        if "cLang" in body:
+        # the lines (and the header sent) are still those of the old customer
+        moved = not same and not same_code(priced_for(body), customer["cCode"])
+        if "cLang" in body and (same or not stale("cLang", body, {"cLang": root["lang"]}, moved)):
             lang = (text(body.get("cLang")) or root["lang"]).lower()
             if lang not in S.LANGS:
                 raise AppError("invalid_choice", "cLang")
             values["lang"] = lang
-        if "cContactUid" in body:
+        if "cContactUid" in body and (
+            same or not stale("cContactUid", body, {"cContactUid": root["contact_uid"]}, moved)
+        ):
             self._check_contact(customer, text(body.get("cContactUid")))
             values["contact_uid"] = text(body.get("cContactUid"))
         for api, col in (("cSalesperson", "salesperson"), ("cTeam", "team")):
             if api in body:
                 values[col] = text(body.get(api))
-        header = self._header_of(rev)
-        header.update({k: v for k, v in body.items() if k != "lines"})
-        header["cCustomer"] = customer["cCode"]
+        was = self._header_of(rev)
+        header = {**was, **{k: v for k, v in body.items() if k != "lines"}, "cCustomer": customer["cCode"]}
+        if not same:
+            header.update({f: "" for f in ("cShipTo", "cTermCode", "cTermDesc") if stale(f, body, was, moved)})
+        accepted = (was["cTermCode"], customer.get("cTermCode"))
+        check_term(self.refs.get("payment_terms"), header.get("cTermCode"), accepted, True, [])
         stored = [self._line_view(ln, root["currency"]) for ln in self.repo.lines(int(rev["id"]))]
-        lines = body["lines"] if "lines" in body else stored
-        new, rows, _w = self.compute(header, lines, currency, values.get("lang", root["lang"]), True, stored)
+        lines, change = self._customer_change(
+            body, root, stored, customer, currency, body["lines"] if "lines" in body else stored
+        )
+        lang = values.get("lang", root["lang"])
+        new, rows, _w = self.compute(header, lines, currency, lang, True, stored if same else None)
+        if not same:
+            new["approval_hash"] = ""
         new["status"] = "draft"
         new["version"] = int(rev["version"]) + 1
         values.update({"status": "draft", "version": int(root["version"]) + 1})
         self._store_revision(int(rev["id"]), new, rows)
         self.repo.update_quote(quote_id, values)
-        return self.view(self._root(quote_id))
+        if change is not None and not same:
+            old = {**was, "cLang": root["lang"], "cTaxGroup": rev["tax_group"], "cContactUid": root["contact_uid"]}
+            now = {
+                **self._header_of(self._current(self._root(quote_id))),
+                "cLang": lang,
+                "cTaxGroup": new["tax_group"],
+                "cContactUid": values["contact_uid"],
+            }
+            change.header = header_changes(old, now, (*CUSTOMER_FIELDS, "cContactUid"))
+        return self._view_after(quote_id, change)
 
     @staticmethod
     def _header_of(rev: Row) -> Row:
@@ -1266,13 +1353,14 @@ class QuoteService:
     @staticmethod
     def pdf_context(snap: Mapping[str, Any], lang: str, draft: bool, url: str | None = None) -> Row:
         """The context of the quote template (the PDF CONTEXT CONTRACT of the wave), every amount formatted for the
-        language from the snapshot (FR "1 241,73 $", EN "$1,241.73")."""
+        language and the quote's currency from the snapshot (FR "1 241,73 $", EN "$1,241.73"; in USD "1 241,73 $ US",
+        "US$1,241.73")."""
         lang = lang if lang in S.LANGS else "fr"
         q, c, cu = snap["quote"], snap["company"], snap["customer"]
-        cur, dec = q["currency"], int(q.get("decimals") or 2)
+        cur, dec = q["currency"], int(q["decimals"]) if text(q.get("decimals")) else 2  # 0: the yen has none
 
         def m(v: Any) -> str:
-            return money_for(v or 0, lang, cur, dec) if text(v) != "" else ""
+            return money(v or 0, lang, cur, dec) if text(v) != "" else ""
 
         def lines_of(a: Mapping[str, Any]) -> list[str]:
             city = " ".join(x for x in (text(a.get("cCity")), text(a.get("cProvince")), text(a.get("cZipCode"))) if x)

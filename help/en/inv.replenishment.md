@@ -1,6 +1,6 @@
 # Replenishment {#inv.replenishment}
 
-The products to reorder: those whose available stock plus what is already on order is at or below their reorder point. The screen proposes a quantity and the preferred supplier, and makes the purchase orders, one per supplier.
+The products to reorder: those whose available stock plus what is already on order is at or below their reorder point. The screen proposes a quantity and the preferred supplier, and makes the purchase orders, one per supplier and currency.
 
 **Where:** **Inventory > Replenishment**.
 
@@ -10,7 +10,7 @@ A product is listed for a warehouse when:
 
 - it has [reorder parameters](#inv.params) for that warehouse, active;
 - the product is *Active* and has *Can be purchased* checked;
-- available (on hand − reserved) + on order (open purchase orders) is at or below the **reorder point**, or the **minimum** when there is no reorder point.
+- available (on hand − reserved) + on order (what is [still to receive](#pur.po.close) on the purchase orders) is at or below the **reorder point**, or the **minimum** when there is no reorder point.
 
 The open purchase orders count for the product's default warehouse (or its only warehouse with parameters).
 
@@ -30,13 +30,13 @@ The open purchase orders count for the product's default warehouse (or its only 
 - **Suggested:** the suggestion, in stock units.
 - **To order (purchase unit):** the quantity that goes on the purchase order, in the purchase unit. It can be changed.
 - **Supplier name:** the preferred supplier of the product (*Preferred* on the **Suppliers** tab of the product, else the first one). *No supplier* when the product has none.
-- **Cost / purchase unit:** the supplier's price, else the last cost (or average cost) of the product × the purchase unit.
-- **Amount:** to order × cost. The total at the bottom is for the lines checked, before taxes.
+- **Cost / purchase unit:** the supplier's price, in the currency of the supplier on the product, else the last cost (or average cost) of the product × the purchase unit.
+- **Amount:** to order × cost. The total at the bottom is for the lines checked, before taxes, one total per currency.
 
 The **Warehouse** list at the top shows the suggestions of one warehouse.
 
 ## Create purchase orders {#inv.replenishment.create_po}
 
-Makes the purchase orders for the lines checked, after a confirmation: **one purchase order per supplier**. The quantities and prices are converted to stock units on the purchase order lines, and the taxes come from the product's purchase tax group (else the supplier's GST / QST numbers), as on any purchase order; a supplier without a GST / QST number charges none. Links to the new purchase orders are shown at the top. The suggestions are then calculated again: the new orders now count as *On order*.
+Makes the purchase orders for the lines checked, after a confirmation: **one purchase order per supplier**, or one per currency when the prices of a supplier are in several (the currency is the one of the supplier's line on the product). The quantities and prices are converted to stock units on the purchase order lines, and the taxes come from the product's purchase tax group (else the supplier's GST / QST numbers), as on any purchase order; a supplier without a GST / QST number charges none. Links to the new purchase orders are shown at the top. The suggestions are then calculated again: the new orders now count as *On order*.
 
 Shown only to the roles that have *Create PO* on this screen.

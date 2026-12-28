@@ -50,7 +50,13 @@ Un administrateur actif du compte qui a choisi un mot de passe (une invitation p
 
 ## Fermer le compte {#account.plan.close}
 
-Met fin à tous les forfaits et planifie la suppression de toutes les données du compte, toutes les entreprises comprises, après le délai prévu aux conditions d'utilisation. Exportez d'abord vos données : c'est irréversible. Une confirmation est envoyée par courriel.
+Pour le **propriétaire du compte** seulement (les autres administrateurs voient qui il est). Le compte passe en lecture seule aussitôt, et toutes ses données, toutes les entreprises comprises, sont supprimées définitivement **30 jours plus tard**. Les administrateurs reçoivent la date par courriel.
+
+Jusqu'à cette date, le propriétaire peut encore se connecter, exporter les données et choisir **Garder le compte** ici : le compte continue comme avant et les administrateurs sont avisés. Ensuite, rien ne peut être récupéré; les dossiers de facturation et les preuves d'acceptation des politiques sont conservés, comme la loi l'exige.
+
+### Votre mot de passe {#account.plan.password}
+
+Votre propre mot de passe, redemandé avant de fermer le compte. Un mot de passe erroné compte comme une connexion refusée.
 
 ### Confirmation {#account.plan.confirm}
 

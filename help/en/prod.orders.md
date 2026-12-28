@@ -180,9 +180,11 @@ In the window of the issue: the date of the stock movements, today, or a day bac
 
 The card shows what was made so far (for example *Made so far: 60 KG of 100 KG*) with a bar. Type the **Quantity made** and click **Report**. Under it, one line says the values the report will use, for example *Lot MO125 · Expiry automatic · Location REC-01 (receiving location) · Today*; **Change** opens the lot, expiry, location and date. When the warehouse has locations but neither a default location for the product nor a receiving location, these fields are open from the start and a location must be chosen. A value refused is marked in red under its field. Once the quantity of the order is made, the card folds into one line (for example *✓ 100 UN made*); **Report more** opens the form again, with the quantity empty.
 
-Puts the quantity made into the stock of the order's warehouse. The backflushed materials go out at the same time, for that quantity (required × quantity reported / quantity of the order). The [co-products and by-products](#prod.orders.coproducts) of the recipe go in with it, with the same lot. The report takes the actual cost of the order into the stock (materials issued + operations for the quantity made, for the share of the order made), split by the cost share of each product. Several reports can be made (for example one per shift).
+Puts the quantity made into the stock of the order's warehouse. The backflushed materials go out at the same time, for that quantity (required × quantity reported / quantity of the order). The [co-products and by-products](#prod.orders.coproducts) of the recipe go in with it, with the same lot. The report takes into the stock the actual cost of what the quantity made needed (its share of the materials issued + the operations), split by the cost share of each product. What was issued for the rest of the order stays in [work in progress](#prod.orders.actual). Materials issued after the report raise the value of the goods still in the stock. Several reports can be made (for example one per shift).
 
 A material followed by lot that was not issued at all gives a warning (the lot made would not show it in its genealogy); the report is refused when the recipe asks for it (*Issue lot-controlled materials before reporting*).
+
+More than what is left to make is asked again before it is counted; more than 25 % above the quantity of the order is refused (check the quantity, or make another order). A report made by mistake can be [reversed](#prod.orders.reverse).
 
 ### Quantity made {#prod.orders.floor.reportQty}
 
@@ -214,15 +216,21 @@ What the recipe makes with the product (for example crumbs from the bread), for 
 
 ## Lots made and lots used {#prod.orders.lots}
 
-The genealogy of the order: the lots of the product made (date, lot, expiry, location, quantity, value, stock movement, who) and the lots of the materials used (issue, backflush or return). A click on a movement number opens it in **Inventory > Stock movements**.
+The genealogy of the order: the lots of the product made (date, lot, expiry, location, quantity, value, stock movement, who) and the lots of the materials used (issue, backflush or return). A line *Cost adjustment* has no quantity: a cost that came after the report, put on the goods still in the stock. A click on a movement number opens it in **Inventory > Stock movements**.
+
+### Reverse {#prod.orders.reverse}
+
+On a report of the lots made, while the order is in progress. The goods go out of the same lot and location, the materials the report backflushed come back at the cost they went out at, and the order gets back its quantity made, its cost and its genealogy, as before the report. The movements stay in the history, each with its opposite. Refused when the goods are no longer all in their lot and location (sold, moved, used). A report made before this function existed has no **Reverse** button. Needs the *Report* permission.
 
 ### Return {#prod.orders.return}
 
-On a lot used, gives back a quantity that was not consumed: it goes back into the same lot and location, at the cost it went out at. At most what was issued from that lot.
+On a lot used, gives back a quantity that was not consumed: it goes back into the same lot and location, at the cost it went out at. At most what was issued from that lot, and only what the quantity made did not need: for more, [reverse](#prod.orders.reverse) the report first.
 
 ## Actual cost {#prod.orders.actual}
 
-Shown once the stock has moved: the value of the materials issued (net of returns), the estimated operation cost for the quantity made (no labour is reported yet), the actual cost and actual cost per unit (the product's share, without its co-products), the estimated cost for the quantity made and the **variance** (actual − estimated cost of the whole order for the quantity made, co-products included: red when the order cost more). It is kept as it is when the order is closed.
+Shown once the stock has moved: the value of the materials issued (net of returns), the estimated operation cost for the quantity made (no labour is reported yet), the actual cost and actual cost per unit (the product's share, without its co-products), the estimated cost for the quantity made and **Actual − estimated** (for the whole order and the quantity made, co-products included: red when the order cost more).
+
+**Work in progress** is what was issued and is not needed yet by the quantity made. **Cost not in the stock (variance)** is what no product carries: the materials issued and not used once the order is completed, or a cost that came after the goods left the stock. The actual cost is always the value put in the stock + the work in progress + this variance. The figures are kept as they are when the order is closed.
 
 ## Operations and cost {#prod.orders.operations}
 
@@ -252,7 +260,7 @@ Draft or released orders, while nothing was issued or produced. The order stays 
 
 ### Complete {#prod.orders.complete}
 
-In-progress orders with a quantity made. Production is over: nothing more can be issued or reported. Refused while a critical step that blocks is out of its limits, and while a required step of the recipe that applies is not done (see [Recipe steps](#prod.orders.steps)). Needs the *Complete* permission.
+In-progress orders with a quantity made. Production is over: nothing more can be issued or reported. Refused while a critical step that blocks is out of its limits, and while a required step of the recipe that applies is not done (see [Recipe steps](#prod.orders.steps)). When a material of the order was never issued, it is named and you are asked to confirm: the cost and the traceability of the product do not have it. What is left in work in progress goes to the variance (return the materials left before). Needs the *Complete* permission.
 
 ### Reopen {#prod.orders.reopen}
 

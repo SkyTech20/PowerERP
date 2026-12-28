@@ -225,8 +225,8 @@ def areas() -> list[Area]:
         Area(
             "Account data",
             "The export of a company's data (Law 25 portability) and the closing of the account (decision 0038 §5). "
-            "Open with no plan and while the account is suspended. The purge: a closed account the day after its "
-            "closing; an account nobody signed in to for the platform's `inactive_purge_days` (365), mailed 30 and 7 "
+            "Open with no plan and while the account is suspended. The purge: a closed account 30 days after its "
+            "closing (cancelled until then; decision 0051); an account nobody signed in to for the platform's `inactive_purge_days` (365), mailed 30 and 7 "
             "days before. The account, its billing records and policy acceptances are kept; the business data goes.",
             [
                 Op(
@@ -258,14 +258,33 @@ def areas() -> list[Area]:
                 Op(
                     "POST /api/account/close",
                     "Close the account",
-                    "The account administrator, signed in (a session: keys get 403), types the account's name to "
-                    "confirm. The account becomes `closing` (reads and the account area only), its administrators are "
-                    "mailed, and its data is purged on `purgeOn` (export it before).",
-                    body=obj({"confirm": "string the account's name"}, ("confirm",)),
-                    request={"confirm": "Érablière Nord inc."},
+                    "The owner of the account, signed in (a session: keys get 403), types the account's name and their "
+                    "password. The account becomes `closing` (reads and the account area only), its administrators are "
+                    "mailed, and its data is purged on `purgeOn`, 30 days later (export it before). A wrong password "
+                    "counts like a refused sign-in.",
+                    body=obj({"confirm": "string the account's name", "password": "string"}, ("confirm", "password")),
+                    request={"confirm": "Érablière Nord inc.", "password": "their password"},
                     status=202,
                     response={"status": "closing", "purgeOn": "2027-03-02"},
-                    errors=("404 not_found", "409 invalid_status", "422 invalid_value/confirm"),
+                    errors=(
+                        "403 forbidden/owner",
+                        "404 not_found",
+                        "409 invalid_status",
+                        "409 platform_account",
+                        "422 invalid_value/confirm",
+                        "422 required/password",
+                        "422 bad_password/password",
+                        "423 locked/password",
+                        "429 too_many_attempts/password",
+                    ),
+                ),
+                Op(
+                    "POST /api/v1/account/close/cancel",
+                    "Keep the account",
+                    "The owner of a `closing` account cancels before `purgeOn`: the account goes back to the status it "
+                    "had, and its administrators are mailed.",
+                    response={"status": "active"},
+                    errors=("403 forbidden/owner", "404 not_found", "409 invalid_status"),
                 ),
             ],
         ),

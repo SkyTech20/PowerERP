@@ -20,7 +20,7 @@ from flask import Blueprint, Flask, jsonify, request
 from powererp import config
 from powererp.container import Container
 from powererp.core import capabilities, entitlements, secretbox, tenant
-from powererp.core.http import json_payload
+from powererp.core.http import if_match, json_payload, versioned
 from powererp.core.security import current_username
 from powererp.core.values import text
 
@@ -55,34 +55,34 @@ def _blueprint(companies: CompanyService, branches: BranchService, mail: MailSet
     def companies_collection():
         if request.method == "GET":
             return jsonify(companies.list())
-        return jsonify(companies.create(json_payload())), 201
+        return versioned(companies.create(json_payload()), 201)
 
     @bp.route("/api/companies/<int:company_id>", methods=["GET", "PUT"])
     def companies_item(company_id):
         if request.method == "GET":
-            return jsonify(companies.get(company_id))
-        return jsonify(companies.update(company_id, json_payload()))
+            return versioned(companies.get(company_id))
+        return versioned(companies.update(company_id, json_payload(), if_match()))
 
     @bp.route("/api/branches", methods=["GET", "POST"])
     def branches_collection():
         if request.method == "GET":
             return jsonify(branches.list(request.args))
-        return jsonify(branches.create(json_payload())), 201
+        return versioned(branches.create(json_payload()), 201)
 
     @bp.route("/api/branches/<int:branch_id>", methods=["GET", "PUT", "DELETE"])
     def branches_item(branch_id):
         if request.method == "GET":
-            return jsonify(branches.get(branch_id))
+            return versioned(branches.get(branch_id))
         if request.method == "DELETE":
             branches.delete(branch_id)
             return "", 204
-        return jsonify(branches.update(branch_id, json_payload()))
+        return versioned(branches.update(branch_id, json_payload(), if_match()))
 
     @bp.route("/api/companies/<int:company_id>/mail", methods=["GET", "PUT"])
     def company_mail(company_id):
         if request.method == "GET":
-            return jsonify(mail.get(company_id))
-        return jsonify(mail.save(company_id, json_payload(), current_username()))
+            return versioned(mail.get(company_id))
+        return versioned(mail.save(company_id, json_payload(), current_username(), if_match()))
 
     @bp.route("/api/companies/<int:company_id>/mail/test", methods=["POST"])
     def company_mail_test(company_id):

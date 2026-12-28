@@ -24,11 +24,11 @@ The server that sends, used only with *Send through our own mail server*. Your e
 
 ### SMTP server {#admin.mail.smtpHost}
 
-The name of the server (`smtp.example.com`). Required with your own server.
+The name of the server (`smtp.example.com`). Required with your own server. It must have a public address: a server inside a private network is refused.
 
 ### Port {#admin.mail.smtpPort}
 
-Usually 587 with STARTTLS, 465 with SSL / TLS.
+Usually 587 with STARTTLS, 465 with SSL / TLS. Only 25, 465, 587 and 2525 are accepted.
 
 ### Security {#admin.mail.smtpSecurity}
 
@@ -68,7 +68,7 @@ Stored encrypted and never shown again; empty keeps it.
 
 ## Send a test {#admin.mail.test}
 
-Sends a short e-mail with the **saved** settings (save first). The answer of the server is shown when it refuses.
+Sends a short e-mail with the **saved** settings (save first). When it fails, the reason is not shown: check the server, the port, the security, the user name and the password, or ask the support of PowerERP.
 
 ### Send to {#admin.mail.testTo}
 

@@ -33,9 +33,21 @@ One line per posted invoice line on one reception line (an invoice line on two r
 
 The totals at the bottom add up the lines shown.
 
+## Reason (stock value variances) {#ap.ppv.kind}
+
+The second table, **Stock value variances**, lists what the stock movements of the period are worth and the value of the stock did not take. It follows the dates above (here the date of the movement), not the supplier. The list **Reason** keeps one of them:
+
+- **Cost other than the standard:** goods came in at another cost than the standard cost of the product. 100 units bought at 8.00 with a standard cost of 5.00 enter the stock for 500.00: the variance is 300.00.
+- **Receipt into negative stock:** goods that had already gone out, at an estimated cost, came in at another cost.
+- **Standard cost changed** and **Costing method changed** on a product with stock on hand: the value of that stock changed, without a movement.
+
+**Variance** = value of the movement - change of the stock value. Above zero, more was paid than what the stock shows; below zero, less. For each product, the values of its movements less its variances give the change of its stock value.
+
+It is not the purchase price variance of the first table, which compares the invoice with the reception: an amount is never in both. The variances are recorded since this feature exists; the earlier movements have none.
+
 ## Export {#ap.ppv.export}
 
-**Export (CSV)** downloads the lines of the filters as a CSV file (comma separated), with more columns: the costing method, the invoice price and currency, the exchange rate, the quantity on hand and the stock movement.
+**Export (CSV)** downloads the lines of the filters as a CSV file (comma separated), each table with its own button; the first with more columns: the costing method, the invoice price and currency, the exchange rate, the quantity on hand and the stock movement.
 
 ## How the variance is calculated {#ap.ppv.rules}
 

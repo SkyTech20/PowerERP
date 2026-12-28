@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterable
+from datetime import date
 from typing import Any, Protocol
 
 from flask import g
-from sqlalchemy import and_, or_
+from sqlalchemy import ColumnElement, and_, case, func, or_, select, union_all
 
+from powererp import database
 from powererp import stock as balances_table
+from powererp.core import tenant
 from powererp.core.values import number, text
 from powererp.store import ci
 
@@ -26,6 +29,9 @@ Key = tuple[str, str, str, str, str]  # product, warehouse, location, lot, seria
 Balances = dict[Key, Row]
 Totals = dict[str, dict[str, tuple[float, float]]]  # PRODUCT -> WAREHOUSE -> (on hand, reserved)
 Effect = tuple[str, str, float, float]  # warehouse, location, on-hand change, reserved change
+EPS = 1e-9
+# the change of one stock line on one day: date, key, on-hand change, reserved change
+Change = tuple[str, Key, float, float]
 
 
 def effects(m: Row) -> list[Effect]:
@@ -46,35 +52,45 @@ def effects(m: Row) -> list[Effect]:
     return []
 
 
+def _lot_date(rows: Iterable[Row], given: str) -> str:
+    """The expiry of a lot after an entry with the date `given`: the earliest of its balances with stock (decision 0048); they
+    all take it. Call it before the entry changes a balance."""
+    held = [b for b in rows if b["qty"] > EPS]
+    earliest = min([given, *(b["dExpiry"] for b in held if b["dExpiry"])])
+    for b in held:
+        b["dExpiry"] = earliest
+    return earliest
+
+
 def replay(movements: Iterable[Row], into: Balances | None = None) -> Balances:
-    """Balances obtained by adding the effects of `movements` to `into` (a new dict by default)."""
+    """Balances obtained by adding the effects of `movements` to `into` (a new dict by default). The expiry of a lot
+    follows the same rule as the table (powererp/stock.py)."""
     out: Balances = {} if into is None else into
+    lots: dict[tuple[str, str], list[Row]] = {}
+    for (p, _w, _loc, lot, _s), b in out.items():
+        lots.setdefault((p, lot), []).append(b)
     for m in movements:
+        product, lot = m["cProduct"].upper(), (m.get("cLot") or "").upper()
         for wh, loc, dq, dr in effects(m):
-            key = (
-                m["cProduct"].upper(),
-                wh.upper(),
-                loc.upper(),
-                m.get("cLot", "").upper(),
-                m.get("cSerial", "").upper(),
-            )
-            b = out.setdefault(
-                key,
-                {
+            key = (product, wh.upper(), (loc or "").upper(), lot, (m.get("cSerial") or "").upper())
+            if key not in out:
+                out[key] = {
                     "cProduct": m["cProduct"],
                     "cWarehouse": wh,
-                    "cLocation": loc,
-                    "cLot": m.get("cLot", ""),
-                    "cSerial": m.get("cSerial", ""),
+                    "cLocation": loc or "",
+                    "cLot": m.get("cLot") or "",
+                    "cSerial": m.get("cSerial") or "",
                     "qty": 0.0,
                     "reserved": 0.0,
                     "dExpiry": "",
-                },
-            )
+                }
+                lots.setdefault((product, lot), []).append(out[key])
+            b = out[key]
+            if m.get("dExpiry") and dq > 0:
+                given = text(m["dExpiry"])[:10]
+                b["dExpiry"] = _lot_date(lots[(product, lot)], given) if lot else given
             b["qty"] = round(b["qty"] + dq, 6)
             b["reserved"] = round(b["reserved"] + dr, 6)
-            if m.get("dExpiry") and dq > 0:
-                b["dExpiry"] = m["dExpiry"]
     return out
 
 
@@ -99,6 +115,7 @@ class StockLedger(Protocol):
     def of_product(self, product: str, lot: str | None = None, serial: str | None = None) -> list[Row]: ...
     def of_products(self, products: Iterable[str]) -> list[Row]: ...
     def of_document(self, doc_type: str, doc_no: str) -> list[Row]: ...
+    def changes_after(self, day: str, products: Iterable[str] | None = None, warehouse: str = "") -> list[Change]: ...
     def with_lots(self, product: str | None = None) -> list[Row]: ...
     def used(self, product: str = "", warehouse: str = "", location: str | None = None) -> bool: ...
 
@@ -160,6 +177,22 @@ class MemoryLedger:
 
     def of_document(self, doc_type: str, doc_no: str) -> list[Row]:
         return [m for m in self.movements if m.get("cDocType") == doc_type and text(m.get("cDocNo")) == text(doc_no)]
+
+    def changes_after(self, day: str, products: Iterable[str] | None = None, warehouse: str = "") -> list[Change]:
+        codes = None if products is None else {text(p).upper() for p in products}
+        sums: dict[tuple[str, Key], tuple[float, float]] = {}
+        for m in self.movements:
+            on, code = text(m.get("dDate"))[:10], m["cProduct"].upper()
+            if on <= day or (codes is not None and code not in codes):
+                continue
+            for wh, loc, dq, dr in effects(m):
+                if warehouse and not _same(wh, warehouse):
+                    continue
+                lot, serial = text(m.get("cLot")).upper(), text(m.get("cSerial")).upper()
+                k = (on, (code, wh.upper(), text(loc).upper(), lot, serial))
+                q, r = sums.get(k, (0.0, 0.0))
+                sums[k] = (q + dq, r + dr)
+        return [(on, key, q, r) for (on, key), (q, r) in sorted(sums.items())]
 
     def with_lots(self, product: str | None = None) -> list[Row]:
         return [m for m in self.movements if text(m.get("cLot")) and (product is None or _same(m["cProduct"], product))]
@@ -254,6 +287,34 @@ class DatabaseLedger:
     def of_document(self, doc_type: str, doc_no: str) -> list[Row]:
         return self.repo.all(where=lambda c: [c["cDocType"] == doc_type, c["cDocNo"] == text(doc_no)])
 
+    def changes_after(self, day: str, products: Iterable[str] | None = None, warehouse: str = "") -> list[Change]:
+        """What the movements dated after `day` (YYYY-MM-DD) changed, summed by day and stock line, in date order: the
+        same as effects(), added up by the database (a count of the past reads a few lines, not every movement).
+        Only these products (ix_stock_movements_product) and this warehouse when given. Of every branch: a transfer
+        from a warehouse of another branch changes the balances too, and the balances are the company's."""
+        c = self.repo.cols
+        conds = [*tenant.scope(self.repo.t), c["dDate"] > date.fromisoformat(day)]
+        if products is not None:
+            conds.append(ci(c["cProduct"]).in_(sorted({text(p).lower() for p in products})))
+
+        def side(wh: Any, loc: Any, on_hand: Any, reserved: Any, *only: ColumnElement[bool]) -> Any:
+            line = [func.upper(x) for x in (c["cProduct"], wh, loc, c["cLot"], c["cSerial"])]
+            where = [*conds, *only, *([ci(wh) == warehouse.lower()] if warehouse else [])]
+            columns = [x.label(n) for x, n in zip(line, ("p", "w", "l", "lot", "serial"), strict=True)]
+            return select(c["dDate"].label("d"), *columns, on_hand.label("dq"), reserved.label("dr")).where(*where)
+
+        kind, qty = c["cType"], c["dQty"]
+        here = case((kind.in_(("OUT", "TRF")), -qty), (kind == "RSV", 0), else_=qty)
+        out = side(c["cWarehouse"], c["cLocation"], here, case((kind == "RSV", qty), else_=0), kind != "VAL")
+        into = side(c["cWhTo"], c["cLocTo"], qty, qty * 0, kind == "TRF")
+        t = union_all(out, into).subquery()
+        line = (t.c.d, t.c.p, t.c.w, t.c.l, t.c.lot, t.c.serial)
+        q = select(*line, func.sum(t.c.dq), func.sum(t.c.dr)).group_by(*line).order_by(t.c.d)
+        return [
+            (d.isoformat(), (p.upper(), w.upper(), loc.upper(), lot.upper(), serial.upper()), float(dq), float(dr))
+            for d, p, w, loc, lot, serial, dq, dr in database.current().execute(q)
+        ]
+
     def with_lots(self, product: str | None = None) -> list[Row]:
         def where(c: Any) -> list[Any]:
             conds = [c["cLot"] != ""]
@@ -281,7 +342,7 @@ class DatabaseLedger:
         return self.repo.exists(where)
 
     def rebuild(self) -> None:
-        balances_table.rebuild(self.repo.all(), effects)
+        balances_table.load(replay(self.repo.all()).values())
         self.forget()
 
     @staticmethod

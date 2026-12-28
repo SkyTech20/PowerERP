@@ -58,7 +58,8 @@ def test_a_production_order_feeds_the_indicators(client):
     assert client.post(f"{ORDERS}/{no}/steps/record", json=rec).status_code == 200
     assert client.post(f"{ORDERS}/{no}/report", json={"dQty": "380"}).status_code == 200  # today (decision 0012)
     do_required_steps(client, no)  # completing needs the required steps (decision 0011)
-    assert client.post(f"{ORDERS}/{no}/complete", json={}).status_code == 200
+    # the manual materials were not issued: confirmed (decision 0049)
+    assert client.post(f"{ORDERS}/{no}/complete", json={"lConfirm": True}).status_code == 200
     out = client.get(f"{URL}?from=2026-01-01&to=2030-12-31").get_json()
     assert _k(out, "reliability", "prod_yield")["value"] == pytest.approx(0.95)
     records = client.get(f"{ORDERS}/{no}").get_json()["records"]

@@ -9,6 +9,7 @@ stock and valuation lists, replenishment (POs) and physical counts.
     ledger.py         StockLedger: DatabaseLedger (tables, lock per product) and MemoryLedger (demo data)
     replenishment.py  ReplenishmentService
     counts.py         CountService
+    variances.py      the variances of the stock value and their report (decision 0048)
 
 The demo data's opening stock is posted at start-up by the same services, on memory repositories and a memory
 ledger: the products get their average cost the same way as in use, and the result seeds the tables.
@@ -20,7 +21,7 @@ import copy
 from collections.abc import Callable
 from typing import Any
 
-from flask import Blueprint, Flask, jsonify, request
+from flask import Blueprint, Flask, Response, jsonify, request
 
 from powererp import stock as balances_table
 from powererp.container import Container
@@ -40,6 +41,7 @@ from .ledger import DatabaseLedger, MemoryLedger
 from .masters import LocationService, ProductService, StockParamService, WarehouseService
 from .replenishment import ReplenishmentService
 from .stock import StockService
+from .variances import DatabaseVarianceLog, ValueVarianceReport, report_csv
 from .variants import VariantService
 
 __all__ = [
@@ -90,6 +92,8 @@ def prepare_demo(seed: dict, refs: dict) -> dict:
         p.setdefault("lines", [])
         p.setdefault("dAvgCost", "")
         p.setdefault("dLastCost", "")
+    for row in (*repos["products"].rows, *repos["warehouses"].rows):
+        row.setdefault("iVersion", 1)
     ledger = MemoryLedger()
     services = build_services(repos, ledger, refs, username=lambda: "system")
     for raw in seed.get("movements", []):
@@ -103,7 +107,11 @@ def _codes(value: str | None) -> list[str]:
 
 
 def _blueprint(
-    s: dict, counts: CountService, replenishment: ReplenishmentService, variants: VariantService
+    s: dict,
+    counts: CountService,
+    replenishment: ReplenishmentService,
+    variants: VariantService,
+    variances: ValueVarianceReport,
 ) -> Blueprint:
     bp = Blueprint("inventory", __name__)
     stock: StockService = s["stock"]
@@ -168,13 +176,14 @@ def _blueprint(
     @bp.route("/api/stock-movements/check-destination")
     def movements_check_destination():
         """?product=&warehouse=&location=&lot= can the location receive that lot of the product (before Save; the
-        save checks it again with the same rules): {"ok": true} or {"ok": false, "error", "detail"}."""
+        save checks it again with the same rules): {"ok": true} or {"ok": false, "error", "detail"}.
+        &expiry=: also "warnings", what the save would say of that expiry date for the lot (decision 0048)."""
         a = request.args
-        return jsonify(
-            stock.destination_check(
-                text(a.get("product")), text(a.get("warehouse")), text(a.get("location")), text(a.get("lot"))
-            )
-        )
+        product, lot = text(a.get("product")), text(a.get("lot"))
+        out = stock.destination_check(product, text(a.get("warehouse")), text(a.get("location")), lot)
+        if text(a.get("expiry")):
+            out["warnings"] = stock.expiry_warnings(product, lot, text(a.get("expiry")))
+        return jsonify(out)
 
     @bp.route("/api/stock-movements/<int:no>", methods=["GET", "PUT", "DELETE"])
     def movements_item(no):
@@ -223,6 +232,26 @@ def _blueprint(
         page["totalValue"] = amount(total)
         return jsonify(page)
 
+    def variance_report() -> dict[str, Any]:
+        a = request.args
+        return variances.report(a.get("from", ""), a.get("to", ""), a.get("product", ""), a.get("kind", ""))
+
+    @bp.route("/api/v1/inventory/value-variances")
+    def value_variances():
+        """?from=&to=&product=&kind= what the movements are worth and the stock value did not take (decision 0048)."""
+        return jsonify(variance_report())
+
+    @bp.route("/api/v1/inventory/value-variances/export")
+    def value_variances_export():
+        """The same as CSV (+ lang)."""
+        lang = "fr" if request.args.get("lang") == "fr" else "en"
+        name = "ecarts-valeur-stock" if lang == "fr" else "stock-value-variances"
+        return Response(
+            "\ufeff" + report_csv(variance_report(), lang),  # the BOM: Excel reads the accents as UTF-8
+            mimetype="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{name}.csv"'},
+        )
+
     @bp.route("/api/inventory/replenishment")
     def inventory_replenishment():
         rows = replenishment.rows()
@@ -256,7 +285,10 @@ def _blueprint(
 
     @bp.route("/api/stock-counts/<int:no>/post", methods=["POST"])
     def counts_post(no):
-        return jsonify(counts.view(counts.post(no)))
+        """{"lConfirm": true}: the quantities were counted after the movements entered since the sheet (else 409
+        count_changed). The body is optional."""
+        body = json_payload() if request.get_data() else {}
+        return jsonify(counts.view(counts.post(no, confirmed=body.get("lConfirm") is True)))
 
     return bp
 
@@ -279,6 +311,7 @@ def register(app: Flask, c: Container, seed: dict) -> None:
     }
     s = build_services(repos, ledger, refs, on_order=pos.quantity_on_order)
     stock = c.register("stock", s["stock"])
+    stock.variances = DatabaseVarianceLog()
     products = c.register("products", s["products"])
     products.references = c.get("references")
     products.can_see_cost = lambda: current_can("inv.items:cost")  # decision 0041 §3, QA-23
@@ -301,7 +334,9 @@ def register(app: Flask, c: Container, seed: dict) -> None:
             c.get("unit_converter").factor,
         ),
     )
-    app.register_blueprint(_blueprint(s, counts, replenishment, variants))
+    app.register_blueprint(
+        _blueprint(s, counts, replenishment, variants, ValueVarianceReport(stock.variances, stock.product))
+    )
 
     # The products tell taxes, units and categories when a code is still used
     references = c.get("references")
@@ -411,3 +446,4 @@ def register(app: Flask, c: Container, seed: dict) -> None:
 
     lifecycle.after_load(after_load)
     lifecycle.on_clear(DatabaseLedger.clear_balances)
+    lifecycle.on_clear(DatabaseVarianceLog.clear)

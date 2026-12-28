@@ -29,6 +29,13 @@ export function pageHead(title, sub, actions, crumbs) {
     <div class="actions">${actions || ""}</div></div>`;
 }
 
+// What could not be loaded: why, and a button that asks again ([data-retry]: the screen binds it; login.js presses it
+// once the user has signed in again)
+export function loadErrorHtml(e) {
+  const own = e && e.code ? "err." + e.code : "err.generic";
+  return `<div class="empty is-error" role="alert"><p>${esc(t(t(own) !== own ? own : "err.generic"))}</p><button type="button" class="btn" data-retry>${esc(t("common.retry"))}</button></div>`;
+}
+
 // Screens shown as tabs of one menu entry: [resource key, label]
 export const TABSETS = {
   gl: [["gl", "gl.tab.accounts"], ["cc", "gl.tab.cc"]],

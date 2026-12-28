@@ -307,7 +307,7 @@ Unité de la quantité. Vide = l'unité de stock du produit.
 
 ### Coût % {#prod.recipes.outputs.dCostPct}
 
-Part du coût prise par cette sortie. Toutes les lignes ensemble doivent rester sous 100 % : le produit principal garde une part.
+Part du coût prise par cette sortie, de 0 à 100. Toutes les lignes ensemble doivent rester sous 100 % : le produit principal garde une part.
 
 ## Quantité et coût {#prod.recipes.explode}
 

@@ -30,19 +30,21 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable, Iterable
 from datetime import date
-from decimal import Decimal
 from typing import Any
 
 from powererp import schemas as S
 from powererp.core.errors import AppError, NotFound
-from powererp.core.values import amount, now, number, quantity, text, to_decimal, today, unit_cost
+from powererp.core.values import amount, now, number, quantity, text, today, unit_cost
 from powererp.core.values import today as business_today
+from powererp.core.versioning import bump, check, expected
 from powererp.modules.common.forms import RecordForm
 from powererp.modules.common.registry import ReferenceRegistry
 
+from .costs import DONE, actuals, closed_figures, net_issued
 from .recipe_flow import valid_on
 
 Row = dict[str, Any]
+Codes = list[str]
 SEQUENCE = "PROD_ORDER"
 EPS = 1e-9
 
@@ -78,31 +80,6 @@ class LoadedOrders:
 
     def replace_all(self, rows: list[Row]) -> None:
         self.repo.replace_all([with_output_products(copy.deepcopy(r)) for r in rows])
-
-
-def main_share(order: Row) -> Decimal:
-    """The share of the cost of the order the main product carries: 1 - the cost shares of its co-products."""
-    return 1 - sum((to_decimal(c.get("dCostPct")) for c in order.get("coproducts", [])), Decimal(0)) / 100
-
-
-def actuals(order: Row) -> Row:
-    """The actual cost of an order so far: the materials issued (net of returns) and the estimated operation cost
-    for the quantity made. The variance is against the estimated cost of the whole order for the quantity made
-    (main product, co-products and by-products together: they are made in proportion); the actual unit cost is the
-    main product's share of the actual cost per unit made."""
-    done = to_decimal(order.get("dQtyDone"))
-    qty = to_decimal(order.get("dQty"))
-    material = sum((to_decimal(i["dValue"]) for i in order.get("issues", [])), Decimal(0))
-    operation = to_decimal(order.get("dEstOperationCost")) * done / qty if qty > 0 else Decimal(0)
-    total = material + operation
-    made = done > 0
-    return {
-        "dActMaterialCost": amount(material),
-        "dActOperationCost": amount(operation),
-        "dActCost": amount(total),
-        "dActUnitCost": unit_cost(total * main_share(order) / done) if made else "",
-        "dVariance": amount(total - to_decimal(order.get("dEstCost")) * done / qty) if made and qty > 0 else "",
-    }
 
 
 class ProductionOrderService:
@@ -168,6 +145,8 @@ class ProductionOrderService:
             for k, v in order.items()
             if k not in ("materials", "operations", "history", "issues", "outputs", "records", "coproducts")
         }
+        if order["cStatus"] in DONE:
+            out["dVariance"] = {**actuals(order), **closed_figures(order)}.get("dVariance", "")
         out["iMaterials"] = len(order.get("materials", []))
         out["iOperations"] = len(order.get("operations", []))
         return out
@@ -188,8 +167,7 @@ class ProductionOrderService:
                 m["dAvailable"] = quantity(have)
                 m["dShort"] = quantity(max(left - have, 0.0))
         out["lShort"] = any(number(m.get("dShort")) > EPS for m in out.get("materials", []))
-        if out["cStatus"] != "closed":
-            out.update(actuals(out))
+        out.update(closed_figures(out) if out["cStatus"] == "closed" else actuals(out))
         if self.records is not None and out["cStatus"] != "draft":
             out["shopSteps"] = self.records.board(out)
         if self.floor is not None and out["cStatus"] in ("released", "in_progress"):
@@ -256,6 +234,8 @@ class ProductionOrderService:
                 "dActUnitCost": "",
                 "dVariance": "",
                 "dReportedCost": "",
+                "dEstVariance": "",
+                "iVersion": 0,
             }
         )
         return order
@@ -402,20 +382,32 @@ class ProductionOrderService:
         order["cUser"] = self.username()
         order["dCreated"] = self._now()
         order["history"] = [self._event("created", "", "draft", "")]
+        bump(order)
         self.repo.insert(order)
         return self.view(order)
 
-    def update(self, no: int, payload: Row) -> Row:
+    def update(self, no: int, payload: Row, if_match: str | None = None) -> Row:
+        """Change a draft; made from another version than the stored one: 409 stale_version (core/versioning.py)."""
         current = self.draft(no, lock=True)
+        check(current, expected(payload, if_match))
         order = self.calc(self.form.apply(copy.deepcopy(current), payload, skip=("iNo",)))
+        bump(order)
         self.repo.update(order, [current["iNo"]])
         return self.view(order)
 
     def delete(self, no: int) -> None:
         self.repo.delete(self.draft(no, lock=True))
 
-    def move(self, no: int, action: str, comment: str = "") -> Row:
-        """release / unrelease / cancel / complete / reopen / close (see the module's docstring)."""
+    def never_issued(self, order: Row) -> Codes:
+        """The materials followed in the stock that the order needs and of which nothing was issued."""
+        needed = [m for m in order["materials"] if number(m["dQtyRequired"]) > EPS]
+        stocked = self._stocked(m["cComponent"] for m in needed)
+        missing = [m for m in needed if net_issued(order, int(m["iSeq"])) <= 0]
+        return list(dict.fromkeys(m["cComponent"] for m in missing if text(m["cComponent"]).upper() in stocked))
+
+    def move(self, no: int, action: str, comment: str = "", confirm: bool = False) -> Row:
+        """release / unrelease / cancel / complete / reopen / close (see the module's docstring).
+        confirm: complete although materials were never issued (0049; else 409 materials_never_issued)."""
         if action not in MOVES:
             raise AppError("not_found", status=404)
         order = self.lock(no)  # the status is checked on the locked copy (docs/decisions/0003)
@@ -430,6 +422,10 @@ class ProductionOrderService:
         if action == "complete" and self.records is not None:
             self.records.check_not_blocked(order)  # a critical "block" step out of its limits
             self.records.check_complete(order)  # every required step that applies is done (0011)
+        if action == "complete" and not confirm:
+            missing = self.never_issued(order)
+            if missing:
+                raise AppError("materials_never_issued", "materials", 409, detail=", ".join(missing))
         if action == "release":
             self.calc(order)  # the recipe is checked again (still approved) and the quantities recalculated
             order["dReleased"] = self._now()
@@ -438,14 +434,18 @@ class ProductionOrderService:
             order["dReleased"] = ""
             order["cReleasedBy"] = ""
         elif action == "complete":
+            if self.floor is not None:
+                self.floor.settle(order)  # the cost not yet on the goods made (an order reported before 0049)
             order["dCompleted"], order["cCompletedBy"] = self._now(), self.username()
         elif action == "reopen":
             order["dCompleted"], order["cCompletedBy"] = "", ""
         elif action == "close":
             order.update(actuals(order))  # the actual cost is kept as it is on closing
+            order.pop("dWip")  # 0 once completed: not stored
             order["dClosed"], order["cClosedBy"] = self._now(), self.username()
         order["history"] = order.get("history", []) + [self._event(action, order["cStatus"], target, comment)]
         order["cStatus"] = target
+        bump(order)
         self.repo.update(order, [order["iNo"]])
         return self.view(order)
 

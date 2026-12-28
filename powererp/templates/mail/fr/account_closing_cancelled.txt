@@ -1,0 +1,9 @@
+Subject: Le compte $account est conservé
+
+Bonjour,
+
+La fermeture du compte $account a été annulée par $by le $date. Le compte continue comme avant et ses données ne sont pas supprimées.
+
+Si vous n'attendiez pas ce message, répondez à ce courriel.
+
+$product

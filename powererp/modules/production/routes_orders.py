@@ -11,10 +11,11 @@ from typing import Any
 from flask import Blueprint, jsonify, request
 
 from powererp.container import Container
-from powererp.core.http import json_payload
+from powererp.core.http import if_match, json_payload, versioned
+from powererp.core.idempotency import idempotent
 from powererp.core.pagination import paginate_request
 from powererp.core.security import current_is_admin, current_role, current_username
-from powererp.core.values import text
+from powererp.core.values import boolean, text
 from powererp.store import store
 
 from .floor import ShopFloorService
@@ -49,16 +50,16 @@ def register_orders(bp: Blueprint, c: Container) -> None:
         if request.method == "GET":
             rows = [orders.summary(o) for o in orders.list()]
             return jsonify(paginate_request(rows, ("cProduct", "cDescFR", "cDescEN", "cLot", "cNotes")))
-        return jsonify(orders.create(json_payload())), 201
+        return versioned(orders.create(json_payload()), 201)
 
     @bp.route("/api/production-orders/<int:no>", methods=["GET", "PUT", "DELETE"])
     def production_order(no):
         if request.method == "GET":
-            return jsonify(orders.view(orders.get(no)))
+            return versioned(orders.view(orders.get(no)))
         if request.method == "DELETE":
             orders.delete(no)
             return jsonify({"ok": True})
-        return jsonify(orders.update(no, json_payload()))
+        return versioned(orders.update(no, json_payload(), if_match()))
 
     @bp.route("/api/production-orders/calc", methods=["POST"])
     @bp.route("/api/production-orders/<int:no>/calc", methods=["POST"])
@@ -95,14 +96,23 @@ def register_orders(bp: Blueprint, c: Container) -> None:
     @bp.route("/api/production-orders/<int:no>/issue", methods=["POST"], defaults={"step": "issue"})
     @bp.route("/api/production-orders/<int:no>/return", methods=["POST"], defaults={"step": "return"})
     @bp.route("/api/production-orders/<int:no>/report", methods=["POST"], defaults={"step": "report"})
+    @bp.route(
+        "/api/v1/production-orders/<int:no>/report/reverse", methods=["POST"], defaults={"step": "report_reverse"}
+    )
+    @idempotent  # a double click or a retry of a report counts once (decision 0042)
     def production_order_floor(no, step):
-        steps = {"issue": floor.issue, "return": floor.give_back, "report": floor.report}
+        steps = {
+            "issue": floor.issue,
+            "return": floor.give_back,
+            "report": floor.report,
+            "report_reverse": floor.reverse,
+        }
         return jsonify(steps[step](no, json_payload()))
 
     @bp.route("/api/production-orders/<int:no>/<action>", methods=["POST"])
     def production_order_action(no, action):
         body = request.get_json(silent=True) or {}
-        return jsonify(orders.move(no, action, text(body.get("cComment"))))
+        return jsonify(orders.move(no, action, text(body.get("cComment")), boolean(body.get("lConfirm"))))
 
     recipes = c.get("recipes")
     c.get("lookups").register("made_products", lambda: (recipes.made_products(_fields()), 200))

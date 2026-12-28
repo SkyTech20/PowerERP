@@ -8,8 +8,9 @@ company's data and the closing of the account. Open with no plan and while the a
   GET  /api/account/exports                  the exports of the account                            (every user)
   POST /api/account/exports                  {companyId?} -> 202 {id, status: queued}               (administrator)
   GET  /api/account/exports/<id>/file        the zip, once ready (7 days)                          (administrator)
-  POST /api/account/close                    {confirm: "<account name>"} -> 202 {status, purgeOn}  (administrator,
-                                             a session)
+  POST /api/account/close                    {confirm: "<account name>", password} -> 202 {status, purgeOn}  (the
+                                             account's owner, a session; docs/decisions/0051)
+  POST /api/v1/account/close/cancel          -> {status}: the owner keeps the account, until the purge
 
 Jobs: "account.exports" (every minute: builds the queued exports, removes the expired files) and "account.purge"
 (daily: the closing and inactive accounts, the notices). GET /api/auth/me gets "onboarding": the step of the current
@@ -44,6 +45,12 @@ EXPORT_EVERY = 60  # seconds
 PURGE_EVERY = 24 * 3600
 
 
+def _user() -> dict[str, Any] | None:
+    from powererp.modules.auth import current_user
+
+    return current_user()
+
+
 def _blueprint(onboarding: OnboardingService, exports: ExportService, closure: ClosureService) -> Blueprint:
     bp = Blueprint("account", __name__)
 
@@ -73,7 +80,11 @@ def _blueprint(onboarding: OnboardingService, exports: ExportService, closure: C
 
     @bp.route("/api/account/close", methods=["POST"])
     def close():
-        return jsonify(closure.close(tenant.account_id(), json_payload(), current_username())), 202
+        return jsonify(closure.close(tenant.account_id(), json_payload(), _user())), 202
+
+    @bp.route("/api/v1/account/close/cancel", methods=["POST"])
+    def close_cancel():
+        return jsonify(closure.cancel(tenant.account_id(), _user()))
 
     return bp
 
@@ -115,7 +126,16 @@ def register(app: Flask, c: Container) -> None:
     )
     exports = c.register("account_exports", ExportService(repo, security, database.unit_of_work))
     closure = c.register(
-        "account_closure", ClosureService(repo, c.get("mail"), public_page, security, database.unit_of_work)
+        "account_closure",
+        ClosureService(
+            repo,
+            c.get("mail"),
+            public_page,
+            security,
+            database.unit_of_work,
+            owner=lambda account_id: c.get("owners").owner_of(account_id),
+            check_password=c.get("auth").confirm_password,
+        ),
     )
 
     def me_onboarding(user: dict[str, Any]) -> dict[str, Any]:

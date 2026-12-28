@@ -518,6 +518,13 @@ def areas() -> list[Area]:
                     errors=("409 invalid_status",),
                 ),
                 Op(
+                    "POST /api/platform/accounts/<int:account_id>/cancel-closing",
+                    "Cancel the closing of an account",
+                    "A `closing` account goes back to the status it had, its data is not purged and its administrators "
+                    "are mailed. Answers the account; 409 `invalid_status` (detail = its status) when it is not closing.",
+                    errors=("404 not_found", "409 invalid_status"),
+                ),
+                Op(
                     "POST /api/platform/subscriptions/<int:sub_id>/<any(suspend, resume, renew, cancel):action>",
                     "Act on a subscription",
                     "`suspend` (active, past due: read only from now), `resume` (suspended), `renew` (active, past "

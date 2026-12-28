@@ -4,14 +4,15 @@ expired), the closing of the account and the purge (closing, and inactivity with
 import io
 import json
 import zipfile
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from sqlalchemy import func, select, update
-from test_signup import FakeSMTP, go_online, sign_up, text_of
+from test_signup import PW, FakeSMTP, go_online, sign_up, text_of
 
 from powererp import database, settings
 from powererp.container import container_of
+from powererp.core import clock as business_clock
 from powererp.core import mail, platform_settings
 from powererp.models import (
     Account,
@@ -109,14 +110,18 @@ def test_closing_the_account_then_the_purge(app, owner, clock):
     r = c.post("/api/account/close", json={"confirm": "wrong"})
     assert r.status_code == 422 and r.get_json() == {"error": "invalid_value", "field": "confirm"}
     FakeSMTP.sent = []
-    r = c.post("/api/account/close", json={"confirm": " érablière NORD inc. "})
-    assert r.status_code == 202 and r.get_json() == {"status": "closing", "purgeOn": clock.now().date().isoformat()}
+    r = c.post("/api/account/close", json={"confirm": " érablière NORD inc. ", "password": PW})
+    assert r.status_code == 202 and r.get_json()["status"] == "closing"
+    # 30 days later, the password asked again (decision 0051; it was the same day)
+    assert date.fromisoformat(r.get_json()["purgeOn"]) == business_clock.today() + timedelta(days=30)
     (msg,) = FakeSMTP.sent
     assert msg["To"] == out["user"]["email"] and "Érablière Nord inc." in text_of(msg)
-    r = c.post("/api/account/close", json={"confirm": "Érablière Nord inc."})
+    r = c.post("/api/account/close", json={"confirm": "Érablière Nord inc.", "password": PW})
     assert r.status_code == 409 and r.get_json() == {"error": "invalid_status", "detail": "closing"}
     with database.session_scope() as s:
         path = s.get(AccountExport, export_id).file_path
+    assert account_id not in job(app, "account.purge")["purged"]
+    clock.advance(days=31)
     done = job(app, "account.purge")
     assert account_id in done["purged"]
     with database.session_scope() as s:

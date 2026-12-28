@@ -5,17 +5,20 @@ When an invoice enters Posted (or is created Posted / Paid, from the screen or f
 of its lines with a product and a reception number (iNoReception) of a reception put in the stock is compared with
 what that reception put in the stock:
 
-1. The invoice's unit cost in the company currency: the invoice in the company currency is taken as it is (rate 1);
-   in the reception's currency, with the reception's exchange rate (dTauxChange, decision 0007); in another
-   currency it is not adjusted (warning currency_mismatch). The price billed is the line's amount / its quantity
-   (4 decimals; dCoutUnitaire is stored with 2), conv = unit_cost(price x rate). A piece whose amount billed equals,
-   to the cent, the amount booked (money(conv x qty) == money(booked x qty)) has no difference.
+1. The invoice's unit cost in the company currency: the invoice must be in the reception's currency, converted with
+   the reception's exchange rate (dTauxChange, decision 0007; 1 for the company currency); in another currency, the
+   company's included, it is not adjusted (warning currency_mismatch, decision 0047). The price billed is the unit
+   cost, or the line's amount / its quantity when they disagree (matching.billed_price); conv = price x rate, with
+   all its decimals (4 are shown). A piece billed at the price of the reception line, or whose amount equals to the
+   cent the amount booked, has no difference (piece_difference, decision 0048).
 2. The cost booked by the reception for each of its lines of the product: the REC movements of the reception, in
    their order, are the lines that went in, in theirs (as ReceptionStockService.post wrote them); else the weighted
-   cost of its movements of that product. The invoice's quantity is spread over the reception lines of the product
+   cost of its movements of that product. What was booked is the value of the movement: its unit cost has 4 decimals
+   only (and a foreign cost was rounded to them before it was valued, on the receptions of before 0048). The invoice's quantity is spread over the reception lines of the product
    in line order, each up to what it received less what the invoices already adjusted on it (the variance rows);
    the rest is not adjusted (warning qty_over_received).
-3. Per piece (invoice line x reception line): diff = conv - booked, total = money(diff x qty).
+3. Per piece (invoice line x reception line): total = money(conv x qty) - its share of the value booked, and
+   diff = total / qty.
    avg product: the part of the quantity still on hand (on hand read after the lock, less what this invoice already
    absorbed of the product) moves the average cost: stock_amount = money(diff x stock_qty) (never below the value of
    the stock: the average never goes under 0); the rest is the variance: amount = total - stock_amount.
@@ -53,7 +56,7 @@ from powererp.core.values import (
     today_date,
     unit_cost,
 )
-from powererp.modules.inventory.costing import Costing
+from powererp.modules.inventory.costing import COST_PLACES, Costing
 
 from . import matching
 from . import repository as repo
@@ -64,6 +67,7 @@ Booked = dict[int, tuple[str, Decimal, Decimal]]  # reception line -> (PRODUCT, 
 RateOf = Callable[[Row], tuple[Decimal | None, str]]  # ReceptionStockService.rate: (rate, currency) of a reception
 LOCKED = ("Posted", "Paid")
 ZERO = Decimal(0)
+CENT = Decimal("0.01")
 
 
 # ---------------------------------------------------------------------- pure functions
@@ -72,19 +76,28 @@ ZERO = Decimal(0)
 def invoice_rate(
     invoice_currency: Any, reception_currency: Any, company: Any, reception_rate: Decimal | None
 ) -> Decimal | None:
-    """The rate from the invoice's currency to the company's: 1 for the company currency, the reception's rate for
-    the reception's currency, None for another currency (or the reception's currency without a rate)."""
+    """The rate from the invoice's currency to the company's: the reception's rate (1 in the company currency) when
+    the invoice is in the reception's currency; None for another currency, the company's included (a price in CAD for
+    goods received in USD is a wrong currency, not a price difference: decision 0047), or without a rate."""
     comp = (text(company) or "CAD").upper()
     inv = (text(invoice_currency) or comp).upper()
+    if inv != (text(reception_currency) or comp).upper():
+        return None
     if inv == comp:
         return Decimal(1)
-    if inv == (text(reception_currency) or comp).upper():
-        return reception_rate if reception_rate is not None and reception_rate > 0 else None
-    return None
+    return reception_rate if reception_rate is not None and reception_rate > 0 else None
 
 
-def booked_costs(lines: Iterable[Row], movements: Iterable[Row]) -> Booked:
-    """{reception line: (PRODUCT, quantity received, unit cost booked)} of the lines a reception put in the stock.
+def _shown_or_exact(cost: Any, qty: Decimal, value: Decimal) -> Decimal:
+    """The unit cost of a value booked: the 4 decimals shown when they give it (a movement may be worth a cent more or
+    less than quantity x cost, decision 0048), else value / quantity."""
+    shown = to_decimal(unit_cost(cost))
+    return shown if qty <= 0 or abs(round_half_up(shown * qty, 2) - value) <= CENT else value / qty
+
+
+def _booked(lines: Iterable[Row], movements: Iterable[Row]) -> dict[int, tuple[str, Decimal, Decimal, Decimal]]:
+    """{reception line: (PRODUCT, quantity received, unit cost booked, value booked)} of the lines a reception put in
+    the stock.
 
     `lines`: the reception's lines (CodeArticle, QuantiteRecue), line 1 first; `movements`: its REC movements. For
     each product, its movements in their order (iNo) are its lines with a quantity received, in theirs (the post
@@ -100,21 +113,34 @@ def booked_costs(lines: Iterable[Row], movements: Iterable[Row]) -> Booked:
     for mv in sorted(movements, key=lambda x: int(x.get("iNo") or 0)):
         if mv.get("cType") == "IN":
             moves.setdefault(text(mv.get("cProduct")).upper(), []).append(mv)
-    out: Booked = {}
+    out: dict[int, tuple[str, Decimal, Decimal, Decimal]] = {}
     for code, mine in moves.items():
         its_lines = by_line.get(code, [])
         if not its_lines:
             continue
         if len(mine) == len(its_lines):
             for (i, qty), mv in zip(its_lines, mine, strict=True):
-                out[i] = (code, qty, to_decimal(mv.get("dUnitCost")))
+                cost = to_decimal(mv.get("dUnitCost"))
+                value = to_decimal(mv["dValue"]) if text(mv.get("dValue")) else round_half_up(cost * qty, 2)
+                out[i] = (code, qty, _shown_or_exact(cost, qty, value), value)
             continue
         qty_in = sum((to_decimal(mv.get("dQty")) for mv in mine), ZERO)
         value = sum((to_decimal(mv.get("dValue")) for mv in mine), ZERO)
-        cost = to_decimal(unit_cost(value / qty_in)) if qty_in > 0 else ZERO
+        average = value / qty_in if qty_in > 0 else ZERO
+        cost = _shown_or_exact(average, qty_in, value)
         for i, qty in its_lines:
-            out[i] = (code, qty, cost)
+            out[i] = (code, qty, cost, average * qty)
     return out
+
+
+def booked_costs(lines: Iterable[Row], movements: Iterable[Row]) -> Booked:
+    """{reception line: (PRODUCT, quantity received, unit cost booked)}: see _booked."""
+    return {i: (code, qty, cost) for i, (code, qty, cost, _value) in _booked(lines, movements).items()}
+
+
+def booked_values(lines: Iterable[Row], movements: Iterable[Row]) -> dict[int, Decimal]:
+    """{reception line: the value it put in the stock}: see _booked."""
+    return {i: value for i, (_code, _qty, _cost, value) in _booked(lines, movements).items()}
 
 
 def spread(
@@ -162,26 +188,44 @@ def split_piece(diff: Decimal, qty: Decimal, on_hand: Decimal, absorbed: Decimal
     }
 
 
-def line_qty(ln: Row) -> Decimal:
-    """The quantity of an invoice line (empty: 1, as compute_invoice)."""
-    return to_decimal(ln.get("dQuantite")) if decimal_text(ln.get("dQuantite"), "") else Decimal(1)
+line_qty = matching.line_qty
+
+
+def billed_price(ln: Row) -> Decimal:
+    """The unit price billed by an invoice line, in its currency, with all its decimals."""
+    amt = to_decimal(decimal_text(ln.get("dMontant"), "") or "0")
+    return matching.billed_price(line_qty(ln), to_decimal(ln.get("dCoutUnitaire")), amt)
 
 
 def line_price(ln: Row) -> Decimal:
-    """The unit price billed by an invoice line, in its currency, with the precision of a cost (4 decimals): its amount
-    / its quantity (compute_invoice stores dCoutUnitaire with 2 decimals, the amount from the price typed), else
-    dCoutUnitaire."""
-    amt = to_decimal(decimal_text(ln.get("dMontant"), "") or "0")
-    qty = line_qty(ln)
-    if amt != 0 and qty > 0:
-        return to_decimal(unit_cost(amt / qty))
-    return to_decimal(ln.get("dCoutUnitaire"))
+    """The same as it is kept and shown (4 decimals)."""
+    return to_decimal(unit_cost(billed_price(ln)))
 
 
 def same_amount(conv: Decimal, booked: Decimal, qty: Decimal) -> bool:
-    """The piece billed what the reception booked, to the cent (money(conv x qty) == money(booked x qty)): a price
-    rounded on the invoice (12.35 for 12.3456) is no difference."""
+    """Two unit costs (or prices) give the same amount, to the cent (money(conv x qty) == money(booked x qty)): a
+    price rounded on the invoice (12.35 for 12.3456) is no difference."""
     return round_half_up(conv * qty, 2) == round_half_up(booked * qty, 2)
+
+
+def piece_difference(
+    price: Decimal, rate: Decimal, qty: Decimal, taken: Decimal, received: Decimal, value: Decimal, own: Decimal
+) -> Decimal:
+    """What `qty` units billed at `price` (x `rate`) cost more than what the reception line put in the stock: the line
+    received `received` units at `own` (its price, in the same currency), worth `value`; `taken` units of it are
+    adjusted already.
+
+    No difference when the price is the reception's and the line was booked at it (within the cent a movement may be
+    off), or when both amounts are the same to the cent. Else the amount billed less the share of `value` of these
+    units; the shares of a line add up to its value. A foreign reception booked at a cost rounded to 4 decimals
+    (before decision 0048) so gives back what that rounding took, at most."""
+    exact = round_half_up(received * own * rate, 2)
+    if same_amount(price, own, qty) and abs(exact - value) <= CENT:
+        return ZERO
+    if same_amount(price * rate, value / received, qty):
+        return ZERO
+    share = round_half_up(value * (taken + qty) / received, 2) - round_half_up(value * taken / received, 2)
+    return round_half_up(price * rate * qty, 2) - share
 
 
 def cost_method(prod: Row) -> str:
@@ -220,8 +264,9 @@ def row_view(r: Row) -> Row:
         "cGL": text(r.get("gl_account")),
         "cCC1": text(r.get("cc1")),
         "cCC2": text(r.get("cc2")),
-        "dAvgBefore": d(r.get("avg_before")),
-        "dAvgAfter": d(r.get("avg_after")),
+        # shown with 4 decimals; the stock keeps the average with more
+        "dAvgBefore": "" if r.get("avg_before") is None else unit_cost(r["avg_before"]),
+        "dAvgAfter": "" if r.get("avg_after") is None else unit_cost(r["avg_after"]),
         "iMovement": r.get("movement_no") or "",
         "cUser": text(r.get("user")),
     }
@@ -238,7 +283,7 @@ def warnings_of(
     """Why lines of a posted invoice were not adjusted (or not in full), from what is recorded:
     no_reception (a product on an invoice with a PO, no reception number: not adjusted), unknown_reception,
     not_in_stock (its reception is not in the stock yet: adjusted when it is put in), currency_mismatch (the invoice
-    is in neither the company's currency nor the reception's), qty_over_received (detail: the quantity adjusted).
+    is not in the reception's currency), qty_over_received (detail: the quantity adjusted).
     A line of a product that is not stocked has nothing to adjust (no warning). `rows`: the invoice's variance rows;
     not_on_reception (the reception received none of the product);
     `receptions`: NoReception -> its view (None: unknown); `stocked`: PRODUCT -> stocked; `rate_of`: the rate and
@@ -268,7 +313,7 @@ def warnings_of(
             out.append({**base, "code": "not_in_stock", "detail": ""})
             continue
         rec_rate, currency = rate_of(rec)
-        if invoice_rate(inv.get("cDevise"), currency, company, rec_rate) is None:
+        if invoice_rate(inv.get("cDevise"), currency, company, rec_rate) is None and i not in done:
             out.append({**base, "code": "currency_mismatch", "detail": f"{text(inv.get('cDevise'))} / {currency}"})
             continue
         received = {
@@ -346,7 +391,9 @@ class CostAdjustmentService:
             return []
         recs = {no: self.reception_stock.receptions.find(no) for no in sorted({w[2] for w in work})}
         recs = {no: r for no, r in recs.items() if r is not None and r.get("lStockPosted")}
-        booked = {no: booked_costs(r["lines"], self.reception_stock.movements(no)) for no, r in recs.items()}
+        moves = {no: self.reception_stock.movements(no) for no in recs}
+        booked = {no: booked_costs(r["lines"], moves[no]) for no, r in recs.items()}
+        values = {no: booked_values(r["lines"], moves[no]) for no, r in recs.items()}
         # only the products their reception put in the stock (a reception being put in has them locked already)
         work = [w for w in work if w[2] in recs and any(p == w[3] for p, _q, _c in booked[w[2]].values())]
         if not work:
@@ -372,13 +419,26 @@ class CostAdjustmentService:
             if rate is None:
                 continue
             mine = sorted((line, q, cost) for line, (p, q, cost) in booked[no].items() if p == product)
+            price, fx = billed_price(ln), to_decimal(rate)
+
+            def difference(
+                line: int, qty: Decimal, done_: Decimal, no: str = no, price: Decimal = price, fx: Decimal = fx
+            ) -> Decimal:
+                own = to_decimal(recs[no]["lines"][line - 1].get("PrixUnitaire"))
+                return piece_difference(price, fx, qty, done_, booked[no][line][1], values[no][line], own)
+
+            def other_price(x: tuple[int, Decimal, Decimal], cost: Decimal = to_decimal(unit_cost(price * fx))) -> bool:
+                """Not booked at this price, nor at it rounded to 4 decimals (before decision 0048)."""
+                return difference(x[0], x[1], ZERO) != 0 and not same_amount(cost, x[2], x[1])
+
+            mine.sort(key=other_price)  # received at two prices: the lines booked at this price first, then in order
             pieces, _rest = spread(line_qty(ln), mine, {line: taken.get((no, line), ZERO) for line, _q, _c in mine})
-            price = line_price(ln)
-            conv = to_decimal(unit_cost(price * rate))
             for line, qty, cost in pieces:
-                taken[(no, line)] = taken.get((no, line), ZERO) + qty
+                before = taken.get((no, line), ZERO)
+                total = difference(line, qty, before)
+                taken[(no, line)] = before + qty
                 rows.append(
-                    self._piece(inv, i, ln, rec, line, product, qty, cost, price, rate, conv, absorbed, user, day)
+                    self._piece(inv, i, ln, rec, line, product, qty, cost, fx, price * fx, total, absorbed, user, day)
                 )
         repo.ppv_insert(inv["id"], rows)
         return rows
@@ -393,23 +453,24 @@ class CostAdjustmentService:
         product: str,
         qty: Decimal,
         booked: Decimal,
-        price: Decimal,
         rate: Decimal,
         conv: Decimal,
+        total: Decimal,
         absorbed: dict[str, Decimal],
         user: str,
         day: str,
     ) -> Row:
-        """One piece (invoice line i x reception line): the costs and the VAL movement written; its variance row."""
+        """One piece (invoice line i x reception line): the costs and the VAL movement written; its variance row. `total`:
+        its difference (piece_difference)."""
         stock = self.stock
         prod = stock.product(product) or {}  # read again: the previous piece may have moved its average
         method = cost_method(prod)
         on_hand = to_decimal(quantity(stock.product_totals(prod.get("cCode", product))[0]))
         avg_before = text(prod.get("dAvgCost"))
-        if same_amount(conv, booked, qty):  # billed what was booked, to the cent: no difference
-            conv = booked
-        diff = conv - booked
-        s = split_piece(diff, qty, on_hand, absorbed.get(product, ZERO), method, avg_before)
+        # kept with the decimals of an average cost, shown with 4; no difference: the cost booked
+        booked = round_half_up(booked, COST_PLACES)
+        conv = booked if total == 0 else round_half_up(conv, COST_PLACES)
+        s = split_piece(total / qty, qty, on_hand, absorbed.get(product, ZERO), method, avg_before)
         absorbed[product] = absorbed.get(product, ZERO) + s["stock_qty"]
         no = text(rec.get("NoReception"))
         mv = stock.revalue(
@@ -434,12 +495,12 @@ class CostAdjustmentService:
             "supplier_code": text(inv.get("cNoFourn")),
             "cost_method": method,
             "qty": qty,
-            "invoice_price": price,
+            "invoice_price": line_price(ln),
             "currency": (text(inv.get("cDevise")) or self._company()).upper(),
             "exchange_rate": rate,
             "invoice_unit_cost": conv,
             "booked_unit_cost": booked,
-            "unit_diff": diff,
+            "unit_diff": conv - booked,
             "total_diff": s["total"],
             "stock_qty": s["stock_qty"],
             "stock_amount": s["stock_amount"],

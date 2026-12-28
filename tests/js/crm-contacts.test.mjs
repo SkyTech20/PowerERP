@@ -170,12 +170,13 @@ test("0046 D3: a contact with a mobile only has a number; both are shown when th
 
 test("while the list is read again it says so, and what is typed meanwhile stays in the search box", async (t) => {
   let hold = null;
-  contacts((q) => (q.get("q") === "an" ? new Promise((r) => { hold = () => r(page([ANN])); }) : page([ANN, BOB])));
+  // any other search answers ANN alone: on a slow computer the search for "ann r" may already run at the checks below
+  contacts((q) => (q.get("q") === "an" ? new Promise((r) => { hold = () => r(page([ANN])); }) : page(q.get("q") ? [ANN] : [ANN, BOB])));
   const p = await open(t);
   assert.equal(p.$("#ctList").hasAttribute("aria-busy"), false);
   const box = p.$("#ctQ");
   box.focus(); box.value = "an"; fire(box, "input");
-  await rest(380);
+  for (let i = 0; !hold && i < 100; i++) await rest(50); // the search starts after a pause in the typing
   assert.equal(p.$("#ctList").getAttribute("aria-busy"), "true");
   assert.match(p.$("#ctCount").textContent, /Loading/);
   assert.match(p.text(), /Bob/, "the rows stay meanwhile");
@@ -185,6 +186,6 @@ test("while the list is read again it says so, and what is typed meanwhile stays
   assert.doesNotMatch(p.text(), /Bob/);
   assert.equal(p.$("#ctQ").value, "ann r");
   assert.equal(p.doc.activeElement.id, "ctQ");
-  await rest(380); await settle();
+  for (let i = 0; asked().get("q") !== "ann r" && i < 100; i++) await rest(50);
   assert.equal(asked().get("q"), "ann r", "and is searched");
 });

@@ -10,6 +10,8 @@ b = BOOLEAN, ts = TIMESTAMP. Every mapped column is nullable: NULL means the rec
 mapped are kept in the JSONB column `extra`, so nothing sent by SkyAI or found in older data is lost.
 Each purchase order, reception and supplier invoice belongs to a branch of its company (branch_id, migration 0045,
 docs/decisions/0038): the branch the document was made in.
+`version` (the API's iVersion, docs/decisions/0047): 1 at creation, + 1 on each change of the document. The billing flags
+(unbilled) are not a change of the document: they do not count.
 """
 
 from sqlalchemy import (
@@ -52,6 +54,10 @@ PO_HEADER = {
     "dGST": ("gst", "d"),
     "dPST": ("pst", "d"),
     "dTotalAmount": ("total_amount", "d"),
+    # docs/decisions/0047; the PowerWARE feeds do not send them (_PO_HEADER_KEYS)
+    "cDevise": ("currency", "s"),  # of the prices; NULL: a PO older than the column (currency not known)
+    "lClosed": ("closed", "b"),  # the rest will not be received: no longer on order
+    "cClosedReason": ("closed_reason", "s"),  # who closed it: CLOSED_BY_USER or AUTO_CLOSED (purchasing/services.py)
 }
 PO_UNBILLED = {
     "COMPANY": ("unb_pw_company", "s"),
@@ -183,6 +189,10 @@ def _cols(*maps):
     return out
 
 
+def _version():
+    return Column("version", Integer, nullable=False, server_default="1")
+
+
 def _doc_table(name, key_col, maps):
     return Table(
         name,
@@ -217,6 +227,7 @@ purchase_orders = _doc_table(
         Column("unbilled", Boolean, nullable=False, server_default="false"),
         # position in the unbilled list (getUnbilledPO.p / getUnbilledReceiving.p keep the order they were added in)
         Column("unbilled_order", BigInteger, nullable=True),
+        _version(),
         *_cols(PO_DOC, PO_HEADER, PO_UNBILLED),
     ],
 )
@@ -230,9 +241,12 @@ receptions = _doc_table(
         Column("unbilled", Boolean, nullable=False, server_default="false"),
         # position in the unbilled list (getUnbilledPO.p / getUnbilledReceiving.p keep the order they were added in)
         Column("unbilled_order", BigInteger, nullable=True),
+        _version(),
         *_cols(REC_DOC, REC_UNBILLED),
     ],
 )
+# the receptions of a PO: what is billed, received and on order
+Index("ix_receptions_po", receptions.c.company_id, receptions.c.po_no)
 reception_lines = _line_table("reception_lines", "receptions", _cols(REC_LINE))
 
 # invoice_no is the number shown in the ERP (/api/invoices/<no>), from doc_sequences ("AP_INVOICE")
@@ -242,6 +256,7 @@ ap_invoices = Table(
     Column("id", BigInteger, primary_key=True, autoincrement=True),
     Column("company_id", BigInteger, ForeignKey("companies.id"), nullable=False, index=True),
     Column("invoice_no", Integer, nullable=False),
+    _version(),
     *_cols(INV_DOC),
     Column("extra", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
     # generated lower() of the supplier and its number: the duplicate check under row-level security (0038 §2)

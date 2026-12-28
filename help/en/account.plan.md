@@ -1,6 +1,6 @@
 # My plan {#account.plan}
 
-The plans of the account on the online service: what they open, their prices, the limits, and your data. Every user can read this page; only an administrator of the account asks for a plan, exports the data or closes the account. Nothing is free: without an active plan, only this page and the account administration (users, roles, API keys, audit log) are open.
+The plans of the account on the online service: what they open, their prices, the limits, and your data. Every user can read this page; only an administrator of the account asks for a plan or exports the data, and only its owner closes the account. Nothing is free: without an active plan, only this page and the account administration (users, roles, API keys, audit log) are open.
 
 **Where:** **My plan**, at the bottom of the menu. A module locked in the menu (padlock, *Available in plan …*) opens this page on the plans that would open it.
 
@@ -50,7 +50,13 @@ An active administrator of the account who has chosen a password (an invitation 
 
 ## Close the account {#account.plan.close}
 
-Ends every plan and schedules the deletion of all the data of the account, every company included, after the delay of the terms of service. Export your data first: this cannot be undone. A confirmation is sent by e-mail.
+For the **owner of the account** only (the other administrators see who the owner is). The account becomes read only at once, and all its data, every company included, is deleted for good **30 days later**. The administrators get the date by e-mail.
+
+Until that date the owner can still sign in, export the data and choose **Keep the account** here: the account goes on as before and the administrators are told. After it, nothing can be recovered; the billing records and the proofs of acceptance of the policies are kept, as the law requires.
+
+### Your password {#account.plan.password}
+
+Your own password, asked again before the account is closed. A wrong one counts like a refused sign-in.
 
 ### Confirmation {#account.plan.confirm}
 

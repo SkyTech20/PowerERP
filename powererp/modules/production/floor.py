@@ -6,7 +6,8 @@ An order released (or in progress) moves the stock, one stock movement per lot, 
   product's pick policy (FEFO for a product with an expiry date, inventory/picking.py); an expired lot or a blocked
   location is never used; by default each material followed in the stock and not backflushed takes what is left to
   issue (required - issued). issue_check() shows the lots it would take, without moving anything;
-- return: a quantity issued comes back into the lot and location it went out of, at the cost it went out at;
+- return: a quantity issued that the quantity made did not need comes back into the lot and location it went out of,
+  at the cost it went out at (docs/decisions/0049; else material_used: the report is reversed first);
 - report: the quantity made goes into the order's warehouse: lot = the one typed, else the order's, else MO<order>
   for a lot-controlled product; expiry = the one typed, else the day + the shelf life of the product; location = the
   one typed, else the default location of the product in the warehouse (Inventory > Replenishment parameters), else
@@ -14,10 +15,14 @@ An order released (or in progress) moves the stock, one stock movement per lot, 
   Before it, the backflushed materials go out for the quantity reported (required x reported / quantity of the
   order). The co-products and by-products of the recipe go in with it (docs/decisions/0010): their quantity for the
   quantity reported (in their stock unit), the same lot rules, their own shelf life and default location. The cost
-  the report takes into the stock is the actual cost of the order (materials issued + the estimated operations for
-  the quantity made) for the share of the order made, split by the cost share of each output (dCostPct, the main
+  the report takes into the stock is what the quantity made has to carry (costs.py, 0049: the materials issued up to
+  its need + its estimated operations), split by the cost share of each output (dCostPct, the main
   product the rest). A lot-controlled material that was not issued at all is a warning (the genealogy of the lot
-  made misses it), refused when the recipe says so (lStrictIssue).
+  made misses it), refused when the recipe says so (lStrictIssue). More than what is left to make is confirmed
+  (lConfirmOver), up to OVER_MAX_PCT;
+- reverse: undoes one report (0049): what it made goes out, its backflushed materials come back;
+- settle: after an issue or a return, and at completion, a cost that changed for goods already reported is put on
+  those still in the stock; the part of the goods that are gone is the variance of the order (0049).
 Every movement is checked by the stock service first; nothing moves while one problem is left. The first movement
 puts a released order in progress. The order keeps what went out (issues: the lots used) and what came in (outputs:
 the lots made, with their product): its genealogy.
@@ -36,10 +41,23 @@ from decimal import Decimal
 from typing import Any
 
 from powererp.core.errors import AppError
-from powererp.core.values import amount, number, quantity, round_half_up, text, to_decimal, today, unit_cost
+from powererp.core.values import (
+    amount,
+    boolean,
+    number,
+    quantity,
+    round_half_up,
+    text,
+    to_decimal,
+    today,
+    unit_cost,
+)
+from powererp.core.versioning import bump
+from powererp.modules.inventory.costing import Costing
 from powererp.modules.inventory.picking import location_usable, pick_order, received_dates, shortage_code
 
-from .orders import EPS, ProductionOrderService, main_share
+from .costs import STEP, cost_due, live_outputs, main_share, place, reported_cost, return_value, returnable
+from .orders import EPS, ProductionOrderService
 from .recipes import stock_round
 
 Row = dict[str, Any]
@@ -47,6 +65,8 @@ Rows = list[Row]
 DOC_TYPE = "PROD"
 FLOOR = ("released", "in_progress")
 MIXED = ("location_mixed", "location_mixed_lots")
+OVER_MAX_PCT = 25  # above the quantity of the order: confirmed up to this, refused after it (0049)
+ZERO = Decimal(0)
 
 
 def _q(value: Any) -> float:
@@ -79,13 +99,14 @@ class ShopFloorService:
         rows, problems = self._issue_plan(order, payload, lock=True)
         self._raise(problems)
         self._post(order, rows)
+        self.settle(order, rows[0]["dDate"])
         return self._save(order)
 
     def _issue_plan(self, order: Row, payload: Row, lock: bool) -> tuple[Rows, Rows]:
         day = self._day(payload, order)
         wanted, problems = self._wanted(order, payload)
         if lock:
-            self._lock_products(m["cComponent"] for m, _q in wanted)
+            self._lock_products([m["cComponent"] for m, _q in wanted] + self._made_products(order))
         rows, more = self._allocate(order, wanted, day, "issue")
         problems += more
         if not rows and not problems:
@@ -183,6 +204,7 @@ class ShopFloorService:
             "dQty": quantity(qty),
             "cUOM": m["cUOM"],
             "dValue": "",
+            "iReport": 0,
         }
 
     # ---------------------------------------------------------- return
@@ -205,19 +227,27 @@ class ShopFloorService:
             raise AppError("not_issued", "iSeq", status=409)
         if to_decimal(q) > net:
             raise AppError("over_return", "dQty", status=409, detail=quantity(net))
-        value = sum((to_decimal(i["dValue"]) for i in same), Decimal(0))
-        first = next(i for i in same if i["cKind"] != "return")
-        self._lock_products([first["cComponent"]])
-        row = {**first, "iMovement": 0, "dDate": day, "cUser": self.username(), "cKind": "return"}
-        row["dQty"] = quantity(-q)
-        row["_unit"] = value / net
-        self._post(order, [row])
+        first = next(i for i in same if to_decimal(i["dQty"]) > 0)
+        material = next(m for m in order["materials"] if int(m["iSeq"]) == int(first["iSeq"]))
+        free = returnable(order, material)
+        if to_decimal(q) > free:  # the quantity made needed it (0049): the report is reversed first
+            raise AppError("material_used", "dQty", status=409, detail=quantity(free))
+        self._lock_products([first["cComponent"], *self._made_products(order)])
+        self._post(order, [self._back(order, first, to_decimal(q), day)])
+        self.settle(order, day)
         return self._save(order)
+
+    def _back(self, order: Row, taken: Row, qty: Decimal, day: str, report: int = 0) -> Row:
+        """The row of a quantity of a material given back, at the cost it left the stock at."""
+        value = return_value(order, int(taken["iSeq"]), place(taken), qty, report)
+        row = {**taken, "iMovement": 0, "dDate": day, "cUser": self.username(), "cKind": "return", "iReport": report}
+        return {**row, "dQty": quantity(-qty), "_unit": value / qty}
 
     # ---------------------------------------------------------- report
     def report(self, no: int, payload: Row) -> Row:
         """The quantity made goes into the stock (see the module's docstring): {dQty, cLot, dExpiry, cLocation, dDate}.
-        The order comes back with "warnings": the lot-controlled materials not issued (when the recipe allows it)."""
+        The order comes back with "warnings": the lot-controlled materials not issued (when the recipe allows it), and
+        those of the stock movements (a lot has one expiry date: lot_expiry_kept, lot_expiry_earlier)."""
         order = self._floor(self.orders.lock(no))
         records = self.orders.records
         if records is not None:
@@ -226,6 +256,7 @@ class ShopFloorService:
         if raw <= 0:
             raise AppError("positive" if text(payload.get("dQty")) else "required", "dQty")
         qty = _q(raw)
+        self._check_over(order, qty, payload)
         day = self._day(payload, order)
         warnings = self._unissued(order)
         if warnings and self._strict(order):
@@ -241,12 +272,17 @@ class ShopFloorService:
         lot = text(payload.get("cLot")) or order["cLot"] or f"MO{order['iNo']}"  # 0010: typed, order's, MO<no>
         outputs = [self._output(order, payload, qty, day, lot)]
         outputs += self._coproduct_outputs(order, payload, share, day, lot)
-        self._lock_products([m["cComponent"] for m, _q in flush] + [o["cProduct"] for o in outputs])
+        products = [m["cComponent"] for m, _q in flush] + [o["cProduct"] for o in outputs]
+        self._lock_products(products + self._made_products(order))
+        self.settle(order, day)  # an order reported before 0049: what its goods did not take yet is theirs
         rows, problems = self._allocate(order, flush, day, "backflush")
         self._raise(problems)
+        number_ = 1 + max((int(r.get("iReport") or 0) for r in order["outputs"]), default=0)
+        for r in rows + outputs:
+            r["iReport"] = number_
+        outputs[0]["dQtyReported"] = quantity(qty)
         made = {(text(o.get("cProduct")).upper(), text(o.get("cLot")).upper()) for o in order["outputs"]}
-        self._post(order, rows, outputs, qty)
-        order["dQtyDone"] = quantity(to_decimal(order["dQtyDone"]) + to_decimal(qty))
+        warnings = warnings + self._post(order, rows, outputs, qty)
         for c in order.get("coproducts", []):
             got = sum(
                 (to_decimal(o["dQty"]) for o in outputs if o["cProduct"].upper() == c["cProduct"].upper()), Decimal(0)
@@ -261,6 +297,212 @@ class ShopFloorService:
                     records.hold_new_lot(order, o["cLot"], o["cProduct"])
         saved["warnings"] = warnings
         return saved
+
+    @staticmethod
+    def _check_over(order: Row, qty: float, payload: Row) -> None:
+        """More than what is left to make (0049): refused until it is confirmed (lConfirmOver), and never more than
+        OVER_MAX_PCT above the quantity of the order, whatever is confirmed (a typo: 5000 for 50.00)."""
+        planned, done = to_decimal(order["dQty"]), to_decimal(order["dQtyDone"])
+        if done + to_decimal(qty) <= planned:
+            return
+        most = max(planned * (100 + OVER_MAX_PCT) / 100 - done, ZERO)
+        if to_decimal(qty) > most:
+            raise AppError("over_production_limit", "dQty", detail=quantity(most))
+        if not boolean(payload.get("lConfirmOver")):
+            raise AppError("over_production", "dQty", 409, detail=quantity(max(planned - done, ZERO)))
+
+    # ---------------------------------------------------------- reverse a report
+    def reverse(self, no: int, payload: Row) -> Row:
+        """Undo one report (0049): {iReport, cComment}. What it made goes out of its lot and location, its backflushed
+        materials come back into theirs at the cost they left, and the quantity, the cost and the genealogy of the
+        order are what they were. Refused when the goods are no longer there (report_not_on_hand)."""
+        order = self._floor(self.orders.lock(no))
+        report = int(number(payload.get("iReport")))
+        if report <= 0:
+            raise AppError("required", "iReport")
+        made = [o for o in order["outputs"] if int(o.get("iReport") or 0) == report]
+        if not made:
+            raise AppError("unknown_ref", "iReport")
+        if any(to_decimal(o["dQty"]) < 0 for o in made):
+            raise AppError("report_reversed", "iReport", 409)
+        used = [i for i in order["issues"] if int(i.get("iReport") or 0) == report]
+        day = self.today()
+        self._lock_products([r["cComponent"] for r in used] + self._made_products(order))
+        self.settle(order, day)
+        self._check_on_hand(made)
+        before = cost_due(order)
+        back = [(i, min(to_decimal(i["dQty"]), self._still_issued(order, i))) for i in used]
+        self._post(order, [self._back(order, i, q, day, report) for i, q in back if q > 0])
+        qty = to_decimal(next(o["dQtyReported"] for o in made if o["cKind"] == "main"))
+        order["dQtyDone"] = quantity(to_decimal(order["dQtyDone"]) - qty)
+        for c in order["coproducts"]:
+            got = sum((to_decimal(o["dQty"]) for o in made if o["cProduct"].upper() == c["cProduct"].upper()), ZERO)
+            c["dQtyDone"] = quantity(to_decimal(c.get("dQtyDone")) - got)
+        self._take_out(order, made, before - cost_due(order), day, qty)
+        order["cLot"] = next((o["cLot"] for o in live_outputs(order) if o["cKind"] == "main" and o["cLot"]), "")
+        note = f"{report}: {quantity(qty)} {order['cUOM']} {text(payload.get('cComment'))}".strip()
+        order["history"].append(self.orders._event("reverse", order["cStatus"], order["cStatus"], note))
+        return self._save(order)
+
+    @staticmethod
+    def _still_issued(order: Row, taken: Row) -> Decimal:
+        """What is issued and not given back of a material from the place (lot, location) of this issue: a part of it
+        may have been returned by hand since (an extra issue from another lot stays issued)."""
+        same = (i for i in order["issues"] if int(i["iSeq"]) == int(taken["iSeq"]) and place(i) == place(taken))
+        return sum((to_decimal(i["dQty"]) for i in same), ZERO)
+
+    def _check_on_hand(self, made: Rows) -> None:
+        """Every output of the report is still in its lot and location, not reserved."""
+        bal = self.stock.balances()
+        for o in made:
+            k = (text(o["cProduct"]).upper(), *place(o))
+            b = bal.get(k, {"qty": 0.0, "reserved": 0.0})
+            free = to_decimal(b["qty"]) - to_decimal(b["reserved"])
+            if free < to_decimal(o["dQty"]):
+                detail = f"{o['cProduct']} {o['cLot']}".strip() + f": {quantity(free)} < {o['dQty']} {o['cUOM']}"
+                raise AppError("report_not_on_hand", "iReport", 409, detail=detail)
+
+    def _take_out(self, order: Row, made: Rows, cost: Decimal, day: str, qty: Decimal) -> None:
+        """The outputs of a report go out (a negative adjustment: they are not consumed) and take `cost` with them.
+        The stock values them at its average: the difference is put on what is left of the product; with nothing left
+        it stays in the variance of the order. A product at standard cost has its standard value in the stock, whatever
+        the order cost: the order takes back `cost`, less the share of the quantity reversed (`qty`) in its variance
+        (a cost that came after the reports: they never carried it)."""
+        stock, before = self.stock, reported_cost(order)
+        shares = self._shares(order, cost)
+        posted = {o["cProduct"].upper() for o in made}
+        taken = sum((v for product, _kind, v in shares if product not in posted), ZERO)
+        standard = {p: v for p, _k, v in shares if p in posted and self._at_standard(self.refs["products"](p) or {})}
+        late = to_decimal(order.get("dVariance")) * qty / (to_decimal(order["dQtyDone"]) + qty)
+        whole = sum(standard.values(), ZERO)
+        for product, kind, value in shares:
+            for o in (x for x in made if x["cProduct"].upper() == product):
+                q = to_decimal(o["dQty"])
+                note = f"Report {o['iReport']} reversed"
+                body = {"cType": "ADJ", "dQty": quantity(-q), "dUnitCost": ""}
+                if product in standard:
+                    out = max(value - round_half_up(late * value / whole, 2), ZERO) if whole else ZERO
+                    body["dUnitCost"] = format(out / q, ".10f")
+                m = stock.movement_from({**self._out_payload(order, o), **body, "cComment": note, "dDate": day})
+                d = stock.post(m, stock.check(m))
+                if product not in standard:
+                    out = -to_decimal(d["dValue"])
+                row = {**o, "iMovement": d["iNo"], "dDate": day, "cUser": self.username()}
+                # the unit cost of what goes out, not the one it came in at: the stock values it at its average
+                row.update(dQty=quantity(-q), dValue=amount(-out), dUnitCost=unit_cost(out / q))
+                if o["cKind"] == "main":
+                    row["dQtyReported"] = quantity(-to_decimal(o["dQtyReported"]))
+                order["outputs"].append(row)
+                taken += out
+                if product not in standard:
+                    taken -= self._revalue(order, product, kind, out - value, day, note)
+        order["dReportedCost"] = amount(before - taken)
+        order["dVariance"] = amount(cost_due(order) - before + taken)
+        self._clear_rounding(order)
+
+    @staticmethod
+    def _clear_rounding(order: Row) -> None:
+        """Nothing made is left on the order: what the rounding of the average cost (4 decimals) left goes too."""
+        if to_decimal(order["dQtyDone"]) > 0:
+            return
+        gone = [-to_decimal(o["dQty"]) for o in order["outputs"] if to_decimal(o["dQty"]) < 0]
+        if abs(reported_cost(order)) <= sum(gone, ZERO) * STEP + Decimal("0.01") * len(gone):
+            order["dReportedCost"], order["dVariance"] = "0.00", "0.00"
+
+    # ---------------------------------------------------------- settle
+    def settle(self, order: Row, day: str = "") -> None:
+        """Put on the goods made a cost that changed after they were reported (0049): materials issued late or given
+        back. The part of the goods still on hand takes its share (a value adjustment of the stock); the rest, for the
+        goods that are gone, is the variance of the order. Nothing to do: nothing is read nor locked."""
+        delta = cost_due(order) - reported_cost(order) - to_decimal(order.get("dVariance"))
+        if not delta:
+            return
+        self._lock_products(self._made_products(order))
+        bal = self.stock.balances()
+        before, placed = reported_cost(order), ZERO
+        for product, kind, value in self._shares(order, delta):
+            made = [o for o in live_outputs(order) if self._product_of(order, o).upper() == product]
+            if not made:
+                placed += value  # a co-product not in the stock: its share is an expense of the order
+                continue
+            part = value * self._on_hand_share(product, made, bal)
+            placed += self._revalue(order, product, kind, part, day or self.today(), "Cost after the report")
+        order["dVariance"] = amount(to_decimal(order.get("dVariance")) + delta - placed)
+        order["dReportedCost"] = amount(before + placed)
+
+    @staticmethod
+    def _at_standard(prod: Row) -> bool:
+        return prod.get("cCostMethod") == "std" and bool(text(prod.get("dStdCost")))
+
+    @staticmethod
+    def _product_of(order: Row, o: Row) -> str:
+        return text(o.get("cProduct")) or order["cProduct"]
+
+    def _made_products(self, order: Row) -> list[str]:
+        return [self._product_of(order, o) for o in live_outputs(order)]
+
+    def _shares(self, order: Row, cost: Decimal) -> list[tuple[str, str, Decimal]]:
+        """A cost split between what the order makes, in cents: (product, kind, value), the main product the rest."""
+        out: list[tuple[str, str, Decimal]] = []
+        for c in order["coproducts"]:
+            part = round_half_up(cost * to_decimal(c.get("dCostPct")) / 100, 2)
+            out.append((c["cProduct"].upper(), c["cKind"], part))
+        rest = cost - sum((v for _p, _k, v in out), ZERO)
+        return [*out, (order["cProduct"].upper(), "main", rest)]
+
+    @staticmethod
+    def _on_hand_share(product: str, made: Rows, bal: Row) -> Decimal:
+        """The part of the quantity made still in the stock, lot by lot (all the stock of a product without lots)."""
+        by_lot: dict[str, Decimal] = {}
+        for o in made:
+            lot = text(o["cLot"]).upper()
+            by_lot[lot] = by_lot.get(lot, ZERO) + to_decimal(o["dQty"])
+        held = ZERO
+        for lot, qty in by_lot.items():
+            there = (to_decimal(b["qty"]) for k, b in bal.items() if k[0] == product and k[3] == lot)
+            held += max(min(sum(there, ZERO), qty), ZERO)
+        return held / sum(by_lot.values(), ZERO)
+
+    def _revalue(self, order: Row, product: str, kind: str, value: Decimal, day: str, comment: str) -> Decimal:
+        """Add a value to the stock of a product without a quantity, kept on the order as an output of quantity 0.
+        Returns what the stock took: nothing without stock or at a standard cost, never below a value of 0."""
+        prod = self.refs["products"](product) or {}
+        on_hand = to_decimal(self.stock.product_totals(product)[0])
+        if on_hand <= 0 or self._at_standard(prod):
+            return ZERO
+        avg = text(prod.get("dAvgCost"))
+        value = max(round_half_up(value, 2), -round_half_up(on_hand * to_decimal(avg), 2))
+        if not value:
+            return ZERO
+        new_avg = Costing.revalue(avg, on_hand, value)
+        last, wh = text(prod.get("dLastCost")), order["cWarehouse"]
+        doc = str(order["iNo"])
+        d = self.stock.revalue(
+            prod["cCode"], value, new_avg, last, doc, wh, order["cProduct"], comment, day, doc_type=DOC_TYPE
+        )
+        if not d or not to_decimal(d["dValue"]):
+            return ZERO
+        value = to_decimal(d["dValue"])  # what the stock absorbed
+        order["outputs"].append(
+            {
+                "iMovement": d["iNo"],
+                "dDate": day,
+                "cUser": self.username(),
+                "cProduct": prod["cCode"],
+                "cKind": kind,
+                "dQty": "0",
+                "cUOM": text(prod.get("cStockUOM")),
+                "cWarehouse": wh,
+                "cLocation": "",
+                "cLot": "",
+                "dExpiry": "",
+                "dUnitCost": "",
+                "dValue": amount(value),
+                "iReport": 0,
+                "dQtyReported": "",
+            }
+        )
+        return value
 
     def _unissued(self, order: Row) -> Rows:
         """The lot-controlled materials (not backflushed) of which nothing was issued: a warning on the report."""
@@ -337,6 +579,8 @@ class ShopFloorService:
             "dExpiry": expiry,
             "dUnitCost": "",
             "dValue": "",
+            "iReport": 0,
+            "dQtyReported": "",
         }
 
     def _typed_expiry(self, expiry: str, day: str, prod: Row) -> str:
@@ -394,40 +638,17 @@ class ShopFloorService:
         return {"cLocation": code, "cSource": source, "lRequired": required}
 
     # ---------------------------------------------------------- cost of a report
-    def _report_cost(self, order: Row, qty: float) -> Decimal:
-        """The cost the quantity reported takes into the stock: the actual cost of the order so far (materials
-        issued, net of returns, this report's backflush included + the estimated operations for the quantity made)
-        for the share of the order made (done / quantity, at most 1), less what the earlier reports already took
-        (dReportedCost: the whole cost of each report, the shares of the co-products not followed in the stock
-        included, so they are never taken again by the main product). With nothing consumed yet (materials not
-        followed in the stock), the estimate for the quantity reported."""
-        order_qty = to_decimal(order["dQty"])
-        done = to_decimal(order["dQtyDone"]) + to_decimal(qty)
-        if order_qty <= 0:
-            return Decimal(0)
-        ratio = min(Decimal(1), done / order_qty)
-        material = sum((to_decimal(i["dValue"]) for i in order["issues"]), Decimal(0))
-        operation = to_decimal(order["dEstOperationCost"]) * done / order_qty
-        target = material * ratio + operation
-        if target <= 0:
-            return to_decimal(order["dEstCost"]) * to_decimal(qty) / order_qty
-        return max(target - self._taken(order), Decimal(0))
-
-    @staticmethod
-    def _taken(order: Row) -> Decimal:
-        """What the earlier reports took (an order reported before 0037 kept only the values of its outputs)."""
-        if text(order.get("dReportedCost")):
-            return to_decimal(order["dReportedCost"])
-        return sum((to_decimal(o["dValue"]) for o in order["outputs"]), Decimal(0))
-
-    def _split(self, order: Row, outputs: Rows, cost: Decimal) -> list[Decimal]:
+    def _split(self, order: Row, outputs: Rows) -> list[Decimal]:
         """The value of each output of a report, in cents, rounded on the cumulative cost (0004, 0010): the reports so
         far took `before`, they take `after` with this one; a co-product gets round(after x share) - round(before x
         share), the same for a co-product not in the stock (its share is an expense of the order), and the main
-        product the rest. After every report the outputs (and the expensed shares) add up to dReportedCost exactly."""
-        before = round_half_up(self._taken(order), 2)
-        after = round_half_up(before + cost, 2)
+        product the rest. After every report the outputs (and the expensed shares) add up to dReportedCost exactly.
+        The cost of the report is what the quantity made now has to carry (costs.cost_due, 0049) less what is carried
+        already or recorded as variance."""
+        before = reported_cost(order)
+        after = max(cost_due(order) - to_decimal(order.get("dVariance")), before)
         order["dReportedCost"] = amount(after)
+        order["dVariance"] = amount(cost_due(order) - after)
 
         def part(share: Decimal) -> Decimal:
             return round_half_up(after * share, 2) - round_half_up(before * share, 2)
@@ -488,9 +709,9 @@ class ShopFloorService:
                     e.code, e.field, e.status, detail=f"{output['cProduct']} {e.detail or ''}".strip()
                 ) from None
 
-    def _post(self, order: Row, rows: Rows, outputs: Rows | None = None, qty: float = 0.0) -> None:
+    def _post(self, order: Row, rows: Rows, outputs: Rows | None = None, qty: float = 0.0) -> Rows:
         """Check every movement (with the ones before it), then post them all and keep them on the order: the
-        materials first, then the outputs at their share of the cost of the report."""
+        materials first, then the outputs at their share of the cost of the report. Returns their warnings."""
         stock = self.stock
         staged: list[tuple[Row, Row]] = []
         for r in rows:
@@ -510,13 +731,16 @@ class ShopFloorService:
             d = stock.post(m, prod)
             r.pop("_unit", None)
             r["iMovement"] = d["iNo"]
+            r["dExpiry"] = text(d.get("dExpiry"))[:10] or r["dExpiry"]
             r["dValue"] = amount(-to_decimal(d["dValue"]))  # the cost taken by the order (negative for a return)
             order["issues"].append(r)
             for mat in order["materials"]:
                 if int(mat["iSeq"]) == int(r["iSeq"]):
                     mat["dQtyIssued"] = quantity(to_decimal(mat["dQtyIssued"]) + to_decimal(r["dQty"]))
         if outputs:
-            values = self._split(order, outputs, self._report_cost(order, qty))
+            order["dQtyDone"] = quantity(to_decimal(order["dQtyDone"]) + to_decimal(qty))
+            values = self._split(order, outputs)
+            posted = ZERO
             for o, (m, prod), value in zip(outputs, made, values, strict=True):
                 o.pop("_share", None)
                 q = to_decimal(o["dQty"])
@@ -529,10 +753,17 @@ class ShopFloorService:
                 o["iMovement"] = d["iNo"]
                 o["dUnitCost"] = unit_cost(value / q) if q > 0 else "0"
                 o["dValue"] = amount(to_decimal(d["dValue"]))
+                o["dExpiry"] = text(d.get("dExpiry"))[:10] or o["dExpiry"]  # the lot keeps its earliest date
+                posted += to_decimal(o["dValue"])
                 order["outputs"].append(o)
+            # the outputs carry what the stock took: a cent it did not take is variance
+            drift = posted - sum(values, ZERO)
+            order["dReportedCost"] = amount(reported_cost(order) + drift)
+            order["dVariance"] = amount(to_decimal(order["dVariance"]) - drift)
         if order["cStatus"] == "released":
             order["history"].append(self.orders._event("start", "released", "in_progress", ""))
             order["cStatus"] = "in_progress"
+        return [w for m, _prod in staged + made for w in m.get("warnings") or []]
 
     @staticmethod
     def _payload(order: Row, r: Row) -> Row:
@@ -552,7 +783,7 @@ class ShopFloorService:
             "dDate": r["dDate"],
         }
         if back:
-            p["dUnitCost"] = unit_cost(r.get("_unit", 0))
+            p["dUnitCost"] = format(r["_unit"], ".10f")  # the exact value: qty x cost rounds to it (0004)
             p["dExpiry"] = r["dExpiry"]
         return p
 
@@ -583,6 +814,7 @@ class ShopFloorService:
         return order
 
     def _save(self, order: Row) -> Row:
+        bump(order)
         self.orders.repo.update(order, [order["iNo"]])
         return self.orders.view(order)
 

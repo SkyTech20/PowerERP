@@ -27,6 +27,8 @@ Notes de crédit seulement. Le numéro de la facture que la note crédite. Lectu
 
 Le client facturé. Obligatoire. Seuls les clients actifs peuvent être choisis. Au choix du client, le système propose son adresse de livraison par défaut, son entrepôt, sa langue et son terme de paiement. Sur une note de crédit, il vient de la facture et ne peut pas être changé.
 
+Quand vous changez le client d'un brouillon, la devise, le terme, les taxes et les prix deviennent ceux du nouveau client. Les prix d'une liste sont recalculés. Un prix tapé à la main est conservé seulement si la devise est la même. Si la devise change, une ligne sans prix dans la nouvelle devise doit en recevoir un avant l'enregistrement. Les escomptes sont remplacés avec leurs prix, même ceux tapés à la main. Un avis donne les lignes recalculées, les prix conservés, les lignes sans prix, les escomptes et les champs d'en-tête remplacés : vérifiez-les.
+
 ### Date {#sales.invoices.dDate}
 
 Date de la facture. Elle détermine le prix (validité de la liste de prix) et les taux de taxes.
@@ -43,6 +45,10 @@ L'adresse de livraison du client. Les taxes suivent le lieu de livraison : livre
 
 Lecture seule. Le groupe de taxes de l'adresse de livraison, sinon celui du client.
 
+### Devise {#sales.invoices.cCurrency}
+
+Lecture seule. La devise du client. Tous les montants de la facture sont dans cette devise, à l'écran et à l'impression.
+
 ### Entrepôt d'expédition {#sales.invoices.cWarehouse}
 
 L'entrepôt d'où sort la marchandise quand la facture est comptabilisée.
@@ -53,7 +59,7 @@ L'entrepôt d'où sort la marchandise quand la facture est comptabilisée.
 
 ### Terme de paiement {#sales.invoices.cTermCode}
 
-Terme de paiement imprimé sur la facture. Un code `nXX` (par exemple `n30`) calcule l'échéance : date de la facture + XX jours. N'apparaît pas sur une note de crédit.
+Terme de paiement imprimé sur la facture : celui du client quand il est vide. Choisissez un terme de la liste, ou tapez un code `nXX` (par exemple `n30` : date de la facture + XX jours). Un nouveau code inconnu est refusé. Un brouillon qui en a déjà un peut encore être enregistré et comptabilisé : un avis le dit, et la facture est due à sa propre date. L'échéance est calculée à partir du terme. N'apparaît pas sur une note de crédit.
 
 ### Description du terme {#sales.invoices.cTermDesc}
 
@@ -66,6 +72,10 @@ Texte imprimé sur la facture, au-dessus de la note de l'entreprise.
 ### Comptabilisée le {#sales.invoices.dPosted}
 
 Date de comptabilisation. Factures comptabilisées seulement.
+
+### Échéance {#sales.invoices.dDueDate}
+
+Le jour où la facture doit être payée, calculé à partir de son terme de paiement à la comptabilisation. Factures comptabilisées seulement.
 
 ### Comptabilisée par {#sales.invoices.cPostedBy}
 
@@ -119,7 +129,7 @@ Groupe de taxes de la ligne : celui de la facture, sauf pour les produits détax
 
 ### Retour {#sales.invoices.lines.lReturn}
 
-Notes de crédit seulement. Cochée : la marchandise revient en stock, dans le même lot, la même date d'expiration, le même numéro de série et le même emplacement d'où elle est sortie, au coût de sortie. Décochée : seul le prix est crédité (ajustement de prix) et rien ne revient en stock. Seulement pour les produits stockés.
+Notes de crédit seulement. Cochée : la marchandise revient en stock, dans le même lot, la même date d'expiration, le même numéro de série et le même emplacement d'où elle est sortie, au coût de sortie. Décochée : rien ne revient en stock. Avec un prix plus bas que celui de la facture, c'est un ajustement de prix : il crédite un montant seulement, et la marchandise peut encore être retournée plus tard. Seulement pour les produits stockés.
 
 ### GL {#sales.invoices.lines.cGL}
 
@@ -152,7 +162,7 @@ Enregistre le brouillon. Refusé quand le prix net d'une ligne est sous le prix 
 
 ### Vérifier {#sales.invoices.check}
 
-Affiche *Prête à comptabiliser* ou *À corriger avant de comptabiliser*, avec les problèmes (par exemple stock insuffisant à la ligne 1, facture sans lignes, aucun entrepôt). Affiche aussi *Stock à sortir* : quel lot, numéro de série et emplacement vont sortir, dans l'ordre de sortie de chaque produit (FEFO, PEPS ou DEPS). Un lot expiré n'est jamais vendu. Rien n'est modifié.
+Affiche *Prête à comptabiliser* ou *À corriger avant de comptabiliser*, avec les problèmes (par exemple stock insuffisant à la ligne 1, facture sans lignes, aucun entrepôt). Affiche aussi *Stock à sortir* : quel lot, numéro de série et emplacement vont sortir, dans l'ordre de sortie de chaque produit (FEFO, PEPS ou DEPS). Un lot expiré aujourd'hui, ou à la date de la facture, n'est jamais vendu. Rien n'est modifié.
 
 ### Comptabiliser {#sales.invoices.post}
 
@@ -190,12 +200,12 @@ Ce qui change par rapport à une facture :
 
 - *Facture créditée* montre le numéro de la facture.
 - Client, Livrer à, Entrepôt d'expédition et Groupe de taxes viennent de la facture et ne peuvent pas être changés. Il n'y a pas de terme de paiement.
-- Chaque ligne crédite une ligne de la facture, au prix et à l'escompte de la facture sauf si vous en tapez d'autres. La quantité ne peut pas dépasser ce qui a été facturé et pas encore crédité. Vous pouvez supprimer des lignes ou baisser des quantités. Un produit qui n'est pas sur la facture est refusé.
+- Chaque ligne crédite une ligne de la facture, au prix et à l'escompte de la facture sauf si vous en tapez d'autres. La quantité ne peut pas dépasser ce qui a été facturé et pas encore crédité. Vous pouvez supprimer des lignes ou baisser des quantités. Un ajustement de prix (*Retour* décoché, prix plus bas) ne compte pas dans cette quantité. Le total crédité ne dépasse jamais la facture. Un produit qui n'est pas sur la facture est refusé.
 - *Retour* décide si la marchandise revient en stock : voir [Retour](#sales.invoices.lines.lReturn).
 
 À la comptabilisation, la note reçoit le numéro NC-n et le panneau montre *Stock remis*. **Inventaire > Mouvements de stock** montre un ajustement ADJ positif avec le document SO NC-n. La facture d'origine reste comptabilisée, avec le même numéro.
 
-Cliquer de nouveau sur **Note de crédit** sur la facture ne reprend que ce qui reste à créditer. Quand tout est crédité : *Toutes les lignes de cette facture sont déjà créditées*.
+Cliquer de nouveau sur **Note de crédit** sur la facture ne reprend que ce qui reste à créditer, au prix qui reste après un ajustement de prix. Si la marchandise est revenue plus tôt à un prix plus bas (des frais de retour), elle propose le montant retenu et un avis le dit : supprimez la ligne pour le garder. Quand tout est crédité : *Toutes les lignes de cette facture sont déjà créditées*.
 
 L'impression indique NOTE DE CRÉDIT / CREDIT NOTE, avec le numéro NC-n et la ligne *Facture créditée / Invoice credited*.
 
@@ -206,6 +216,7 @@ L'impression indique NOTE DE CRÉDIT / CREDIT NOTE, avec le numéro NC-n et la l
 | Le prix net est sous le prix minimum du produit | Le prix net de la ligne est plus bas que le *Prix minimum* du produit. |
 | Stock disponible insuffisant | L'entrepôt n'a pas la quantité (les lots expirés ne comptent pas). |
 | Plus que la quantité facturée et pas encore créditée | Une note de crédit avec une quantité au-dessus de ce qui reste sur la ligne de la facture. |
+| Plus que le montant qui reste à créditer sur la ligne de la facture | Les notes de crédit d'une ligne, ajustements de prix compris, ne peuvent pas dépasser son montant. |
 | Ce produit n'est pas sur la facture créditée | Une note de crédit avec un produit qui n'était pas sur la facture. |
 | Seule une facture comptabilisée peut être créditée | Tentative de créditer un brouillon. |
 | Ce produit n'est pas vendu | Le produit a *Vendable* décoché ou n'est pas actif. |

@@ -100,7 +100,12 @@ SCREENS: tuple[Screen, ...] = (
         "ap",
         plan="ap",
         actions=("view",),
-        routes={"purchasing.inv_price_variances": "view", "purchasing.inv_price_variances_export": "view"},
+        routes={
+            "purchasing.inv_price_variances": "view",
+            "purchasing.inv_price_variances_export": "view",
+            "inventory.value_variances": "view",
+            "inventory.value_variances_export": "view",
+        },
     ),
     # Purchasing
     Screen(
@@ -618,6 +623,7 @@ PLATFORM_ENDPOINTS = frozenset(
         "billing.platform_account",
         "billing.platform_account_subscribe",
         "billing.platform_account_action",
+        "billing.platform_account_cancel_closing",
         "billing.platform_subscription_action",
         "billing.platform_settings",
         "billing.platform_mail_test",
@@ -687,6 +693,7 @@ ADMIN_ENDPOINTS = frozenset(
         "account.export_create",
         "account.export_file",
         "account.close",
+        "account.close_cancel",
         "account.onboarding_state",  # the onboarding of a new company (decision 0040 §10)
         "account.onboarding_save",
         *TRIAL_OWNER_ENDPOINTS,
@@ -707,6 +714,7 @@ SESSION_ADMIN_ENDPOINTS = frozenset(
         "backup.backup_settings_save",
         "backup.backup_file",
         "account.close",
+        "account.close_cancel",
         "account.onboarding_save",  # the demo first session replaces the company's data
         *TRIAL_OWNER_ENDPOINTS,
         *PLATFORM_ENDPOINTS,
@@ -747,6 +755,7 @@ ACCOUNT_ENDPOINTS = frozenset(
         "account.export_create",
         "account.export_file",
         "account.close",
+        "account.close_cancel",
         "account.onboarding_state",
         "account.onboarding_save",
         *TRIAL_OWNER_ENDPOINTS,

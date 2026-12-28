@@ -147,11 +147,12 @@ export const numOnly = (el) => {
   }
   return c;
 };
-export function money(v, cur) {
+// decimals: 4 for a unit price or cost ("$0.0123", "$12.50"); an amount has 2
+export function money(v, cur, decimals = 2) {
   try {
     // rounded half up first (as the server does), then only formatted: Intl would round 1.005 down (its binary value)
-    return new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { style: "currency", currency: cur || "CAD" }).format(roundHalfUp(v, 2));
-  } catch (e) { return roundText(v, 2) + " " + (cur || ""); }
+    return new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA", { style: "currency", currency: cur || "CAD", ...(decimals > 2 ? { maximumFractionDigits: decimals } : {}) }).format(roundHalfUp(v, decimals));
+  } catch (e) { return roundText(v, decimals) + " " + (cur || ""); }
 }
 export const round2 = (v) => roundHalfUp(v, 2);
 export const fmtInt = (v) => new Intl.NumberFormat(lang === "fr" ? "fr-CA" : "en-CA").format(v || 0);
@@ -199,46 +200,110 @@ export function detailText(code, detail, field) {
   return Object.values(detail).join(" ");
 }
 
+// The detail of an error on the lines of a document, in words: "line 1: dPrice" -> "line 1: unit price", "line 2: qty 1 > 0"
+// -> "line 2: quantity 1, 0 left to invoice". What is not known is shown as the server sent it.
+const DETAIL_FIELDS = {
+  dQty: "sales.check.qty", dPrice: "sales.f.dPrice", dDiscountPct: "sales.f.dLineDiscountPct", cUOM: "sales.f.cUOM", cProduct: "sales.f.cProduct",
+  dUnitCost: "f.dUnitCost", dCoutUnitaire: "f.dCoutUnitaire", PrixUnitaire: "f.PrixUnitaire",
+};
+export function detailWords(detail) {
+  if (typeof detail !== "string") return detail;
+  const nb = (s) => (lang === "fr" ? s.replace(".", ",") : s);
+  const N = "(-?\\d+(?:\\.\\d+)?)";
+  const rules = [
+    [`qty ${N} > ${N}`, (m) => t("detail.qty", { q: nb(m[1]), left: nb(m[2]) })],
+    [`price / PO ${N}(?: \\(${N} %\\))?`, (m) => t(m[2] ? "detail.pricePct" : "detail.price", { p: nb(m[1]), d: nb(m[2] || "") })],
+    [`(?:(\\S+) )?${N} ([<>]) ${N}`, (m) => (m[1] ? m[1] + " " : "") + t(m[3] === ">" ? "detail.max" : "detail.min", { a: nb(m[2]), b: nb(m[4]) })],
+    ["(\\w+)( 0-100)?", (m) => (DETAIL_FIELDS[m[1]] ? t(DETAIL_FIELDS[m[1]]) + (m[2] ? " " + t("detail.percent") : "") : m[0])],
+    ["(.+): unknown tax group", (m) => t("detail.taxGroup", { c: m[1] })],
+  ];
+  const words = (s) => {
+    for (const [re, say] of rules) { const m = new RegExp(`^${re}$`).exec(s); if (m) return say(m); }
+    return s;
+  };
+  return detail.split("; ").map((part) => {
+    const m = /^(?:line )?(\d+)(?:: (.*))?$/.exec(part);
+    if (!m || (!part.startsWith("line ") && m[2] === undefined)) return words(part);
+    return t("detail.line", { i: m[1] }) + (m[2] ? t("detail.colon") + words(m[2]) : "");
+  }).join("; ");
+}
+
 // ------------------------------------------------------------------ API
+// The sign-in the calls belong to: a 401 of a call sent before the user signed in again says nothing of the new session
+let session = 0;
+export function newSession() { session += 1; }
+// err: an answer that is not ok, as api() throws it
+function apiError(code, status) {
+  const err = new Error(code);
+  err.code = code;
+  err.status = status;
+  return err;
+}
 export async function api(path, opts) {
   opts = opts || {};
-  const sent = apiContext;
+  // opts.noContext: not for the company / branch of the tab (a sign-in: they may not be this user's)
+  const sent = opts.noContext ? null : apiContext, mine = session;
+  const saved = opts.method === "PUT" ? onSaving(path) : null;
   const res = await fetch(API + path, {
     method: opts.method || "GET",
     // X-Requested-With: the server refuses a change sent with the session cookie without it (CSRF)
     // opts.headers: the extra headers of a call (Idempotency-Key of the POST actions, decision 0042)
     headers: Object.assign({ "X-Requested-With": "PowerERP" }, contextHeaders(sent), opts.body ? { "Content-Type": "application/json" } : {}, opts.headers || {}),
     body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  }).catch(() => { throw apiError("network", 0); }); // no answer: the server cannot be reached
   let data = null;
   try { data = await res.json(); } catch (e) { /* empty body */ }
-  if (res.status === 401 && !opts.noAuthRedirect) { setApiContext(null); onUnauthorized(); }
+  if (res.status === 401 && !opts.noAuthRedirect && mine === session) onUnauthorized(); // (the context of the tab stays: login.js)
   if (!res.ok) {
-    const err = new Error((data && data.error) || "generic");
-    err.code = (data && data.error) || "generic";
+    const err = apiError((data && data.error) || "generic", res.status);
     err.field = data && data.field;
-    err.status = res.status;
     err.info = data && data.detail; // as the server sent it (an object for limit_reached: { limit, used })
     err.detail = detailText(err.code, err.info, err.field);
     // the company / branch of this tab is no longer the user's (removed, deactivated): forget it, the app reloads
     // the user's own context (no retry here: a change must never land in another company)
-    if (res.status === 403 && err.code === "context_forbidden" && sent) { setApiContext(null); onContextLost(err); }
+    if (res.status === 403 && err.code === "context_forbidden" && sent && !opts.noContextRedirect) { setApiContext(null); onContextLost(err); }
     if (res.status === 403 && err.code === "policy_acceptance_required") onPolicyRequired(err.info, err);
     throw err;
   }
+  if (saved) saved(data);
   return data;
 }
+// A new Idempotency-Key (decision 0042): one per dialog opened, or per button click; the same key is sent again when
+// the same action is retried after an answer that never came
+export function newIdempotencyKey() {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  const b = new Uint8Array(16);
+  if (c && typeof c.getRandomValues === "function") c.getRandomValues(b);
+  else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+// A form follows the saves made by its own actions ("Post" saves, then posts): fn(path) is called when a PUT is sent, and
+// what it returns with the answer, once saved
+let onSaving = () => null;
+export function setSavingHandler(fn) { onSaving = fn || (() => null); }
 
 // The icon of a toast: main.js gives it (a callback, so core.js imports nothing); none before that (the public pages)
 let toastIcon = null;
 export function setToastIcon(fn) { toastIcon = fn; }
-// ms: how long it stays (a longer message, e.g. an export that was cut, stays longer); its line runs out meanwhile
+// ms: how long it stays (a longer message, e.g. an export that was cut, stays longer); its line runs out meanwhile.
+// An error stays 8 s at least, and has a button that closes it (decision 0052).
+const ERROR_MS = 8000;
 export function toast(msg, kind, ms = 3200) {
+  if (kind === "error") ms = Math.max(ms, ERROR_MS);
   const el = document.createElement("div");
   el.className = "toast " + (kind || "");
   el.textContent = msg;
   if (toastIcon) el.insertAdjacentHTML("afterbegin", toastIcon(kind));
   if (el.style && el.style.setProperty) el.style.setProperty("--toast-ms", ms + "ms");
+  if (kind === "error" && el.insertAdjacentHTML) {
+    el.insertAdjacentHTML("beforeend", `<button type="button" class="toast-close" aria-label="${esc(t("common.close"))}"></button>`);
+    const close = el.querySelector(".toast-close");
+    if (close) close.addEventListener("click", () => el.remove());
+  }
   $("#toasts").appendChild(el);
   setTimeout(() => el.remove(), ms);
 }
@@ -353,7 +418,7 @@ export function renderKeepingFocus(render, skipId) {
 
 export function setLangValue(l) { lang = l; }
 
-// what api() does on a 401: login.js sets it to showLogin (a callback, so core.js imports no screen)
+// what api() does on a 401: login.js sets it to sessionEnded (a callback, so core.js imports no screen)
 export let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 // what api() does on a 403 context_forbidden (the tab's company / branch was refused): context.js reloads the user

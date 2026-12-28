@@ -77,6 +77,12 @@ ERRORS: dict[str, tuple[int, str]] = {
         "A newer version of the terms of service or the privacy policy must be accepted first (`detail`: the "
         "`[{policy, version}]` to accept; 422 with `field` `accepted` when an invitation does not accept them).",
     ),
+    "agent_admin_protected": (
+        403,
+        "An Agent Key tried to create an administrator, to give the administrator role (`field` `role`), or to change "
+        "the e-mail, the role or the active state of an administrator, invite, unlock or delete one: a signed-in "
+        "administrator does it (decision 0051).",
+    ),
     "agent_no_password": (403, "An Agent Key sent a `password` field: a key never sets or changes a password."),
     "self_approval": (
         403,
@@ -195,6 +201,10 @@ ERRORS: dict[str, tuple[int, str]] = {
         "or password (online service): the owner hands the account to another administrator first "
         "(POST /api/account/owner).",
     ),
+    "platform_account": (
+        409,
+        "The account of the platform operators (the ones who run the online service) cannot be closed (decision 0051).",
+    ),
     "invalid_token": (422, "The link's token is unknown, used or expired (one answer for all): ask for a new link."),
     # e-mail (decision 0038)
     "mail_not_configured": (
@@ -226,7 +236,16 @@ ERRORS: dict[str, tuple[int, str]] = {
         "The demo data goes only into a company that holds no business data yet (decision 0044): nothing was loaded.",
     ),
     "expired": (410, "The file is no longer kept (an export is kept 7 days): export again."),
-    "mail_failed": (400, "The mail server refused the e-mail or could not be reached (`detail`: its answer)."),
+    "mail_failed": (
+        400,
+        "The mail server refused the e-mail or could not be reached (`detail`: its answer, for the platform's sender "
+        "only; the answer of a company's own server is in the server's log).",
+    ),
+    "mail_server_refused": (
+        422,
+        "The company's own mail server cannot be used: its name has no address or not a public one (`field` "
+        "`smtpHost`), or the port is not a mail port (`smtpPort`, `detail`: the ports; decision 0051).",
+    ),
     "already_revoked": (409, "The Agent Key is already revoked."),
     "already_verified": (
         409,
@@ -303,6 +322,10 @@ ERRORS: dict[str, tuple[int, str]] = {
     "reception_po": (422, "The reception belongs to another purchase order."),
     "reception_invoiced": (409, "The reception is already invoiced."),
     "match_failed": (409, "The invoice does not match its purchase order and receptions within the tolerance."),
+    "currency_mismatch": (
+        409,
+        "The invoice is not in the currency of its receptions (or of its purchase order): `detail` names both.",
+    ),
     # inventory
     "not_stocked": (422, "The product does not keep stock."),
     "insufficient_stock": (422, "Not enough stock at this place."),
@@ -325,6 +348,17 @@ ERRORS: dict[str, tuple[int, str]] = {
     "blocked_location": (422, "The location is blocked."),
     "wrong_location_type": (422, "The location is not of the type this field needs."),
     "stock_without_location": (409, "Stock without a location is left in the warehouse."),
+    "count_changed": (
+        409,
+        "The stock changed since the count sheet was made; `detail` lists the lines. Refresh the sheet, or post again "
+        "with `lConfirm: true` when the quantities were counted after those movements.",
+    ),
+    "unit_in_use": (
+        409,
+        "The stock unit cannot change: the product has stock movements in the current one (`detail`).",
+    ),
+    "stock_without_lot": (409, "Stock without a lot is left: lot control cannot be turned on."),
+    "stock_without_serial": (409, "Stock without a serial number is left: serial control cannot be turned on."),
     "warehouse_default_location": (409, "The location is a default location of its warehouse."),
     "too_many_locations": (422, "The ranges would create too many locations at once."),
     "bad_range": (422, "A range of the location generator is not valid."),
@@ -343,6 +377,7 @@ ERRORS: dict[str, tuple[int, str]] = {
     "before_invoice": (422, "The credit note is dated before its invoice."),
     "not_invoiced": (422, "The credit note names a product the invoice does not have."),
     "over_credit": (422, "The quantity credited is more than the quantity invoiced and not yet credited."),
+    "over_credit_amount": (422, "The amount credited is more than what is left to credit on the invoice line."),
     "fully_credited": (409, "The invoice is fully credited already."),
     "no_tax_rate": (422, "A tax of the tax group has no rate on this date."),
     "one_default": (422, "Only one address can be the default one."),
@@ -360,7 +395,7 @@ ERRORS: dict[str, tuple[int, str]] = {
     "recipe_locked": (409, "The recipe is approved or obsolete: it cannot be changed (copy it to a new revision)."),
     "no_operations": (422, "The recipe has no operation."),
     "component_is_product": (422, "A material or output is the product of the recipe itself."),
-    "cost_share_too_high": (422, "The cost shares of the outputs are over 100%."),
+    "cost_share_too_high": (422, "The cost shares of the outputs are 100% or more."),
     "predecessor_cycle": (422, "The predecessors of the operations make a loop."),
     "phantom_is_made": (422, "A phantom product cannot have its own production."),
     "lot_control_required": (422, "Lot traceability needs a lot-controlled product."),
@@ -375,6 +410,21 @@ ERRORS: dict[str, tuple[int, str]] = {
     "not_issued": (409, "Nothing was issued for this material: nothing to return."),
     "nothing_to_issue": (409, "Every material of the order is issued already."),
     "over_return": (409, "More returned than issued."),
+    "material_used": (
+        409,
+        "The quantity made needed this material (`detail`: what can still be returned): reverse the report first.",
+    ),
+    "over_production": (
+        409,
+        "More than what is left to make (`detail`): send it again with `lConfirmOver` to confirm.",
+    ),
+    "over_production_limit": (422, "More than 25% above the quantity of the order (`detail`: the most to report)."),
+    "report_reversed": (409, "The report is reversed already."),
+    "report_not_on_hand": (409, "What the report made is no longer in its lot and location (`detail`)."),
+    "materials_never_issued": (
+        409,
+        "Materials of the order were never issued (`detail`): send it again with `lConfirm` to complete anyway.",
+    ),
     "materials_not_issued": (409, "The required materials are not issued yet."),
     "nothing_made": (409, "No quantity was reported: the order cannot be completed."),
     "steps_missing": (409, "Required steps of the order are not recorded yet."),

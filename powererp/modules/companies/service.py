@@ -16,6 +16,11 @@ branch of another account is a 404, as if it did not exist.
 - A branch used by a document, a warehouse, a movement or a key cannot be deleted (409 in_use): deactivate it.
 - The mail settings keep the passwords encrypted (ERP_SECRETS_KEY, the cipher given to the service) and never return
   them (hasSmtpPassword / hasImapPassword): a password not sent is kept, "" clears it.
+- The company's own SMTP server is a public one on a mail port (core/netguard.py, docs/decisions/0051), checked when it is
+  saved, before a test and at each sending: 422 mail_server_refused (smtpHost, smtpPort).
+- A company, a branch and the mail settings have a version (iVersion, docs/decisions/0051 and 0041 §11.2): + 1 on each
+  change (0: mail settings never saved). A save made from another one is refused (409 stale_version); without a version
+  it is accepted.
 - A change of a company's or branch's time zone, active flag or main branch drops the cached single-tenant default
   (tenant.forget, given as `forget`).
 
@@ -24,19 +29,21 @@ No Flask here: the routes (powererp/modules/companies/__init__.py) call these me
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, Protocol
 
-from powererp.core import clock
+from powererp.core import clock, netguard, versioning
 from powererp.core.errors import AppError, NotFound
 from powererp.core.pagination import paginate
 from powererp.core.values import boolean, text
 
 from .repository import CompanyRepository
 
+logger = logging.getLogger(__name__)
 Row = dict[str, Any]
 
 # Canada only (docs/decisions/0038): the provinces and territories and the time zones of the country (the same lists
@@ -168,11 +175,20 @@ def _compact(value: Any) -> str:
 
 
 def _company_out(r: Mapping[str, Any]) -> Row:
-    return {"id": int(r["id"]), **{api: r[col] for api, col in COMPANY_FIELDS.items()}}
+    return {"id": int(r["id"]), **{api: r[col] for api, col in COMPANY_FIELDS.items()}, "iVersion": int(r["version"])}
 
 
 def _branch_out(r: Mapping[str, Any]) -> Row:
-    return {"id": int(r["id"]), "companyId": int(r["company_id"]), **{api: r[c] for api, c in BRANCH_FIELDS.items()}}
+    fields = {api: r[col] for api, col in BRANCH_FIELDS.items()}
+    return {"id": int(r["id"]), "companyId": int(r["company_id"]), **fields, "iVersion": int(r["version"])}
+
+
+def _next_version(row: Mapping[str, Any], sent: int | None) -> int:
+    """The version of the row (read locked) after a change made from the version `sent`: 409 stale_version when it is
+    another one."""
+    now = {versioning.FIELD: row["version"]}
+    versioning.check(now, sent)
+    return versioning.bump(now)
 
 
 def _required(payload: Mapping[str, Any], field: str) -> str:
@@ -217,6 +233,22 @@ def _port(value: Any, field: str) -> int | None:
     return int(v)
 
 
+def check_mail_server(row: Mapping[str, Any]) -> None:
+    """422 mail_server_refused/smtpPort (detail: the ports) or /smtpHost: one answer for a name without an address and
+    for one inside a network, so that the answers do not map the server's own network."""
+    if netguard.private_allowed():
+        return
+    port = int(row["smtp_port"] or (465 if row["smtp_security"] == "ssl" else 587))
+    try:
+        netguard.checked_addresses(str(row["smtp_host"]), port)
+    except netguard.ServerRefused as e:
+        logger.warning("PowerERP: the mail server of a company is refused: %s", e.reason)
+        if e.field == "port":
+            ports = ", ".join(str(p) for p in netguard.PORTS)
+            raise AppError("mail_server_refused", "smtpPort", detail=ports) from None
+        raise AppError("mail_server_refused", "smtpHost") from None
+
+
 class _Base:
     def __init__(
         self,
@@ -240,13 +272,13 @@ class _Base:
         if limit is not None and used >= limit:
             raise LimitReached(key, limit, used)
 
-    def company_of(self, company_id: Any) -> Row:
+    def company_of(self, company_id: Any, lock: bool = False) -> Row:
         """The company of the account (404 for another account's or an unknown one)."""
         try:
             cid = int(company_id)
         except (TypeError, ValueError):
             raise NotFound() from None
-        r = self.repo.company(self.account(), cid)
+        r = self.repo.company(self.account(), cid, lock=lock)
         if r is None:
             raise NotFound()
         return r
@@ -319,10 +351,12 @@ class CompanyService(_Base):
         self.forget()
         return self.get(cid)
 
-    def update(self, company_id: Any, payload: Mapping[str, Any]) -> Row:
+    def update(self, company_id: Any, payload: Mapping[str, Any], if_match: str | None = None) -> Row:
+        sent = versioning.expected(payload, if_match)
         account = self.account()
-        current = self.company_of(company_id)
-        values = self._values(payload, current)
+        current = self.company_of(company_id, lock=True)
+        version = _next_version(current, sent)
+        values = {**self._values(payload, current), "version": version}
         if values["code"].lower() != str(current["code"]).lower() and self.repo.company_code_taken(
             account, values["code"], exclude_id=current["id"]
         ):
@@ -450,9 +484,11 @@ class BranchService(_Base):
             self.forget()
         return self.get(bid)
 
-    def update(self, branch_id: Any, payload: Mapping[str, Any]) -> Row:
+    def update(self, branch_id: Any, payload: Mapping[str, Any], if_match: str | None = None) -> Row:
+        sent = versioning.expected(payload, if_match)
         account = self.account()
         current = self._branch(branch_id, lock=True)
+        version = _next_version(current, sent)
         if "companyId" in payload and text(payload.get("companyId")) != str(current["company_id"]):
             raise AppError("invalid_value", "companyId")  # a branch never changes company (its documents stay)
         values = self._values(payload, current)
@@ -469,7 +505,7 @@ class BranchService(_Base):
             self._check_limit(account, "max_branches", self.repo.count_active_branches(account))
         if values["is_main"] and not current["is_main"]:
             self.repo.clear_main(current["company_id"])
-        self.repo.update_branch(current["id"], values)
+        self.repo.update_branch(current["id"], {**values, "version": version})
         if any(values.get(k, current[k]) != current[k] for k in ("timezone", "active", "is_main")):
             self.forget()
         return self.get(current["id"])
@@ -509,7 +545,7 @@ class MailSettingsService(_Base):
         self.now = now
 
     def _stored(self, company_id: int) -> Row:
-        return {**MAIL_DEFAULTS, **(self.repo.mail_settings(company_id) or {})}
+        return {**MAIL_DEFAULTS, "version": 0, **(self.repo.mail_settings(company_id) or {})}
 
     @staticmethod
     def _out(r: Mapping[str, Any]) -> Row:
@@ -517,6 +553,7 @@ class MailSettingsService(_Base):
             **{api: r[col] for api, col in MAIL_FIELDS.items()},
             "hasSmtpPassword": bool(r["smtp_password_enc"]),
             "hasImapPassword": bool(r["imap_password_enc"]),
+            "iVersion": int(r["version"]),
         }
 
     def get(self, company_id: Any) -> Row:
@@ -555,6 +592,9 @@ class MailSettingsService(_Base):
             raise AppError("invalid_value", "fromAddress")
         if merged["use_own"] and not merged["smtp_host"]:
             raise AppError("required", "smtpHost")
+        server = ("use_own", "smtp_host", "smtp_port", "smtp_security")
+        if merged["use_own"] and any(merged[k] != current[k] for k in server):
+            check_mail_server(merged)
         for api, col in PASSWORDS.items():
             if api not in payload or payload.get(api) is None:
                 continue  # not sent: kept
@@ -562,18 +602,23 @@ class MailSettingsService(_Base):
             out[col] = self._cipher(api).encrypt(pw) if pw else ""
         return out
 
-    def save(self, company_id: Any, payload: Mapping[str, Any], by: str) -> Row:
-        cid = int(self.company_of(company_id)["id"])
+    def save(self, company_id: Any, payload: Mapping[str, Any], by: str, if_match: str | None = None) -> Row:
+        sent = versioning.expected(payload, if_match)
+        cid = int(
+            self.company_of(company_id, lock=True)["id"]
+        )  # the company's row: the first save has no other to lock
         with self.within(cid):
             current = self._stored(cid)
-            values = self._values(payload, current)
+            version = _next_version(current, sent)
+            values = {**self._values(payload, current), "version": version}
             self.repo.save_mail_settings(cid, {**_strip(current), **values}, by, self.now())
             return self._out(self._stored(cid))
 
     def test(self, company_id: Any, payload: Mapping[str, Any], lang: str | None = None) -> Row:
-        """Send a test message with the company's own server: {"ok": true}, or 400 mail_failed (the server's
-        answer). Without its own server (useOwn, smtpHost) 503 mail_not_configured: the platform sender then sends
-        the company's mails (powererp/core/mail.py); without a from address 422 required/fromAddress."""
+        """Send a test message with the company's own server: {"ok": true}, or 400 mail_failed (no detail: the log has
+        the server's answer), 422 mail_server_refused. Without its own server (useOwn, smtpHost) 503
+        mail_not_configured: the platform sender then sends the company's mails (powererp/core/mail.py); without a
+        from address 422 required/fromAddress."""
         to = _required(payload, "to")
         if not EMAIL.fullmatch(to):
             raise AppError("invalid_value", "to")
@@ -584,6 +629,7 @@ class MailSettingsService(_Base):
                 raise AppError("mail_not_configured", status=503)
             if not s["from_address"]:
                 raise AppError("required", "fromAddress")
+            check_mail_server(s)
             return self.send_test(cid, to, lang)
 
 

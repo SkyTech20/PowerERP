@@ -108,7 +108,8 @@ def areas() -> list[Area]:
                     "Create a user",
                     "Creates a user with a role and a first password (10 characters or more, letters and digits). "
                     "An Agent Key cannot send a password (403 `agent_no_password`): a user it creates has no "
-                    "password until an administrator sets one on the screen (decision 0034). The names `system`, "
+                    "password until an administrator sets one on the screen (decision 0034), and it is never an "
+                    "administrator (403 `agent_admin_protected`, decision 0051). The names `system`, "
                     "`api`, `agent` and `agent:<name>` are reserved.\n\n"
                     "Where it works (decision 0038): `allCompanies` (default, and always for the administrator "
                     "role) or the `companies` of a sub-user, `[{companyId, branchIds}]` (`branchIds: []` = every "
@@ -154,6 +155,7 @@ def areas() -> list[Area]:
                         "422 password_short/password",
                         "422 password_weak/password",
                         "403 agent_no_password/password",
+                        "403 agent_admin_protected/role",
                         "409 duplicate/username",
                         "409 duplicate/email",
                         "409 limit_reached/max_users",
@@ -165,7 +167,9 @@ def areas() -> list[Area]:
                     "PUT /api/users/<int:user_id>",
                     "Update a user",
                     "Changes the fields sent (the user name cannot change). Sending `password` sets a new password "
-                    "and ends the user's sessions; an Agent Key cannot send one. The last active administrator cannot "
+                    "and ends the user's sessions; an Agent Key cannot send one, nor "
+                    "make an administrator or change the e-mail, role or active state of one (403 "
+                    "`agent_admin_protected`). The last active administrator cannot "
                     "lose the administrator role. `allCompanies` / `companies` as on creation (left out: kept); a new "
                     "`email` must be verified again; reactivating a user counts in `max_users`. Online service: the "
                     "owner of the account cannot be switched off (409 `owner_protected`/`active`) nor lose the "
@@ -191,6 +195,9 @@ def areas() -> list[Area]:
                         "422 password_short/password",
                         "422 password_weak/password",
                         "403 agent_no_password/password",
+                        "403 agent_admin_protected/role",
+                        "403 agent_admin_protected/email",
+                        "403 agent_admin_protected/active",
                         "409 last_admin/role",
                         "409 owner_protected/role",
                         "409 owner_protected/active",
@@ -207,12 +214,13 @@ def areas() -> list[Area]:
                     "sign in; its user name and e-mail can be used again). Online service: the owner of the account "
                     "is never deleted (409 `owner_protected`): the owner hands the account over first "
                     "(`POST /api/account/owner`).",
-                    errors=("409 self_delete", "409 last_admin", "409 owner_protected"),
+                    errors=("403 agent_admin_protected", "409 self_delete", "409 last_admin", "409 owner_protected"),
                 ),
                 Op(
                     "POST /api/users/<int:user_id>/unlock",
                     "Unlock a user",
                     "Unlocks an account locked by wrong passwords and resets its failure count. Answers the user.",
+                    errors=("403 agent_admin_protected",),
                 ),
                 Op(
                     "GET /api/permissions",
@@ -530,7 +538,12 @@ def areas() -> list[Area]:
                         "ref": "The `ref` of the search result.",
                         "action": "`anonymize`.",
                     },
-                    errors=("409 user_active", "409 already_anonymized", "409 cannot_anonymize_self"),
+                    errors=(
+                        "409 user_active",
+                        "409 already_anonymized",
+                        "409 cannot_anonymize_self",
+                        "403 agent_admin_protected",
+                    ),
                 ),
                 Op(
                     "GET /api/privacy/policy",
@@ -576,9 +589,11 @@ def areas() -> list[Area]:
                     "Apply the retention",
                     "`apply` anonymizes every person listed by `GET /api/privacy/retention`. The answer gives `anonymized` "
                     "(how many) and `left`: `[{table, count}]`, once for all of them, the rows where the name, e-mail or "
-                    "phone of one of them can still be read.",
+                    "phone of one of them can still be read. An Agent Key gets 403 and nobody is anonymized when the list "
+                    "has an administrator or a platform operator.",
                     path_enums={"action": ("apply",)},
                     path_params={"action": "`apply`."},
+                    errors=("403 agent_admin_protected",),
                 ),
             ],
             examples=admin,
@@ -665,17 +680,27 @@ def areas() -> list[Area]:
             "The company's name, address, tax numbers, currency and logo, printed on the sales invoices "
             "(*Administration > Company*). Anyone signed in reads it; administrators change it.",
             [
-                Op("GET /api/company", "Company profile", "The company profile."),
+                Op(
+                    "GET /api/company",
+                    "Company profile",
+                    "The company profile, with its version `iVersion` (+ 1 on each change, the logo included; 0 while it "
+                    "was never saved).",
+                ),
                 Op(
                     "PUT /api/admin/company",
                     "Save the company profile",
                     "Saves the fields sent. `cCurrency` is a 3-letter code; `dMatchTolerancePct` the price tolerance of "
-                    "the three-way match of supplier invoices.",
+                    "the three-way match of supplier invoices. Send the `iVersion` read (or `If-Match`): 409 "
+                    "`stale_version` when another change came first; without it the save is accepted as is.",
                     body={
                         "type": "object",
                         "description": "The fields of GET /api/company (not cLogo: see the logo routes).",
                     },
-                    errors=("422 invalid_value/cCurrency", "422 invalid_value/dMatchTolerancePct"),
+                    errors=(
+                        "409 stale_version/iVersion",
+                        "422 invalid_value/cCurrency",
+                        "422 invalid_value/dMatchTolerancePct",
+                    ),
                 ),
                 Op(
                     "GET /api/company/logo",

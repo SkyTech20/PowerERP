@@ -22,8 +22,9 @@ D = Decimal
 @pytest.mark.parametrize(
     ("inv", "rec", "rate", "expected"),
     [
-        ("CAD", "USD", D("1.25"), D(1)),  # the company currency: as it is
-        ("", "USD", D("1.25"), D(1)),  # no currency: the company's
+        ("CAD", "USD", D("1.25"), None),  # the company currency for goods in USD: not a price to compare (0047)
+        ("", "USD", D("1.25"), None),  # no currency: the company's
+        ("CAD", "CAD", None, D(1)),  # both in the company currency: as it is
         ("usd", "USD", D("1.25"), D("1.25")),  # the reception's: its rate
         ("USD", "USD", None, None),  # the reception's without a rate
         ("EUR", "USD", D("1.25"), None),  # a third currency
@@ -103,6 +104,32 @@ def test_the_price_billed_keeps_the_precision_of_its_amount():
 )
 def test_same_amount_to_the_cent(conv, booked, qty, same):
     assert ca.same_amount(conv, booked, qty) is same
+
+
+def test_the_value_booked_is_the_one_of_the_movement():
+    lines = [{"CodeArticle": "P1", "QuantiteRecue": "1000000"}]
+    move = {"iNo": 1, "cType": "IN", "cProduct": "P1", "dQty": "1000000", "dUnitCost": "0.0016", "dValue": "1646.28"}
+    assert ca.booked_values(lines, [move]) == {1: D("1646.28")}
+    assert ca.booked_costs(lines, [move]) == {1: ("P1", D(1000000), D("0.00164628"))}  # 0.0016 does not give it
+    ten = [{"CodeArticle": "P1", "QuantiteRecue": "10"}]
+    move = {**move, "dQty": "10", "dUnitCost": "10.00", "dValue": "100.01"}  # a cent of the average before it
+    assert ca.booked_costs(ten, [move]) == {1: ("P1", D(10), D("10.00"))}
+
+
+@pytest.mark.parametrize(
+    ("price", "qty", "taken", "value", "expected"),
+    [
+        ("0.0012", 1_000_000, 0, "1646.28", "0"),  # the price of the reception
+        ("0.0012", 1_000, 5_000, "1646.29", "0"),  # the cent a movement may be off is no difference
+        ("0.0013", 1_000_000, 0, "1646.28", "137.19"),
+        ("0.0013", 500_000, 0, "1646.29", "68.59"),  # 891.74 - 823.15 (half of 1,646.29, half up), then the rest
+        ("0.0013", 500_000, 500_000, "1646.29", "68.60"),
+        ("0.0012", 1_000_000, 0, "1600.00", "46.28"),  # booked at 0.0016: what the rounding took
+    ],
+)
+def test_piece_difference(price, qty, taken, value, expected):
+    got = ca.piece_difference(D(price), D("1.3719"), D(qty), D(taken), D(1_000_000), D(value), D("0.0012"))
+    assert got == D(expected)
 
 
 def test_a_standard_cost_needs_its_standard_cost():

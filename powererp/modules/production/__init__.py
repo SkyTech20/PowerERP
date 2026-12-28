@@ -36,7 +36,7 @@ from flask import Blueprint, Flask, jsonify, request
 
 from powererp.container import Container
 from powererp.core.errors import AppError
-from powererp.core.http import json_payload
+from powererp.core.http import if_match, json_payload
 from powererp.core.security import current_can, current_is_admin, current_username
 from powererp.core.values import text, today_date
 from powererp.modules.common.crud import register_crud_routes
@@ -277,6 +277,7 @@ def _register_recipes(bp: Blueprint, c: Container, seed: dict) -> None:
         "unit_factor": c.get("unit_converter").factor,
     }
     recipes = c.register("recipes", RecipeService(store("recipes"), refs, c.get("references")))
+    recipes.if_match = if_match
     register_crud_routes(bp, "recipes", "recipes", recipes, ("cProduct", "cRevision", "cDescFR", "cDescEN", "cStatus"))
 
     @bp.route("/api/recipes/<product>/<revision>/explode")

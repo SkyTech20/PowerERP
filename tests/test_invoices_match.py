@@ -332,7 +332,9 @@ def test_invoice_first_then_check_and_put_in_stock_keep_it_billed(client, po):
     form = client.get("/api/receptions/990512").get_json()
     client.post("/api/invoices", json=_inv([_ln("MON-27Q", "1", "252", "990512")]))
     for step in ("check", "post"):  # each saves the (stale) form first, as the screen does
-        assert client.put("/api/receptions/990512", json=form).status_code == 200
+        saved = client.put("/api/receptions/990512", json=form)
+        assert saved.status_code == 200
+        form["iVersion"] = saved.get_json()["iVersion"]  # the screen shows the answer of its save (decision 0047)
         assert client.post(f"/api/receptions/990512/{step}").status_code == 200
     assert client.get("/api/receptions/990512").get_json()["lUnbilled"] is False
 

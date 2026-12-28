@@ -23,7 +23,7 @@ from decimal import Decimal
 from typing import Any
 
 from powererp.core import pdf
-from powererp.core.values import number, round_half_up, text, unit_cost
+from powererp.core.values import number, unit_cost
 
 from . import calc
 
@@ -62,7 +62,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "neq": "NEQ",
         "exempt": "No d'exemption",
         "page": "Imprimer",
-        "currency": "Montants en dollars canadiens (CAD).",
+        "currencyCAD": "Montants en dollars canadiens (CAD).",
+        "currency": "Montants en {currency}.",
     },
     "en": {
         "invoice": "Invoice",
@@ -96,19 +97,23 @@ TEXTS: dict[str, dict[str, str]] = {
         "neq": "NEQ",
         "exempt": "Exemption no.",
         "page": "Print",
-        "currency": "Amounts in Canadian dollars (CAD).",
+        "currencyCAD": "Amounts in Canadian dollars (CAD).",
+        "currency": "Amounts in {currency}.",
     },
 }
 
 
-def money(v: Any, lang: str) -> str:
-    """1234.5 -> "1 234,50 $" (fr) / "$1,234.50" (en), rounded half up (docs/decisions/0004)."""
-    n = round_half_up(v, 2)
-    s = f"{abs(n):,.2f}"
-    sign = "-" if n < 0 else ""
-    if lang == "fr":
-        return sign + s.replace(",", " ").replace(".", ",") + " $"
-    return f"{sign}${s}"
+def money(v: Any, lang: str, currency: str = "CAD", places: int = 2) -> str:
+    """1234.5 -> "1 234,50 $" (fr) / "$1,234.50" (en), "1 234,50 $ US" / "US$1,234.50" in USD: as the PDF, rounded
+    half up (docs/decisions/0004), with no-break spaces."""
+    return pdf.format_money(v, lang, currency, places).replace(" ", "\u00a0")
+
+
+def currency_note(currency: str, name: str, lang: str) -> str:
+    """The currency of the document in words: "Amounts in USD (US dollar)."."""
+    if currency == "CAD":
+        return TEXTS[lang]["currencyCAD"]
+    return TEXTS[lang]["currency"].format(currency=f"{currency} ({name})" if name else currency)
 
 
 def decimal(v: Any, lang: str, places: int | None = None) -> str:
@@ -153,10 +158,24 @@ def address_lines(a: Row | None) -> list[str]:
 
 
 def context(
-    inv: Row, company: Row, customer: Row | None, ship_to: Row | None, tax_codes: dict[str, Row], lang: str
+    inv: Row,
+    company: Row,
+    customer: Row | None,
+    ship_to: Row | None,
+    tax_codes: dict[str, Row],
+    lang: str,
+    currency: str = "CAD",
+    currency_name: str = "",
+    decimals: int = 2,
+    due: str = "",
 ) -> Row:
-    """Everything the template prints, already formatted in the language."""
+    """Everything the template prints, already formatted in the language and in the document's currency (currency,
+    decimals and due: SalesInvoiceService.print_money())."""
     lang = lang if lang in TEXTS else "fr"
+
+    def money_of(v: Any) -> str:
+        return money(v, lang, currency, decimals)
+
     by_line: dict[int, list[str]] = {}
     tx = TEXTS[lang]
     for a in inv.get("allocations", []):
@@ -179,7 +198,7 @@ def context(
             "price": price(ln["dPrice"], lang),
             "discount": decimal(ln["dDiscountPct"], lang) if number(ln["dDiscountPct"]) else "",
             "net": price(ln["dNetPrice"], lang),
-            "amount": money(ln["dAmount"], lang),
+            "amount": money_of(ln["dAmount"]),
             "taxGroup": ln.get("cTaxGroup", "") if ln.get("cTaxGroup") != inv.get("cTaxGroup") else "",
             "lots": by_line.get(i, []),
         }
@@ -194,8 +213,8 @@ def context(
                 "code": t["cTaxCode"],
                 "rate": decimal(t["dRate"], lang),
                 "number": code.get("cRegistrationNo", ""),
-                "base": money(t["dBase"], lang),
-                "tax": money(t["dTax"], lang),
+                "base": money_of(t["dBase"]),
+                "tax": money_of(t["dTax"]),
             }
         )
     posted = inv.get("cStatus") == "posted"
@@ -208,7 +227,10 @@ def context(
         "title": tx["credit"] if inv.get("cType") == "credit" else tx["invoice"],
         "number": inv.get("cInvoiceNo") if posted else str(inv.get("iNo", "")),
         "inv": inv,
-        "due": due_date(inv.get("cTermCode", ""), inv.get("dDate", "")),
+        "due": due,
+        "currency": currency,
+        "currencyNote": currency_note(currency, currency_name, lang),
+        "decimals": decimals,
         "company": company,
         "companyAddress": address_lines(company),
         "taxNumbers": company.get("taxNumbers", []),
@@ -219,9 +241,9 @@ def context(
         "exemptNo": customer.get("cTaxExemptNo", "") if not inv.get("taxes") else "",
         "lines": lines,
         "taxes": taxes,
-        "subTotal": money(inv.get("dSubTotal", 0), lang),
-        "discountTotal": money(inv.get("dDiscountTotal", 0), lang) if number(inv.get("dDiscountTotal")) else "",
-        "total": money(inv.get("dTotal", 0), lang),
+        "subTotal": money_of(inv.get("dSubTotal", 0)),
+        "discountTotal": money_of(inv.get("dDiscountTotal", 0)) if number(inv.get("dDiscountTotal")) else "",
+        "total": money_of(inv.get("dTotal", 0)),
         "note": company.get("cInvoiceNoteEN" if lang == "en" else "cInvoiceNoteFR", ""),
     }
 
@@ -231,10 +253,10 @@ def pdf_context(inv: Row, ctx: Row) -> Row:
     context above (`context()`): the same sources (a posted invoice: what it printed when it was posted), amounts
     formatted in the language with the invoice's currency."""
     lang = ctx["lang"]
-    currency = text(inv.get("cCurrency")).upper() or "CAD"
+    currency = ctx["currency"]
 
     def amount(v: Any) -> str:
-        return pdf.format_money(v, lang, currency)
+        return pdf.format_money(v, lang, currency, ctx["decimals"])
 
     tax_total = sum((Decimal(str(t.get("dTax") or 0)) for t in inv.get("taxes", [])), Decimal(0))
     company = pdf.company_identity(ctx["company"], ctx["taxNumbers"], ctx.get("logo", ""))
@@ -245,7 +267,7 @@ def pdf_context(inv: Row, ctx: Row) -> Row:
             "kind": "credit" if ctx["credit"] else "invoice",
             "number": ctx["number"],
             "date": inv.get("dDate", ""),
-            "dueDate": inv.get("dDueDate") or ctx["due"],
+            "dueDate": ctx["due"],
             "reference": inv.get("cCustomerPO", ""),
             "lang": lang,
             "currency": currency,

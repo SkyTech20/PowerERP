@@ -10,6 +10,16 @@ import { pageHead } from "../views.js";
 const SCREEN = "qa.lots";
 const rowKey = (r) => `${r.cProduct}|${r.cLot}`;
 
+// The reason the ERP writes on a lot when a nonconformance is closed (quality/nonconformances.py: stored in English), in the
+// user's language; a reason typed by somebody is shown as it is
+const NC_CLOSED = /^NC (\d+) closed: (use as is|rework|scrap|return to supplier)(?:; held for NC (\d+))?$/;
+export function lotReason(reason) {
+  const m = NC_CLOSED.exec(reason || "");
+  if (!m) return reason || "";
+  const d = t("qa.nc.disp." + m[2].replace(" to ", " ").replaceAll(" ", "_"));
+  return t(m[3] ? "qa.lots.ncClosedHeld" : "qa.lots.ncClosed", { nc: m[1], d, other: m[3] });
+}
+
 export function lotsView() {
   const st = { status: "", product: "", q: "" };
   let data = null;
@@ -55,10 +65,10 @@ export function lotsView() {
         const main = `<tr class="${r.cStatus === "released" ? "" : "qa-held"}"><td><b>${esc(r.cProduct)}</b><div class="muted qa-small">${esc(dl(r, "cDesc"))}</div></td>
           <td><b>${esc(r.cLot)}</b>${r.dExpiry ? `<div class="muted qa-small">${esc(t("qa.lots.expiry"))} ${esc(r.dExpiry)}</div>` : ""}</td>
           <td class="num">${esc(qtyFmt(r.dOnHand))} ${esc(r.cUOM)}<div class="muted qa-small">${esc(r.cWhere)}</div></td>
-          <td>${lotBadge(r.cStatus)}</td><td class="qa-text qa-why">${esc(r.cReason)}${by}</td><td><div class="qa-actions">${buttons}</div></td></tr>`;
+          <td>${lotBadge(r.cStatus)}</td><td class="qa-text qa-why">${esc(lotReason(r.cReason))}${by}</td><td><div class="qa-actions">${buttons}</div></td></tr>`;
         if (open.key !== k) return main;
         if (open.mode === "history") {
-          const items = history.map((h) => `<li>${esc(fmtDateTime(h.dAt))} · <b>${esc(h.cUser)}</b> · ${lotBadge(h.cFrom)} → ${lotBadge(h.cTo)} · ${esc(h.cReason)}</li>`).join("");
+          const items = history.map((h) => `<li>${esc(fmtDateTime(h.dAt))} · <b>${esc(h.cUser)}</b> · ${lotBadge(h.cFrom)} → ${lotBadge(h.cTo)} · ${esc(lotReason(h.cReason))}</li>`).join("");
           return main + `<tr class="qa-detail"><td colspan="6"><ul class="qa-history">${items || `<li class="muted">${esc(t("qa.lots.noHistory"))}</li>`}</ul></td></tr>`;
         }
         const choices = LOT_STATUSES.filter((s) => s !== r.cStatus);

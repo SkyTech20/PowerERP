@@ -53,7 +53,7 @@ def test_a_new_branch_answers_the_contract(admin):
     main = main_branch(admin)
     b = create(admin)
     assert b == {**NEW, "id": b["id"], "companyId": main["companyId"], "address2": "", "country": "CA",
-                 "phone": "", "email": ""}  # fmt: skip
+                 "phone": "", "email": "", "iVersion": 1}  # fmt: skip
     assert admin.get(f"/api/branches?companyId={main['companyId']}&active=true").get_json()["total"] == 2
     assert admin.get("/api/branches?q=saint-j").get_json()["total"] == 1
     assert admin.get("/api/branches?companyId=999999").get_json()["total"] == 0
@@ -110,7 +110,8 @@ def test_the_main_branch_stays_active_and_main(admin):
 def test_an_edit_keeps_what_is_not_sent(admin):
     b = create(admin)
     r = admin.put(f"/api/branches/{b['id']}", json={"city": "Lévis", "timezone": "America/Toronto"})
-    assert r.status_code == 200 and r.get_json() == {**b, "city": "Lévis", "timezone": "America/Toronto"}
+    assert r.status_code == 200 and r.get_json() == {
+        **b, "city": "Lévis", "timezone": "America/Toronto", "iVersion": b["iVersion"] + 1}  # fmt: skip
     assert admin.put("/api/branches/999999", json={"city": "x"}).status_code == 404
 
 

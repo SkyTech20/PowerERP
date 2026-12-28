@@ -6,6 +6,7 @@ from __future__ import annotations
 from ..model import IDEMPOTENCY_ERRORS, IDEMPOTENCY_KEY, Area, Op, P, crud, load_examples, obj
 
 MOVE_TYPES = ("IN", "OUT", "TRF", "ADJ", "RSV")
+VARIANCE_KINDS = ("standard_price", "negative_stock", "standard_change", "method_change")
 NO = {"no": "The number (`iNo`)."}
 
 
@@ -101,7 +102,11 @@ def areas() -> list[Area]:
                     "Costs and margins (`dStdCost`, `dAvgCost`, `dLastCost`, `dMarginPct`, `dStockValue`, the "
                     "`dPurchasePrice` of the supplier lines and the `dValue` of the stock by warehouse) are answered "
                     "only to a caller with `inv.items:cost`; without it they are left out of every answer and a save "
-                    "keeps the stored ones.",
+                    "keeps the stored ones.\n\n"
+                    "`iVersion` goes up on every change of the product (not on a movement of its stock): send back the "
+                    "one you read, an older one is refused. The stock unit cannot change once the product moved, and "
+                    "lot or serial control is not turned on over stock kept without one. Changing the standard cost or "
+                    "the costing method with stock on hand records a stock value variance (decision 0048).",
                     create_errors=(
                         "422 unknown_ref",
                         "422 unknown_ref/lines",
@@ -120,6 +125,14 @@ def areas() -> list[Area]:
                         "422 duplicate/variant_values",
                         "409 duplicate/variant_values",
                         "409 in_use/lTemplate",
+                        "422 negative/dStdCost",
+                    ),
+                    update_errors=(
+                        "409 unit_in_use/cStockUOM",
+                        "409 stock_without_lot/lLotControl",
+                        "409 stock_without_serial/lSerialControl",
+                        "409 stale_version/iVersion",
+                        "422 invalid_value/iVersion",
                     ),
                 ),
                 Op(
@@ -191,13 +204,15 @@ def areas() -> list[Area]:
                     "a warehouse",
                     "warehouses",
                     description="A warehouse. `lUseLocations`: its stock is kept per location; `cReceivingLoc` and "
-                    "`cShippingLoc` are locations of the warehouse.",
+                    "`cShippingLoc` are locations of the warehouse. `iVersion` goes up on every change: send back the one "
+                    "you read, an older one is refused.",
                     create_errors=(
                         "422 unknown_ref",
                         "422 wrong_location_type",
                         "422 blocked_location",
                         "409 stock_without_location/lUseLocations",
                     ),
+                    update_errors=("409 stale_version/iVersion", "422 invalid_value/iVersion"),
                 ),
                 Op(
                     "POST /api/warehouses/<code>/generate-locations",
@@ -289,9 +304,41 @@ def areas() -> list[Area]:
                     "GET /api/inventory/valuation",
                     "Stock valuation",
                     "The value of the stock per product (quantity x average cost) and `totalValue`, the total of the "
-                    "search and filters (not only the page).",
+                    "search and filters (not only the page). A product at standard cost is valued at it. The cents of "
+                    "the roundings are in its largest warehouse: its lines add up to the value of the product.",
                     paged="list",
                     search=("cProduct", "cDescFR", "cDescEN", "cCategory", "cGLInventory"),
+                ),
+                Op(
+                    "GET /api/v1/inventory/value-variances",
+                    "Stock value variances",
+                    "What the movements of a period are worth and the stock value did not take (decision 0048). `cKind`: "
+                    "`standard_price` a receipt at another cost than the standard cost, `negative_stock` a receipt into "
+                    "a negative stock, `standard_change` / `method_change` the standard cost or the costing method "
+                    "changed with stock on hand (no `iMovement`). For each product, the change of its stock value is "
+                    "the sum of the `dValue` of its movements plus the sum of the `dAmount` here (`dStockChange` - "
+                    "`dMovementValue`); `dVariance` is the opposite of `dAmount`: above 0, more was paid than what the "
+                    "stock shows. The invoice prices are in `/api/invoices/price-variances`, never counted here.",
+                    params=(
+                        P("from", "First day.", type="date"),
+                        P("to", "Last day.", type="date"),
+                        P("product", "The product."),
+                        P("kind", "The reason.", enum=VARIANCE_KINDS),
+                    ),
+                    errors=("422 invalid_date/from", "422 invalid_date/to", "422 invalid_choice/kind"),
+                ),
+                Op(
+                    "GET /api/v1/inventory/value-variances/export",
+                    "Export the stock value variances (CSV)",
+                    "The same lines as a CSV file.",
+                    params=(
+                        P("from", "First day.", type="date"),
+                        P("to", "Last day.", type="date"),
+                        P("product", "The product."),
+                        P("kind", "The reason.", enum=VARIANCE_KINDS),
+                        P("lang", "The language of the header.", enum=("fr", "en")),
+                    ),
+                    errors=("422 invalid_date/from", "422 invalid_date/to", "422 invalid_choice/kind"),
                 ),
                 Op(
                     "GET /api/stock-movements",
@@ -306,7 +353,10 @@ def areas() -> list[Area]:
                     "A movement by hand (document `MAN`): `IN` an entry, `OUT` an exit, `TRF` a transfer (to "
                     "`cWhTo` / `cLocTo`), `ADJ` an adjustment (signed quantity), `RSV` a reservation (administrators "
                     "and keys only). Lots and serials follow the product's control. Not before the last count of the "
-                    "location.",
+                    "warehouse. A lot has one expiry date: without `dExpiry` an entry takes the lot's, a transfer always "
+                    "does, and another date than the one of the stock on hand gives the whole lot the earliest of the "
+                    "two; the answer says so in `warnings` (`lot_expiry_kept`, `lot_expiry_earlier`; `detail` the date "
+                    "the lot had).",
                     status=201,
                     body=obj(
                         {
@@ -340,6 +390,7 @@ def areas() -> list[Area]:
                         "422 serial_qty/dQty",
                         "422 required/dExpiry",
                         "422 insufficient_stock/dQty",
+                        "422 negative/dUnitCost",
                         "422 insufficient_reserved/dQty",
                         "422 before_count/dDate",
                         "403 forbidden/cType",
@@ -366,12 +417,14 @@ def areas() -> list[Area]:
                     "Can a location receive",
                     "Whether a location can receive a lot of a product (blocked location, a location that holds "
                     'another product or lot...): `{"ok": true}` or `{"ok": false, "error", "detail"}`. The '
-                    "save checks it again.",
+                    "save checks it again. With `expiry`, also `warnings`: what the save would say of that date for the "
+                    "lot (`lot_expiry_kept`, `lot_expiry_earlier`).",
                     params=(
                         P("product", "The product.", required=True, example="LAP-14I7"),
                         P("warehouse", "The warehouse.", required=True, example="ENT-01"),
                         P("location", "The location.", required=True, example="A-01-01-A"),
                         P("lot", "The lot."),
+                        P("expiry", "The expiry date of the stock that comes in.", type="date"),
                     ),
                 ),
             ],
@@ -393,7 +446,7 @@ def areas() -> list[Area]:
                     "POST /api/stock-counts",
                     "Create a count",
                     "Creates a count of a warehouse, limited to locations and products starting with the prefixes "
-                    "given, with the expected quantities of now.",
+                    "given, with the expected quantities at the end of its date (`dDate`, today by default, never later).",
                     status=201,
                     body=obj(
                         {
@@ -405,7 +458,7 @@ def areas() -> list[Area]:
                         },
                         ("cWarehouse",),
                     ),
-                    errors=("422 required/cWarehouse", "422 unknown_ref/cWarehouse"),
+                    errors=("422 required/cWarehouse", "422 unknown_ref/cWarehouse", "422 future_date/dDate"),
                 ),
                 Op("GET /api/stock-counts/<int:no>", "Read a count", "One count with its lines.", path_params=NO),
                 Op(
@@ -442,17 +495,32 @@ def areas() -> list[Area]:
                 Op(
                     "POST /api/stock-counts/<int:no>/generate",
                     "Refresh the expected quantities",
-                    "Lists the lines again from the stock of now (the quantities entered are kept).",
+                    "Lists the lines again from the stock at the end of the count's date (the quantities entered are kept).",
                     path_params=NO,
                     errors=("409 posted",),
                 ),
                 Op(
                     "POST /api/stock-counts/<int:no>/post",
                     "Post a count",
-                    "Adjusts the stock to the counted quantities (a `CNT` movement per difference). The lines not "
-                    "counted are left as they are.",
+                    "Compares each counted quantity with the stock at the end of the count's date and posts the "
+                    "difference (a `CNT` movement) at that date: the movements made since stay. The lines not counted "
+                    "are left as they are. Refused when a later posted count counted one of the lines "
+                    "(`before_count`), or when more went out since than what was counted (`insufficient_stock`). When "
+                    "the stock at the count's date is no longer `dQtyExpected` (a movement of that day or before was "
+                    "entered since the sheet), nothing is posted: `count_changed`, `detail` lists the lines "
+                    "(`iLine`, `cProduct`, `cLocation`, `cLot`, `cSerial`, `dQtyExpected`, `dQtyNow`). Refresh the "
+                    "sheet and correct the counted quantities, or send `lConfirm` true when they were counted after "
+                    "those movements.",
                     path_params=NO,
-                    errors=("422 nothing_counted/lines", "409 posted"),
+                    body=obj({"lConfirm": "boolean"}),
+                    errors=(
+                        "422 nothing_counted/lines",
+                        "422 future_date/dDate",
+                        "422 before_count/dDate",
+                        "422 insufficient_stock/lines",
+                        "409 count_changed/lines",
+                        "409 posted",
+                    ),
                 ),
             ],
             examples=inv,

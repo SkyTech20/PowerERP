@@ -6,6 +6,9 @@ numbers of the active tax codes (Administration > Taxes), returned with the prof
 The logo (Administration > System settings) is printed at the top of the invoices, the credit notes and the
 traceability spreadsheet. It is uploaded on its own (PUT /api/admin/company/logo, a data URL) and kept as a PNG
 data URL, made to fit in LOGO_BOX: a big photo or a scan is made smaller, the proportions are kept.
+
+The profile has a version (iVersion, docs/decisions/0051 and 0041 §11.2): + 1 on each change, the logo included. A save
+sent with the version of an older read is 409 stale_version; sent without one it is accepted, as before.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from collections.abc import Callable
 from decimal import Decimal
 
 from powererp import schemas as S
+from powererp.core import versioning
 from powererp.core.errors import AppError
 from powererp.core.http import require
 from powererp.core.values import text
@@ -80,8 +84,14 @@ class CompanyProfileService:
         """The profile (the defaults while it was never saved)."""
         return self.repo.get(CODE) or self.form.blank()
 
-    def save(self, payload: Row) -> Row:
-        current = self.repo.get(CODE)
+    def _locked(self, sent: int | None) -> Row | None:
+        """The stored profile read locked (None: never saved, version 0), checked against the version sent."""
+        current = self.repo.get_for_update(CODE)
+        versioning.check(current or {}, sent)
+        return current
+
+    def save(self, payload: Row, if_match: str | None = None) -> Row:
+        current = self._locked(versioning.expected(payload, if_match))
         row = self.form.apply(dict(current) if current else self.form.blank(), payload, skip=("cCode", "cLogo"))
         row["cCode"] = CODE
         require(row, "cName")
@@ -117,21 +127,23 @@ class CompanyProfileService:
         return row
 
     def _write(self, row: Row, exists: bool) -> None:
+        versioning.bump(row)
         if exists:
             self.repo.update(row, [CODE])
         else:
             self.repo.insert(row)
 
     # ---------------------------------------------------------------- logo
-    def set_logo(self, data_url: str) -> None:
-        current = self.repo.get(CODE)
+    def set_logo(self, data_url: str, if_match: str | None = None) -> None:
+        logo = normalize_logo(data_url)
+        current = self._locked(versioning.expected(None, if_match))
         row = dict(current) if current else self.form.blank()
         row["cCode"] = CODE
-        row["cLogo"] = normalize_logo(data_url)
+        row["cLogo"] = logo
         self._write(row, current is not None)
 
-    def remove_logo(self) -> None:
-        current = self.repo.get(CODE)
+    def remove_logo(self, if_match: str | None = None) -> None:
+        current = self._locked(versioning.expected(None, if_match))
         if current and current.get("cLogo"):
             self._write({**current, "cLogo": ""}, True)
 
@@ -161,4 +173,5 @@ class CompanyProfileService:
         row["dMatchTolerancePct"] = row.get("dMatchTolerancePct") or S.DEFAULT_MATCH_TOLERANCE_PCT  # saved before
         row["cCustomerPrefix"] = row.get("cCustomerPrefix") or S.CUSTOMER_PREFIX
         row["iCustomerDigits"] = row.get("iCustomerDigits") or S.CUSTOMER_DIGITS
+        row["iVersion"] = versioning.current(row)
         return {**row, "lHasLogo": bool(self.logo_url()), "taxNumbers": self.tax_numbers()}

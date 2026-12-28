@@ -10,7 +10,7 @@ import { bindPager, pagerHtml } from "../pager.js";
 import { RES } from "../registry.js";
 import { canOn, canOpen } from "../routes.js";
 import { debouncer, navGuard } from "../state.js";
-import { listState, pageHead, tabsHtml } from "../views.js";
+import { listState, loadErrorHtml, pageHead, tabsHtml } from "../views.js";
 
 // The CSV export reads the list 500 records at a time (the server's largest page) and stops at EXPORT_MAX records
 const EXPORT_PAGE = 500;
@@ -144,6 +144,13 @@ export function listView(key) {
         const late = setTimeout(() => { if (wrap) { wrap.classList.add("is-loading"); wrap.setAttribute("aria-busy", "true"); } }, 150);
         try {
           if (!(await this.load()) || !live()) return false;
+        } catch (e) { // the rows shown are no longer those of the search: the error in their place, and "Retry"
+          if (mine === reloads && live() && wrap) {
+            wrap.innerHTML = loadErrorHtml(e);
+            const again = $("[data-retry]", wrap);
+            if (again) again.addEventListener("click", () => reload());
+          }
+          return false;
         } finally {
           clearTimeout(late);
           if (wrap && mine === reloads) { wrap.classList.remove("is-loading"); wrap.removeAttribute("aria-busy"); }

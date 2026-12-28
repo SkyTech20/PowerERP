@@ -17,9 +17,9 @@ class Repo:
     def __init__(self):
         self.cos = {
             10: {"id": 10, "account_id": 1, "code": "MAIN", "name": "Nord", "legal_name": "", "bn": "", "gst_number": "",
-                 "qst_number": "", "neq": "", "province": "QC", "currency": "CAD", "timezone": None, "active": True},
+                 "qst_number": "", "neq": "", "province": "QC", "currency": "CAD", "timezone": None, "active": True, "version": 1},
             20: {"id": 20, "account_id": 2, "code": "MAIN", "name": "Sud", "legal_name": "", "bn": "", "gst_number": "",
-                 "qst_number": "", "neq": "", "province": "QC", "currency": "CAD", "timezone": None, "active": True},
+                 "qst_number": "", "neq": "", "province": "QC", "currency": "CAD", "timezone": None, "active": True, "version": 1},
         }  # fmt: skip
         self.branches = {100: self._branch(100, 10, "MAIN", True), 200: self._branch(200, 20, "MAIN", True)}
         self.used = set()
@@ -30,7 +30,7 @@ class Repo:
     def _branch(bid, cid, code, main):
         return {"id": bid, "company_id": cid, "code": code, "name": code, "address1": "", "address2": "", "city": "",
                 "province": "", "postal_code": "", "country": "CA", "phone": "", "email": "", "doc_prefix": "",
-                "timezone": None, "is_main": main, "active": True}  # fmt: skip
+                "timezone": None, "is_main": main, "active": True, "version": 1}  # fmt: skip
 
     def lock_account(self, account_id):
         self.locks += 1
@@ -47,7 +47,7 @@ class Repo:
 
     def insert_company(self, account_id, values):
         cid = max(self.cos) + 1
-        self.cos[cid] = {"id": cid, "account_id": account_id, **values}
+        self.cos[cid] = {"id": cid, "account_id": account_id, "version": 1, **values}
         return cid
 
     def update_company(self, company_id, values):
@@ -206,7 +206,8 @@ class Cipher:
         return value[1:]
 
 
-def test_the_mail_passwords_are_encrypted_kept_and_cleared(repo):
+def test_the_mail_passwords_are_encrypted_kept_and_cleared(repo, monkeypatch):
+    monkeypatch.setenv("ERP_MAIL_ALLOW_PRIVATE", "1")  # a stub server, its name does not resolve (0051)
     mail = MailSettingsService(repo, lambda: 1, lambda _cid: nullcontext(), lambda: Cipher(), lambda s, to: None)
     out = mail.save(10, {"useOwn": True, "smtpHost": "h", "smtpPassword": "pw"}, "marie")
     assert out["hasSmtpPassword"] and repo.mail[10]["smtp_password_enc"] == "xpw"

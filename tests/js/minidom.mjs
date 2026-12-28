@@ -101,6 +101,7 @@ class El {
     const can = ["input", "select", "textarea", "button"].includes(this.localName) || (this.localName === "a" && this.hasAttribute("href")) || this.hasAttribute("tabindex");
     if (can && !this.disabled && this.isConnected && this.visible) this.doc.activeElement = this;
   }
+  click() { fire(this, "click"); }
   blur() { if (this.doc.activeElement === this) this.doc.activeElement = this.doc.body; }
   // ---- search
   matches(sel) { return parseSel(sel).some((s) => matchAll(this, s)); }

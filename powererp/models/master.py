@@ -24,6 +24,7 @@ from sqlalchemy import (
     Computed,
     Date,
     DateTime,
+    DefaultClause,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -197,13 +198,14 @@ SPECS = {
             S.PRODUCT,
             order=("cCode",),
             # cCombinationKey: the sorted "attr=value" list of a variant (set by the service, decision 0041 §3)
-            extra={"dAvgCost": "d", "dLastCost": "d", "cCombinationKey": "s"},
+            # iVersion: a PUT that sends another one is 409 stale_version (decision 0048, migration 0070)
+            extra={"dAvgCost": "d", "dLastCost": "d", "cCombinationKey": "s", "iVersion": "i"},
             line_schema=S.PRODUCT_SUPPLIER,
             children={"conversions": S.PRODUCT_UOM, "variant_values": S.PRODUCT_VARIANT_VALUE},
         ),
         # the attributes of the variants and their values (decision 0041 §3, migration 0055)
         TableSpec("item_attributes", S.ITEM_ATTRIBUTE, order=("cCode",), children={"values": S.ITEM_ATTRIBUTE_VALUE}),
-        TableSpec("warehouses", S.WAREHOUSE, order=("cCode",), branch=True),
+        TableSpec("warehouses", S.WAREHOUSE, order=("cCode",), extra={"iVersion": "i"}, branch=True),
         TableSpec("locations", S.LOCATION, keys=("cWarehouse", "cCode"), order=("cWarehouse", "iPickSeq", "cCode")),
         # ---- stock (R3)
         TableSpec("stock_params", S.STOCK_PARAM, keys=("cProduct", "cWarehouse")),
@@ -237,6 +239,10 @@ SPECS = {
     )
 }
 
+
+# a record written without the services starts at version 1 (migration 0070)
+for _name in ("products", "warehouses"):
+    SPECS[_name].table.c.version.server_default = DefaultClause("1")
 
 # products (migration 0055, decision 0041 §3): a barcode is unique in its company, and so is a combination of values
 # of the variants of one template (plain columns: the service writes the template's code as it is written)

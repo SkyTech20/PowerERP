@@ -12,9 +12,9 @@ Filtres : Statut et Entrepôt. **Nouveau** crée un inventaire.
 
 ## Déroulement d'un inventaire {#inv.count.cycle}
 
-1. **Nouveau :** choisissez l'entrepôt et, au besoin, les emplacements ou produits à compter. À l'enregistrement, la feuille de décompte est remplie avec le stock de l'entrepôt (ou des emplacements / produits choisis).
+1. **Nouveau :** choisissez l'entrepôt et, au besoin, les emplacements ou produits à compter. À l'enregistrement, la feuille de décompte est remplie avec le stock de l'entrepôt (ou des emplacements / produits choisis) à la fin du jour de l'inventaire.
 2. **Compter :** tapez la quantité trouvée sur chaque ligne. Une ligne laissée vide n'est pas comptée et ne change rien. Ajoutez une ligne pour un produit trouvé là où le système n'en a pas.
-3. **Rafraîchir à partir du stock** si du stock a bougé depuis la préparation de la feuille : voir [Rafraîchir à partir du stock](#inv.count.generate).
+3. **Rafraîchir à partir du stock** si des mouvements datés du jour de l'inventaire ou d'avant ont été entrés depuis la préparation de la feuille : voir [Rafraîchir à partir du stock](#inv.count.generate).
 4. **Reporter l'inventaire :** voir [Reporter](#inv.count.post).
 
 ## Général {#inv.count.general}
@@ -25,7 +25,7 @@ L'entrepôt compté. Obligatoire. Il ne peut plus être changé une fois l'inven
 
 ### Date {#inv.count.dDate}
 
-Date de l'inventaire. Aujourd'hui par défaut.
+Date de l'inventaire. Aujourd'hui par défaut. Jamais dans le futur. L'inventaire dit ce qu'il y avait **à la fin de ce jour**, mouvements de ce jour compris : comptez après le dernier mouvement du jour, ou entrez d'abord les mouvements de ce jour. Quand la date d'un brouillon change, les quantités prévues suivent.
 
 ### Description {#inv.count.cDescription}
 
@@ -73,7 +73,7 @@ Le numéro de série compté, pour les produits suivis par numéro de série.
 
 ### Prévu {#inv.count.lines.dQtyExpected}
 
-La quantité que le système a. Lecture seule. Au report, elle est reprise du stock à ce moment.
+La quantité que le système a à la fin du jour de l'inventaire. Lecture seule. Au report, elle est recalculée pour cette date.
 
 ### Compté {#inv.count.lines.dQtyCounted}
 
@@ -87,11 +87,18 @@ Compté − prévu. Lecture seule, rempli au report de l'inventaire.
 
 ### Rafraîchir à partir du stock {#inv.count.generate}
 
-Brouillons seulement. Refait la feuille à partir du stock actuel, après une confirmation. Les quantités déjà comptées sont gardées.
+Brouillons seulement. Refait la feuille à partir du stock à la fin du jour de l'inventaire, après une confirmation. Les quantités déjà comptées sont gardées, même pour une ligne qui n'a plus de stock : vérifiez-les si de la marchandise a bougé depuis que vous avez compté.
 
 ### Reporter l'inventaire {#inv.count.post}
 
-Demande une confirmation, puis fait un mouvement *Inventaire* pour chaque ligne comptée dont la quantité diffère du stock à ce moment. Tout ou rien : chaque mouvement est vérifié avant que le premier soit reporté. L'inventaire passe ensuite en lecture seule. Au moins une ligne doit avoir une quantité comptée. Une quantité comptée sous la quantité réservée est reportée et signalée par un avertissement : les réservations de ce stock dépassent alors le stock.
+Demande une confirmation, puis fait un mouvement *Inventaire* pour chaque ligne comptée dont la quantité diffère du stock **à la date de l'inventaire**, daté de ce jour. Les mouvements faits depuis restent : avec 100 en stock le 1er novembre, une sortie de 30 le 15 décembre et un inventaire de 100 daté du 30 novembre, il n'y a pas d'écart et il reste 70 en main aujourd'hui. Tout ou rien : chaque mouvement est vérifié avant que le premier soit reporté. L'inventaire passe ensuite en lecture seule. Au moins une ligne doit avoir une quantité comptée. Une quantité comptée sous la quantité réservée est reportée et signalée par un avertissement : les réservations de ce stock dépassent alors le stock.
+
+**Le stock a changé depuis la feuille.** Quand un mouvement daté du jour de l'inventaire ou d'avant a été entré depuis la préparation de la feuille, le programme ne peut pas savoir si vous avez compté avant ou après. Il ne reporte rien et montre les lignes, avec la quantité prévue sur la feuille et celle de maintenant. Marchandise comptée **après** ces mouvements : confirmez, l'inventaire est reporté avec la nouvelle quantité prévue. Comptée **avant** : annulez, choisissez [Rafraîchir à partir du stock](#inv.count.generate) et corrigez les quantités comptées. Exemple : 100 sur la feuille et 100 comptés, puis 30 sortent le même jour. Confirmer veut dire que 100 sont encore là après la sortie (un gain de 30) ; sinon, rafraîchissez et tapez 70.
+
+Refusé quand :
+
+- un inventaire plus récent du même produit, emplacement, lot et numéro de série est déjà reporté : il a fixé le stock depuis. Datez l'inventaire après celui-ci.
+- il est sorti depuis la date de l'inventaire plus que ce qui a été compté, dans un entrepôt sans *Permettre le stock négatif* : vérifiez la quantité, la date et les mouvements faits depuis.
 
 ### Supprimer {#inv.count.delete}
 

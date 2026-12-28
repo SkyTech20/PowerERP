@@ -20,7 +20,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import apidocs, config, database, settings
 from .container import Container
-from .core import api_version, correlation, idempotency, jobs, outbox, tenant
+from .core import api_version, correlation, idempotency, jobs, outbox, security_headers, tenant
 from .core.errors import register_error_handlers
 from .integrations import powerware
 from .modules import (
@@ -87,7 +87,8 @@ def create_app(database_url: str | None = None, dataset: str | None = None) -> F
     app.config["MAX_CONTENT_LENGTH"] = max_content_length()  # larger bodies: 413
     api_version.init_app(app)  # /api/v1/<rest>: the route /api/<rest> unless written under /api/v1 (decision 0041)
     if trusted_proxies():
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxies())  # type: ignore[method-assign]
+        # x_proto: the scheme of the browser, said by the nearest proxy (it replaces the header, it does not add to it)
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxies(), x_proto=1)  # type: ignore[method-assign]
     c = Container()
     app.extensions["powererp"] = c
     register_error_handlers(app)
@@ -142,6 +143,7 @@ def routes_app(dataset: str | None = None) -> Flask:
 
 def _register_all(app: Flask, c: Container, demo_of: Callable[[], DemoData]) -> DemoData:
     """The modules, their services and routes, in their order (create_app and routes_app)."""
+    security_headers.init_app(app)  # first: its hook runs last, on the final answer (decision 0051)
     correlation.init_app(app)  # X-Request-Id: first, so every hook and audit row of the request has it
     _register_foundations(c)
     usage.register(app, c)  # the usage meters and count limits (decision 0040 §6): before the modules that count

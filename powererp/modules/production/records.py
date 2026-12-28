@@ -32,7 +32,9 @@ from typing import Any
 
 from powererp.core.errors import AppError
 from powererp.core.values import now, number, text
+from powererp.core.versioning import bump
 
+from .costs import live_outputs
 from .steps import VALUED, check_value, condition_met
 
 Row = dict[str, Any]
@@ -72,7 +74,7 @@ class StepRecordService:
     def _needed(step: Row, order: Row) -> int:
         freq = step.get("cFrequency") or "once"
         if freq == "per_lot":
-            return max(1, len({text(o.get("cLot")).upper() for o in order.get("outputs", []) if text(o.get("cLot"))}))
+            return max(1, len({text(o.get("cLot")).upper() for o in live_outputs(order) if text(o.get("cLot"))}))
         if freq == "every_n_units" and number(step.get("dFrequencyValue")) > 0:
             return max(1, math.ceil(number(order.get("dQtyDone")) / number(step["dFrequencyValue"]) - 1e-9))
         return 1
@@ -126,7 +128,7 @@ class StepRecordService:
         """A per-lot step: the last record of each lot the order made. A record without a lot (made before the lot
         existed) counts for every lot until that lot has a record of its own; a record of a lot the order did not make
         counts for none. Before any lot is made, the last record counts."""
-        lots = sorted({text(o.get("cLot")).upper() for o in order.get("outputs", []) if text(o.get("cLot"))})
+        lots = sorted({text(o.get("cLot")).upper() for o in live_outputs(order) if text(o.get("cLot"))})
         if not lots:
             return {"": mine[-1]} if mine else {}
         out: dict[str, Row] = {}
@@ -233,7 +235,7 @@ class StepRecordService:
             if result["action"] == "hold_lot":
                 made = [
                     (text(o.get("cProduct")) or order["cProduct"], o["cLot"])
-                    for o in order.get("outputs", [])
+                    for o in live_outputs(order)
                     if o.get("cLot")
                 ]
                 if rec["cLot"]:  # the lot of the record: the main product's, and the co-products' of the same lot
@@ -242,6 +244,7 @@ class StepRecordService:
                     ]
                 for product, lt in dict.fromkeys(made):
                     self._hold(order, product, lt, rec)
+        bump(order)
         self.orders.repo.update(order, [order["iNo"]])
         return self.orders.view(order)
 

@@ -7,6 +7,15 @@ import { can, navGuard } from "../state.js";
 import { decorateScreen, helpButtonOf } from "../helpui.js";
 import { pageHead } from "../views.js";
 
+// The amounts of the lines checked, one total per currency (never added together): "$1,000.00 + US$80.00"
+export function pickedTotal(items) {
+  const sums = new Map();
+  for (const r of items) if (r.pick) sums.set(r.cCurrency || "", (sums.get(r.cCurrency || "") || 0) + num(r.dPurchaseQty) * num(r.dUnitCost));
+  return sums.size ? [...sums].map(([cur, sum]) => money(sum, cur)).join(" + ") : money(0);
+}
+// A PO just created, with its total in its currency
+export const createdLabel = (p) => `${p.cPO} — ${p.cSupplierName} (${money(p.dTotalAmount, p.cDevise)})`;
+
 // ---------- Replenishment: products at or below their reorder point, and the POs to create
 export function replenishmentView() {
   let data = null;
@@ -41,9 +50,9 @@ export function replenishmentView() {
           <td class="num">${esc(qtyFmt(r.dSuggestedQty))} ${esc(r.cStockUOM)}</td>
           <td class="w-sm"><input type="text" data-qty value="${esc(r.dPurchaseQty)}" inputmode="decimal" style="text-align:right;width:70px"> ${esc(r.cPurchaseUOM)}</td>
           <td>${r.cSupplierCode ? esc(r.cSupplierCode + " — " + r.cSupplierName) : `<span class="badge no">${esc(t("rep.noSupplier"))}</span>`}</td>
-          <td class="num">${esc(money(r.dUnitCost))}</td><td class="num" data-amt></td></tr>`).join("");
+          <td class="num">${esc(money(r.dUnitCost, r.cCurrency, 4))}</td><td class="num" data-amt></td></tr>`).join("");
       const done = created ? `<div class="card notice"><div class="card-body">${esc(t("rep.created"))}
-          ${created.map((p) => `<a class="btn small" href="#/po/${enc(p.cPO)}">${esc(p.cPO)} — ${esc(p.cSupplierName)} (${esc(money(p.dTotalAmount))})</a>`).join(" ")}</div></div>` : "";
+          ${created.map((p) => `<a class="btn small" href="#/po/${enc(p.cPO)}">${esc(createdLabel(p))}</a>`).join(" ")}</div></div>` : "";
       $("#view").innerHTML = pageHead(t("rep.title"), t("rep.subtitle"), helpButtonOf("inv.replenishment") + (can("inv.replenishment", "create_po") ? `<button class="btn primary" id="createPo" ${data.items.length && !busy ? "" : "disabled"}>${esc(t("rep.createPo"))}</button>` : "")) + done + `
         <div class="card"><div class="toolbar"><select id="repWh" style="width:auto"><option value="">${esc(t("f.inv.cWarehouse"))}: ${esc(t("common.all"))}</option>
             ${whs.map((w) => `<option value="${esc(w.code)}" ${w.code === wh ? "selected" : ""}>${esc(w.code)} — ${esc(w.label)}</option>`).join("")}</select>
@@ -54,14 +63,11 @@ export function replenishmentView() {
             <tbody>${rows}</tbody></table>` : `<div class="empty">${esc(t("rep.none"))}</div>`}</div>
           <div class="totals"><table><tr class="grand"><td>${esc(t("rep.total"))}</td><td id="repTotal"></td></tr></table></div></div>`;
       const totals = () => {
-        let sum = 0;
         $$("tr[data-i]").forEach((tr) => {
           const r = data.items[+tr.dataset.i];
-          const amt = num(r.dPurchaseQty) * num(r.dUnitCost);
-          $("[data-amt]", tr).textContent = money(amt);
-          if (r.pick) sum += amt;
+          $("[data-amt]", tr).textContent = money(num(r.dPurchaseQty) * num(r.dUnitCost), r.cCurrency);
         });
-        $("#repTotal").textContent = money(sum);
+        $("#repTotal").textContent = pickedTotal(data.items);
       };
       $$("tr[data-i]").forEach((tr) => {
         const r = data.items[+tr.dataset.i];

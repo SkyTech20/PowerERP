@@ -70,7 +70,8 @@ def test_a_count_takes_the_stock_at_the_time_it_is_posted(client):
     assert mv(client, dQty="5").status_code == 201  # after the sheet was made
     lines = [{**ln, "dQtyCounted": ln["dQtyExpected"]} for ln in c["lines"]]
     client.put(f"/api/stock-counts/{c['iNo']}", json={"lines": lines})
-    posted = client.post(f"/api/stock-counts/{c['iNo']}/post").get_json()
+    # counted after the movement: confirmed (without it, 409 count_changed: decision 0048)
+    posted = client.post(f"/api/stock-counts/{c['iNo']}/post", json={"lConfirm": True}).get_json()
     done = next(ln for ln in posted["lines"] if ln["cLocation"] == "A-01-02-A" and not ln["cLot"])
     assert float(done["dQtyExpected"]) == before + 5 and float(done["dDiff"]) == -5
 
@@ -190,5 +191,6 @@ def test_locations_cannot_be_turned_on_while_stock_has_no_location(client):
     assert mv(client, cWarehouse="ENT-02", cLocation="", dQty="2").status_code == 201
     loc = client.post("/api/locations", json={"cWarehouse": "ENT-02", "cCode": "Z-01"})
     assert loc.status_code == 201, loc.get_json()
+    wh = client.get("/api/warehouses/ENT-02").get_json()  # read again: its iVersion moved (decision 0048)
     r = client.put("/api/warehouses/ENT-02", json={**wh, "lUseLocations": True})
     assert r.status_code == 409 and r.get_json()["error"] == "stock_without_location"

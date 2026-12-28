@@ -26,7 +26,7 @@ export function subscriptionActions(status) {
   }[status] || [];
 }
 // The account actions in each status
-export const accountActions = (status) => ({ active: ["suspend"], suspended: ["resume"] }[status] || []);
+export const accountActions = (status) => ({ active: ["suspend"], suspended: ["resume"], closing: ["cancel-closing"] }[status] || []);
 
 const accountBadge = (s) => `<span class="badge ${ACCOUNT_BADGE[s] || "off"}">${esc(tOr("pf.acct.status." + s, s))}</span>`;
 const subBadge = (s) => `<span class="badge ${SUB_BADGE[s] || "off"}">${esc(tOr("plan.status." + s, s))}</span>`;

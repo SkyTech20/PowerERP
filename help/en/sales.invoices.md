@@ -27,6 +27,8 @@ Credit notes only. The number of the invoice this note credits. Read-only.
 
 The customer billed. Required. Only active customers can be picked. When you choose one, the system proposes the customer's default ship-to address, warehouse, language and payment term. On a credit note it comes from the invoice and cannot be changed.
 
+When you change the customer of a draft, the currency, the terms, the taxes and the prices become the new customer's. The prices from a list are calculated again. A price typed by hand is kept only when the currency is the same. When the currency changes, a line without a price in the new currency needs one before you can save. Discounts are replaced with their prices, also those typed by hand. A notice lists the lines priced again, the prices kept, the lines without a price, the discounts and the header fields replaced: check them.
+
 ### Date {#sales.invoices.dDate}
 
 Date of the invoice. It decides the price (validity of the price list) and the tax rates.
@@ -43,6 +45,10 @@ The customer's delivery address. The taxes follow the place of delivery: shippin
 
 Read-only. The tax group of the ship-to address, else the customer's.
 
+### Currency {#sales.invoices.cCurrency}
+
+Read-only. The customer's currency. Every amount of the invoice is in this currency, on the screen and on the printout.
+
 ### Shipping warehouse {#sales.invoices.cWarehouse}
 
 The warehouse the goods leave from when the invoice is posted.
@@ -53,7 +59,7 @@ The warehouse the goods leave from when the invoice is posted.
 
 ### Payment term {#sales.invoices.cTermCode}
 
-Payment term printed on the invoice. A code `nXX` (for example `n30`) calculates the due date: invoice date + XX days. Not shown on a credit note.
+Payment term printed on the invoice: the customer's when empty. Pick a term of the list, or type a code `nXX` (for example `n30`: invoice date + XX days). A new unknown code is refused. A draft that already has one can still be saved and posted: a notice says so, and the invoice is due on its own date. The due date is calculated from the term. Not shown on a credit note.
 
 ### Term description {#sales.invoices.cTermDesc}
 
@@ -66,6 +72,10 @@ Text printed on the invoice, above the company's note.
 ### Posted on {#sales.invoices.dPosted}
 
 Date the invoice was posted. Posted invoices only.
+
+### Due date {#sales.invoices.dDueDate}
+
+The day the invoice must be paid, calculated from its payment term when it is posted. Posted invoices only.
 
 ### Posted by {#sales.invoices.cPostedBy}
 
@@ -119,7 +129,7 @@ Tax group of the line: the invoice's, except for zero-rated products (for exampl
 
 ### Return {#sales.invoices.lines.lReturn}
 
-Credit notes only. Checked: the goods come back into stock, into the same lot, expiry date, serial number and location they left from, at the cost they went out. Unchecked: only the price is credited (a price adjustment) and nothing comes back into stock. Only for stocked products.
+Credit notes only. Checked: the goods come back into stock, into the same lot, expiry date, serial number and location they left from, at the cost they went out. Unchecked: nothing comes back into stock. With a price below the invoice's, it is a price adjustment: it credits an amount only, and the goods can still be returned later. Only for stocked products.
 
 ### GL {#sales.invoices.lines.cGL}
 
@@ -152,7 +162,7 @@ Saves the draft. Refused when a line's net price is below the product's minimum 
 
 ### Check {#sales.invoices.check}
 
-Shows *Ready to post* or *To fix before posting*, with the problems (for example not enough stock on line 1, an invoice with no lines, no warehouse). Also shows *Stock to take out*: which lot, serial number and location will go out, in each product's stock out order (FEFO, FIFO or LIFO). An expired lot is never sold. Nothing is changed.
+Shows *Ready to post* or *To fix before posting*, with the problems (for example not enough stock on line 1, an invoice with no lines, no warehouse). Also shows *Stock to take out*: which lot, serial number and location will go out, in each product's stock out order (FEFO, FIFO or LIFO). A lot expired today, or on the invoice's date, is never sold. Nothing is changed.
 
 ### Post {#sales.invoices.post}
 
@@ -190,12 +200,12 @@ What changes compared with an invoice:
 
 - *Invoice credited* shows the invoice's number.
 - Customer, Ship to, Shipping warehouse and Tax group come from the invoice and cannot be changed. There is no payment term.
-- Each line credits a line of the invoice, at the invoice's price and discount unless you type others. The quantity cannot be more than what was invoiced and not credited yet. You can delete lines or lower quantities. A product that is not on the invoice is refused.
+- Each line credits a line of the invoice, at the invoice's price and discount unless you type others. The quantity cannot be more than what was invoiced and not credited yet. You can delete lines or lower quantities. A price adjustment (*Return* unchecked, a lower price) does not count in that quantity. The total credited never exceeds the invoice. A product that is not on the invoice is refused.
 - *Return* decides whether the goods come back into stock: see [Return](#sales.invoices.lines.lReturn).
 
 When posted, the note gets the number NC-n and the panel shows *Stock brought back*. **Inventory > Stock movements** shows a positive ADJ adjustment with document SO NC-n. The original invoice stays posted, with the same number.
 
-Clicking **Credit note** again on the invoice brings only what is left to credit. When everything is credited: *Every line of this invoice is already credited*.
+Clicking **Credit note** again on the invoice brings only what is left to credit, at what is left of the price after a price adjustment. If the goods came back earlier at a lower price (a restocking fee), it proposes the amount kept back and a notice says so: delete the line to keep it. When everything is credited: *Every line of this invoice is already credited*.
 
 The printout says NOTE DE CRÉDIT / CREDIT NOTE, with the number NC-n and the line *Facture créditée / Invoice credited*.
 
@@ -206,6 +216,7 @@ The printout says NOTE DE CRÉDIT / CREDIT NOTE, with the number NC-n and the li
 | The net price is below the minimum price of the product | The line's net price is lower than the product's *Minimum price*. |
 | Not enough stock available | The warehouse does not have the quantity (expired lots do not count). |
 | More than the quantity invoiced and not credited yet | A credit note with a quantity above what is left on the invoice line. |
+| More than the amount left to credit on the invoice line | The credit notes of a line, price adjustments included, cannot exceed its amount. |
 | This product is not on the invoice credited | A credit note with a product that was not on the invoice. |
 | Only a posted invoice can be credited | Trying to credit a draft. |
 | This product is not sold | The product has *Can be sold* unchecked or is not active. |

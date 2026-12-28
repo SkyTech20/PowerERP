@@ -307,7 +307,7 @@ Unit of the quantity. Empty = the stock unit of the product.
 
 ### Cost % {#prod.recipes.outputs.dCostPct}
 
-Share of the cost taken by this output. All the lines together must stay under 100 %: the main product keeps a share.
+Share of the cost taken by this output, from 0 to 100. All the lines together must stay under 100 %: the main product keeps a share.
 
 ## Quantity and cost {#prod.recipes.explode}
 

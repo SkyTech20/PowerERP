@@ -397,6 +397,11 @@ class UserRepository:
         s.execute(select(Account.id).where(Account.id == account_id).with_for_update())
 
     @staticmethod
+    def lock_user(s: Session, user_id: int) -> None:
+        """The user row, locked until the end of the transaction and read again (not a copy read before the lock)."""
+        s.scalar(select(User).where(User.id == user_id).with_for_update().execution_options(populate_existing=True))
+
+    @staticmethod
     def count_users(s: Session, account_id: int) -> int:
         """The active users of the account (max_users)."""
         return int(
@@ -731,6 +736,14 @@ class UserService:
         self.repo.check_companies(s, tenant.account_id(), companies)
         return companies
 
+    @staticmethod
+    def _access_changed(companies: list[tuple[int, list[int]]] | None, existing: Row) -> bool:
+        """The access about to be saved (None: every company) is not the one the user has."""
+        if companies is None or existing["all_companies"]:
+            return (companies is None) != bool(existing["all_companies"])
+        had = {c["companyId"]: set(c["branchIds"]) for c in existing["companies"]}
+        return {cid: set(branches) for cid, branches in companies} != had
+
     def _check_users_limit(self, s: Session) -> None:
         account = tenant.account_id()
         limit = self.limits(account, "max_users")
@@ -794,8 +807,25 @@ class UserService:
         if by_agent and "password" in p:
             raise AuthError("agent_no_password", "password", status=403)
 
+    def _protected(self, s: Session, user: Row) -> bool:
+        """An administrator (its role is one, whatever its state) or a platform operator: a person manages it."""
+        return bool(user["platform_role"]) or self.repo.is_admin_role(s, user["role_id"])
+
+    def _for_agent(self, user_id: int) -> Row:
+        """An Agent Key acts on this user: read on its locked row, never an administrator (docs/decisions/0051: a
+        leaked key must not take over the login that revokes it): 403 agent_admin_protected."""
+        s = self._s()
+        existing = self.get(user_id)
+        self._lock_for_owner(s, existing)  # the account, then the user: the order of every change
+        self.repo.lock_user(s, user_id)
+        existing = self.get(user_id)
+        if self._protected(s, existing):
+            raise AuthError("agent_admin_protected", status=403)
+        return existing
+
     def create(self, p: Row, by_agent: bool = False) -> Row:
-        """A new user. By an Agent Key: without a password (NO_PASSWORD) until a human administrator sets one. In
+        """A new user. By an Agent Key: never an administrator (403 agent_admin_protected/role), and without a
+        password (NO_PASSWORD) until a human administrator sets one. In
         SaaS: invited (no `password`: 422 invalid_value/password; an e-mail is required), it chooses its password
         through the link of the invitation (7 days)."""
         self._no_password_by_agent(p, by_agent)
@@ -815,6 +845,8 @@ class UserService:
             raise AuthError("invalid_value", "email")
         s = self._s()
         self._role(s, row)
+        if by_agent and self.repo.is_admin_role(s, row["role_id"]):
+            raise AuthError("agent_admin_protected", "role", 403)
         account = tenant.account_id()
         if self.repo.by_username(s, row["username"], account) is not None:
             raise AuthError("duplicate", "username", 409)
@@ -873,10 +905,15 @@ class UserService:
         deactivation or a new e-mail spends the user's open invite and reset links. In SaaS a new e-mail (the login) must
         not be verified by another user (409 duplicate/email) and is verified again through an invitation link sent to
         it (503 mail_not_configured before anything is written). me_id: who acts (None: an Agent Key); only the owner
-        changes the owner's e-mail or password (409 owner_protected/email, /password)."""
+        changes the owner's e-mail or password (409 owner_protected/email, /password). An Agent Key never makes an
+        administrator, nor changes the e-mail, the role or the active state of one, nor where a platform operator works
+        (403 agent_admin_protected)."""
         self._no_password_by_agent(p, by_agent)
         existing = self.get(user_id)
         self._lock_for_owner(self._s(), existing)
+        if by_agent:  # on the locked row: a promotion at the same time ran first
+            self.repo.lock_user(self._s(), user_id)
+            existing = self.get(user_id)
         row = self.from_payload(p, existing)
         password = p.get("password") or ""
         if password:
@@ -889,6 +926,13 @@ class UserService:
             raise AuthError("required", "email")  # in SaaS the e-mail is the login
         s = self._s()
         self._role(s, row)
+        if by_agent:
+            if row["role_id"] != existing["role_id"] and self.repo.is_admin_role(s, row["role_id"]):
+                raise AuthError("agent_admin_protected", "role", 403)
+            if self._protected(s, existing):
+                for key, column in (("email", "email"), ("role", "role_id"), ("active", "active")):
+                    if row[column] != existing[column]:
+                        raise AuthError("agent_admin_protected", key, 403)
         if saas_email and self.repo.email_taken(s, row["email"], except_id=user_id):
             raise AuthError("duplicate", "email", 409)
         # the last administrator who can sign in stays one (an administrator without a password does not count)
@@ -903,6 +947,8 @@ class UserService:
             # the owner's login and password are the owner's own (its "forgot password" link stays open to it)
             raise AuthError("owner_protected", "email" if email_changed else "password", 409)
         companies = self._access(s, p, existing, self.repo.is_admin_role(s, row["role_id"]))
+        if by_agent and existing["platform_role"] and self._access_changed(companies, existing):
+            raise AuthError("agent_admin_protected", "companies", 403)
         if row["active"] and not existing["active"]:
             self._check_users_limit(s)  # reactivating counts as a new user
         # a re-activation or a company added takes a seat there (409 limit_reached/seats); `companies` is the access
@@ -941,7 +987,7 @@ class UserService:
             s.expire(u)
         return public(self.get(user_id))
 
-    def resend_invite(self, user_id: int) -> Row:
+    def resend_invite(self, user_id: int, by_agent: bool = False) -> Row:
         """POST /api/users/<id>/invite: the invitation sent again to a user whose e-mail is not verified yet (the old
         link lost or expired). The open invitation links are spent and a new one (INVITE_DAYS) is mailed after the
         commit. 404 another account's (or a deleted) user; 422 required/email (no address); 409 inactive (switched
@@ -949,8 +995,8 @@ class UserService:
         tenancy: 409 password_set for a user who already has a usable password (it signs in with its user name: the
         administrator sets a new password in the form; only a user without one, e.g. made by an Agent Key, is
         invited); 503 mail_not_configured before anything is written. Returns the user (the route audits
-        invite_sent)."""
-        existing = self.get(user_id)
+        invite_sent). By an Agent Key: 403 agent_admin_protected for an administrator."""
+        existing = self._for_agent(user_id) if by_agent else self.get(user_id)
         if not existing["email"]:
             raise AuthError("required", "email")
         if not existing["active"]:
@@ -968,18 +1014,20 @@ class UserService:
         self.mailer.send(out)
         return public(existing)
 
-    def unlock(self, user_id: int) -> Row:
-        """Lets a locked user log in again at once (and forgets the failed logins)."""
-        self.get(user_id)
+    def unlock(self, user_id: int, by_agent: bool = False) -> Row:
+        """Lets a locked user log in again at once (and forgets the failed logins). By an Agent Key: 403
+        agent_admin_protected for an administrator (its lockout is what stops the guessing of its password)."""
+        self._for_agent(user_id) if by_agent else self.get(user_id)
         u = self._s().get(User, user_id)
         assert u is not None
         u.failed_logins, u.locked_until = 0, None
         return public(self.get(user_id))
 
-    def delete(self, user_id: int, me_id: int | None) -> None:
+    def delete(self, user_id: int, me_id: int | None, by_agent: bool = False) -> None:
         """Deletes a user. One that accepted a policy is kept as evidence (0038 section 4b): marked deleted (it can no
-        longer sign in, its user name and e-mail are free again), never removed."""
-        existing = self.get(user_id)
+        longer sign in, its user name and e-mail are free again), never removed. By an Agent Key: 403
+        agent_admin_protected for an administrator."""
+        existing = self._for_agent(user_id) if by_agent else self.get(user_id)
         if user_id == me_id:
             raise AuthError("self_delete", status=409)
         s = self._s()
@@ -1164,6 +1212,21 @@ class AuthService:
         """Ends every session of the user (logout), in the request's transaction. Returns the new number."""
         return self.repo.end_sessions(database.current(), int(user["id"]))
 
+    def confirm_password(self, user: Row, password: str, field: str = "password") -> None:
+        """The signed-in user types their own password again before a change that matters (a new password, the closing
+        of the account). `field`: the field of the refusals: 422 bad_password, 423 locked, 429 too_many_attempts."""
+        outcome, info = self._verify(user["username"], password or "", login=False, account_id=user["account_id"])
+        if outcome == "ok":
+            return
+        self.audit("password_failed", user["username"], reason=outcome)
+        if outcome == "now_locked":
+            self.audit("locked", user["username"], minutes=info["minutes"], attempts=info["attempts"])
+        if outcome == "throttled":
+            raise AuthError("too_many_attempts", field, status=429)
+        if outcome in ("locked", "locked_bad"):
+            raise AuthError("locked", field, status=423, detail=str(info["minutes"]))
+        raise AuthError("bad_password", field)
+
     def change_password(self, user: Row, current: str, new: str) -> int:
         """The user changes their own password; every other session of the user ends. Returns the new session
         number (the route keeps it in the cookie of this session once the change is saved).
@@ -1171,16 +1234,7 @@ class AuthService:
         of the address, so a stolen session cannot guess it without limit; 429 too_many_attempts when throttled,
         423 locked while the account is locked."""
         check_password(new, username=user["username"])
-        outcome, info = self._verify(user["username"], current or "", login=False, account_id=user["account_id"])
-        if outcome != "ok":
-            self.audit("password_failed", user["username"], reason=outcome)
-            if outcome == "now_locked":
-                self.audit("locked", user["username"], minutes=info["minutes"], attempts=info["attempts"])
-            if outcome == "throttled":
-                raise AuthError("too_many_attempts", "current", status=429)
-            if outcome in ("locked", "locked_bad"):
-                raise AuthError("locked", "current", status=423, detail=str(info["minutes"]))
-            raise AuthError("bad_password", "current")
+        self.confirm_password(user, current, "current")
         s = database.current()
         u = s.get(User, user["id"])
         assert u is not None

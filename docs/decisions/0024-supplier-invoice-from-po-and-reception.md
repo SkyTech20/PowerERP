@@ -1,6 +1,6 @@
 # 0024 - Supplier invoice from its PO and receptions: 3-way match, taxes proposed, billing by quantity
 
-- **Status:** Accepted
+- **Status:** Accepted. Partly superseded by 0047 (billing without reception numbers, invoice of a reception without its PO, products at several prices, currency)
 - **Date:** 2026-11-30
 - **Decided by:** user, orchestrator (powererp-developer: purchasing)
 - **Refines:** 0008 (a reception is billed by quantity, not by being named; lock order unchanged) and extends 0023

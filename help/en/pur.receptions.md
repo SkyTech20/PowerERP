@@ -1,6 +1,6 @@
 # Receptions {#pur.receptions}
 
-The goods received against a purchase order. What is received lowers the quantity *on order* of the products. **Put in stock** then brings the goods into the stock, with their lot, the supplier's lot, expiry date and location: this is what lets you trace a lot back to its supplier (one step back of the food traceability rules, SFCR).
+The goods received against a purchase order. **Put in stock** brings the goods into the stock and lowers the quantity *on order* of the products, with their lot, the supplier's lot, expiry date and location: this is what lets you trace a lot back to its supplier (one step back of the food traceability rules, SFCR).
 
 **Where:** **Purchasing > Receptions**.
 
@@ -13,6 +13,8 @@ Columns: Reception number, Reception date, PO number, Supplier code, Supplier na
 1. **New**, pick the PO: the supplier and the lines are filled. Change the quantities received, type the supplier's lot of each line, **Save**.
 2. **Check**: shows where each line will go (location, lot, expiry) and what must be fixed first. Nothing is changed.
 3. **Put in stock**: the goods go into the stock. The reception shows the badge *In stock* and can no longer be changed or deleted.
+
+A reception named by a posted or paid invoice cannot be deleted, moved to another PO, nor lowered below what is invoiced.
 
 A mistake found later is corrected with a movement in **Inventory > Stock movements** (an adjustment or a transfer).
 
@@ -28,7 +30,7 @@ Day the goods arrived. Required. Today by default.
 
 ### PO number {#pur.receptions.NoBonCommande}
 
-The purchase order received. Required: it must exist, and the supplier of the reception must be the one of the order (with a supplier picked, only its POs are offered). Choosing it fills the supplier (when empty) and, when the reception has no lines yet, one line per line of the order, with the quantity received equal to the quantity ordered.
+The purchase order received. Required: it must exist, and the supplier of the reception must be the one of the order (with a supplier picked, only its POs are offered). Choosing it fills the supplier (when empty), the currency of the order and, when the reception has no lines yet, one line per line of the order, with the quantity received equal to the quantity ordered.
 
 ### Status {#pur.receptions.Statut}
 
@@ -52,7 +54,7 @@ Who received the goods. Free text.
 
 ### Currency {#pur.receptions.Devise}
 
-*CAD*, *USD* or *EUR*: the currency of the amounts. A reception in another currency than the company's (**Administration > System settings**, Currency) needs its exchange rate to go into the stock.
+*CAD*, *USD* or *EUR*: the currency of the amounts, filled from the purchase order. **Check** warns when it is not the order's. A reception in another currency than the company's (**Administration > System settings**, Currency) needs its exchange rate to go into the stock.
 
 ### Exchange rate {#pur.receptions.dTauxChange}
 
@@ -60,7 +62,7 @@ The company currency for 1 unit of the reception's currency, for example `1.365`
 
 ### Not invoiced yet {#pur.receptions.lUnbilled}
 
-Checked: the reception still waits for a supplier invoice (checked on a new reception). Read only: the supplier invoices set it. It is unchecked once the invoices bill all it received (for each item, the quantity of the invoice lines with its reception number reaches the quantity received), or when an invoice on its purchase order has no reception numbers. Deleting an invoice, lowering its quantities, or correcting the quantities received checks it again (and correcting them down to what is invoiced unchecks it). Saving the reception (Save, Check, Put in stock) never changes it by itself.
+Checked: the reception still waits for a supplier invoice (checked on a new reception). Read only: the supplier invoices set it. It is unchecked once the invoices bill all it received (for each item, the quantity of the invoice lines with its reception number, and of the lines without a reception number of the invoices of its purchase order, reaches the quantity received). Deleting an invoice, lowering its quantities, or correcting the quantities received checks it again (and correcting them down to what is invoiced unchecks it). Saving the reception (Save, Check, Put in stock) never changes it by itself.
 
 ### Comments {#pur.receptions.Commentaires}
 
@@ -96,11 +98,11 @@ Quantity on the purchase order. For comparison.
 
 ### Qty received {#pur.receptions.lines.QuantiteRecue}
 
-Quantity really received, in stock units. It is taken off the quantity on order, and it is the quantity that goes into the stock. 0 = nothing received on this line.
+Quantity really received, in stock units. It is the quantity that goes into the stock, and then it is taken off the quantity on order. 0 = nothing received on this line.
 
 ### Unit cost {#pur.receptions.lines.PrixUnitaire}
 
-Price of one unit, in the currency of the reception. It is the cost of the stock received, and it updates the average cost and the last cost of the product; in another currency than the company's it is converted with the exchange rate.
+Price of one unit, in the currency of the reception. It is the cost of the stock received, and it updates the average cost and the last cost of the product; in another currency than the company's it is converted with the exchange rate. It cannot be negative; a price empty or at 0 gives a warning on **Check**.
 
 ### Supplier lot {#pur.receptions.lines.cSupplierLot}
 
@@ -112,7 +114,7 @@ Our lot number in the stock. Leave it empty: for a product with lot control the 
 
 ### Expiry {#pur.receptions.lines.dExpiry}
 
-Expiry date of the goods. Leave it empty: for a product with expiry control the ERP takes the reception date + the shelf life of the product (**Inventory > Products**, Inventory tab). Required when the product has expiry control and no shelf life.
+Expiry date of the goods. Leave it empty: for a product with expiry control the ERP takes the reception date + the shelf life of the product (**Inventory > Products**, Inventory tab). Required when the product has expiry control and no shelf life. A lot has one date: when it is already in stock with another one, the earlier of the two is kept, and a warning says so.
 
 ### Location {#pur.receptions.lines.cLocation}
 
@@ -162,7 +164,7 @@ Saves the reception. It does not put anything in stock yet.
 
 ### Check {#pur.receptions.check}
 
-Saves, then shows *What goes into the stock*: for each line the quantity, location, lot, supplier lot, expiry and serial number that will be used, or why the line is skipped (no item, product not stocked, nothing received). Above it, *Ready* or *To fix before putting in stock* with the problems: for example an item that is not in the products, a serial number missing, a blocked location, a location that already holds another lot. Warnings (it can still be put in stock): a product that is not on the purchase order, a quantity above what the order still waits for, the conversion of another currency. Nothing is changed.
+Saves, then shows *What goes into the stock*: for each line the quantity, location, lot, supplier lot, expiry and serial number that will be used, or why the line is skipped (no item, product not stocked, nothing received). Above it, *Ready* or *To fix before putting in stock* with the problems: for example an item that is not in the products, a serial number missing, a blocked location, a location that already holds another lot. Warnings (it can still be put in stock): a product that is not on the purchase order, a quantity above what the order still waits for, no price or a price of 0, another currency than the order's, the conversion of another currency, a lot already in stock with another expiry date. Nothing is changed.
 
 ### Put in stock {#pur.receptions.post}
 
@@ -170,4 +172,4 @@ Asks for confirmation, checks again and puts every line into the stock at once (
 
 ### Delete {#pur.receptions.delete}
 
-Only a reception that is not in stock yet.
+Only a reception that is not in stock yet and that no *Posted* or *Paid* invoice names.

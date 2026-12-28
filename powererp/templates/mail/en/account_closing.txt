@@ -2,7 +2,9 @@ Subject: Closing of the account $account
 
 Hello,
 
-The closing of the account $account was asked by $by. Its data will be deleted for good on $date.
+The closing of the account $account was asked by $by. Until $date the account is read only. On $date its data will be deleted for good.
+
+To keep the account, its owner signs in before that date and chooses "Keep the account" in My plan. You can also export your data there.
 
 If you did not ask for this closing, contact us at once by replying to this e-mail.
 

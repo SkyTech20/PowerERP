@@ -7,6 +7,7 @@ The services build the screens' views from them and apply the rules when they ch
 Amounts are computed in Decimal and rounded once (decision 0004); the quantities of the lines keep up to 4
 decimals, like the stock. A flow that checks a status and then writes locks the document first (decision 0003).
 The statuses of a supplier invoice and what each one allows: decision 0008.
+What an invoice bills (its quantities), what is on order, the currencies and the versions (iVersion): decision 0047.
 
 The GL account, cost center and project of a line (cGL, cCC1, cCC2, cProject) that are empty are filled from its
 product when the document is saved or calculated, from any path (screens, SkyAI, replenishment): a reception line
@@ -20,12 +21,14 @@ import copy
 import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
 
+from powererp.core import versioning
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import require
-from powererp.core.values import boolean, decimal_text, money, now, number, quantity, text, to_decimal, today
+from powererp.core.values import boolean, decimal_text, money, now, number, quantity, text, to_decimal, today, unit_cost
 from powererp.schemas import DEFAULT_MATCH_TOLERANCE_PCT
 
 from . import matching
@@ -126,6 +129,17 @@ def check_po_values(p: Row, cpo: str | None = None, saved: Iterable[Row] = ()) -
                 raise AppError("negative", "lines", detail=f"line {i}: {field}")
 
 
+CURRENCY = re.compile(r"[A-Z]{3}")
+
+
+def currency_code(value: Any, field: str) -> str:
+    """A currency typed ("usd" -> "USD"); "" when empty; 422 invalid_value/<field> when it is not a code."""
+    code = text(value).upper()
+    if code and not CURRENCY.fullmatch(code):
+        raise AppError("invalid_value", field)
+    return code
+
+
 def _same(a: Any, b: Any) -> bool:
     return text(a).upper() == text(b).upper()
 
@@ -192,6 +206,12 @@ def unbilled_po_record(cpo: str, det: Row) -> Row:
     }
 
 
+# Who closed the remainder of a PO (cClosedReason, decision 0047): a person, or the ERP (migration 0069, the lists of a data
+# set: nothing of it was put in the stock, it is supposed received)
+CLOSED_BY_USER = "user"
+AUTO_CLOSED = ("migration", "import")
+
+
 class PurchaseOrderService:
     def __init__(self, supplier_name: NameOf, numbering: DocumentNumbering, references: Any = None) -> None:
         self.supplier_name = supplier_name
@@ -207,6 +227,8 @@ class PurchaseOrderService:
         self.check_lines: Callable[[list[Row]], None] | None = None
         # set by the module: the supplier of a code (None when unknown); None in the unit tests: not checked
         self.find_supplier: Callable[[str], Row | None] | None = None
+        # the company's currency, set by the module: a new PO without one takes it
+        self.company_currency: Callable[[], str] = lambda: "CAD"
 
     def _check_supplier(self, code: Any) -> None:
         """The supplier of a PO saved through the API exists (422 unknown_ref/cSupplierCode)."""
@@ -262,6 +284,9 @@ class PurchaseOrderService:
             "dDueDate": text(h.get("dDueDate")),
             "cReference": text(h.get("cReference")),
             "cSource": text(h.get("cSource")),
+            "cDevise": text(h.get("cDevise")),  # empty: a PO older than its currency (decision 0047)
+            "lClosed": boolean(h.get("lClosed")),
+            "cClosedReason": text(h.get("cClosedReason")),  # CLOSED_BY_USER, or how the ERP closed it (AUTO_CLOSED)
             "lBlanketOrder": boolean((unb or {}).get("lBlanketOrder")),
             "lUnbilled": unb is not None,
             "dSubTotal": sub,
@@ -278,9 +303,12 @@ class PurchaseOrderService:
         return self.view(cpo, repo.po_get(cpo))
 
     def get(self, cpo: str) -> Row:
+        """The PO for the form: with its version (iVersion) and lToReceive (something of it is still on order)."""
         view = self.find(cpo)
         if view is None:
             raise NotFound()
+        view[versioning.FIELD] = repo.po_version(cpo)
+        view["lToReceive"] = any(q > 0 for q in repo.on_order(cpo=cpo).values())
         return view
 
     def exists(self, cpo: str) -> bool:
@@ -307,8 +335,11 @@ class PurchaseOrderService:
         if self.exists(cpo):
             raise AppError("duplicate", "cPO", 409)
         self._check_supplier(payload["cSupplierCode"])
-        payload = {**self._checked(payload), "lUnbilled": True}  # it waits for its invoice (only billing changes it)
-        return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload, filled=True)
+        currency_code(payload.get("cDevise"), "cDevise")
+        # it waits for its invoice (only billing changes it), and for its goods
+        payload = {**self._checked(payload), "lUnbilled": True, "lClosed": False}
+        self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload, filled=True)
+        return self.get(cpo)
 
     def with_taxes(self, p: Row, warnings: Warnings | None = None) -> Row:
         """The payload with the TPS / TVQ (dGST / dPST) calculated by the server from its supplier, lines, freight
@@ -359,14 +390,21 @@ class PurchaseOrderService:
             if text(ln.get("cProductcode")) or text(ln.get("cProductDesc"))
         )
 
-    def update(self, cpo: str, payload: Row, recalc_taxes: bool = False) -> Row:
-        """Save a PO. Once a reception or a supplier invoice refers to it, its products and quantities are kept
+    def update(self, cpo: str, payload: Row, recalc_taxes: bool = False, if_match: str | None = None) -> Row:
+        """Save a PO (409 stale_version when the version sent is not the current one, decision 0047). A payload of only
+        lClosed (and iVersion) closes the remainder of the PO, what will not be received any more, or opens it again;
+        nothing else is written. Once a reception or a supplier invoice refers to it, its products and quantities are kept
         (409 po_in_use): the receptions and the invoices were checked against them. Prices, dates and the other
         header fields may still change. recalc_taxes: as create()."""
         if not repo.po_lock(cpo):
             raise NotFound()
         current = self.get(cpo)
+        versioning.check(current, versioning.expected(payload, if_match))
+        if "lClosed" in payload and not set(payload) - {"lClosed", versioning.FIELD}:
+            self.update_header(cpo, self._closing(boolean(payload["lClosed"])))
+            return self.get(cpo)
         require(payload, "cSupplierCode")
+        currency = currency_code(payload.get("cDevise"), "cDevise")
         check_po_values(payload, saved=current["lines"])
         if not _same(payload.get("cSupplierCode"), current["cSupplierCode"]):
             self._check_supplier(payload["cSupplierCode"])  # a PO kept with its supplier of before is not refused
@@ -375,10 +413,27 @@ class PurchaseOrderService:
                 raise AppError("po_in_use", "lines", 409)
             if not _same(payload.get("cSupplierCode"), current["cSupplierCode"]):
                 raise AppError("po_in_use", "cSupplierCode", 409)
+            if currency and current["cDevise"] and currency != current["cDevise"]:
+                raise AppError("po_in_use", "cDevise", 409)  # its receptions and invoices are in the currency it had
         # "Not invoiced yet" belongs to the supplier invoices (BillingService, decision 0024): a save of the form
         # keeps it as it is (a form opened before the invoice would re-open a billed PO for getUnbilledPO.p)
         payload = {**self._checked(payload), "lUnbilled": current["lUnbilled"]}
-        return self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload, filled=True)
+        self.save(cpo, self.with_taxes(payload) if recalc_taxes else payload, filled=True)
+        return self.get(cpo)
+
+    @staticmethod
+    def _closing(closed: bool) -> Row:
+        """The header fields of a PO a person closes or opens again."""
+        return {"lClosed": closed, "cClosedReason": CLOSED_BY_USER if closed else ""}
+
+    def reopen_auto(self, cpos: Iterable[str]) -> None:
+        """A reception of these POs (already locked) was entered, corrected, deleted or put in the stock: a PO the ERP
+        closed by itself (AUTO_CLOSED: it was supposed received) is open again, so its quantity on order follows its
+        receptions. A PO closed by a person stays closed (decision 0047)."""
+        for cpo in sorted({text(c) for c in cpos} - {""}):
+            header = (repo.po_get(cpo)[0] or {}).get("ttPOheader") or {}
+            if boolean(header.get("lClosed")) and header.get("cClosedReason") in AUTO_CLOSED:
+                self.update_header(cpo, self._closing(False))
 
     def delete(self, cpo: str) -> None:
         """Delete a PO no reception and no supplier invoice refers to (409 in_use otherwise)."""
@@ -414,7 +469,7 @@ class PurchaseOrderService:
             )
         sub = sum((to_decimal(ln["dTotalAmount"]) for ln in lines), Decimal(0))
         freight, gst, pst = (to_decimal(p.get(f)) for f in ("dFreight", "dGST", "dPST"))
-        header = {f: text(p.get(f)) for f in PO_HEADER_TEXT}
+        header: Row = {f: text(p.get(f)) for f in PO_HEADER_TEXT}
         header["dOrderDate"] = header["dOrderDate"] or text(p.get("dCreationDate"))
         header.update(
             {
@@ -426,8 +481,14 @@ class PurchaseOrderService:
             }
         )
         det, unb = repo.po_get(cpo)
+        currency = text(p.get("cDevise")).upper()
         if det is None:
             det = {"COMPANY": company, "cPO": cpo, "ttPOheader": {}, "ttPOdetail": []}
+            currency = currency or text(self.company_currency()).upper() or "CAD"
+        if currency:  # a payload without it keeps the PO's (empty on a PO older than the column)
+            header["cDevise"] = currency
+        if "lClosed" in p and boolean(p["lClosed"]) != boolean(det["ttPOheader"].get("lClosed")):
+            header.update(self._closing(boolean(p["lClosed"])))
         det["COMPANY"] = company
         det["ttPOheader"].update(header)
         det["ttPOdetail"] = lines
@@ -474,11 +535,13 @@ class PurchaseOrderService:
         return self.numbering.prefix() + str(value)
 
     def last_price(self, supplier: str, product: str) -> float:
-        """Unit cost of the product on the supplier's most recent PO (0 when never ordered)."""
+        """Unit cost of the product on the supplier's most recent PO (0 when never ordered), in the company's
+        currency: a PO in another currency has no price to propose."""
         best: tuple[str, float] | None = None
+        company = text(self.company_currency()).upper() or "CAD"
         for po in repo.po_details_list():
             h = po.get("ttPOheader", {})
-            if h.get("cSupplierCode") != supplier:
+            if h.get("cSupplierCode") != supplier or (text(h.get("cDevise")) or company) != company:
                 continue
             for ln in po.get("ttPOdetail", []):
                 if ln.get("cProductcode") == product and (best is None or h.get("dOrderDate", "") > best[0]):
@@ -486,22 +549,15 @@ class PurchaseOrderService:
         return best[1] if best else 0.0
 
     def quantities_on_order(self) -> dict[str, float]:
-        """PRODUCT -> quantity ordered on open POs (not invoiced yet) and not received yet, for every product at
-        once (two queries: the open PO lines, the quantities received by PO and product)."""
-        received = repo.received_by_po_product()
-        ordered: dict[str, float] = {}
-        got: dict[str, float] = {}
-        seen: set[tuple[str, str]] = set()
-        for cpo, code, qty in repo.ordered_on_open_pos():
-            ordered[code] = ordered.get(code, 0.0) + qty
-            if (cpo, code) not in seen:
-                seen.add((cpo, code))
-                got[code] = got.get(code, 0.0) + received.get((cpo, code), 0.0)
-        return {code: max(0.0, qty - got.get(code, 0.0)) for code, qty in ordered.items()}
+        """PRODUCT -> quantity still to receive, for every product at once (one query): per PO not closed, ordered less
+        what its receptions put in the stock (a reception not posted yet is still on its way). The supplier invoices
+        do not change it (decision 0047)."""
+        return {product: float(q) for product, q in repo.on_order().items() if q > 0}
 
     def quantity_on_order(self, product: str) -> float:
-        """Quantity of a product ordered on open POs (not invoiced yet) and not received yet."""
-        return self.quantities_on_order().get(text(product).upper(), 0.0)
+        """Quantity of a product still to receive (quantities_on_order, that product only)."""
+        code = text(product).upper()
+        return float(repo.on_order(product=code).get(code, 0)) if code else 0.0
 
     def open_quantities(self, cpo: str, exclude_reception: str | None = None) -> dict[str, float] | None:
         """PRODUCT -> quantity of the PO not received yet by its other receptions; None when the PO is unknown."""
@@ -579,6 +635,30 @@ def unbilled_reception_record(no: str, det: Row, unb: Row | None = None, company
     return out
 
 
+def reception_currency(det: Row | None, unb: Row | None, company_currency: str = "CAD") -> str:
+    """The currency of a reception: its unbilled record's, its lines', else the company's."""
+    lines = (text(a.get("Devise")) for a in (det or {}).get("Articles", []) if a.get("Devise"))
+    return text((unb or {}).get("Devise")) or next(lines, "") or company_currency
+
+
+def check_rec_prices(lines: Iterable[Any]) -> None:
+    """No negative unit price on the lines a save keeps (422 negative/lines, "line <n>: PrixUnitaire"): it would put
+    the goods in the stock at a negative cost. A credit is an invoice matter."""
+    for i, ln in enumerate(lines, start=1):
+        if rec_line_kept(ln) and to_decimal(ln.get("PrixUnitaire"), "lines") < 0:
+            raise AppError("negative", "lines", detail=f"line {i}: PrixUnitaire")
+
+
+def _received_quantities(lines: Iterable[Row]) -> dict[str, Decimal]:
+    """PRODUCT -> quantity received on the lines of a reception form."""
+    out: dict[str, Decimal] = {}
+    for ln in lines:
+        code = text(ln.get("CodeArticle")).upper()
+        if code:
+            out[code] = out.get(code, Decimal(0)) + to_decimal(ln.get("QuantiteRecue"))
+    return out
+
+
 class ReceptionService:
     def __init__(
         self,
@@ -597,7 +677,9 @@ class ReceptionService:
         self.taxes: PurchaseTaxes | None = None
         # BillingService.refresh(receptions, POs), set by the module: a reception edited is billed again from what
         # the invoices bill of its new quantities (decision 0024); None in the unit tests
-        self.refresh_billing: Callable[[Iterable[str], Iterable[str]], None] | None = None
+        self.refresh_billing: Callable[[Iterable[str], Iterable[str], Iterable[str]], None] | None = None
+        # BillingService.fully_billed(POs), set with it: the receptions billed before the change
+        self.fully_billed: Callable[[Iterable[str]], set[str]] = lambda pos: set()
 
     @staticmethod
     def view(no: str, records: tuple[Row | None, Row | None], company_currency: str = "CAD") -> Row | None:
@@ -636,10 +718,7 @@ class ReceptionService:
             "Entrepot": text(src.get("Entrepot")),
             "ResponsableReception": text((det or {}).get("ResponsableReception")),
             "Commentaires": text((det or {}).get("Commentaires")),
-            "Devise": text((unb or {}).get("Devise"))
-            or next((text(a.get("Devise")) for a in (det or {}).get("Articles", []) if a.get("Devise")), "")
-            or company_currency
-            or "CAD",
+            "Devise": reception_currency(det, unb, company_currency),
             "dTauxChange": text((det or {}).get("dTauxChange")),
             "SousTotal": text((det or {}).get("SousTotal")),
             "Transport": text((det or {}).get("Transport")),
@@ -658,9 +737,11 @@ class ReceptionService:
         return self.view(no, repo.rec_get(no), self.company_currency())
 
     def get(self, no: str) -> Row:
+        """The reception for the form, with its version (iVersion)."""
         view = self.find(no)
         if view is None:
             raise NotFound()
+        view[versioning.FIELD] = repo.rec_version(no)
         return view
 
     def list(self) -> Rows:
@@ -693,7 +774,8 @@ class ReceptionService:
         return {**p, "lines": lines}
 
     def _check_po(self, p: Row) -> None:
-        """The PO of the reception exists and is the supplier's (the supplier is taken from the PO when empty)."""
+        """The PO of the reception exists and is the supplier's (the supplier and the currency are taken from the PO when
+        empty)."""
         if self.pos is None:
             return
         repo.po_lock(text(p.get("NoBonCommande")))  # a PO being deleted waits for this reception, or the opposite
@@ -704,6 +786,8 @@ class ReceptionService:
             p["CodeFournisseur"] = po["cSupplierCode"]
         elif po["cSupplierCode"] and not _same(p["CodeFournisseur"], po["cSupplierCode"]):
             raise AppError("supplier_mismatch", "CodeFournisseur", detail=po["cSupplierCode"])
+        if not text(p.get("Devise")) and po["cDevise"]:
+            p["Devise"] = po["cDevise"]  # its prices are the PO's (another currency needs its rate: decision 0007)
 
     def with_taxes(self, p: Row, supplier: str = "", warnings: Warnings | None = None) -> Row:
         """The payload with the TPS / TVQ calculated by the server from its supplier (`supplier` when it has none),
@@ -750,26 +834,52 @@ class ReceptionService:
             raise AppError("numeric", "NoReception")
         if repo.rec_exists(no):  # in the company, also in a branch the caller cannot use: the number is unique there
             raise AppError("duplicate", "NoReception", 409)
+        check_rec_prices(payload.get("lines") or [])
         self._check_po(payload)
         payload = self.with_accounts(payload)
         if self.check_lines:
             self.check_lines(payload.get("lines") or [])
         payload = {**payload, "lUnbilled": True}  # a new reception waits for its invoice (decision 0024)
-        return self.save(no, self.with_taxes(payload) if recalc_taxes else payload, filled=True)
+        pos = [text(payload.get("NoBonCommande"))]
+        was = self.fully_billed(pos)
+        view = self.save(no, self.with_taxes(payload) if recalc_taxes else payload, filled=True)
+        if self.refresh_billing is not None:
+            # an invoice of the PO entered before the goods may bill it already; else its PO waits for an invoice again
+            self.refresh_billing([no], pos, was)
+            view = self.get(no)
+        self._reopen(pos)
+        return view
 
-    def update(self, no: str, payload: Row, recalc_taxes: bool = False) -> Row:
+    def _reopen(self, cpos: Iterable[str]) -> None:
+        if self.pos is not None:
+            self.pos.reopen_auto(cpos)
+
+    def update(self, no: str, payload: Row, recalc_taxes: bool = False, if_match: str | None = None) -> Row:
+        """Save a reception not in the stock yet. A payload without a currency keeps the reception's; moved to another
+        PO, it takes that PO's (its rate is then asked again). What a Posted or Paid invoice bills of it is kept
+        (_check_invoiced)."""
         # lock order (decision 0008): the PO(s) first, then the reception
         before = self.find(no)
         for cpo in sorted({text(payload.get("NoBonCommande")), text((before or {}).get("NoBonCommande"))} - {""}):
             repo.po_lock(cpo)
         current = self.not_posted(no, lock=True)
+        if not _same(current["NoBonCommande"], (before or {}).get("NoBonCommande")):  # as lock_with_po
+            raise AppError("conflict", "NoBonCommande", 409)
+        versioning.check(current, versioning.expected(payload, if_match))  # decision 0047
         require(payload, "NoBonCommande", "DateReception")
+        check_rec_prices(payload.get("lines") or [])
         # a reception keeps its PO and supplier as they were (an older one may refer to a PO that is gone);
         # a new PO or supplier is checked like on a new reception
-        if not _same(payload.get("NoBonCommande"), current["NoBonCommande"]) or not _same(
-            payload.get("CodeFournisseur") or current["CodeFournisseur"], current["CodeFournisseur"]
-        ):
+        moved = not _same(payload.get("NoBonCommande"), current["NoBonCommande"])
+        self._check_invoiced(no, payload, current, moved)
+        if not moved and not text(payload.get("Devise")):
+            payload["Devise"] = current["Devise"]
+        if moved or not _same(payload.get("CodeFournisseur") or current["CodeFournisseur"], current["CodeFournisseur"]):
             self._check_po(payload)
+        if not text(payload.get("Devise")):  # the new PO has no known currency
+            payload["Devise"] = current["Devise"]
+        if "dTauxChange" not in payload and not _same(payload["Devise"], current["Devise"]):
+            payload["dTauxChange"] = ""  # the rate saved is the one of the other currency
         payload = self.with_accounts(payload)
         if self.check_lines:
             self.check_lines(payload.get("lines") or [])
@@ -778,28 +888,59 @@ class ReceptionService:
         # "Not invoiced yet" belongs to the supplier invoices (BillingService, decision 0024): a save of the form
         # (Save, Check, Put in stock) keeps it as it is. A form opened before its invoice was saved sent True and
         # made a billed reception unbilled again, for good once it was put in the stock (locked).
+        pos = {text(payload.get("NoBonCommande")), text(current["NoBonCommande"])}
+        was = self.fully_billed(pos)
         view = self.save(no, {**payload, "lUnbilled": current["lUnbilled"]}, filled=True)
         if self.refresh_billing is not None:
             # its quantities may have changed: billed again from what the invoices bill (the POs and the reception
             # are already locked, in the order of decision 0008)
-            pos = {text(payload.get("NoBonCommande")), text(current["NoBonCommande"])}
-            self.refresh_billing([no], pos)
+            self.refresh_billing([no], pos, was)
             view = self.get(no)
+        if moved or _received_quantities(payload.get("lines") or []) != _received_quantities(current["lines"]):
+            self._reopen(pos)
         return view
 
-    def delete(self, no: str) -> None:
-        """Delete a reception not in the stock yet; its PO is billed again from its other receptions (a PO whose
-        last unbilled reception is deleted is billed). Lock order (decision 0008): the PO, then the reception."""
+    @staticmethod
+    def _check_invoiced(no: str, payload: Row, current: Row, moved: bool) -> None:
+        """409 in_use (detail: the invoice) when a Posted or Paid invoice names the reception and the change moves it to
+        another PO, or lowers the quantity of a product below what those invoices bill of it: the goods received again
+        elsewhere would be invoiced twice."""
+        new, old = (_received_quantities(p.get("lines") or []) for p in (payload, current))
+        lowered = {code for code, qty in old.items() if new.get(code, Decimal(0)) < qty}
+        if not moved and not lowered:
+            return
+        invoice = repo.invoice_naming(no, INVOICE_LOCKED)
+        if invoice is None:
+            return
+        billed = repo.billed_of_reception(no, INVOICE_LOCKED)
+        if moved or any(new.get(code, Decimal(0)) < billed.get(code, Decimal(0)) for code in lowered):
+            raise AppError("in_use", None, 409, detail=invoice)
+
+    def lock_with_po(self, no: str) -> Row:
+        """The reception, not in the stock yet, locked after its PO (the order of decision 0008); 409 conflict when it
+        was moved to another PO meanwhile (that PO is not locked)."""
         before = self.find(no)
         cpo = text((before or {}).get("NoBonCommande"))
         if cpo:
             repo.po_lock(cpo)
         current = self.not_posted(no, lock=True)
-        if not _same(current.get("NoBonCommande"), cpo):  # moved to another PO meanwhile: that PO is not locked
+        if not _same(current.get("NoBonCommande"), cpo):
             raise AppError("conflict", "NoBonCommande", 409)
+        return current
+
+    def delete(self, no: str) -> None:
+        """Delete a reception not in the stock yet (409 in_use while a Posted or Paid invoice names it: it is in the
+        books); its PO is billed again from its other receptions (a PO whose last unbilled reception is deleted is
+        billed)."""
+        cpo = text(self.lock_with_po(no)["NoBonCommande"])
+        invoice = repo.invoice_naming(no, INVOICE_LOCKED)
+        if invoice is not None:
+            raise AppError("in_use", None, 409, detail=invoice)
+        was = self.fully_billed([cpo] if cpo else [])
         repo.rec_put(no, None, None)
         if self.refresh_billing is not None and cpo:
-            self.refresh_billing([], [cpo])
+            self.refresh_billing([], [cpo], was)
+        self._reopen([cpo])
 
     def not_posted(self, no: str, lock: bool = False) -> Row:
         """The reception, while it is not in the stock yet: once posted it is no longer changed or deleted (409).
@@ -813,14 +954,18 @@ class ReceptionService:
 
     def po_warnings(self, rec: Row) -> Rows:
         """What a reception receives beyond its PO: a product the PO does not order (not_on_po), or more than the PO
-        still waits for after its other receptions (over_po, detail = the open quantity). Warnings: posting is
-        not refused (a supplier may ship more, a PO may be incomplete)."""
+        still waits for after its other receptions (over_po, detail = the open quantity); another currency than the
+        PO's (po_currency). Warnings: posting is not refused (a supplier may ship more, a PO may be incomplete)."""
         if self.pos is None:
             return []
+        out: Rows = []
+        po = self.pos.find(text(rec.get("NoBonCommande"))) or {}
+        if po.get("cDevise") and not _same(po["cDevise"], rec.get("Devise")):  # decision 0047
+            detail = f"{text(rec.get('Devise'))} / {po['cDevise']}"
+            out.append({"iLine": 0, "cProduct": "", "code": "po_currency", "detail": detail})
         open_qty = self.pos.open_quantities(text(rec.get("NoBonCommande")), exclude_reception=rec["NoReception"])
         if not open_qty:  # unknown PO (an older reception), or a PO without product lines: nothing to compare
-            return []
-        out: Rows = []
+            return out
         received: dict[str, float] = {}
         for i, ln in enumerate(rec.get("lines", []), 1):
             code = text(ln.get("CodeArticle")).upper()
@@ -854,6 +999,7 @@ class ReceptionService:
             }
         )
         repo.rec_put(no, det, unb)
+        self._reopen([text(det.get("NoBonCommande"))])
 
     def save(self, no: str, p: Row, filled: bool = False) -> Row:
         """Write a reception; the empty accounts of its lines are filled (decision 0026) unless create / update did
@@ -927,17 +1073,45 @@ class ReceptionService:
 # ---------------------------------------------------------------------- billing
 
 
+@dataclass
+class BillingState:
+    """The receptions of some POs and what the invoices bill of them."""
+
+    records: dict[str, tuple[Row | None, Row | None]]  # RECEPTION -> its detail and unbilled record
+    po_of: dict[str, str]  # RECEPTION -> its PO
+    billed: list[matching.Billed]
+    settled: matching.Settled
+
+    def fully_billed(self) -> set[str]:
+        """The receptions of which the invoices bill all that was received."""
+        taken = matching.by_reception(self.settled.taken)
+        return {
+            no
+            for no, (det, _unb) in self.records.items()
+            if no in taken and matching.fully_invoiced(det, {(no, p): q for p, q in taken[no].items()}, no)
+        }
+
+    def received(self, cpo: str) -> dict[str, Decimal]:
+        """PRODUCT -> quantity received on a PO."""
+        out: dict[str, Decimal] = {}
+        for no, (det, _unb) in self.records.items():
+            if self.po_of[no] == cpo:
+                for p, q in matching.received(det).items():
+                    out[p] = out.get(p, Decimal(0)) + q
+        return out
+
+
 class BillingService:
-    """What an invoice bills. An invoice bills the receptions on its lines (iNoReception); an invoice with a PO and
-    no reception numbers bills every reception of that PO. A reception is billed (it leaves getUnbilledReceiving.p)
-    once the invoices bill all it received: for each of its products, the quantity of the invoice lines naming it
-    reaches the quantity received (decision 0024); an invoice of its PO without reception numbers bills it whole.
-    A PO whose receptions are all billed leaves getUnbilledPO.p. After an invoice is created, saved or deleted,
-    `refresh` sets the flags again of the receptions it billed or bills (and of their POs), from all the invoices.
+    """What an invoice bills: the quantities of its lines (decision 0047), whatever its status. A line naming a
+    reception (iNoReception) bills that reception; a line of an invoice with a PO and no reception number bills the
+    receptions of that PO, on what the named lines leave (matching.settle); the freight and the lines without a product
+    bill no goods. A reception is billed (it leaves getUnbilledReceiving.p) once all it received is; a PO whose
+    receptions are all billed leaves getUnbilledPO.p. After an invoice is created, saved or deleted, or a reception
+    changed, `refresh` sets the flags again, from all the invoices.
 
     Locks (decision 0008): the invoice row, then the POs, then the receptions (each sorted), then the products; the
     billing flags are written column by column (rec_set_billed / rec_set_unbilled...), never the whole document, so
-    a reception put into the stock or a PO edited at the same time keeps its change."""
+    a reception put into the stock or a PO edited at the same time keeps its change (and its version)."""
 
     def __init__(self, company_currency: Callable[[], str] = lambda: "CAD") -> None:
         self.company_currency = company_currency
@@ -967,25 +1141,62 @@ class BillingService:
         if set(repo.po_of_receptions(recs).values()) - {""} - locked:
             raise AppError("conflict", "cNoCommAch", 409)
 
-    def refresh(self, numbers: Iterable[str], pos: Iterable[str] = ()) -> None:
-        """Set again the billing flags of the receptions `numbers` (and of their POs and `pos`) from what all the
-        invoices bill now. Call it after the invoice is written or deleted, with what it billed before and bills
-        now, once lock_for() locked them: what the other invoices bill is read after the locks (two invoices of one
-        reception deleted together: the second sees the first gone)."""
-        numbers = set(numbers) - {"", "0"}
-        po_of = repo.po_of_receptions(numbers)
-        invoiced = repo.invoiced_quantities(numbers)
-        whole = repo.po_wide_invoiced(set(po_of.values()))
-        for no in sorted(numbers):
+    @staticmethod
+    def state(numbers: Iterable[str] = (), pos: Iterable[str] = (), exclude: int | None = None) -> BillingState:
+        """The receptions `numbers`, every reception of their POs and of `pos` (an invoice without reception numbers
+        bills them together), and what the invoices, all but `exclude`, bill of them. A few queries, whatever the
+        number of receptions."""
+        wanted = {text(n) for n in numbers} - {"", "0"}
+        cpos = {text(p) for p in pos} | set(repo.po_of_receptions(wanted).values())
+        records: dict[str, tuple[Row | None, Row | None]] = {}
+        po_of: dict[str, str] = {}
+        for no, cpo, det, unb in repo.receptions_of_pos(cpos):
+            records[no], po_of[no] = (det, unb), cpo
+        for no in sorted(wanted - set(records)):  # without a PO
             det, unb = repo.rec_get(no)
-            if det is None and unb is None:
-                continue  # unknown (an unbilled-only record is gone once billed)
-            billed = po_of.get(no) in whole or matching.fully_invoiced(det, invoiced, no)
-            if billed and unb is not None:
+            if det is not None or unb is not None:
+                records[no], po_of[no] = (det, unb), ""
+        billed = [
+            matching.Billed(
+                matching.product_of(ln["product"]),
+                ln["qty"],
+                matching.billed_price(ln["qty"], ln["unit"], ln["amount"]),
+                ln["reception"],
+                ln["po"],
+            )
+            for ln in repo.billed_lines(records, cpos, exclude)
+        ]
+        settled = matching.settle([(no, po_of[no], det) for no, (det, _u) in records.items()], billed)
+        return BillingState(records, po_of, billed, settled)
+
+    def fully_billed(self, pos: Iterable[str]) -> set[str]:
+        """The receptions of these POs billed in full now: read before a change, for `refresh`."""
+        return self.state((), pos).fully_billed()
+
+    def refresh(self, numbers: Iterable[str], pos: Iterable[str] = (), was: Iterable[str] = ()) -> None:
+        """Set again the billing flags of the receptions of the POs concerned (those of `numbers` and `pos`) from what
+        all the invoices bill now. Call it after the invoice (or the reception) is written or deleted, once lock_for()
+        locked the POs: what the other invoices bill is read after the locks (two invoices of one reception deleted
+        together: the second sees the first gone).
+
+        A reception becomes billed as soon as the invoices bill all of it. It waits for an invoice again only when it is
+        one of `numbers` (what the change is about) or of `was` (fully_billed() before the change): a reception flagged
+        billed without an invoice here (older data) is not reopened by an invoice of the rest of its PO."""
+        numbers = {text(n) for n in numbers} - {"", "0"}
+        state = self.state(numbers, pos)
+        full = state.fully_billed()
+        may_open = numbers | set(was)
+        for no in sorted(state.records):
+            waiting = state.records[no][1] is not None
+            if waiting != (no in full) or not (waiting or no in may_open):
+                continue  # as it should be already, or not ours to reopen
+            repo.rec_lock(no)
+            det, unb = repo.rec_get(no)
+            if no in full and unb is not None:
                 repo.rec_set_billed([no])
-            elif not billed and unb is None and det is not None:
+            elif no not in full and unb is None and det is not None:
                 repo.rec_set_unbilled(no, unbilled_reception_record(no, det, None, self.company_currency()))
-        for cpo in sorted((set(pos) | set(po_of.values())) - {""}):
+        for cpo in sorted((set(pos) | set(state.po_of.values())) - {""}):
             det, unb = repo.po_get(cpo)
             recs = repo.receptions_of_po(cpo)
             still_open = any(u is not None for _n, _d, u in recs)
@@ -995,10 +1206,15 @@ class BillingService:
                 repo.po_set_unbilled(cpo, unbilled_po_record(cpo, det))
 
     @staticmethod
+    def named(invoice: Row) -> set[str]:
+        """The receptions the lines of an invoice name."""
+        return {text(ln.get("iNoReception")) for ln in invoice.get("lines") or []} - {"", "0"}
+
+    @staticmethod
     def covered(invoice: Row) -> set[str]:
-        """The receptions an invoice bills: those of its lines, else (a PO and no reception number) every reception
+        """The receptions an invoice may bill: those of its lines, else (a PO and no reception number) every reception
         of its PO."""
-        recs = {text(ln.get("iNoReception")) for ln in invoice.get("lines") or []} - {"", "0"}
+        recs = BillingService.named(invoice)
         po = text(invoice.get("cNoCommAch"))
         if not recs and po:
             recs = {no for no, _d, _u in repo.receptions_of_po(po)}
@@ -1029,22 +1245,35 @@ def invoice_line_kept(ln: Any) -> bool:
     )
 
 
-def compute_invoice(inv: Row, supplier_name: NameOf) -> Row:
+def _line_key(ln: Row) -> tuple[str, Decimal, Decimal]:
+    return (matching.product_of(ln.get("cCodeProduit")), matching.line_qty(ln), to_decimal(ln.get("dCoutUnitaire")))
+
+
+def compute_invoice(inv: Row, supplier_name: NameOf, saved: Iterable[Row] = ()) -> Row:
     """Clean the lines (empty ones dropped, amount = quantity x unit cost) and compute the totals of an invoice.
-    A total given by the supplier (_keepTotal) is kept as is."""
+    A total given by the supplier (_keepTotal) is kept as is.
+
+    The unit cost is kept with 4 decimals, the amount is of the price typed. `saved`: the lines of the invoice as they
+    are stored; a line sent with the product, quantity and unit cost of one of them keeps its amount, so saving an
+    invoice again never changes an amount whatever the decimals of the supplier's price (decision 0047)."""
+    kept: dict[tuple[str, Decimal, Decimal], list[str]] = {}
+    for ln in saved:
+        kept.setdefault(_line_key(ln), []).append(text(ln.get("dMontant")))
     lines = []
     for ln in inv.get("lines") or []:
         if not invoice_line_kept(ln):
             continue
-        qty = to_decimal(ln.get("dQuantite")) if decimal_text(ln.get("dQuantite"), "") else Decimal(1)
+        qty = matching.line_qty(ln)
         unit = to_decimal(ln.get("dCoutUnitaire"))
         line_amount = qty * unit if unit else to_decimal(ln.get("dMontant"))
+        if unit and (same := kept.get(_line_key(ln))):
+            line_amount = to_decimal(same.pop(0))
         lines.append(
             {
                 "cCodeProduit": text(ln.get("cCodeProduit")) or "LINE",
                 "cDescription": text(ln.get("cDescription")),
                 "dQuantite": quantity(qty),
-                "dCoutUnitaire": money(unit if unit else line_amount / (qty or 1)),
+                "dCoutUnitaire": unit_cost(unit if unit else line_amount / (qty or 1)),
                 "dMontant": money(line_amount),
                 "cGL": text(ln.get("cGL")),
                 "cCC1": text(ln.get("cCC1")),
@@ -1073,7 +1302,8 @@ class InvoiceService:
     exist, of another supplier, of another PO than the invoice's, or already invoiced in full by the other invoices
     is refused. An invoice with a PO is matched (PO x reception x invoice, matching.py): it is saved with its
     warnings, but it is not Posted while a line invoices more than was received and not invoiced yet, or its unit
-    price differs from the PO's by more than the tolerance (company setting) - 409 match_failed. SkyAI's
+    price differs from the PO's by more than the tolerance (company setting) - 409 match_failed - or it is in another
+    currency than its receptions or its PO - 409 currency_mismatch (decision 0047). SkyAI's
     apInvoiceWithPO.p (from_powerware / add) gets no reception check nor match refusal; posting one of its drafts
     from the ERP is matched. On both paths the PO an invoice names must exist and be of its supplier (check_po,
     decision 0027; on a save only when the PO or the supplier changes)."""
@@ -1097,6 +1327,8 @@ class InvoiceService:
         self.taxes: PurchaseTaxes | None = None
         # the price tolerance of the match, in percent (company setting dMatchTolerancePct), set by the module
         self.tolerance: Callable[[], Decimal] = lambda: DEFAULT_TOLERANCE
+        # set by the module: a product of the item master that is not stocked (freight, a service)
+        self.is_charge: Callable[[str], bool] = lambda code: False
         # decision 0025, set by the module (CostAdjustmentService): on_posted(invoice) adjusts the stock cost when an
         # invoice enters Posted (or is created Posted / Paid); cost_info(invoice) gives its view costAdjustments and
         # costWarnings. None in the unit tests: nothing is adjusted.
@@ -1124,7 +1356,9 @@ class InvoiceService:
         out = copy.deepcopy(self.with_count(inv))
         tolerance = self.tolerance()  # the company profile, read once
         self._taxes(out, out.get("lines") or [], keep=True)
-        matches = self.match(out, int_or_none(out.get("id")), tolerance)
+        state = self._state(out, int_or_none(out.get("id")))
+        matches = self.match(out, state, tolerance)
+        out["currencyGap"] = self.currency_gap(out, state)
         for ln, m in zip(out.get("lines") or [], matches or Matches(), strict=False):
             ln["match"] = m
         out["matchSummary"] = matching.summary(matches, tolerance) if matches is not None else None
@@ -1200,19 +1434,34 @@ class InvoiceService:
 
         self.fill_accounts([ln for ln in lines if invoice_line_kept(ln)], "cCodeProduit", "purchase", sources)
 
-    def _from_payload(self, p: Row, inv: Row) -> Row:
+    @staticmethod
+    def _po_of_receptions(inv: Row) -> str:
+        """The PO of an invoice that names receptions and no PO: theirs, when they are all of one PO of the invoice's
+        supplier (decision 0047: it is matched like an invoice with its PO); else ""."""
+        numbers = BillingService.named(inv)
+        po_of = repo.po_of_receptions(numbers)
+        pos = set(po_of.values())
+        if not numbers or set(po_of) != numbers or len(pos) != 1:
+            return ""
+        cpo = pos.pop()
+        po = PurchaseOrderService.view(cpo, repo.po_get(cpo)) if cpo else None
+        return cpo if po is not None and _same(po["cSupplierCode"], inv.get("cNoFourn")) else ""
+
+    def _from_payload(self, p: Row, inv: Row, saved: Iterable[Row] = ()) -> Row:
         for f in INVOICE_TEXT:
             if f in p:
                 inv[f] = text(p[f])
         for f in INVOICE_AMOUNTS:
             inv[f] = p.get(f, inv.get(f))
         inv["lines"] = _copy_lines(p)
+        inv["cDevise"] = currency_code(inv.get("cDevise"), "cDevise") or self.company_currency() or "CAD"
+        if not text(inv.get("cNoCommAch")):
+            inv["cNoCommAch"] = self._po_of_receptions(inv)
         self.fill_lines(inv["lines"], text(inv.get("cNoCommAch")))
         if self.check_lines:
             self.check_lines(inv["lines"])
-        inv["cDevise"] = inv.get("cDevise") or self.company_currency() or "CAD"
         inv["cStatut"] = inv.get("cStatut") or "Draft"
-        return compute_invoice(inv, self.supplier_name)
+        return compute_invoice(inv, self.supplier_name, saved)
 
     @staticmethod
     def check_po(inv: Row) -> None:
@@ -1239,16 +1488,14 @@ class InvoiceService:
         numbers = {text(ln.get("iNoReception")) for ln in lines} - {"", "0"}
         if not numbers:
             return
-        records = {no: repo.rec_get(no) for no in sorted(numbers)}
-        invoiced = repo.invoiced_quantities(numbers, exclude)
-        po_of = {no: text((r[0] or r[1] or {}).get("NoBonCommande")) for no, r in records.items()}
-        whole = repo.po_wide_invoiced(set(po_of.values()), exclude)
+        state = self.billing.state(numbers, exclude=exclude)
+        po_of = state.po_of
         po = text(inv.get("cNoCommAch"))
         for i, ln in enumerate(lines, 1):
             no = text(ln.get("iNoReception"))
             if no in ("", "0"):
                 continue
-            det, unb = records[no]
+            det, unb = state.records.get(no, (None, None))
             where = f"line {i}: {no}"
             if det is None and unb is None:
                 raise AppError("unknown_reception", "lines", detail=where)
@@ -1259,45 +1506,82 @@ class InvoiceService:
                 raise AppError("reception_po", "lines", detail=f"{where} ({po_of[no]})")
             got = matching.received(det)
             product = text(ln.get("cCodeProduit")).upper()
-            done = po_of[no] in whole or (
-                product in got and matching.of_reception(invoiced, no).get(product, Decimal(0)) >= got[product]
-            )
-            if done:
+            if product in got and state.settled.open_for(no, po_of[no], product) <= 0:
                 raise AppError("reception_invoiced", "lines", 409, detail=where)
 
-    def match(self, inv: Row, exclude: int | None, tolerance: Decimal | None = None) -> Matches | None:
-        """The 3-way match of the (computed) lines of an invoice with a PO, against what the other invoices (all but
-        `exclude`) left to invoice; None for an invoice without a PO (matching.match_lines). `tolerance`: the
-        company's (self.tolerance()) when not given."""
-        po = text(inv.get("cNoCommAch"))
-        if not po:
+    def _state(self, inv: Row, exclude: int | None) -> BillingState | None:
+        """The receptions of the invoice's PO and of its lines, and what the other invoices (all but `exclude`) bill of
+        them; None for an invoice without a PO and a reception."""
+        po, numbers = text(inv.get("cNoCommAch")), self.billing.named(inv)
+        return self.billing.state(numbers, [po], exclude) if po or numbers else None
+
+    def match(self, inv: Row, state: BillingState | None, tolerance: Decimal | None = None) -> Matches | None:
+        """The 3-way match of the (computed) lines of an invoice against what the other invoices (`state`, see _state)
+        left to invoice; None for an invoice without a PO and a reception. Without a PO, a line that names a reception
+        is matched with the reception's PO (decision 0047). `tolerance`: the company's (self.tolerance()) when not
+        given. A product that is not stocked (freight, a service), is not on the PO and was not received on it is a
+        charge, not goods, as a line without a product: it is listed as not checked, whoever gave the PO."""
+        if state is None:
             return None
-        lines = inv.get("lines") or []
-        po_det = repo.po_get(po)[0]
-        recs: dict[str, Row | None] = {no: det for no, det, _u in repo.receptions_of_po(po)}
-        for no in sorted({text(ln.get("iNoReception")) for ln in lines} - {"", "0"} - set(recs)):
-            recs[no] = repo.rec_get(no)[0]
-        invoiced = repo.invoiced_quantities(recs, exclude)
-        rec_po = {no: text((det or {}).get("NoBonCommande")) or po for no, det in recs.items()}
-        whole = repo.po_wide_invoiced(set(rec_po.values()), exclude)
-        open_rec: dict[tuple[str, str], Decimal] = {}
-        open_po: dict[str, Decimal] = {}
-        rec_prices: dict[tuple[str, str], Decimal] = {}
-        for no, det in recs.items():
-            left = {} if rec_po[no] in whole else matching.open_quantities(det, invoiced, no)
-            for p, q in left.items():
-                open_rec[(no, p)] = q
-                if _same(rec_po[no], po):
-                    open_po[p] = open_po.get(p, Decimal(0)) + q
-            for p, price in matching.reception_prices(det).items():
-                rec_prices[(no, p)] = price
-        prices = matching.po_prices(po_det)
+        po, lines = text(inv.get("cNoCommAch")), inv.get("lines") or []
         tol = self.tolerance() if tolerance is None else tolerance
-        return matching.match_lines(lines, prices, open_rec, open_po, tol, rec_prices)
+        groups: dict[str, list[int]] = {}  # PO -> its lines ("": a line with neither, not matched)
+        for i, ln in enumerate(lines):
+            groups.setdefault(po or state.po_of.get(text(ln.get("iNoReception")), ""), []).append(i)
+        open_rec: dict[tuple[str, str], Decimal] = {}
+        rec_prices: dict[tuple[str, str], list[Decimal]] = {}
+        for no, (det, _unb) in state.records.items():
+            for p in matching.received(det):
+                open_rec[(no, p)] = state.settled.open_for(no, state.po_of[no], p)
+            for p, received_at in matching.reception_prices(det).items():
+                rec_prices[(no, p)] = received_at
+        out: Matches = [None] * len(lines)
+        for cpo, group in groups.items():
+            if not cpo and not any(text(lines[i].get("iNoReception")) in state.records for i in group):
+                continue
+            po_det = repo.po_get(cpo)[0] if cpo else None
+            tiers = matching.price_tiers(po_det, state.received(cpo))
+            for b in state.billed:  # what the other invoices took of each price
+                if b.price is not None and b.product in tiers and (state.po_of.get(b.reception) or b.po) == cpo:
+                    tiers[b.product].bill(b.qty, b.price, tol, force=True)
+            open_po = {p: q for (c, p), q in state.settled.left_po.items() if c == cpo}
+            prices = matching.po_prices(po_det)
+            for i in group:
+                p = matching.product_of(lines[i].get("cCodeProduit"))
+                if p and p not in prices and p not in open_po and self.is_charge(p):
+                    out[i] = matching.not_checked()
+            group = [i for i in group if out[i] is None]
+            mine = [lines[i] for i in group]
+            found = matching.match_lines(mine, prices, open_rec, open_po, tol, rec_prices, tiers)
+            for i, m in zip(group, found, strict=True):
+                out[i] = m
+        return out
+
+    def currency_gap(self, inv: Row, state: BillingState | None) -> Row | None:
+        """The currency an invoice should be in when it is in another one: {"cDevise", "cExpected"}, else None. Its
+        prices are compared with those of the receptions its lines name; without one, of the receptions of its PO;
+        without a reception, of its PO (when its currency is known). The first rule that gives a currency applies."""
+        if state is None:
+            return None
+        company = text(self.company_currency()).upper() or "CAD"
+        mine = text(inv.get("cDevise")).upper() or company
+        named = self.billing.named(inv)
+        recs = [r for no, r in state.records.items() if no in named or not named]
+        found = sorted({reception_currency(det, unb, company).upper() for det, unb in recs})
+        if not found:
+            po_det = repo.po_get(text(inv.get("cNoCommAch")))[0] or {}
+            found = [cur] if (cur := text(po_det.get("ttPOheader", {}).get("cDevise")).upper()) else []
+        wrong = found != [mine] if named else mine not in found
+        return {"cDevise": mine, "cExpected": ", ".join(found)} if found and wrong else None
 
     def _check_match(self, inv: Row, exclude: int | None) -> None:
-        """An invoice going to Posted (or Paid) is refused while its match has a blocking line (409 match_failed)."""
-        matches = self.match(inv, exclude)
+        """An invoice going to Posted (or Paid) is refused while it is in another currency than its receptions or its
+        PO (409 currency_mismatch, "CAD / USD"), or its match has a blocking line (409 match_failed)."""
+        state = self._state(inv, exclude)
+        gap = self.currency_gap(inv, state)
+        if gap is not None:
+            raise AppError("currency_mismatch", "cDevise", 409, detail=f"{gap['cDevise']} / {gap['cExpected']}")
+        matches = self.match(inv, state)
         if matches and any(m is not None and m["blocking"] for m in matches):
             raise AppError("match_failed", "lines", 409, detail=matching.blocking_detail(matches))
 
@@ -1307,22 +1591,30 @@ class InvoiceService:
         purchase (dTotalTPSCalc / dTotalTVPCalc) and the ones kept in dTotalTPS / dTotalTVP (matching.follow_tax:
         they follow the calculation until the user types another amount); taxDiff, the taxes typed that differ
         from the calculated ones by more than 0.02 (a warning); taxWarnings (a tax without a rate at the date);
-        matchSummary (None without a PO)."""
+        matchSummary (None without a PO and a reception); currencyGap (currency_gap). dMontantCalc of a line: its
+        amount on the invoice, which the unit cost shown with 4 decimals does not always give (the form shows it)."""
         out = copy.deepcopy(payload)
         sent = [ln for ln in out.get("lines") or [] if isinstance(ln, dict)]
         out["lines"] = sent
         kept = [ln for ln in sent if invoice_line_kept(ln)]
         self.fill_lines(kept, text(out.get("cNoCommAch")))  # the lines come back with their accounts (0026)
-        inv = compute_invoice({**copy.deepcopy(out), "lines": copy.deepcopy(kept)}, self.supplier_name)
+        no = int_or_none(out.get("id"))
+        stored = (repo.inv_get(no) if no is not None else None) or {}
+        inv = {**copy.deepcopy(out), "lines": copy.deepcopy(kept)}
+        inv = compute_invoice(inv, self.supplier_name, stored.get("lines") or [])
         out["cNomFourn"] = inv["cNomFourn"]
         tolerance = self.tolerance()  # the company profile, read once
         self._taxes(out, inv["lines"], keep=False)
         sub = to_decimal(inv["dSousTotal"])
         out["dSousTotal"] = money(sub)
         out["dTotalFacture"] = money(sub + sum((to_decimal(out.get(f)) for f in INVOICE_AMOUNTS), Decimal(0)))
-        matches = self.match(inv, int_or_none(out.get("id")), tolerance)
+        state = self._state(inv, no)
+        matches = self.match(inv, state, tolerance)
+        out["currencyGap"] = self.currency_gap(inv, state)
         for ln in sent:
             ln["match"] = None
+        for ln, computed in zip(kept, inv["lines"], strict=True):
+            ln["dMontantCalc"] = computed["dMontant"]
         for ln, m in zip(kept, matches or Matches(), strict=False):
             ln["match"] = m
         out["matchSummary"] = matching.summary(matches, tolerance) if matches is not None else None
@@ -1332,7 +1624,7 @@ class InvoiceService:
         """What is left to invoice of a PO (each of its receptions), or of one reception (GET /api/invoices/billable):
         the PO's supplier and the currency of its receptions, and one line per reception line received and not
         invoiced yet by the other invoices (all but `exclude`, the invoice being edited): matching.billable_lines.
-        A PO an invoice bills whole (no reception numbers) has nothing left."""
+        The lines of an invoice of the PO without a reception number are taken off the receptions of the PO."""
         po, reception = text(po), text(reception)
         if reception:
             det, unb = repo.rec_get(reception)
@@ -1351,26 +1643,21 @@ class InvoiceService:
         view = PurchaseOrderService.view(po, (po_det, po_unb))
         if view is None:
             raise AppError("unknown_ref", "cNoCommAch")
-        invoiced = repo.invoiced_quantities([no for no, _d, _u in recs], exclude)
+        settled = self.billing.state([reception] if reception else [], [po], exclude).settled
         lines: Rows = []
-        if po not in repo.po_wide_invoiced({po}, exclude):
-            prices = matching.po_prices(po_det)
-            for no, det, _u in recs:
-                lines.extend(matching.billable_lines(no, det, invoiced, prices))
-            if self.fill_accounts is not None:
-                # the accounts of the reception line, else the PO line's, else the product's: given to the fill as its
-                # first source (not copied), so an account, cost center or project no longer usable is left out
-                copied = [{f: ln.get(f, "") for f in ACCOUNT_FIELDS} for ln in lines]
-                for ln in lines:
-                    ln.update({f: "" for f in ACCOUNT_FIELDS})
-                source = {id(ln): c for ln, c in zip(lines, copied, strict=True)}
-                self.fill_lines(lines, po, lambda ln: source.get(id(ln)))
-        currency = ""
-        for _no, det, unb in recs:  # the currency of the receptions (unbilled record, else lines)
-            lines_cur = (text(a.get("Devise")) for a in (det or {}).get("Articles", []) if a.get("Devise"))
-            currency = text((unb or {}).get("Devise")) or next(lines_cur, "")
-            if currency:
-                break
+        prices = matching.po_prices(po_det)
+        for no, det, _u in recs:
+            lines.extend(matching.billable_lines(no, det, settled.taken, prices, settled))
+        if self.fill_accounts is not None:
+            # the accounts of the reception line, else the PO line's, else the product's: given to the fill as its
+            # first source (not copied), so an account, cost center or project no longer usable is left out
+            copied = [{f: ln.get(f, "") for f in ACCOUNT_FIELDS} for ln in lines]
+            for ln in lines:
+                ln.update({f: "" for f in ACCOUNT_FIELDS})
+            source = {id(ln): c for ln, c in zip(lines, copied, strict=True)}
+            self.fill_lines(lines, po, lambda ln: source.get(id(ln)))
+        # the currency of the receptions (unbilled record, else lines), else the PO's
+        currency = next((cur for _no, det, unb in recs if (cur := reception_currency(det, unb, ""))), view["cDevise"])
         return {
             "cNoCommAch": po,
             "cNoFourn": view["cSupplierCode"],
@@ -1387,13 +1674,11 @@ class InvoiceService:
             return [], 500  # no supplier and no PO yet: nothing to propose
         exclude = int_or_none(args.get("inv"))
         rows = repo.reception_details(supplier, po)  # filtered in the query
-        invoiced = matching.by_reception(repo.invoiced_quantities([no for no, _d in rows], exclude))
-        whole = repo.po_wide_invoiced({text(det.get("NoBonCommande")) for _n, det in rows}, exclude)
+        settled = self.billing.state([no for no, _d in rows], exclude=exclude).settled
+        waiting = {no for (no, _line), left in settled.left.items() if left > 0}
         out = []
         for no, det in rows:
-            if text(det.get("NoBonCommande")) in whole:
-                continue
-            if any(q > 0 for q in matching.left_of(det, invoiced.get(no, {})).values()):
+            if no in waiting:
                 label = f"{text(det.get('DateReception'))} — {text(det.get('NoBonCommande'))}"
                 out.append({"code": no, "label": label})
         return out, 500
@@ -1411,18 +1696,23 @@ class InvoiceService:
         self.check_receptions(inv, None)
         if inv["cStatut"] in INVOICE_LOCKED:
             self._check_match(inv, None)
+        pos = [text(inv.get("cNoCommAch"))]
+        was = self.billing.fully_billed(pos)
         inv["id"] = self.numbering.next("AP_INVOICE")
+        versioning.bump(inv)
         repo.inv_put(inv)
-        self.billing.refresh(self.billing.covered(inv), [text(inv.get("cNoCommAch"))])
+        self.billing.refresh(self.billing.named(inv), pos, was)
         if inv["cStatut"] in INVOICE_LOCKED:
             self._posted(inv)
         return self.view(inv)
 
-    def update(self, no: int, p: Row) -> Row:
-        """Save an invoice. Draft / Approved: everything may change; a reception taken off its lines is unbilled
+    def update(self, no: int, p: Row, if_match: str | None = None) -> Row:
+        """Save an invoice (409 stale_version when the version sent is not the current one, decision 0047). Draft / Approved: everything may change; a reception taken off its lines is unbilled
         again. Posted: only its payment (cStatut Paid) is saved, the rest of the payload is ignored; Paid: 409.
         Going to Posted: refused while the match has a blocking line (409 match_failed)."""
         inv = self._locked(no)
+        versioning.check(inv, versioning.expected(p, if_match))
+        versioning.bump(inv)
         current = text(inv.get("cStatut")) or "Draft"
         status = self._status(p, current)
         if current in INVOICE_LOCKED:
@@ -1435,8 +1725,7 @@ class InvoiceService:
         if self.exists(text(p["cNoFourn"]), text(p["cNoFacture"]), no):
             raise AppError("duplicate", "cNoFacture", 409)
         old = copy.deepcopy(inv)
-        before = self.billing.covered(inv)
-        self._from_payload({**p, "cStatut": status}, inv)
+        self._from_payload({**p, "cStatut": status}, inv, old.get("lines") or [])
         self.billing.lock_for([old, inv])  # every PO and reception it billed or bills, once, in order
         if not _same(old.get("cNoCommAch"), inv.get("cNoCommAch")) or not _same(
             old.get("cNoFourn"), inv.get("cNoFourn")
@@ -1445,9 +1734,11 @@ class InvoiceService:
         self.check_receptions(inv, no)
         if status in INVOICE_LOCKED:
             self._check_match(inv, no)
-        repo.inv_put(inv)
         pos = {text(old.get("cNoCommAch")), text(inv.get("cNoCommAch"))}
-        self.billing.refresh(before | self.billing.covered(inv), pos)
+        pos |= set(repo.po_of_receptions(self.billing.covered(old)).values())
+        was = self.billing.fully_billed(pos)
+        repo.inv_put(inv)
+        self.billing.refresh(self.billing.named(old) | self.billing.named(inv), pos, was)
         if status in INVOICE_LOCKED:  # from Draft / Approved (a Posted invoice returned above: Paid adjusts nothing)
             self._posted(inv)
         return self.view(inv)
@@ -1459,8 +1750,10 @@ class InvoiceService:
             raise AppError("posted", "cStatut", 409)
         self.billing.lock_for([inv])
         covered = self.billing.covered(inv)
+        pos = {text(inv.get("cNoCommAch")), *repo.po_of_receptions(covered).values()}
+        was = self.billing.fully_billed(pos)
         repo.inv_delete(no)
-        self.billing.refresh(covered, [text(inv.get("cNoCommAch"))])
+        self.billing.refresh(covered, pos, was)
 
     def add(self, inv: Row) -> Row:
         """Number, compute, save and bill an invoice built by a service (e.g. sent by SkyAI): no reception check
@@ -1471,9 +1764,12 @@ class InvoiceService:
         compute_invoice(inv, self.supplier_name)
         self.billing.lock_for([inv])
         self.check_po(inv)  # the PO named must exist and be the supplier's (decision 0027)
+        pos = [text(inv.get("cNoCommAch"))]
+        was = self.billing.fully_billed(pos)
         inv["id"] = self.numbering.next("AP_INVOICE")
+        versioning.bump(inv)
         repo.inv_put(inv)
-        self.billing.refresh(self.billing.covered(inv), [text(inv.get("cNoCommAch"))])
+        self.billing.refresh(self.billing.named(inv), pos, was)
         if text(inv.get("cStatut")) in INVOICE_LOCKED and self.on_posted is not None:
             # SkyAI's posted invoice (its answer does not change): the invoice is kept even when the cost adjustment
             # fails unexpectedly (a savepoint undoes only the adjustment; logged); the screens' path stays strict
@@ -1486,15 +1782,22 @@ class InvoiceService:
                 logger.exception("apInvoice: stock cost of invoice %s not adjusted", inv.get("id"))
         return inv
 
+    def _currency_of_po(self, cpo: str) -> str:
+        """The currency of the receptions of a PO, else the PO's; "" when neither says."""
+        recs = repo.receptions_of_po(cpo) if cpo else []
+        first = next((cur for _n, det, unb in recs if (cur := reception_currency(det, unb, ""))), "")
+        return first or (text(((repo.po_get(cpo)[0] or {}).get("ttPOheader") or {}).get("cDevise")) if cpo else "")
+
     def from_powerware(self, header: Row, lines: Iterable[Row]) -> Row:
-        """An ERP invoice from a PowerWARE dsInput (ttInputHD / ttInputDT), as SkyAI sends it."""
+        """An ERP invoice from a PowerWARE dsInput (ttInputHD / ttInputDT), as SkyAI sends it. The dsInput has no
+        currency: it is that of the receptions its lines name, else of its PO, else the company's (decision 0047)."""
         inv: Row = {
             "cNoFourn": header.get("cNoFourn", ""),
             "cNoFacture": header.get("cNoFacture", ""),
             "dDateFacture": header.get("dDateFacture", "") or today(),
             # "0" is SkyAI's "no PO", as for iNoReception (decision 0027)
             "cNoCommAch": "" if header.get("cNoCommAch", "") in ("", "0") else header.get("cNoCommAch", ""),
-            "cDevise": "CAD",
+            "cDevise": "",
             "cStatut": "Draft" if boolean(header.get("lIncomplete")) else "Posted",
             "cSource": "SkyAI",
             "dTransport": header.get("dTransport", "0"),
@@ -1511,7 +1814,7 @@ class InvoiceService:
                 rec = self.receptions.detail(rec_no)
                 art = next((a for a in (rec or {}).get("Articles", []) if a.get("CodeArticle") == code), None)
                 desc = (art or {}).get("Description", "")
-                inv["cDevise"] = (art or {}).get("Devise") or inv["cDevise"]
+                inv["cDevise"] = inv["cDevise"] or reception_currency(rec, None, "")
             inv["lines"].append(
                 {
                     "cCodeProduit": code,
@@ -1525,6 +1828,7 @@ class InvoiceService:
                     "iNoReception": rec_no,
                 }
             )
+        inv["cDevise"] = inv["cDevise"] or self._currency_of_po(inv["cNoCommAch"]) or self.company_currency() or "CAD"
         if header.get("dTotalFacture"):
             inv["dTotalFacture"] = money(header["dTotalFacture"])
             inv["_keepTotal"] = True

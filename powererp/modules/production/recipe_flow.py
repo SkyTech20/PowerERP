@@ -114,10 +114,7 @@ class RecipeFlow:
         return row
 
     def _locked(self, product: str, revision: str) -> Row:
-        """The version read with its row locked until the end of the request (a memory repository: a plain read)."""
-        get = getattr(self.recipes.repo, "get_for_update", None)
-        row = get(product, revision) if get is not None else None
-        return row if row is not None else self.recipes.get(product, revision)  # NotFound when unknown
+        return self.recipes.locked(product, revision)
 
     def _need_approver(self) -> None:
         if not self.can_approve():
@@ -128,7 +125,7 @@ class RecipeFlow:
         if not row.get("operations"):
             raise AppError("no_operations", "operations")
         row["cSubmittedBy"] = self.username()
-        self.recipes.repo.update(row)
+        self.recipes.save(row)
         return row
 
     def reject(self, product: str, revision: str, comment: str) -> Row:
@@ -136,7 +133,7 @@ class RecipeFlow:
         if not text(comment):
             raise AppError("required", "cComment")  # say what to fix
         row = self._move(product, revision, ("in_review",), "draft", "reject", comment)
-        self.recipes.repo.update(row)
+        self.recipes.save(row)
         return row
 
     def approve(self, product: str, revision: str, comment: str = "") -> Row:
@@ -156,26 +153,26 @@ class RecipeFlow:
         for other in self.versions(row["cProduct"]):
             if other["cRevision"] != row["cRevision"] and other.get("lDefault"):
                 other["lDefault"] = False
-                self.recipes.repo.update(other)
-        self.recipes.repo.update(row)
+                self.recipes.save(other)
+        self.recipes.save(row)
         return row
 
     def obsolete(self, product: str, revision: str, comment: str = "") -> Row:
         self._need_approver()
         row = self._move(product, revision, ("approved",), "obsolete", "obsolete", comment)
         row["lDefault"] = False
-        self.recipes.repo.update(row)
+        self.recipes.save(row)
         return row
 
     def make_default(self, product: str, revision: str) -> Row:
         self._need_approver()
-        row = self.recipes.get(product, revision)
+        row = self._locked(product, revision)
         if row["cStatus"] != "approved":
             raise AppError("invalid_status", "cStatus", status=409)
         for other in self.versions(row["cProduct"]):
             if other.get("lDefault") != (other["cRevision"] == row["cRevision"]):
                 other["lDefault"] = other["cRevision"] == row["cRevision"]
-                self.recipes.repo.update(other)
+                self.recipes.save(other)
         return self.recipes.get(product, revision)
 
     # ---------------------------------------------------------- versions

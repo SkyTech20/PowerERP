@@ -98,6 +98,17 @@ def test_lots_reached_through_two_orders_and_the_recall():
     assert (deep["cProduct"], deep["cLot"]) == ("C", "C1")
 
 
+def test_the_expiry_is_the_one_of_the_stock_else_the_last_date():
+    first = {**mv(1, "A", "A1", "IN", "REC", "10", "R1"), "dExpiry": "2027-03-01"}
+    second = {**mv(2, "A", "A1", "IN", "REC", "10", "R2"), "dExpiry": "2027-02-01"}
+    in_stock = {
+        ("A", "W", "L", "A1", ""): {"qty": 5.0, "dExpiry": "2027-01-15"},
+        ("A", "W", "M", "A1", ""): {"qty": 0.0, "dExpiry": "2026-01-01"},
+    }
+    assert service([first, second], [], in_stock).trace("A", "A1")["origin"]["dExpiry"] == "2027-01-15"
+    assert service([first, second], []).trace("A", "A1")["origin"]["dExpiry"] == "2027-02-01"
+
+
 def test_a_loop_between_lots_ends():
     loop = ORDERS + [order(3, "A", [("C", "C1", "1")], [("A1", "1")])]
     t = service(MOVES, loop).trace("C", "C1")

@@ -106,7 +106,7 @@ export function onLeave(fn) { leaving.add(fn); return fn; }
 const floating = new Set();
 export function onDialog(fn) { floating.add(fn); return fn; }
 export const dialogOpens = () => floating.forEach((fn) => fn());
-// A screen with values that are not saved says how to leave it (guardLeave in screens/crm-dialog.js): { move(): the
+// A screen with values that are not saved says how to leave it (guardLeave in leave.js): { move(): the
 // address has changed; true: the screen stays, it asks by itself, ask(): Promise<true: leave>, allow(): it asks no more }.
 // null for every other screen. What leaves the screen without a move of the address (another company or branch,
 // signing out) calls mayLeave() before anything is changed.
@@ -142,3 +142,5 @@ export function setFormTab(v) { formTab = v; }
 // the Manufacturing tab of a product): { key, route, tab }; read once, by that form only
 export let returnTo = null;
 export function setReturnTo(v) { returnTo = v; }
+// The user stays on a changed form instead: what was prepared for the screen that was to open is forgotten
+export function dropHints() { prefill = null; formTab = null; returnTo = null; }

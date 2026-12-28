@@ -1,6 +1,6 @@
 # 0004 - Money is rounded with Decimal, half away from zero; how typed numbers are read
 
-- **Status:** Accepted
+- **Status:** Accepted. Partly superseded by 0048 (the average cost is stored with 10 decimals, shown with 4)
 - **Date:** 2026-11-29
 - **Decided by:** user (fix all review findings), orchestrator
 

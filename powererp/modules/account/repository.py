@@ -82,6 +82,10 @@ def company_tables() -> list[tuple[Table, Table | None]]:
     return sorted(out, key=lambda tp: order[tp[0].name])
 
 
+# the answers of the onboarding that Administration > Companies saves too
+COMPANY_FORM = frozenset({"name", "province", "timezone", "currency"})
+
+
 @contextmanager
 def _work() -> Iterator[Session]:
     """The session of the work being done: the request's, or the job's unit of work (one per export / account)."""
@@ -118,6 +122,8 @@ class AccountRepository:
 
     def save_company(self, company_id: int, values: Row) -> None:
         if values:
+            if not values.keys().isdisjoint(COMPANY_FORM):  # an open form of the company is then stale (0051)
+                values = {**values, "version": Company.version + 1}
             self._s().execute(update(Company).where(Company.id == company_id).values(**values))
 
     def set_demo(self, account_id: int) -> None:
@@ -126,7 +132,13 @@ class AccountRepository:
     # ---------------------------------------------------------------- accounts
     def account(self, account_id: int, lock: bool = False) -> Account | None:
         q = select(Account).where(Account.id == account_id)
-        return self._s().scalar(q.with_for_update() if lock else q)
+        # locked: the row as it is now, not the copy this transaction read before the lock
+        return self._s().scalar(q.with_for_update().execution_options(populate_existing=True) if lock else q)
+
+    def has_operator(self, account_id: int) -> bool:
+        """The platform's own account: one of its users is a platform operator."""
+        q = select(User.id).where(User.account_id == account_id, User.platform_role == "operator").limit(1)
+        return self._s().scalar(q) is not None
 
     def company_ids(self, account_id: int) -> list[int]:
         return [int(x) for x in self._s().scalars(select(Company.id).where(Company.account_id == account_id))]
@@ -252,8 +264,17 @@ class AccountRepository:
     @staticmethod
     def close(account: Account, purge_on: date) -> None:
         """The account asked to be closed: closing, purged by the job on purge_on."""
+        account.closing_from = account.status
         account.status = "closing"
         account.purge_after = purge_on
+
+    @staticmethod
+    def cancel_closing(account: Account) -> None:
+        """The account goes on with the status it had: a suspended one stays suspended ("": an account closing since
+        before the column, which was not kept: active)."""
+        account.status = account.closing_from or "active"
+        account.closing_from = ""
+        account.purge_after = None
 
     @staticmethod
     def closing_due(today: date) -> list[int]:
@@ -268,8 +289,8 @@ class AccountRepository:
             ]
 
     @staticmethod
-    def inactivity() -> list[Row]:
-        """The accounts the inactivity purge watches: active or suspended, not the platform's (an operator's), without
+    def inactivity(account_id: int | None = None) -> list[Row]:
+        """The accounts (one: account_id) the inactivity purge watches: active or suspended, not the platform's (an operator's), without
         a paid live tier; with their last member login (or creation) and admins. Its own transaction."""
         with _work() as s:
             operators = select(User.account_id).where(User.platform_role == "operator")
@@ -289,6 +310,7 @@ class AccountRepository:
                     Account.status.in_(("active", "suspended")),
                     Account.id.not_in(operators),
                     Account.id.not_in(paid),
+                    *([Account.id == account_id] if account_id is not None else []),
                 )
                 .order_by(Account.id)
             )
@@ -317,7 +339,8 @@ class AccountRepository:
     def purge(account_id: int, now: datetime) -> dict[str, int]:
         """Delete the account's business data (every table holding its companies' rows or its account_id, but
         KEPT_TABLES), its tokens, sign-up requests and privacy setting; anonymize its users; set it closed. One
-        transaction; returns {table: rows deleted} (files of the exports: the caller). Must run as the owner."""
+        transaction; returns {table: rows deleted} (files of the exports: the caller). Must run as the owner. Whether
+        it is due: ClosureService._purge, on the same locked row."""
         counts: dict[str, int] = {}
         with _work() as s:
             a = s.scalar(select(Account).where(Account.id == account_id).with_for_update())

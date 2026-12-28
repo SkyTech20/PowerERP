@@ -2,7 +2,9 @@ Subject: Fermeture du compte $account
 
 Bonjour,
 
-La fermeture du compte $account a été demandée par $by. Ses données seront supprimées définitivement le $date.
+La fermeture du compte $account a été demandée par $by. Jusqu'au $date, le compte est en lecture seule. Le $date, ses données seront supprimées définitivement.
+
+Pour garder le compte, son propriétaire se connecte avant cette date et choisit « Garder le compte » dans Mon forfait. Vous pouvez aussi y exporter vos données.
 
 Si vous n'avez pas demandé cette fermeture, communiquez avec nous immédiatement en répondant à ce courriel.
 

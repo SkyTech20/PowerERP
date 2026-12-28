@@ -537,7 +537,7 @@ class SubscriptionService:
         )
         sub = cast(Row, self.repo.subscription(sub_id))
         self._event({**sub, "status": ""}, "activated", "active", {"priceId": price["id"]})
-        if account["purge_after"] is not None:
+        if account["purge_after"] is not None and account["status"] != "closing":  # closing: its date stands (0051)
             self.repo.set_account(account_id, {"purge_after": None})  # writing again: no purge scheduled
         entitlements.forget()
         return self.view(sub)

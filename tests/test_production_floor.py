@@ -133,7 +133,10 @@ def test_issue_report_complete_close(client, order):
     o = client.post(f"{URL}/{order}/close", json={"cComment": "ok"}).get_json()
     assert o["cStatus"] == "closed" and o["dClosed"] and o["cClosedBy"]
     est = float(o["dEstUnitCost"]) * 200
-    assert float(o["dVariance"]) == pytest.approx(float(o["dActCost"]) - est, abs=0.02)
+    # 0049: actual - estimated is dEstVariance; dVariance is the cost no output carries (here the materials issued for
+    # the 200 not made)
+    assert float(o["dEstVariance"]) == pytest.approx(float(o["dActCost"]) - est, abs=0.02)
+    assert Decimal(o["dVariance"]) == Decimal(o["dActCost"]) - Decimal(o["dReportedCost"]) > 0
     assert float(o["dActUnitCost"]) == pytest.approx(float(o["dActCost"]) / 200, abs=1e-3)
     assert [h["cAction"] for h in o["history"]] == [
         "created",

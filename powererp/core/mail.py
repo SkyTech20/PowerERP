@@ -8,7 +8,9 @@ Two senders:
   mail of a company without its own server it sends "<Company> via <from name>" with Reply-To the company's address,
   and those mails are capped at `mail_daily_cap` (CAP_KEY, default 2,000) a UTC day per company: above it 429
   `mail_cap_reached` (detail: the cap). Account mails are never capped;
-- a **company's own server** (`company_mail_settings`, use_own): its business mails go through it, with no cap.
+- a **company's own server** (`company_mail_settings`, use_own): its business mails go through it, with no cap. Its host
+  is typed by a client: public addresses and mail ports only, connected to at the address checked (core/netguard.py,
+  docs/decisions/0051), and what the server answered goes to the log only, never to the company.
 
 Secrets (the SES secret, the SMTP passwords) are encrypted with Fernet and the key ERP_SECRETS_KEY (never in the
 database) through core/secretbox.py, the one Fernet helper of the ERP. They are never returned (the views say hasSecret / hasPassword) and
@@ -23,7 +25,7 @@ a demo without SMTP: ignored otherwise, with a warning at start-up).
 A mail asked by a request is sent **after the commit** of the request (init_app: an after_request hook registered
 before the commit hook of powererp.database); a failure is logged and kept in `mail_log` (status failed), the user
 can ask again. Outside a request it is sent at once. send_now() sends at once and raises 400 `mail_failed` (detail:
-the server's answer, never a password): the "send a test" buttons.
+the server's answer, never a password; nothing for a company's own server): the "send a test" buttons.
 
 `mail_log` keeps one row per mail (kind, sender, number of recipients, status, error code): never an address nor a
 body (Law 25); rows older than LOG_DAYS are purged at start-up.
@@ -57,7 +59,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .. import config, database
-from . import clock, secretbox
+from . import clock, netguard, secretbox
 from .errors import AppError
 
 logger = logging.getLogger(__name__)
@@ -70,6 +72,8 @@ DEFAULT_FROM_NAME = "PowerERP"
 LANGS = ("fr", "en")
 LOG_DAYS = 90
 TIMEOUT = 15  # seconds, SMTP and SES
+COMPANY_TIMEOUT = 8  # seconds, a company's own server: each step (connection, answer read)
+COMPANY_DEADLINE = 20  # seconds, the whole exchange with it, however slowly it answers
 # the account mails: always the platform sender, never counted against the cap
 ACCOUNT_KINDS = frozenset(
     {
@@ -83,6 +87,7 @@ ACCOUNT_KINDS = frozenset(
         "purge_notice",
         "trial_notice",  # the Business trial: help on day 7, reminders on days 23 and 28 (0040 section 5)
         "account_closing",
+        "account_closing_cancelled",
         "platform_test",
     }
 )
@@ -185,20 +190,30 @@ class SmtpTransport:
     security: str  # starttls, ssl
     username: str = ""
     password: str = field(default="", repr=False)
+    guarded: bool = False  # a company's own server: public addresses and mail ports only (core/netguard.py)
+
+    def _open(self, context: ssl.SSLContext) -> smtplib.SMTP:
+        if self.guarded and not netguard.private_allowed():
+            addresses = netguard.checked_addresses(self.host, self.port)
+            limits: dict[str, Any] = {"timeout": COMPANY_TIMEOUT, "deadline": COMPANY_DEADLINE}
+            if self.security == "ssl":
+                return netguard.PinnedSMTPSSL(self.host, self.port, addresses=addresses, context=context, **limits)
+            return netguard.PinnedSMTP(self.host, self.port, addresses=addresses, **limits)
+        if self.security == "ssl":
+            return smtplib.SMTP_SSL(self.host, self.port, timeout=TIMEOUT, context=context)
+        return smtplib.SMTP(self.host, self.port, timeout=TIMEOUT)
 
     def send(self, msg: EmailMessage) -> None:
         context = ssl.create_default_context()
         try:
-            if self.security == "ssl":
-                server: smtplib.SMTP = smtplib.SMTP_SSL(self.host, self.port, timeout=TIMEOUT, context=context)
-            else:
-                server = smtplib.SMTP(self.host, self.port, timeout=TIMEOUT)
-            with server:
+            with self._open(context) as server:
                 if self.security == "starttls":
                     server.starttls(context=context)
                 if self.username:
                     server.login(self.username, self.password)
                 server.send_message(msg)
+        except netguard.ServerRefused as e:
+            raise MailFailed("server_refused", e.reason) from None
         except smtplib.SMTPResponseException as e:
             raise MailFailed("smtp_error", f"{e.smtp_code} {_text(e.smtp_error)}") from None
         except (smtplib.SMTPException, OSError) as e:
@@ -382,7 +397,9 @@ class CompanyMail:
 
     def transport(self) -> SmtpTransport:
         port = int(self.port or (465 if self.security == "ssl" else 587))
-        return SmtpTransport(self.host, port, self.security, self.username, decrypt_secret(self.password_enc))
+        return SmtpTransport(
+            self.host, port, self.security, self.username, decrypt_secret(self.password_enc), guarded=True
+        )
 
 
 # ---------------------------------------------------------------- the log (mail_log)
@@ -630,10 +647,15 @@ class MailService:
             return False
 
     def send_now(self, out: Outgoing) -> None:
-        """Sends now: 400 mail_failed (detail: the server's answer) when it fails (the "send a test" buttons)."""
+        """Sends now: 400 mail_failed when it fails (the "send a test" buttons), with the server's answer in detail for
+        the platform sender. A company's own server gives no detail: its answer could be that of a machine the company
+        should not read; the log has it."""
         try:
             self._deliver(out)
         except MailFailed as e:
+            if out.sender == "company":
+                logger.warning("PowerERP mail %s of company %s: %s %s", out.kind, out.company_id, e.code, e.detail)
+                raise AppError("mail_failed") from None
             raise AppError("mail_failed", detail=e.detail or e.code) from None
 
     def _deliver(self, out: Outgoing) -> None:

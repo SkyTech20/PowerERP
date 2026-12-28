@@ -92,7 +92,7 @@ Link to the safety data sheet (SDS / WHMIS). For information only.
 
 ### Stock unit {#inv.items.cStockUOM}
 
-The unit the stock is counted in (UN, KG, L...). Required. Every balance, cost and movement is in this unit.
+The unit the stock is counted in (UN, KG, L...). Required. Every balance, cost and movement is in this unit. It cannot change once the product has had a stock movement: the past quantities and costs would mean something else. Create another product instead, or add a conversion.
 
 ### Purchase unit {#inv.items.cPurchaseUOM}
 
@@ -152,15 +152,15 @@ Free text, for example the size of the packaging.
 
 ### Costing method {#inv.items.cCostMethod}
 
-*Moving average*: the stock is valued at the average cost of the receipts. *Standard*: the standard cost is used when there is one, otherwise the average cost.
+*Moving average*: the stock is valued at the average cost of the receipts. *Standard*: the standard cost is used when there is one, otherwise the average cost. Changing the method with stock on hand changes the value of that stock; the difference is listed in [Stock value variances](#ap.ppv.kind).
 
 ### Standard cost {#inv.items.dStdCost}
 
-Cost set by the company. Used by the *Standard* method and by the cost roll-up of the recipes.
+Cost set by the company. Used by the *Standard* method and by the cost roll-up of the recipes. Never negative. With *Standard*, goods received at another price enter the stock at the standard cost, and the difference is listed in [Stock value variances](#ap.ppv.kind); so is a change of the standard cost with stock on hand.
 
 ### Average cost {#inv.items.dAvgCost}
 
-Calculated by the system from the stock receipts. Read-only.
+Calculated by the system from the stock receipts. Read-only. Shown with 4 decimals, kept with 10, so that the value of cheap goods in large quantities is right to the cent.
 
 ### Last cost {#inv.items.dLastCost}
 
@@ -262,11 +262,11 @@ Usual shelf life in days. A reception put in stock gives a product with expiry c
 
 ### Lot numbers {#inv.items.lLotControl}
 
-Every receipt and issue needs a lot number. The balance is kept by lot. On a credit note, the goods come back into the same lot. A location holds one lot of the product at a time.
+Every receipt and issue needs a lot number. The balance is kept by lot. On a credit note, the goods come back into the same lot. A location holds one lot of the product at a time. It cannot be checked while stock without a lot number is on hand: bring that stock to zero first, then enter it again with its lot.
 
 ### Serial numbers {#inv.items.lSerialControl}
 
-Every unit needs a serial number. The product moves one unit at a time (for example the laptop LAP-14I7).
+Every unit needs a serial number. The product moves one unit at a time (for example the laptop LAP-14I7). It cannot be checked while stock without a serial number is on hand.
 
 ### Expiry date {#inv.items.lExpiryControl}
 

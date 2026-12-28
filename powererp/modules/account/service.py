@@ -6,10 +6,14 @@ too_many_attempts); the job "account.exports" builds it under the company (one .
 rows, cells through core.spreadsheet, plus data.json of the same and account.json), zipped in ERP_EXPORT_DIR
 (instance/exports by default), kept 7 days (then the file goes; the download answers 410 expired).
 
-Closing: POST /api/account/close {confirm: "<account name>"}: the account becomes "closing" (writes refused but the
-account area's) with purge_after = today, the administrators are mailed; the job "account.purge" purges it.
+Closing (docs/decisions/0051): POST /api/account/close {confirm: "<account name>", password}: the owner of the account
+only, with its password: the account becomes "closing" (writes refused but the account area's) with purge_after =
+CLOSING_DAYS from today, the administrators are mailed; the job "account.purge" purges it that day. Until then the owner
+(POST /api/v1/account/close/cancel) or the platform operator (POST /api/platform/accounts/<id>/cancel-closing) cancels:
+the account gets back the status it had (accounts.closing_from) and the administrators are mailed.
 
-Purge (job "account.purge", daily): (a) the accounts closing whose purge_after has come; (b) the accounts without any
+Purge (job "account.purge", daily), each account checked again on its locked row: (a) the accounts closing whose
+purge_after has come; (b) the accounts without any
 member login for inactive_purge_days (platform setting, 365), the owner mailed inactive_purge_notice_days before
 ([30, 7]); any login stops the clock. Never purged for inactivity without the last notice (7 days) mailed at least
 that many days before: when it was not (the setting lowered, the job stopped, no mail could go) it is sent first and
@@ -39,7 +43,7 @@ from typing import Any
 from openpyxl import Workbook
 
 from powererp import config
-from powererp.core import clock, platform_settings, spreadsheet
+from powererp.core import clock, entitlements, platform_settings, spreadsheet
 from powererp.core.errors import AppError, NotFound
 from powererp.core.mail import MailService
 
@@ -50,6 +54,7 @@ logger = logging.getLogger(__name__)
 Row = dict[str, Any]
 ROOT = Path(__file__).resolve().parents[3]
 EXPORT_DAYS = 7
+CLOSING_DAYS = 30  # between the request to close an account and its purge (docs/decisions/0051)
 SHEET_ROWS = 1_000_000  # an .xlsx sheet holds 1,048,576 lines
 
 
@@ -213,35 +218,100 @@ class ClosureService:
         links: Callable[[], str] | None = None,
         audit: Callable[..., None] | None = None,
         work: Work = nullcontext,
+        owner: Callable[[int], int | None] | None = None,
+        check_password: Callable[[Row, str], None] | None = None,
     ) -> None:
-        """work(): one transaction of the purge job (database.unit_of_work: one per account)."""
+        """work(): one transaction of the purge job (database.unit_of_work: one per account). owner(account_id): the
+        user id of the account's owner. check_password(user, password): raises when it is not the user's (counted and
+        throttled like a sign-in). Without them nobody closes."""
         self.repo = repo
         self.mailer = mailer
         self.links = links
         self.audit = audit or (lambda *a, **k: None)
         self.work = work
+        self.owner = owner or (lambda account_id: None)
+        self.check_password = check_password
 
     @staticmethod
     def now() -> datetime:
         return clock.utcnow().replace(microsecond=0)
 
-    def close(self, account_id: int, payload: Row, by: str) -> Row:
-        """POST /api/account/close {confirm: "<account name>"} -> {status: closing, purgeOn}. 422 invalid_value/confirm
-        (not the account's name, case and spaces aside); 409 invalid_status (closing or closed already; detail: the
-        status). The administrators are mailed (a mail that cannot go never stops the closing: Law 25)."""
+    def _owner_only(self, account_id: int, user: Row | None) -> Row:
+        if user is None or int(user["id"]) != self.owner(account_id):
+            raise AppError("forbidden", "owner", status=403)
+        return user
+
+    def close(self, account_id: int, payload: Row, user: Row | None) -> Row:
+        """POST /api/account/close {confirm: "<account name>", password} -> {status: closing, purgeOn}. SaaS only (404
+        on a single-client server). 403 forbidden/owner (`user` is not the account's owner); 422 invalid_value/confirm
+        (not the account's name, case and spaces aside), required/password, bad_password/password (then 423 locked,
+        429 too_many_attempts, as at the sign-in); 409 invalid_status (closing or closed already; detail: the status),
+        platform_account (a platform operator is in it: its purge would remove who runs the service). The administrators are mailed (a mail that cannot go never stops the closing: Law 25).
+        """
+        if not config.is_saas():
+            raise NotFound()
+        owner = self._owner_only(account_id, user)
+        seen = self.repo.account(account_id)
+        if seen is None:
+            raise NotFound()
+        confirm = payload.get("confirm")
+        if (
+            not isinstance(confirm, str)
+            or " ".join(confirm.split()).casefold() != " ".join(seen.name.split()).casefold()
+        ):
+            raise AppError("invalid_value", "confirm")
+        password = payload.get("password")
+        if not isinstance(password, str) or not password:
+            raise AppError("required", "password")
+        if self.check_password is None:
+            raise AppError("forbidden", "owner", status=403)
+        self.check_password(owner, password)
+        a = self.repo.account(account_id, lock=True)
+        assert a is not None  # an account row is never deleted
+        self._owner_only(account_id, user)  # on the locked account: an owner transfer at the same time ran first
+        if a.status in ("closing", "closed"):
+            raise AppError("invalid_status", status=409, detail=a.status)
+        if self.repo.has_operator(account_id):
+            raise AppError("platform_account", status=409)
+        by = str(owner["username"])
+        purge_on = clock.today() + timedelta(days=CLOSING_DAYS)
+        self.repo.close(a, purge_on)
+        self.audit("account_close_requested", by, account_id=account_id, purgeOn=purge_on.isoformat())
+        self._mail(account_id, "account_closing", "account_closing", {"account": a.name, "by": by, "date": purge_on})
+        entitlements.forget()
+        return {"status": "closing", "purgeOn": purge_on.isoformat()}
+
+    def cancel(self, account_id: int, user: Row | None) -> Row:
+        """POST /api/v1/account/close/cancel: the owner keeps the account -> {status} (the one it had before). 404 on a
+        single-client server; 403 forbidden/owner; 409 invalid_status (not closing; detail: the status)."""
+        if not config.is_saas():
+            raise NotFound()
+        self._owner_only(account_id, user)
+        return self._cancel(account_id, str((user or {})["username"]), lambda: self._owner_only(account_id, user))
+
+    def cancel_by_operator(self, account_id: int, by: str) -> Row:
+        """POST /api/platform/accounts/<id>/cancel-closing. 404 not_found; 409 invalid_status (detail: the status)."""
+        return self._cancel(account_id, by, shown="PowerERP")
+
+    def _cancel(self, account_id: int, by: str, check: Callable[[], Any] | None = None, shown: str = "") -> Row:
         a = self.repo.account(account_id, lock=True)
         if a is None:
             raise NotFound()
-        confirm = payload.get("confirm")
-        if not isinstance(confirm, str) or " ".join(confirm.split()).casefold() != " ".join(a.name.split()).casefold():
-            raise AppError("invalid_value", "confirm")
-        if a.status in ("closing", "closed"):
+        if check is not None:
+            check()
+        if a.status != "closing":
             raise AppError("invalid_status", status=409, detail=a.status)
-        today = self.now().date()
-        self.repo.close(a, today)
-        self.audit("account_close_requested", by, account_id=account_id)
-        self._mail(account_id, "account_closing", "account_closing", {"account": a.name, "by": by, "date": today})
-        return {"status": "closing", "purgeOn": today.isoformat()}
+        was = a.purge_after
+        self.repo.cancel_closing(a)
+        self.audit("account_close_cancelled", by, account_id=account_id, purgeOn=_iso(was))
+        self._mail(
+            account_id,
+            "account_closing_cancelled",
+            "account_closing_cancelled",
+            {"account": a.name, "by": shown or by, "date": clock.today()},
+        )
+        entitlements.forget()
+        return {"status": a.status}
 
     def _mail(self, account_id: int, kind: str, template: str, values: Row) -> int:
         if self.mailer is None:
@@ -268,13 +338,13 @@ class ClosureService:
         now = self.now()
         today = now.date()
         with self.work():
-            due = self.repo.closing_due(today)
+            due = self.repo.closing_due(clock.today())
             days = platform_settings.inactive_purge_days()
             notices = platform_settings.inactive_purge_notice_days()
             watched = self.repo.inactivity()
         for account_id in due:
-            self._purge(account_id, now, "closing")
-            out["purged"].append(account_id)
+            if self._purge(account_id, now, "closing"):
+                out["purged"].append(account_id)
         last_notice = min(notices)
         for a in watched:
             last: datetime = a["last"]
@@ -291,8 +361,8 @@ class ClosureService:
                         continue
                 if today < announced:
                     continue
-                self._purge(a["id"], now, "inactive")
-                out["purged"].append(a["id"])
+                if self._purge(a["id"], now, "inactive", last):
+                    out["purged"].append(a["id"])
                 continue
             if not any(left <= d for d in notices):
                 continue
@@ -329,8 +399,20 @@ class ClosureService:
         self.audit("purge_notice", "system", account_id=a["id"], days=notice, deadline=deadline.isoformat())
         return True
 
-    def _purge(self, account_id: int, now: datetime, reason: str) -> None:
+    def _purge(self, account_id: int, now: datetime, reason: str, inactive_since: datetime | None = None) -> bool:
+        """Purge one account, in its own transaction; False when the locked row says it is not due any more (the
+        closing cancelled, its date moved, a member back since the list was read)."""
         with self.work():
+            a = self.repo.account(account_id, lock=True)
+            if a is None:
+                return False
+            if reason == "closing":
+                still_due = a.status == "closing" and a.purge_after is not None and a.purge_after <= clock.today()
+            else:
+                still_due = any(w["last"] == inactive_since for w in self.repo.inactivity(account_id))
+            if not still_due:
+                logger.warning("PowerERP: account %s not purged (%s): no longer due", account_id, reason)
+                return False
             files = [r["file_path"] for r in self.repo.exports(account_id) if r["file_path"]]
             counts = self.repo.purge(account_id, now)
             self.audit("account_purged", "system", account=account_id, reason=reason, rows=sum(counts.values()))
@@ -338,6 +420,7 @@ class ClosureService:
             if f:
                 Path(f).unlink(missing_ok=True)
         logger.warning("PowerERP: account %s purged (%s): %s rows", account_id, reason, sum(counts.values()))
+        return True
 
 
-__all__ = ["EXPORT_DAYS", "ClosureService", "ExportService", "build_zip", "export_dir", "plain"]
+__all__ = ["CLOSING_DAYS", "EXPORT_DAYS", "ClosureService", "ExportService", "build_zip", "export_dir", "plain"]

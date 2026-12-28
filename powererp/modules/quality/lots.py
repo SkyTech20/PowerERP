@@ -150,6 +150,21 @@ class LotStatusService:
         return out
 
     # ---------------------------------------------------------- change
+    def lock(self, product: str, lot: str) -> Row | None:
+        """The status row of a lot (None: it has none), locked until the end of the request: two nonconformances of
+        the lot closed at the same time are counted one after the other."""
+        read = getattr(self.repo, "get_for_update", None) or self.repo.get  # memory repositories: no lock needed
+        return read(product, lot) if text(lot) else None
+
+    def reassign(self, product: str, lot: str, nc: int, reason: str) -> None:
+        """The lot keeps its status, for another nonconformance (the one it held it for is closed)."""
+        row = copy.deepcopy(self.repo.get(product, lot))
+        now, status = business_now(), row["cStatus"]
+        event = {"dAt": now, "cUser": self.username(), "cFrom": status, "cTo": status, "cReason": reason, "iNC": nc}
+        row.update({"cReason": reason, "dChanged": now, "cUser": self.username(), "iNC": nc})
+        row["history"] = row.get("history", []) + [event]
+        self.repo.update(row, [row["cProduct"], row["cLot"]])
+
     def change(self, product: str, lot: str, status: str, reason: str, nc: int = 0) -> Row:
         """Give a lot a new status (the reason is required); kept in its history."""
         status, reason = text(status), text(reason)

@@ -15,6 +15,10 @@ The lot is held once: when the nonconformance is created, when "Hold the lot" is
 given to a nonconformance that never held one. Saving it again never holds the lot again (a lot released by
 quality while the nonconformance is open stays released). Once it held its lot, its product and lot no longer
 change (the hold would stay on the old lot): close it and open another one.
+
+Several nonconformances on one lot (docs/decisions/0049): the lot stays on hold until the last open one that asks for
+the hold is closed, and the most restrictive decision wins: a lot rejected by one is not released by closing another,
+and one closed with "rework" keeps it on hold (Lot status releases it) whatever the others decide.
 """
 
 from __future__ import annotations
@@ -28,11 +32,14 @@ from powererp.core.errors import AppError, NotFound
 from powererp.core.values import now, text, today
 from powererp.modules.common.forms import RecordForm
 
-from .lots import RELEASED, LotStatusService
+from .lots import RELEASED, LotStatusService, key
 
 Row = dict[str, Any]
+Rows = list[Row]
+Numbers = list[int]
 SEQUENCE = "NONCONFORMANCE"
-LOT_AFTER = {"use_as_is": RELEASED, "scrap": "rejected", "return_supplier": "rejected"}
+REJECTED = "rejected"
+LOT_AFTER = {"use_as_is": RELEASED, "scrap": REJECTED, "return_supplier": REJECTED, "rework": "on_hold"}
 
 
 class NonconformanceService:
@@ -108,22 +115,38 @@ class NonconformanceService:
 
     def _hold(self, row: Row) -> None:
         """Put the lot on hold (when asked and the lot is released)."""
-        if row.get("lHoldLot") and row.get("cLot") and self.lots.status_of(row["cProduct"], row["cLot"]) == RELEASED:
+        if not (row.get("lHoldLot") and row.get("cLot")):
+            return
+        status = self.lots.lock(row["cProduct"], row["cLot"])  # not released by another one closed meanwhile
+        if status is None or status["cStatus"] == RELEASED:
             reason = f"NC {row['iNo']}: {text(row['cDescription'])[:200]}"
             self.lots.change(row["cProduct"], row["cLot"], "on_hold", reason, row["iNo"])
             row["history"].append(self._event("lot_held", row["cLot"]))
 
-    @staticmethod
-    def _held(row: Row) -> bool:
-        """Did this nonconformance put its lot on hold?"""
-        return any(e.get("cAction") == "lot_held" for e in row.get("history", []))
+    def _held(self, row: Row) -> bool:
+        """Did this nonconformance put its lot on hold, or does the lot stay on hold for it?"""
+        if any(e.get("cAction") == "lot_held" for e in row.get("history", [])):
+            return True
+        now = self.lots.repo.get(row["cProduct"], row["cLot"]) if row.get("cLot") else None
+        return now is not None and now["cStatus"] != RELEASED and int(now.get("iNC") or 0) == int(row["iNo"])
 
-    def _open(self, no: int) -> Row:
-        """The nonconformance, locked until the end of the request, while it is open (409 once closed)."""
+    def _others(self, row: Row) -> Rows:
+        """The other nonconformances of the same product and lot."""
+        k = key(row["cProduct"], row["cLot"])
+        rows = self.repo.all(lines=False)
+        return [r for r in rows if int(r["iNo"]) != int(row["iNo"]) and key(r["cProduct"], r["cLot"]) == k]
+
+    def _locked(self, no: int) -> Row:
+        """The nonconformance, locked until the end of the request."""
         lock = getattr(self.repo, "get_for_update", None)
         row = lock(no) if callable(lock) else self.repo.get(no)
         if row is None:
             raise NotFound()
+        return row
+
+    def _open(self, no: int) -> Row:
+        """The nonconformance locked, while it is open (409 once closed)."""
+        row = self._locked(no)
         if row["cStatus"] != "open":
             raise AppError("nc_closed", status=409)
         return row
@@ -159,9 +182,11 @@ class NonconformanceService:
         return self.view(row)
 
     def delete(self, no: int) -> None:
-        """Only an open nonconformance that holds no lot is deleted (a mistake); the others are kept."""
+        """Only an open nonconformance whose lot is released (or without a lot) is deleted (a mistake); the others are
+        kept, so deleting one never releases a lot another one holds."""
         row = self._open(no)
-        if row.get("cLot") and self.lots.status_of(row["cProduct"], row["cLot"]) != RELEASED:
+        status = self.lots.lock(row["cProduct"], row["cLot"]) if row.get("cLot") else None
+        if status is not None and status["cStatus"] != RELEASED:
             raise AppError("nc_holds_lot", "cLot", 409)
         self.repo.delete(row)
 
@@ -174,17 +199,7 @@ class NonconformanceService:
             raise AppError("required", "cDisposition")
         if not text(row.get("cAction")):
             raise AppError("required", "cAction")
-        history = current.get("history", [])
-        target = LOT_AFTER.get(row["cDisposition"])
-        if row.get("cLot") and target:
-            now = self.lots.repo.get(row["cProduct"], row["cLot"])
-            status = now["cStatus"] if now else RELEASED
-            mine = bool(now) and int(now.get("iNC") or 0) == no
-            # "use as is" releases only the hold of this nonconformance; scrap and return always reject
-            if status != target and (target != RELEASED or mine):
-                words = row["cDisposition"].replace("_", " ").replace("supplier", "to supplier")
-                self.lots.change(row["cProduct"], row["cLot"], target, f"NC {no} closed: {words}", no)
-                history = history + [self._event("lot_" + target, row["cLot"])]
+        history = current.get("history", []) + self._decide(row, no)
         row["cStatus"] = "closed"
         row["dClosed"] = self._now()
         row["cClosedBy"] = self.username()
@@ -192,9 +207,55 @@ class NonconformanceService:
         self.repo.update(row, [no])
         return self.view(row)
 
+    def _decide(self, row: Row, no: int) -> Rows:
+        """Give the lot of a nonconformance being closed the status of its disposition; the events of its history."""
+        if not row.get("cLot"):
+            return []
+        product, lot, disposition = row["cProduct"], row["cLot"], row["cDisposition"]
+        now = self.lots.lock(product, lot)
+        status = now["cStatus"] if now else RELEASED
+        mine = now is not None and int(now.get("iNC") or 0) == no
+        target = LOT_AFTER[disposition]
+        words = disposition.replace("_", " ").replace("supplier", "to supplier")
+        reason = f"NC {no} closed: {words}"
+        if target == REJECTED and status != REJECTED:
+            self.lots.change(product, lot, REJECTED, reason, no)
+            return [self._event("lot_rejected", lot)]
+        if target == "on_hold" and status == "on_hold" and not mine:
+            self.lots.reassign(product, lot, no, reason)  # held for the rework: no other nonconformance releases it
+        if target != RELEASED or status == RELEASED or not mine:
+            return []  # "use as is" releases only the hold of this nonconformance
+        others = self._others(row)
+        if status == REJECTED and any(LOT_AFTER.get(o["cDisposition"]) == REJECTED for o in others):
+            return []  # another nonconformance rejected it too
+        # held for a rework decided by another one (only Lot status releases it), else for the open ones that ask for it
+        waiting = self._reworks(others, now or {})
+        waiting = waiting or [int(o["iNo"]) for o in others if o["cStatus"] == "open" and o.get("lHoldLot")]
+        if waiting:
+            kept = f"{reason}; held for NC {min(waiting)}"
+            if status == REJECTED:  # reopened, and no longer to be rejected: back on hold for the others
+                self.lots.change(product, lot, "on_hold", kept, min(waiting))
+            else:
+                self.lots.reassign(product, lot, min(waiting), kept)
+            return [self._event("lot_kept", ", ".join(f"NC {n}" for n in sorted(waiting)))]
+        self.lots.change(product, lot, RELEASED, reason, no)
+        return [self._event("lot_released", lot)]
+
+    @staticmethod
+    def _reworks(others: Rows, lot: Row) -> Numbers:
+        """The nonconformances closed with "rework" whose lot was not released by hand since: the rework is not done."""
+        by_hand = [
+            text(e["dAt"])[:19]
+            for e in lot.get("history", [])
+            if e["cTo"] == RELEASED and e["cFrom"] != RELEASED and not int(e.get("iNC") or 0)
+        ]
+        done = max(by_hand, default="")
+        closed = (o for o in others if o["cStatus"] == "closed" and o["cDisposition"] == "rework")
+        return [int(o["iNo"]) for o in closed if text(o.get("dClosed"))[:19] > done]
+
     def reopen(self, no: int, comment: str) -> Row:
         """Open a closed nonconformance again (the reason is required); the lot keeps its status."""
-        row = self.get(no)
+        row = self._locked(no)
         if row["cStatus"] != "closed":
             raise AppError("invalid_status", status=409)
         if not text(comment):

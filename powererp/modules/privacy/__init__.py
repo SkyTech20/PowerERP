@@ -9,6 +9,7 @@ POST /api/privacy/<kind>/<ref>/anonymize      anonymize the person (cannot be un
      kinds: user, former, contact, shipto, warehouse, lead (ref = the lead's number, in the current company: leads.py)
 GET  /api/privacy/retention                   the persons kept longer than the retention rule
 POST /api/privacy/retention/apply             anonymize them
+An Agent Key never anonymizes an administrator nor a platform operator (403 agent_admin_protected, docs/decisions/0051).
 Opening or exporting a person's file is kept in the audit log (privacy_viewed / privacy_exported); an anonymization
 is kept in the transaction of the request (the event is saved with the anonymization, or not at all).
 """
@@ -25,6 +26,7 @@ from powererp.core.errors import NotFound
 from powererp.core.security import current_username
 from powererp.core.values import text
 from powererp.modules.audit import client_ip, record_access
+from powererp.modules.auth import current_agent
 
 from .service import PrivacyService
 
@@ -53,7 +55,7 @@ def register(app: Flask, c: Container) -> PrivacyService:
     def privacy_retention_apply(action):
         if action != "apply":
             raise NotFound()
-        return jsonify(privacy.apply_retention(current_username()))
+        return jsonify(privacy.apply_retention(current_username(), by_agent=current_agent() is not None))
 
     @bp.route("/api/privacy/<kind>/<ref>/export")
     def privacy_export(kind, ref):
@@ -67,7 +69,7 @@ def register(app: Flask, c: Container) -> PrivacyService:
     def privacy_action(kind, ref, action):
         if action != "anonymize":
             raise NotFound()
-        done = privacy.anonymize(kind, ref, current_username())
+        done = privacy.anonymize(kind, ref, current_username(), by_agent=current_agent() is not None)
         ref = done["name"] if kind == "former" else done["ref"]  # the path named the person: kept with the new name
         c.get("audit").record(
             "change",

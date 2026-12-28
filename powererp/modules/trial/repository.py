@@ -395,7 +395,10 @@ class TrialRepository:
         return [_row(r) for r in self._s().execute(q.order_by(Account.id))]
 
     def set_purge_after(self, account_id: int, day: Any) -> None:
-        self._s().execute(update(Account).where(Account.id == account_id).values(purge_after=day))
+        """The inactivity purge day. Never of an account closing or closed (its date is the closing's), also when it was
+        closed after the job read it."""
+        q = update(Account).where(Account.id == account_id, Account.status.notin_(("closing", "closed")))
+        self._s().execute(q.values(purge_after=day))
 
     def notices_sent(self, account_id: int, kind: str, since: datetime) -> int:
         """Mails of this kind sent to the account since then (mail_log: kept 90 days)."""

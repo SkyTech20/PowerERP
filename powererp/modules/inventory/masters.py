@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from powererp import schemas as S
+from powererp.core import versioning
 from powererp.core.errors import AppError, NotFound
 from powererp.core.http import require
 from powererp.core.values import number, quantity, text
@@ -230,6 +231,12 @@ class WarehouseService(CrudService):
         # the material lines of the recipes and the production orders, docs/decisions/0028)
         self.references: Any = None
 
+    def _fill(self, row: Row, payload: Row, is_new: bool) -> Row:
+        super()._fill(row, payload, is_new)
+        if is_new:
+            versioning.bump(row)
+        return row
+
     def validate(self, row: Row, is_new: bool) -> None:
         require(row, "cNameFR")
         for f, kind in WAREHOUSE_LOCATIONS.items():
@@ -262,7 +269,9 @@ class WarehouseService(CrudService):
         current = lock(*keys)
         if current is None:
             raise NotFound()
+        versioning.check(current, versioning.expected(payload))
         row = self._fill(copy.deepcopy(current), payload, False)
+        versioning.bump(row)
         self.repo.update(row, [current[k] for k in self.keys])
         return row
 
@@ -351,6 +360,12 @@ class ProductService(CrudService):
 
     def create(self, payload: Row) -> Row:
         return super().create(self._costs_kept(payload, None))
+
+    def _fill(self, row: Row, payload: Row, is_new: bool) -> Row:
+        super()._fill(row, payload, is_new)
+        if is_new:
+            versioning.bump(row)
+        return row
 
     def create_variant(self, payload: Row) -> Row:
         """A variant made by VariantService.generate: a copy of its template, cost and supplier prices included."""
@@ -490,6 +505,8 @@ class ProductService(CrudService):
             row["cStockType"], row["cClass"] = "nonphysical", ""
         if row["cStockType"] != "physical":  # only a physical product can have its stock controlled
             row["lStocked"] = False
+        if number(row["dStdCost"]) < 0:  # it values the stock
+            raise AppError("negative", "dStdCost")
         self._check_template(row, is_new)
         if not is_new and not row["lStocked"] and self.stock is not None:
             in_use(abs(self.stock.product_totals(row["cCode"])[0]) > 1e-9)  # still has stock
@@ -519,11 +536,42 @@ class ProductService(CrudService):
 
     def update(self, key_values: Iterable[str], payload: Row) -> Row:
         """Save an edit of the product without its costs: dAvgCost / dLastCost belong to the stock (update_costs),
-        and writing the copy read before would bring back an older cost if a receipt was posted meanwhile."""
-        current = self.get(*list(key_values))
+        and writing the copy read before would bring back an older cost if a receipt was posted meanwhile.
+        The product's stock is locked, then its row (the order of a movement): the stock the checks read does not move
+        until the edit is saved. 409 stale_version when the caller read an older version (iVersion)."""
+        keys = list(key_values)
+        code = self.get(*keys)["cCode"]
+        if self.stock is not None:
+            self.stock.lock_products([code])
+        lock = getattr(self.repo, "get_for_update", None) or self.repo.get
+        current = lock(*keys)
+        if current is None:
+            raise NotFound()
+        versioning.check(current, versioning.expected(payload))
         row = self._fill(copy.deepcopy(current), self._costs_kept(payload, current), False)
+        if self.stock is not None:
+            self._check_stock_basis(current, row)
+        versioning.bump(row)
         self.repo.update({k: v for k, v in row.items() if k not in self.readonly}, [current[k] for k in self.keys])
+        if self.stock is not None:
+            self.stock.cost_basis_changed(current, row)
         return row
+
+    def _check_stock_basis(self, before: Row, row: Row) -> None:
+        """What the quantities already in the stock mean cannot change under them (decision 0048): 409 unit_in_use when
+        the stock unit changes and the product ever moved (100 KG would become 100 G); 409 stock_without_lot /
+        stock_without_serial when lot / serial control is turned on over stock kept without one (it could no longer be
+        issued, moved or counted)."""
+        if text(before.get("cStockUOM")).upper() != text(row.get("cStockUOM")).upper():
+            if self.stock.has_history(row["cCode"]):
+                raise AppError("unit_in_use", "cStockUOM", 409, detail=text(before.get("cStockUOM")))
+        controls = (
+            ("lLotControl", "cLot", "stock_without_lot"),
+            ("lSerialControl", "cSerial", "stock_without_serial"),
+        )
+        for control, field, code in controls:
+            if row.get(control) and not before.get(control) and self.stock.untracked(row["cCode"], field):
+                raise AppError(code, control, 409)
 
     def missing_conversions(self, row: Row) -> list[str]:
         """The purchase / sales units of a product that do not convert to its stock unit (with its own conversions,

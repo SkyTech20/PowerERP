@@ -630,7 +630,7 @@ test("lines: a save refused on a field of the accounting opens that line's row o
     assert.match(subRow(1), /hidden/);
     assert.match(view(), /<tr data-line="0" class=" invalid">/);
     assert.match(view(), /<div class="field invalid"><label for="sl-lines-0-cCC1">/);
-    assert.match(view(), /<span class="err">/);
+    assert.match(view(), /<span class="err" id="sl-lines-0-[^"]+-err">/); // its id: the input is described by it (decision 0052)
     // closed again by the user: its ⚙ keeps the warn style while the error is there
     clickOn('[data-grid="lines"]', "data-sub-toggle", { subToggle: "0" });
     v.render();

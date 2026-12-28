@@ -1,6 +1,7 @@
 """Purchasing module: purchase orders (/api/purchase-orders), receptions (/api/receptions) and supplier invoices
 (/api/invoices). A reception goes into the stock with POST /api/receptions/<no>/check (what it would put in, what
-must be fixed) and POST /api/receptions/<no>/post (receiving.py). SkyAI reads and writes the same records through the PowerERP web services (PowerWARE-compatible format)
+must be fixed) and POST /api/receptions/<no>/post (receiving.py). GET one, POST and PUT answer the version of the document
+(iVersion, ETag); a PUT with an older one is 409 stale_version (decision 0047). SkyAI reads and writes the same records through the PowerERP web services (PowerWARE-compatible format)
 (powererp.integrations.powerware).
 
 The TPS / TVQ of a PO or a reception saved here (the screens) are calculated by the server (taxes.py, decision
@@ -20,7 +21,7 @@ from decimal import Decimal
 from flask import Blueprint, Flask, Response, jsonify, request
 
 from powererp.container import Container
-from powererp.core.http import json_payload
+from powererp.core.http import if_match, json_payload, versioned
 from powererp.core.pagination import paginate_request
 from powererp.core.security import current_username
 from powererp.core.values import decimal_text, text, to_decimal
@@ -69,7 +70,7 @@ def _blueprint(
         if request.method == "GET":
             rows = [{k: v for k, v in r.items() if k != "lines"} for r in pos.list()]
             return jsonify(paginate_request(rows, ("cPO", "cSupplierCode", "cSupplierName", "cBuyerName")))
-        return jsonify(pos.create(json_payload(), recalc_taxes=True)), 201
+        return versioned(pos.create(json_payload(), recalc_taxes=True), 201)
 
     @bp.route("/api/purchase-orders/calc", methods=["POST"])
     def po_calc():
@@ -79,18 +80,18 @@ def _blueprint(
     def po_item(cpo):
         view = pos.get(cpo)
         if request.method == "GET":
-            return jsonify(view)
+            return versioned(view)
         if request.method == "DELETE":
             pos.delete(cpo)
             return jsonify({"ok": True})
-        return jsonify(pos.update(cpo, json_payload(), recalc_taxes=True))
+        return versioned(pos.update(cpo, json_payload(), recalc_taxes=True, if_match=if_match()))
 
     @bp.route("/api/receptions", methods=["GET", "POST"])
     def rec_collection():
         if request.method == "GET":
             rows = [{k: v for k, v in r.items() if k != "lines"} for r in recs.list()]
             return jsonify(paginate_request(rows, ("NoReception", "NoBonCommande", "CodeFournisseur", "Fournisseur")))
-        return jsonify(recs.create(json_payload(), recalc_taxes=True)), 201
+        return versioned(recs.create(json_payload(), recalc_taxes=True), 201)
 
     @bp.route("/api/receptions/calc", methods=["POST"])
     def rec_calc():
@@ -100,11 +101,11 @@ def _blueprint(
     def rec_item(no):
         view = recs.get(no)
         if request.method == "GET":
-            return jsonify(entry.with_stock(view))
+            return versioned(entry.with_stock(view))
         if request.method == "DELETE":
             recs.delete(no)
             return jsonify({"ok": True})
-        return jsonify(recs.update(no, json_payload(), recalc_taxes=True))
+        return versioned(recs.update(no, json_payload(), recalc_taxes=True, if_match=if_match()))
 
     @bp.route("/api/receptions/<no>/check", methods=["POST"])
     def rec_check(no):
@@ -119,7 +120,7 @@ def _blueprint(
         if request.method == "GET":
             rows = [{k: v for k, v in invs.with_count(i).items() if k != "lines"} for i in invs.list()]
             return jsonify(paginate_request(rows, ("cNoFacture", "cNoFourn", "cNomFourn", "cNoCommAch")))
-        return jsonify(invs.create(json_payload())), 201
+        return versioned(invs.create(json_payload()), 201)
 
     @bp.route("/api/invoices/calc", methods=["POST"])
     def inv_calc():
@@ -151,11 +152,11 @@ def _blueprint(
     def inv_item(inv_id):
         inv = invs.get(inv_id)
         if request.method == "GET":
-            return jsonify(invs.view(inv))
+            return versioned(invs.view(inv))
         if request.method == "DELETE":
             invs.delete(inv_id)
             return jsonify({"ok": True})
-        return jsonify(invs.update(inv_id, json_payload()))
+        return versioned(invs.update(inv_id, json_payload(), if_match()))
 
     return bp
 
@@ -189,10 +190,12 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         ),
     )
     pos.taxes = recs.taxes = taxes
+    pos.company_currency = company_currency
     pos.find_supplier = c.get("suppliers").find  # the POs of the API name an existing supplier
     billing = c.register("billing", BillingService(company_currency))
     invs = c.register("invoices", InvoiceService(supplier_name, billing, numbering, recs, company_currency))
     recs.refresh_billing = billing.refresh  # a reception edited is billed again from its new quantities
+    recs.fully_billed = billing.fully_billed
     invs.taxes = taxes  # the TPS / TVQ the invoice form proposes (decision 0024: editable, a warning if different)
 
     def match_tolerance() -> Decimal:
@@ -203,6 +206,12 @@ def register(app: Flask, c: Container, seed: dict) -> None:
         return to_decimal(value) if value else DEFAULT_TOLERANCE
 
     invs.tolerance = match_tolerance
+
+    def is_charge(code: str) -> bool:
+        prod = c.get("stock").product(code)
+        return prod is not None and not prod.get("lStocked")
+
+    invs.is_charge = is_charge
     entry = c.register(
         "reception_stock", ReceptionStockService(recs, lambda: c.get("stock"), current_username, company_currency)
     )

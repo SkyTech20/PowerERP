@@ -6,7 +6,7 @@ The orders sent to the suppliers, with their lines and totals. The receptions ar
 
 ## List {#pur.po.list}
 
-Columns: PO number, Order date, Supplier code, Supplier name, Buyer name, Lines, Total, Blanket order and Not invoiced yet. Filter: Not invoiced yet. **New** creates a purchase order. **Inventory > Replenishment** can also create them from its suggestion.
+Columns: PO number, Order date, Supplier code, Supplier name, Buyer name, Lines, Total, Blanket order, Not invoiced yet and Remainder closed. Filters: Not invoiced yet, Remainder closed. **New** creates a purchase order. **Inventory > Replenishment** can also create them from its suggestion.
 
 ## General {#pur.po.general}
 
@@ -42,13 +42,25 @@ Who asked for the purchase. Free text.
 
 The company of the order. Read only.
 
+### Currency {#pur.po.cDevise}
+
+The currency of the prices: *CAD*, *USD* or *EUR*. Empty on a new order: the company's currency. The receptions and the supplier invoices of the order take it, and it can no longer change once there is one. Empty on an older order: its currency is not known (pick it before receiving the rest).
+
 ### Blanket order {#pur.po.lBlanketOrder}
 
 An open order for a period, received and billed in several times.
 
 ### Not invoiced yet {#pur.po.lUnbilled}
 
-Checked: the order still waits for a supplier invoice (checked on a new order). Read only: the supplier invoices set it. It is unchecked once the invoices bill all the receptions of the order, and checked again when one of them waits for an invoice again (an invoice deleted, a reception corrected). Saving the order never changes it. The quantity *on order* of a product (Stock on hand, Replenishment) counts only the orders not invoiced yet, minus what was received.
+Checked: the order still waits for a supplier invoice (checked on a new order). Read only: the supplier invoices set it. It is unchecked once the invoices bill all the receptions of the order, and checked again when one of them waits for an invoice again (an invoice deleted, a reception corrected). Saving the order never changes it. The invoices do not change the quantity *on order* (see [Close the remainder](#pur.po.close)).
+
+## Close the remainder {#pur.po.close}
+
+The quantity *on order* of a product (Stock on hand, Replenishment) is what is still to receive: for each order, the quantity ordered minus what its receptions put in the stock, invoiced or not. A reception not put in the stock yet does not lower it, and receiving too much on one order takes nothing off the others.
+
+When the supplier will not deliver the rest, **Close the remainder** (after you confirm) takes it off the quantity on order; the order shows *Remainder closed*. It can still be received and invoiced. **Reopen the remainder** puts it back. The two buttons save only that: save the other changes of the form first.
+
+The ERP closed by itself the older orders of which nothing was ever put in the stock (invoiced, or received in full before the receptions went into the stock): they show *Remainder closed by the ERP*. Entering, correcting, deleting or putting in stock a reception of such an order opens it again; an order you closed yourself stays closed.
 
 ## Lines {#pur.po.lines}
 

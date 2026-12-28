@@ -32,11 +32,11 @@ Date on the invoice. Required. Today by default.
 
 ### PO number {#ap.invoices.cNoCommAch}
 
-The purchase order billed. It must exist and belong to the invoice's supplier, else saving is refused (SkyAI gets the same refusal). With a supplier picked, only that supplier's POs are offered; without one, every PO. Picking it fills the supplier, the currency and one line per reception line received and not invoiced yet (item, description, quantity left, the reception's unit cost, else the PO's, GL account, cost centers and reception number). Lines already typed are replaced only after you confirm. When no line gives a reception number, the invoice bills every reception of this order; when all its receptions are billed, the order is no longer *Not invoiced yet*. Without a PO the invoice is typed by hand (GL account on each line) and is not matched.
+The purchase order billed. It must exist and belong to the invoice's supplier, else saving is refused (SkyAI gets the same refusal). With a supplier picked, only that supplier's POs are offered; without one, every PO. Picking it fills the supplier, the currency and one line per reception line received and not invoiced yet (item, description, quantity left, the reception's unit cost, else the PO's, GL account, cost centers and reception number). Lines already typed are replaced only after you confirm. The invoice bills the quantities of its lines: a line without a reception number is taken off what the receptions of this order have left to invoice, and the rest can be put on another invoice. A line without an item and the freight bill no goods. When all the receptions of the order are billed, it is no longer *Not invoiced yet*. An invoice whose lines name the receptions of one order takes that order when this field is left empty. Without a PO the invoice is typed by hand (GL account on each line) and is not matched.
 
 ### Currency {#ap.invoices.cDevise}
 
-*CAD*, *USD* or *EUR*: the currency of the amounts.
+*CAD*, *USD* or *EUR*: the currency of the amounts. It must be the one of the receptions billed (else of the PO): otherwise a warning is shown under the totals and the invoice cannot become *Posted*.
 
 ### Bring a reception {#ap.invoices.cFromReception}
 
@@ -58,11 +58,11 @@ What is billed.
 
 ### Qty {#ap.invoices.lines.dQuantite}
 
-Quantity billed. Empty = 1.
+Quantity billed. Empty = 1. A negative quantity is taken off the other lines of the same item and the same kind (same reception, or same PO without a reception number). A credit on a reception already invoiced in full is not handled yet.
 
 ### Unit cost {#ap.invoices.lines.dCoutUnitaire}
 
-Price of one unit.
+Price of one unit, kept with 4 decimals. The amount is the one of the price typed: with more decimals, it stays as it was when the invoice is saved again. Typing the 4 decimals shown again does not change it either: to change the amount, change the quantity or the price.
 
 ### GL {#ap.invoices.lines.cGL}
 
@@ -86,7 +86,7 @@ The reception this line bills, picked among the receptions of the supplier (and 
 
 ### Match {#ap.invoices.lines.match}
 
-Shown when the invoice has a PO; calculated by the server. ✓: the line agrees with the PO and the reception. Otherwise what differs: *Qty over received* (the quantity left to invoice on the reception, or on all the receptions of the PO without a reception number), *Price % vs PO* (beyond the tolerance), *Not on the PO*, or the reception's price (information). A quantity over what is left, or a price beyond the tolerance, keeps the invoice from being *Posted*. A line without an item is not matched.
+Shown when the invoice has a PO or a reception; calculated by the server. ✓: the line agrees with the PO and the reception. Otherwise what differs: *Qty over received* (the quantity left to invoice on the reception, or on all the receptions of the PO without a reception number), *Price % vs PO* (beyond the tolerance; for an item ordered at several prices, each quantity is compared with the quantity ordered at its price), *Not on the PO*, or the reception's price (information). A quantity over what is left, or a price beyond the tolerance, keeps the invoice from being *Posted*. A line without an item is not matched. An item that is not stocked (freight, a pallet, a service), is not on the PO and was not received on it shows *Not checked* and *Not on the PO*: it does not keep the invoice from being posted.
 
 ## Totals {#ap.invoices.totals}
 

@@ -16,6 +16,22 @@
     "legal.gate.text": "The terms of service or the privacy policy have changed. Read the new version and accept it to keep using PowerERP. Your data stays as it is.",
     "legal.gate.accept": "Accept and continue",
 
+    // ---- My plan: closing the account (decision 0051)
+    "err.platform_account": "This account belongs to the operators of the online service: it cannot be closed.",
+    "plan.closing.help": "The account becomes read only at once and all its data (every company) is deleted for good 30 days later. Until then you can sign in, export your data and keep the account after all.",
+    "plan.closing.password": "Your password",
+    "plan.closing.passwordNeeded": "Type your password to close the account.",
+    "plan.closing.badPassword": "This is not your password.",
+    "plan.closing.sure": "The account becomes read only now and its data is deleted for good in 30 days.",
+    "plan.closing.ownerOnly": "Only the owner of the account can close it: {name}.",
+    "plan.closing.done": "The account is being closed: its data will be deleted on {d}. The administrators are told by e-mail.",
+    "plan.closing.on": "The account is being closed: its data will be deleted on {d}. Export it before that date.",
+    "plan.closing.title": "The account is being closed",
+    "plan.closing.keepHelp": "Its data will be deleted for good on {d}. Keep the account to go on as before.",
+    "plan.closing.keepOwner": "Only the owner of the account can keep it: {name}.",
+    "plan.closing.keep": "Keep the account",
+    "plan.closing.kept": "The closing is cancelled: the account goes on as before.",
+
     // ---- shared by the operator screens
     "pf.code": "Code",
     "pf.name": "Name",
@@ -123,6 +139,9 @@
     "pf.acct.acctHelp.resume": "{name}: the plans of the account open again.",
     "pf.acct.acctDone.suspend": "The account is suspended.",
     "pf.acct.acctDone.resume": "The account is resumed.",
+    "pf.acct.acct.cancel-closing": "Cancel the closing",
+    "pf.acct.acctHelp.cancel-closing": "{name}: its data is not deleted, the account goes back to the status it had before. Its administrators are told by e-mail.",
+    "pf.acct.acctDone.cancel-closing": "The closing is cancelled.",
     "pf.acct.invalidStatus": "Not possible in this status ({s}).",
     "pf.acct.events": "History",
     "pf.acct.noEvents": "Nothing yet.",
@@ -284,6 +303,22 @@
   });
 
   Object.assign(I.fr, {
+    // ---- Mon forfait : fermer le compte (décision 0051)
+    "err.platform_account": "Ce compte est celui des exploitants du service en ligne : il ne peut pas être fermé.",
+    "plan.closing.help": "Le compte passe en lecture seule aussitôt et toutes ses données (toutes les entreprises) sont supprimées définitivement 30 jours plus tard. D'ici là, vous pouvez vous connecter, exporter vos données et finalement garder le compte.",
+    "plan.closing.password": "Votre mot de passe",
+    "plan.closing.passwordNeeded": "Tapez votre mot de passe pour fermer le compte.",
+    "plan.closing.badPassword": "Ce n'est pas votre mot de passe.",
+    "plan.closing.sure": "Le compte passe en lecture seule maintenant et ses données sont supprimées définitivement dans 30 jours.",
+    "plan.closing.ownerOnly": "Seul le propriétaire du compte peut le fermer : {name}.",
+    "plan.closing.done": "Le compte est en cours de fermeture : ses données seront supprimées le {d}. Les administrateurs sont avisés par courriel.",
+    "plan.closing.on": "Le compte est en cours de fermeture : ses données seront supprimées le {d}. Exportez-les avant cette date.",
+    "plan.closing.title": "Le compte est en cours de fermeture",
+    "plan.closing.keepHelp": "Ses données seront supprimées définitivement le {d}. Gardez le compte pour continuer comme avant.",
+    "plan.closing.keepOwner": "Seul le propriétaire du compte peut le garder : {name}.",
+    "plan.closing.keep": "Garder le compte",
+    "plan.closing.kept": "La fermeture est annulée : le compte continue comme avant.",
+
     // ---- politiques légales
     "legal.terms": "Conditions d'utilisation",
     "legal.privacy": "Politique de confidentialité",
@@ -403,6 +438,9 @@
     "pf.acct.acctHelp.resume": "{name} : les forfaits du compte s'ouvrent de nouveau.",
     "pf.acct.acctDone.suspend": "Le compte est suspendu.",
     "pf.acct.acctDone.resume": "Le compte est repris.",
+    "pf.acct.acct.cancel-closing": "Annuler la fermeture",
+    "pf.acct.acctHelp.cancel-closing": "{name} : ses données ne sont pas supprimées, le compte reprend le statut qu'il avait avant. Ses administrateurs sont avisés par courriel.",
+    "pf.acct.acctDone.cancel-closing": "La fermeture est annulée.",
     "pf.acct.invalidStatus": "Impossible dans ce statut ({s}).",
     "pf.acct.events": "Historique",
     "pf.acct.noEvents": "Rien pour l'instant.",

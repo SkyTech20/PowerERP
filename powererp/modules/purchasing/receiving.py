@@ -5,7 +5,8 @@ check(no) lists, without changing anything, what each line will put into the sto
   units, like the PO lines), at its unit cost, in the reception's warehouse;
 - the unit cost is in the company's currency (company profile, CAD by default): a reception in another currency
   (Devise) needs its exchange rate (dTauxChange: company currency for 1 unit of the reception's) and its prices are
-  converted with it; without the rate it cannot go into the stock (decision 0007);
+  converted with it; without the rate it cannot go into the stock (decision 0007). The converted cost is shown with 4
+  decimals and goes to the stock with all of them, so the value is the one of the quantity x price x rate (0048);
 - a line without an item (freight, a service) or with a product that is not stocked (a fixed asset) is skipped;
 - the location: the line's, else the default location of the product in that warehouse (Inventory > Replenishment
   parameters), else the receiving location of the warehouse; when the default location holds another lot of the
@@ -14,7 +15,9 @@ check(no) lists, without changing anything, what each line will put into the sto
   (cSupplierLot) is kept with it, for the traceability "one step back";
 - the expiry of an expiry-controlled product: the line's, else the reception date + the shelf life of the product;
 - every movement is then checked by the stock service (blocked locations, one lot per location, serial numbers...);
-- warnings (posting is not refused): a product the PO does not order, more than the PO still waits for.
+- a negative unit price must be fixed (the screens refuse it since decision 0047, an older line may have one);
+- warnings (posting is not refused): a product the PO does not order, more than the PO still waits for, no price or a
+  price of 0 (the goods go in at no cost), another currency than the PO's.
 post(no) locks the reception, checks that it is still not in the stock (decision 0003: a second post waits, then
 gets 409 posted), locks its products, checks again and, when nothing is left to fix, posts one IN movement per line
 (document REC <number>), writes the location / lot / expiry used on the lines and marks the reception as in stock:
@@ -108,6 +111,13 @@ class ReceptionStockService:
         po_warnings = getattr(self.receptions, "po_warnings", None)
         if callable(po_warnings):
             warnings.extend(po_warnings(rec))
+        warnings.extend(
+            {"iLine": i, "cProduct": text(ln.get("CodeArticle")), "code": "zero_price", "detail": ""}
+            for i, ln in enumerate(rec["lines"], 1)
+            if text(ln.get("CodeArticle"))
+            and number(ln.get("QuantiteRecue")) > 0
+            and to_decimal(ln.get("PrixUnitaire")) == 0
+        )
         self.stock.lock_products(text(ln.get("CodeArticle")) for ln in rec["lines"])
         staged: Rows = []
         for i, ln in enumerate(rec["lines"], 1):
@@ -121,6 +131,7 @@ class ReceptionStockService:
             m = self._checked(rec, wh, entry, auto, ln, staged, problems)
             if m is not None:
                 staged.append(m)
+                warnings.extend(self._stock_warnings(entry, m))
         if not any(not e["cSkip"] for e in entries) and not problems:
             problems.append({"iLine": 0, "cProduct": "", "code": "no_lines", "field": "lines", "detail": ""})
         return {"ok": not problems, "problems": problems, "entries": entries, "warnings": warnings}
@@ -159,7 +170,8 @@ class ReceptionStockService:
             "cDescription": text(ln.get("Description")),
             "dQty": quantity(qty),
             "cUOM": "",
-            # the cost that goes into the stock, in the company currency; dPrice: the line's, in the reception's
+            # the cost in the company currency, as it is shown (the stock gets it exact: _payload); dPrice: the line's,
+            # in the reception's
             "dUnitCost": unit_cost(to_decimal(price) * rate) if price and rate != 1 else price,
             "dPrice": price,
             "cLocation": "",
@@ -182,6 +194,9 @@ class ReceptionStockService:
             return {**base, "cSkip": "nothing_received"}
         if qty < 0:
             problems.append({"iLine": i, "cProduct": code, "code": "positive", "field": "QuantiteRecue", "detail": ""})
+            return None
+        if to_decimal(price) < 0:
+            problems.append({"iLine": i, "cProduct": code, "code": "negative", "field": "PrixUnitaire", "detail": ""})
             return None
         lot = text(ln.get("cLot"))
         if prod.get("lLotControl") and not lot:
@@ -216,14 +231,17 @@ class ReceptionStockService:
         """The default location of the product in the warehouse, else the warehouse's receiving location."""
         return self.stock.default_location(prod["cCode"], wh["cCode"]) or text(wh.get("cReceivingLoc"))
 
-    @staticmethod
-    def _payload(rec: Row, e: Row) -> Row:
+    def _payload(self, rec: Row, e: Row) -> Row:
+        rate, _currency = self.rate(rec)
+        price = text(e["dPrice"])
+        # never the 4 decimals shown: 1,000,000 units at 0.0012 USD would lose 46.28 at a rate of 1.3719
+        cost = f"{to_decimal(price) * rate:f}" if price and rate is not None and rate != 1 else price
         comment = " · ".join(x for x in (f"PO {text(rec.get('NoBonCommande'))}", e["cSupplierLot"]) if x.strip())
         return {
             "cType": "IN",
             "cProduct": e["cProduct"],
             "dQty": e["dQty"],
-            "dUnitCost": e["dUnitCost"],
+            "dUnitCost": cost,
             "cWarehouse": text(rec.get("Entrepot")),
             "cLocation": e["cLocation"],
             "cLot": e["cLot"],
@@ -249,11 +267,19 @@ class ReceptionStockService:
             "detail": e.detail or "",
         }
 
+    @staticmethod
+    def _stock_warnings(e: Row, m: Row) -> Rows:
+        """What the stock service says of the movement of a line (a lot already in stock with another expiry date)."""
+        return [
+            {"iLine": e["iLine"], "cProduct": e["cProduct"], "code": w["code"], "detail": text(w.get("detail"))}
+            for w in m.get("warnings") or []
+        ]
+
     # ---------------------------------------------------------- post
     def post(self, no: str) -> Row:
         """Lock, check, then put the reception into the stock (see the module's docstring). The first problem is
-        the error (422 / 409), and then nothing has moved."""
-        rec = self.receptions.not_posted(no, lock=True)  # locked: a second post waits here, then gets 409 posted
+        the error (422 / 409), and then nothing has moved. `warnings` of the answer: those of the movements posted."""
+        rec = self.receptions.lock_with_po(no)  # locked: a second post waits here, then gets 409 posted
         result = self.check(no, rec)
         if result["problems"]:
             p = result["problems"][0]
@@ -267,8 +293,11 @@ class ReceptionStockService:
             m = stock.movement_from(self._payload(rec, e))
             staged.append((m, stock.check(m, [s for s, _p in staged])))
         posted = [e for e in result["entries"] if not e["cSkip"]]
+        warnings: Rows = []
         for e, (m, prod) in zip(posted, staged, strict=True):
             done = stock.post(m, prod)
+            e["dExpiry"] = text(m.get("dExpiry")) or e["dExpiry"]  # the date the lot really has
+            warnings.extend(self._stock_warnings(e, m))
             e["iMovement"] = done["iNo"]
             e["dValue"] = amount(to_decimal(done["dValue"]))
             e["dUnitCost"] = unit_cost(to_decimal(done["dUnitCost"]))
@@ -277,4 +306,5 @@ class ReceptionStockService:
             self.on_stock_posted(no)
         view = self.with_stock(self.receptions.get(no))
         view["entries"] = result["entries"]
+        view["warnings"] = warnings
         return view

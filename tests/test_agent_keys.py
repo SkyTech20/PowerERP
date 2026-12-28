@@ -373,7 +373,8 @@ def test_a_cookie_sent_with_a_key_is_ignored(app, admin):
     r = c.put(f"/api/users/{boss2['id']}", json={"name": "Boss two"}, headers=bearer)
     assert r.status_code == 200 and "Set-Cookie" not in r.headers
     r = c.delete(f"/api/users/{boss2['id']}", headers=bearer)
-    assert r.status_code == 200, r.get_json()
+    # not self_delete: the key is the caller, and a key never deletes an administrator (decision 0051)
+    assert (r.status_code, r.get_json()) == (403, {"error": "agent_admin_protected"})
 
 
 def test_other_authorization_headers_fall_through_to_the_cookie(admin, anon):
@@ -418,13 +419,15 @@ def test_a_key_never_sets_a_password(app, admin):
     for pw in ("", "!", "Secret-123"):
         r = app.test_client().post("/api/auth/login", json={"username": "newhire", "password": pw})
         assert (r.status_code, r.get_json()["error"]) == (401, "bad_login")
-    # the key may still edit, change the role (administrator included), switch off and on, but not set a password
+    # the key may still edit, switch off and on, but not set a password nor make an administrator (decision 0051)
     r = c.put(f"/api/users/{u['id']}", json={"password": "Secret-123"})
     assert (r.status_code, r.get_json()["error"]) == (403, "agent_no_password")
-    for change in ({"role": "ADMIN"}, {"active": False}, {"active": True, "name": "Renamed"}):
+    r = c.put(f"/api/users/{u['id']}", json={"role": "ADMIN"})
+    assert (r.status_code, r.get_json()) == (403, {"error": "agent_admin_protected", "field": "role"})
+    for change in ({"active": False}, {"active": True, "name": "Renamed"}):
         r = c.put(f"/api/users/{u['id']}", json=change)
         assert r.status_code == 200, (change, r.get_json())
-    assert r.get_json()["role"] == "ADMIN" and r.get_json()["hasPassword"] is False
+    assert r.get_json()["role"] == "USER" and r.get_json()["hasPassword"] is False
     # nor the password of an existing user (the administrator)
     me = admin.get("/api/auth/me").get_json()
     assert c.put(f"/api/users/{me['id']}", json={"password": "Hijacked-123"}).status_code == 403
@@ -438,23 +441,24 @@ def test_a_key_never_sets_a_password(app, admin):
 
 
 def test_the_last_administrator_who_can_sign_in_stays(app, admin):
-    """A key creates an administrator without a password: it does not count, so the human administrator (the only one
-    who can sign in) cannot be deleted, demoted or switched off, by the key or by anyone."""
+    """An administrator without a password does not count, so the human administrator (the only one who can sign in)
+    cannot be deleted, demoted or switched off by anyone; by a key, no administrator can (decision 0051)."""
     k = make_key(admin, "takeover")
     c = agent(app, k["key"])
-    r = c.post("/api/users", json={"username": "ghost", "name": "Ghost", "role": "ADMIN"})
+    r = c.post("/api/users", json={"username": "ghost", "name": "Ghost", "role": "USER"})
     assert r.status_code == 201 and r.get_json()["hasPassword"] is False
-    ghost = r.get_json()
+    ghost = admin.put(f"/api/users/{r.get_json()['id']}", json={"role": "ADMIN"}).get_json()
+    assert ghost["role"] == "ADMIN" and ghost["hasPassword"] is False
     me = admin.get("/api/auth/me").get_json()
-    for client in (c, admin):
+    for client, refusal in ((c, (403, "agent_admin_protected")), (admin, (409, "last_admin"))):
         for change in ({"role": "USER"}, {"active": False}):
             r = client.put(f"/api/users/{me['id']}", json=change)
-            assert (r.status_code, r.get_json()["error"]) == (409, "last_admin"), change
+            assert (r.status_code, r.get_json()["error"]) == refusal, change
     r = c.delete(f"/api/users/{me['id']}")
-    assert (r.status_code, r.get_json()["error"]) == (409, "last_admin")
+    assert (r.status_code, r.get_json()["error"]) == (403, "agent_admin_protected")
     assert admin.get(f"/api/users/{me['id']}").get_json()["role"] == "ADMIN"
     # the administrator without a password may go: it is not the one who can sign in
-    assert c.put(f"/api/users/{ghost['id']}", json={"role": "USER"}).status_code == 200
+    assert admin.put(f"/api/users/{ghost['id']}", json={"role": "USER"}).status_code == 200
     assert c.delete(f"/api/users/{ghost['id']}").status_code == 200
 
 

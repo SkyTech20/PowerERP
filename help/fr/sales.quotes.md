@@ -48,6 +48,8 @@ Garde les filtres et le tri sous un nom, pour les rouvrir en un clic. Une vue pa
 
 Le client de la soumission. Obligatoire. À son choix, la soumission prend sa devise, sa langue, sa liste de prix, ses conditions de paiement et son contact principal.
 
+Changer le client d'un brouillon recalcule aussi les prix des listes. Un prix tapé à la main est conservé seulement si la devise est la même ; un avis donne ce qui a changé. Une approbation déjà donnée est perdue.
+
 ### Contact {#sales.quotes.cContactUid}
 
 La personne à qui s'adresse la soumission, parmi les contacts du client. Proposée dans la fenêtre d'envoi.

@@ -31,7 +31,7 @@ export function mailBody(values, clear = {}) {
   return body;
 }
 
-const errorText = (err) => (t("err." + err.code) !== "err." + err.code ? t("err." + err.code) : t("err.generic")) + (err.detail ? ` (${err.detail})` : "");
+const errorText = (err) => err.code === "mail_server_refused" && err.field === "smtpPort" ? t("err.mail_server_refused.smtpPort") : (t("err." + err.code) !== "err." + err.code ? t("err." + err.code) : t("err.generic")) + (err.detail ? ` (${err.detail})` : "");
 
 function inputHtml([f, l, kind, span], s, disabled) {
   const v = s[f] == null ? "" : s[f];
@@ -96,7 +96,8 @@ export function mailView(companyId) {
         $$("[data-clear]").forEach((c) => { clear[c.dataset.clear] = c.checked; });
         busy = true; $("#mailSave").disabled = true;
         try {
-          s = await api(`companies/${enc(cid)}/mail`, { method: "PUT", body: mailBody(this.values(), clear) });
+          // the version read: 409 stale_version when somebody saved since
+          s = await api(`companies/${enc(cid)}/mail`, { method: "PUT", body: { ...mailBody(this.values(), clear), iVersion: s.iVersion } });
           toast(t("mail.saved"), "success");
           busy = false;
           this.render();

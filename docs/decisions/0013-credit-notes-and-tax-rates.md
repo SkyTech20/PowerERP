@@ -1,6 +1,6 @@
 # 0013 - Credit notes never credit more than the invoice; a missing tax rate is an error
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by 0050 (a price adjustment no longer consumes the quantity of its line)
 - **Date:** 2026-11-29
 - **Decided by:** user (fix all review findings), powererp-developer (sales / taxes)
 

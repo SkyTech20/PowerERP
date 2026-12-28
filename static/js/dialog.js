@@ -3,7 +3,8 @@
    theme's colours, its buttons in a .card-actions bar inside its edges. The focus starts on the field, else on Cancel
    for a dangerous action (on the action otherwise), and stays inside the box (Tab); Esc or a click on the shade
    cancels; the focus goes back where it was when the box closes.
-     confirmDialog({ title, text, ok, danger, field }) -> Promise<true | false | string>
+     confirmDialog({ title, text, html, ok, cancel, danger, field }) -> Promise<true | false | string>
+   html: more of the body, already escaped (e.g. a table); cancel: the text of the button that does nothing ("Stay").
    field: { label, value, check(v) -> error text | "" } asks a typed value first (e.g. the account's name before
    closing it): the dialog resolves that value, trimmed, once check() passes; the error is shown under the field.
    Leaving the screen while it is open (browser Back, a link: hashchange; the session ended: onLeave) closes it as cancelled (false): this box
@@ -14,19 +15,19 @@ import { dialogOpens, onLeave } from "./state.js";
 let seq = 0;
 
 // The HTML of the dialog (exported for the tests)
-export function dialogHtml({ id, title, text = "", ok, danger = false, field = null }) {
+export function dialogHtml({ id, title, text = "", html = "", ok, cancel, danger = false, field = null }) {
   const input = field
     ? `<div class="field" id="${id}_f"><label for="${id}_v">${esc(field.label)}</label>
         <input type="text" id="${id}_v" value="${esc(field.value || "")}" autocomplete="off" aria-describedby="${id}_err">
         <div class="err" id="${id}_err" role="alert" hidden></div></div>`
     : "";
-  const body = text || input ? `<div class="card-body">${text ? `<p id="${id}_d">${esc(text)}</p>` : ""}${input}</div>` : "";
+  const body = text || html || input ? `<div class="card-body">${text ? `<p id="${id}_d">${esc(text)}</p>` : ""}${html}${input}</div>` : "";
   return `<div class="modal-shade" data-dlg-cancel></div>
     <form class="modal app-dialog" role="${danger ? "alertdialog" : "dialog"}" aria-modal="true" aria-labelledby="${id}_t"${text ? ` aria-describedby="${id}_d"` : ""} novalidate>
       <div class="card-head"><h2 id="${id}_t">${esc(title)}</h2></div>
       ${body}
       <div class="card-actions"><span class="card-actions-gap"></span>
-        <button type="button" id="${id}_cancel" class="btn" data-dlg-cancel>${esc(t("common.cancel"))}</button>
+        <button type="button" id="${id}_cancel" class="btn" data-dlg-cancel>${esc(cancel || t("common.cancel"))}</button>
         <button type="submit" id="${id}_ok" class="btn ${danger ? "danger" : "primary"}" data-dlg-ok>${esc(ok || t("common.confirm"))}</button></div></form>`;
 }
 

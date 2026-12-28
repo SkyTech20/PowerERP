@@ -1,4 +1,4 @@
-"""Stock balances: read, update with each movement, rebuild from the ledger.
+"""Stock balances: read, update with each movement, load from the ledger.
 
 The key of a balance ignores case: the unique index uq_stock_balances_key is on the generated <col>_ci columns
 (lower(<col>), docs/decisions/0038 §2, row-level security), so the upsert names them as its conflict target.
@@ -6,9 +6,13 @@ The key of a balance ignores case: the unique index uq_stock_balances_key is on 
 Concurrency: lock_product() takes a transaction-level advisory lock on the product before a movement is checked
 against the stock, so two requests moving the same product run one after the other and the second sees the
 stock left by the first (no negative stock from two simultaneous issues). The lock is released at commit.
+
+Expiry (docs/decisions/0048): a lot has one expiry date, the earliest given while it is in stock. An entry never makes
+it later, and an entry with an earlier date applies to every balance of the lot that holds stock. The stock kept
+without a lot takes the date of its last entry.
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date
 from typing import Any
 
@@ -25,7 +29,17 @@ VALUES (:cid, :product, :warehouse, :location, :lot, :serial, :dq, :dr, :expiry)
 ON CONFLICT (company_id, product_ci, warehouse_ci, location_ci, lot_ci, serial_ci)
 DO UPDATE SET qty = stock_balances.qty + EXCLUDED.qty,
               reserved = stock_balances.reserved + EXCLUDED.reserved,
-              expiry = COALESCE(EXCLUDED.expiry, stock_balances.expiry)
+              expiry = CASE WHEN stock_balances.lot <> '' AND stock_balances.qty > 0
+                            THEN LEAST(EXCLUDED.expiry, stock_balances.expiry)
+                            ELSE COALESCE(EXCLUDED.expiry, stock_balances.expiry) END
+"""
+)
+# the other places of the lot (LEAST ignores a NULL: a lot without a date gets it)
+_LOT_EXPIRY = text(
+    """
+UPDATE stock_balances SET expiry = :expiry
+WHERE company_id = :cid AND product_ci = lower(:product) AND lot_ci = lower(:lot) AND qty > 0
+  AND (expiry IS NULL OR expiry > :expiry)
 """
 )
 
@@ -102,6 +116,7 @@ def apply(m: Mapping[str, Any], effects: Iterable[tuple[str, str, float, float]]
     s = database.current()
     cid = company_id()
     for wh, loc, dq, dr in effects:
+        expiry = _expiry(m.get("dExpiry")) if dq > 0 else None
         s.execute(
             _UPSERT,
             {
@@ -113,45 +128,31 @@ def apply(m: Mapping[str, Any], effects: Iterable[tuple[str, str, float, float]]
                 "serial": m.get("cSerial") or "",
                 "dq": round(dq, 6),
                 "dr": round(dr, 6),
-                "expiry": _expiry(m.get("dExpiry")) if m.get("dExpiry") and dq > 0 else None,
+                "expiry": expiry,
             },
         )
+        if expiry and m.get("cLot"):
+            s.execute(_LOT_EXPIRY, {"cid": cid, "product": m["cProduct"], "lot": m["cLot"], "expiry": expiry})
 
 
-def rebuild(
-    movements: Iterable[dict[str, Any]],
-    effects_of: Callable[[dict[str, Any]], Iterable[tuple[str, str, float, float]]],
-) -> None:
-    """Recalculate every balance from the movements (after a reset or a load of older data)."""
+def load(balances: Iterable[Mapping[str, Any]]) -> None:
+    """Replace every balance of the company by these (the ledger replayed: after a reset or a load of older data)."""
     clear()
-    out: dict[tuple, dict] = {}
-    for m in movements:
-        for wh, loc, dq, dr in effects_of(m):
-            key = (
-                m["cProduct"].upper(),
-                wh.upper(),
-                (loc or "").upper(),
-                (m.get("cLot") or "").upper(),
-                (m.get("cSerial") or "").upper(),
-            )
-            b = out.setdefault(
-                key,
-                {
-                    "product": m["cProduct"],
-                    "warehouse": wh,
-                    "location": loc or "",
-                    "lot": m.get("cLot") or "",
-                    "serial": m.get("cSerial") or "",
-                    "qty": 0.0,
-                    "reserved": 0.0,
-                    "expiry": None,
-                },
-            )
-            b["qty"] = round(b["qty"] + dq, 6)
-            b["reserved"] = round(b["reserved"] + dr, 6)
-            if m.get("dExpiry") and dq > 0:
-                b["expiry"] = _expiry(m["dExpiry"])
-    rows = [{"company_id": company_id(), **b} for b in out.values()]
+    cid = company_id()
+    rows = [
+        {
+            "company_id": cid,
+            "product": b["cProduct"],
+            "warehouse": b["cWarehouse"],
+            "location": b["cLocation"] or "",
+            "lot": b["cLot"] or "",
+            "serial": b["cSerial"] or "",
+            "qty": b["qty"],
+            "reserved": b["reserved"],
+            "expiry": _expiry(b["dExpiry"]),
+        }
+        for b in balances
+    ]
     s = database.current()
     for i in range(0, len(rows), 500):
         s.execute(insert(t).values(rows[i : i + 500]))

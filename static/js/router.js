@@ -41,7 +41,7 @@ import {
   can, hasContext, hasPlans, isAdmin, isPlatform, isSaas, navGuard, navSeq, nextNav, noBranch, noPlan, platformShell, setReturnTo, setView,
   user,
 } from "./state.js";
-import { listRoute, pageHead, setPageIcon } from "./views.js";
+import { listRoute, loadErrorHtml, pageHead, setPageIcon } from "./views.js";
 
 // ------------------------------------------------------------------ Router
 // The routes and the permission helpers are in routes.js (no import cycle); re-exported for the older importers.
@@ -210,7 +210,9 @@ export async function route() {
     window.scrollTo(0, 0);
   } catch (e) {
     if (token !== navSeq) return; // a failure of a screen the user already left
-    $("#view").innerHTML = `<div class="card"><div class="empty is-error">${esc(t("err.generic"))}</div></div>`;
+    $("#view").innerHTML = `<div class="card">${loadErrorHtml(e)}</div>`;
+    const again = $("#view [data-retry]");
+    if (again) again.addEventListener("click", () => route());
   }
 }
 

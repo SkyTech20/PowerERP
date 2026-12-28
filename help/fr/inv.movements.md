@@ -48,7 +48,7 @@ Une sortie, un transfert ou un ajustement négatif ne peut pas prendre plus que 
 
 ### Coût unitaire {#inv.movements.dUnitCost}
 
-Coût d'une unité de stock du stock qui entre. Vide : le coût moyen du produit. Affiché pour les mouvements qui font entrer du stock. Il change le coût moyen du produit.
+Coût d'une unité de stock du stock qui entre. Vide : le coût moyen du produit. Affiché pour les mouvements qui font entrer du stock. Il change le coût moyen du produit. Jamais négatif. Pour un produit au coût standard, le stock reste évalué au coût standard : la différence est dans les [Écarts de valeur du stock](#ap.ppv.kind).
 
 ### Valeur {#inv.movements.dValue}
 
@@ -100,6 +100,8 @@ Obligatoire quand le produit a *Numéros de série* coché. Un numéro de série
 ### Date d'expiration {#inv.movements.dExpiry}
 
 Obligatoire sur une entrée quand le produit a *Date d'expiration* coché. Un lot expiré n'est jamais vendu.
+
+Un lot a une seule date de péremption, la même partout. Vide : la date du lot. Tant que le lot est en stock, une autre date ne le fait jamais durer plus longtemps : tout le lot garde la **plus proche** des deux dates, et un avertissement le dit sous le champ. Un transfert garde toujours la date du lot. Pour de la marchandise avec une date plus éloignée, prenez un autre numéro de lot. Une date plus proche tapée par erreur : ajustez le lot à 0 partout, puis entrez-le de nouveau avec la bonne date.
 
 ## Référence {#inv.movements.reference}
 

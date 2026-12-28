@@ -1,5 +1,6 @@
 /* PowerERP: Products, taxes and inventory: list / form definitions. */
 import { $, CURRENCIES, api, enc, esc, fmtDateTime, lang, localDate, money, num, numOnly, onDateFilter, statusBadge, t, toast, yesNo } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { icon } from "../icons.js";
 import { RES } from "../registry.js";
 import { canOpen } from "../routes.js";
@@ -49,6 +50,23 @@ export const warehousePicked = (row, m) => {
   return true;
 };
 export const lotParams = (m) => ({ product: m.cProduct || "", warehouse: m.cWarehouse || "", location: m.cLocation || "" });
+// The lines of a count whose expected quantity changed since the sheet (the detail of 409 count_changed), as a text
+export function changedLines(lines, max = 8) {
+  const shown = lines.slice(0, max).map((l) => t("cnt.changedLine", {
+    p: [l.cProduct, l.cLocation, l.cLot, l.cSerial].filter(Boolean).join(" / "), a: qtyFmt(l.dQtyExpected), b: qtyFmt(l.dQtyNow),
+  }));
+  return shown.join(" ; ") + (lines.length > max ? " ; +" + (lines.length - max) : "");
+}
+// Posts a count. When the stock of its date changed since the sheet, shows the lines and asks whether the goods were
+// counted after those movements; null when they were not (nothing is posted).
+export async function postCount(path, ask = confirmDialog) {
+  try { return await api(path + "/post", { method: "POST" }); } catch (e) {
+    if (e.code !== "count_changed" || !Array.isArray(e.info)) throw e;
+    const text = t("cnt.changedText", { l: changedLines(e.info) });
+    if (!(await ask({ title: t("cnt.changedTitle"), text, ok: t("cnt.changedOk") }))) { toast(t("cnt.changedNot"), "warning"); return null; }
+    return api(path + "/post", { method: "POST", body: { lConfirm: true } });
+  }
+}
 // The location that receives the stock of a movement (the To location of a transfer; the location of an IN or a
 // positive adjustment / count), or null: { field, warehouse, location }
 export function movementDestination(m) {
@@ -66,11 +84,16 @@ const destParams = (m, field, wh) => {
 // save (GET /stock-movements/check-destination), shown under the destination field; Save still decides.
 export function movementWarnings(m) {
   const d = movementDestination(m);
-  if (!d || !m.cProduct || !d.warehouse || !d.location) return {};
+  // stock that comes in with an expiry date for its lot: a lot in stock keeps its earliest one (decision 0048)
+  const dated = MV_IN(m) && !!m.cLot && !!m.dExpiry;
+  if (!d || !m.cProduct || !d.warehouse || !(d.location || dated)) return {};
   const q = `product=${enc(m.cProduct)}&warehouse=${enc(d.warehouse)}&location=${enc(d.location)}&lot=${enc(m.cLot || "")}`;
-  return api("stock-movements/check-destination?" + q).then((r) => (r && r.ok === false
-    ? { [d.field]: t("err." + r.error) + (r.detail ? " (" + r.detail + ")" : "") }
-    : {}));
+  return api("stock-movements/check-destination?" + q + (dated ? "&expiry=" + enc(m.dExpiry) : "")).then((r) => {
+    const out = r && r.ok === false ? { [d.field]: t("err." + r.error) + (r.detail ? " (" + r.detail + ")" : "") } : {};
+    const [w] = (r && r.warnings) || [];
+    if (w) out.dExpiry = t("mv.warn." + w.code, { d: w.detail, n: m.dExpiry });
+    return out;
+  });
 }
 
 Object.assign(RES, {
@@ -508,10 +531,12 @@ Object.assign(RES, {
     actions: [
       { id: "generate", l: "cnt.generate", perm: "edit", show: (m, isNew) => !isNew && m.cStatus === "Draft", confirm: "cnt.generateConfirm",
         run: async (m, ctx) => { await api(ctx.path, { method: "PUT", body: m }); return api(ctx.path + "/generate", { method: "POST" }); } },
-      { id: "post", l: "cnt.post", perm: "post", primary: true, show: (m, isNew) => !isNew && m.cStatus === "Draft", confirm: "cnt.postConfirm", done: "cnt.posted",
+      { id: "post", l: "cnt.post", perm: "post", primary: true, show: (m, isNew) => !isNew && m.cStatus === "Draft", confirm: "cnt.postConfirm",
         run: async (m, ctx) => {
-          await api(ctx.path, { method: "PUT", body: m });
-          const res = await api(ctx.path + "/post", { method: "POST" });
+          const saved = await api(ctx.path, { method: "PUT", body: m });
+          const res = await postCount(ctx.path);
+          if (!res) return saved; // not posted: the sheet can be refreshed
+          toast(t("cnt.posted"), "success");
           // a counted quantity below what is reserved: posted, the reservations are over-committed
           (res.warnings || []).forEach((w) => toast(t("cnt.warn." + w.code, { p: w.cProduct, d: w.detail }), "warning"));
           return res;

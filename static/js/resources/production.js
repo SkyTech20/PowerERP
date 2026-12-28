@@ -1,9 +1,11 @@
 /* PowerERP: Production: list / form definitions. P1: the reference lists of the shop floor; P2: calendars. */
 import { $, $$, api, enc, esc, fmtDateTime, lang, localDate, money, num, numOnly, onDateFilter, t, toast, yesNo } from "../core.js";
+import { confirmDialog } from "../dialog.js";
 import { icon } from "../icons.js";
 import { busy as spin } from "../motion.js";
 import { RES } from "../registry.js";
 import { decorateHelp } from "../helpui.js";
+import { newIdempotencyKey } from "../screens/quotes.js";
 import { can, setReturnTo } from "../state.js";
 import { descCol, dl, newWith, optBadge, opts, today } from "./inventory.js";
 
@@ -702,7 +704,7 @@ Object.assign(RES, {
     locked: (m, isNew) => !isNew && m.cStatus !== "draft",
     actions: [
       { id: "submit", l: "mfg.ap.submit", perm: "edit", primary: true, show: (m, isNew) => !isNew && m.cStatus === "draft", confirm: "mfg.ap.submit.confirm", done: "mfg.ap.submitted",
-        run: async (m, ctx) => { await api(ctx.path, { method: "PUT", body: m }); return api(ctx.path + "/submit", { method: "POST", body: {} }); } },
+        run: async (m, ctx) => { await saveDraft(m, ctx); return api(ctx.path + "/submit", { method: "POST", body: {} }); } },
       { id: "approve", l: "mfg.ap.approve", perm: "approve", primary: true, show: (m, isNew) => !isNew && m.cStatus === "in_review", done: "mfg.ap.approved",
         run: (m, ctx) => api(ctx.path + "/approve", { method: "POST", body: { cComment: prompt(t("mfg.ap.comment")) || "" } }) },
       { id: "reject", l: "mfg.ap.reject", perm: "approve", show: (m, isNew) => !isNew && m.cStatus === "in_review", done: "mfg.ap.rejected",
@@ -1012,6 +1014,27 @@ function materialsCard(m, p, n, act) {
 let repOpen = null;
 const repKey = (m) => `${m.iNo}:${m.dQtyDone}`;
 
+// A report is sent with a key of its own (decision 0042): the same report sent again after an answer that never came
+// (the network, a double click) is counted once. A report that was accepted, or other values: a new key.
+let repSent = { text: "", key: "" };
+async function sendReport(m, ctx, body) {
+  const text = JSON.stringify([m.iNo, body]);
+  if (repSent.text !== text) repSent = { text, key: newIdempotencyKey() };
+  const r = await api(ctx.path + "/report", { method: "POST", body, headers: { "Idempotency-Key": repSent.key } });
+  repSent = { text: "", key: "" };
+  return r;
+}
+
+// More than what is left to make: said, with what is left, and sent again once confirmed. null: not confirmed
+async function reportOrConfirm(m, ctx, body) {
+  try { return await sendReport(m, ctx, body); } catch (e) {
+    if (e.code !== "over_production" || (ctx.live && !ctx.live())) throw e;
+    const n = { n: `${fmtNum(body.dQty)} ${m.cUOM || ""}`.trim(), left: `${fmtNum(e.detail)} ${m.cUOM || ""}`.trim() };
+    const yes = await confirmDialog({ title: t("prod.fl.over"), text: t("prod.fl.over.text", n), ok: t("prod.fl.reportBtn"), danger: true });
+    return yes ? sendReport(m, ctx, { ...body, lConfirmOver: true }) : null;
+  }
+}
+
 // Step 3: the quantity made, and the values the report will use (shown in one sentence; Change opens them)
 function reportCard(m, p, n, act) {
   const pct = p.qty > 0 ? Math.min(100, Math.round((p.made / p.qty) * 100)) : 0;
@@ -1234,11 +1257,16 @@ const shopFloor = {
         rep.disabled = true;
         if (moreRep) moreRep.disabled = true; // the form cannot be folded while the report is out
         try {
-          const r = await api(ctx.path + "/report", { method: "POST", body: v });
+          const r = await reportOrConfirm(m, ctx, v);
+          if (!r) { rep.disabled = false; if (moreRep) moreRep.disabled = false; markField("flQty", "over_production"); return; }
           if (!ctx.reload(r)) return; // drawn again (the quantity starts again at what is left); false: another screen
           toast(t("prod.fl.reported"), "success");
           // a report with lot-controlled materials not issued: the genealogy of the lot made misses them
-          if ((r.warnings || []).length) toast(t("prod.fl.notIssued", { c: r.warnings.map((w) => w.cComponent).join(", ") }), "error");
+          const missing = (r.warnings || []).filter((w) => w.code === "material_not_issued");
+          if (missing.length) toast(t("prod.fl.notIssued", { c: missing.map((w) => w.cComponent).join(", ") }), "error");
+          // a lot has one expiry date: the one of the report was not kept, or the whole lot took it
+          (r.warnings || []).filter((w) => w.code.startsWith("lot_expiry_")).forEach((w) =>
+            toast(t("prod.fl.w." + w.code, { p: w.cProduct, lot: w.cLot, d: w.detail }), "error"));
         } catch (e) {
           if (ctx.live && !ctx.live()) return; // an answer that came once the user had moved to another screen
           rep.disabled = false;
@@ -1268,11 +1296,17 @@ const lotsPanel = {
     const ins = m.issues || [];
     if (!outs.length && !ins.length) return "";
     const back = onFloor(m) && can("prod.orders", "report");
+    // the reports reversed (0049): their lines stay, with the opposite ones; no button on them
+    const undone = new Set(outs.filter((o) => o.iReport && Number(o.dQty) < 0).map((o) => o.iReport));
+    const canUndo = (o) => back && o.iReport && (o.cKind || "main") === "main" && !undone.has(o.iReport);
+    const note = (o) => (Number(o.dQty) === 0 ? ` <span class="badge" title="${esc(t("prod.fl.adjusted.help"))}">${esc(t("prod.fl.adjusted"))}</span>`
+      : undone.has(o.iReport) ? ` <span class="badge no">${esc(t("prod.fl.reversed"))}</span>` : "");
     return `<div class="card"><div class="card-head"><h2>${esc(t("prod.fl.lots"))}</h2><span class="help muted">${esc(t("prod.fl.lots.help"))}</span></div><div class="card-body">
       <h3>${esc(t("prod.fl.made"))}</h3>${outs.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("prod.fl.date"))}</th><th>${esc(t("mfg.f.cProduct"))}</th><th>${esc(t("f.mv.cLot"))}</th><th>${esc(t("f.mv.dExpiry"))}</th>
-        <th>${esc(t("f.mv.cLocation"))}</th><th class="num">${esc(t("mfg.op.qty"))}</th><th class="num">${esc(t("mfg.rc.unitCost"))}</th><th class="num">${esc(t("prod.fl.value"))}</th><th>${esc(t("prod.fl.movement"))}</th><th>${esc(t("mfg.ap.who"))}</th></tr></thead><tbody>
-        ${outs.map((o) => `<tr><td>${esc(o.dDate)}</td><td>${esc(o.cProduct || m.cProduct)}${o.cKind && o.cKind !== "main" ? ` <span class="badge">${esc(t("mfg.o.out." + o.cKind))}</span>` : ""}</td><td><b>${esc(o.cLot)}</b></td><td>${esc(o.dExpiry || "")}</td><td>${esc(o.cLocation)}</td><td class="num">${qtyUom(o.dQty, o.cUOM)}</td>
-          <td class="num">${esc(money4(o.dUnitCost))}</td><td class="num">${esc(money(o.dValue))}</td><td>${mvLink(o.iMovement)}</td><td>${esc(o.cUser)}</td></tr>`).join("")}</tbody></table></div>`
+        <th>${esc(t("f.mv.cLocation"))}</th><th class="num">${esc(t("mfg.op.qty"))}</th><th class="num">${esc(t("mfg.rc.unitCost"))}</th><th class="num">${esc(t("prod.fl.value"))}</th><th>${esc(t("prod.fl.movement"))}</th><th>${esc(t("mfg.ap.who"))}</th>${back ? "<th></th>" : ""}</tr></thead><tbody>
+        ${outs.map((o) => `<tr><td>${esc(o.dDate)}</td><td>${esc(o.cProduct || m.cProduct)}${o.cKind && o.cKind !== "main" ? ` <span class="badge">${esc(t("mfg.o.out." + o.cKind))}</span>` : ""}${note(o)}</td><td><b>${esc(o.cLot)}</b></td><td>${esc(o.dExpiry || "")}</td><td>${esc(o.cLocation)}</td><td class="num">${Number(o.dQty) === 0 ? "" : qtyUom(o.dQty, o.cUOM)}</td>
+          <td class="num">${o.dUnitCost === "" || o.dUnitCost == null ? "" : esc(money4(o.dUnitCost))}</td><td class="num">${esc(money(o.dValue))}</td><td>${mvLink(o.iMovement)}</td><td>${esc(o.cUser)}</td>
+          ${back ? `<td>${canUndo(o) ? `<button type="button" class="link-btn" data-undo="${esc(o.iReport)}">${esc(t("prod.fl.undo"))}</button>` : ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>`
         : `<p class="help">${esc(t("prod.fl.noneMade"))}</p>`}
       <h3>${esc(t("prod.fl.used"))}</h3>${ins.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>${esc(t("prod.fl.date"))}</th><th>${esc(t("prod.fl.kind"))}</th><th>${esc(t("mfg.f.cComponent"))}</th>
         <th>${esc(t("f.mv.cLot"))}</th><th>${esc(t("f.mv.dExpiry"))}</th><th>${esc(t("f.mv.cLocation"))}</th><th class="num">${esc(t("mfg.op.qty"))}</th><th class="num">${esc(t("prod.fl.value"))}</th><th>${esc(t("prod.fl.movement"))}</th>${back ? "<th></th>" : ""}</tr></thead><tbody>
@@ -1283,6 +1317,17 @@ const lotsPanel = {
       </div></div>`;
   },
   bind: (m, ctx) => {
+    $$("[data-undo]").forEach((b) => b.addEventListener("click", async () => {
+      const no = Number(b.dataset.undo);
+      const o = m.outputs.find((x) => x.iReport === no);
+      const yes = await confirmDialog({ title: t("prod.fl.undo.title"), ok: t("prod.fl.undo"), danger: true,
+        text: t("prod.fl.undo.text", { n: `${fmtNum(o.dQty)} ${o.cUOM || ""}`.trim(), lot: o.cLot || "-", date: o.dDate }) });
+      if (!yes || !b.isConnected || b.disabled) return;
+      b.disabled = true;
+      try {
+        if (ctx.reload(await api(`v1/${ctx.path}/report/reverse`, { method: "POST", body: { iReport: no } }))) toast(t("prod.fl.undone"), "success");
+      } catch (e) { b.disabled = false; ctx.error({ code: e.code, detail: e.detail }); }
+    }));
     $$("[data-giveback]").forEach((b) => b.addEventListener("click", async () => {
       const i = m.issues[Number(b.dataset.giveback)];
       const q = prompt(t("prod.fl.returnHow", { c: i.cComponent, lot: i.cLot || "-", uom: i.cUOM }));
@@ -1300,7 +1345,9 @@ const actualPanel = {
   html: (m) => {
     if (!(m.issues || []).length && !(m.outputs || []).length) return "";
     const done = Number(m.dQtyDone) || 0;
-    const variance = Number(m.dVariance) || 0;
+    const variance = Number(m.dEstVariance) || 0;
+    const lost = Number(m.dVariance) || 0; // the cost no output carries (0049)
+    const wip = Number(m.dWip) || 0;
     return `<div class="card"><div class="card-head"><h2>${esc(t("prod.fl.actual"))}</h2><span class="help muted">${esc(t(m.cStatus === "closed" ? "prod.fl.actual.closed" : "prod.fl.actual.help"))}</span></div>
       <div class="card-body"><div class="totals"><table>
         <tr><td>${esc(t("prod.fl.qtyMade"))}</td><td class="num">${qtyUom(m.dQtyDone, m.cUOM)} / ${qtyUom(m.dQty, m.cUOM)}</td></tr>
@@ -1310,6 +1357,8 @@ const actualPanel = {
         ${done ? `<tr><td>${esc(t("prod.fl.actUnit"))}</td><td class="num">${esc(money4(m.dActUnitCost))} / ${esc(m.cUOM)}</td></tr>
         <tr><td>${esc(t("prod.fl.estForDone"))}</td><td class="num">${esc(money((Number(m.dEstUnitCost) || 0) * done))}</td></tr>
         <tr><td>${esc(t("prod.fl.variance"))}</td><td class="num"><span class="badge ${variance > 0.005 ? "no" : "yes"}">${variance > 0 ? "+" : ""}${esc(money(variance))}</span></td></tr>` : ""}
+        ${wip ? `<tr><td>${esc(t("prod.fl.wip"))}<div class="help muted">${esc(t("prod.fl.wip.help"))}</div></td><td class="num">${esc(money(wip))}</td></tr>` : ""}
+        ${done || lost ? `<tr><td>${esc(t("prod.fl.notCarried"))}<div class="help muted">${esc(t("prod.fl.notCarried.help"))}</div></td><td class="num"><span class="badge ${Math.abs(lost) > 0.05 ? "warn" : "yes"}">${esc(money(lost))}</span></td></tr>` : ""}
       </table></div></div></div>`;
   },
 };
@@ -1443,6 +1492,23 @@ const stepsPanel = {
   },
 };
 
+// The draft on the screen saved before an action: it has a new version, which the next save starts from (an action
+// refused after it leaves the form open)
+async function saveDraft(m, ctx) {
+  const saved = await api(ctx.path, { method: "PUT", body: m });
+  if (saved && saved.iVersion) m.iVersion = saved.iVersion;
+}
+
+// Complete the order; materials never issued: they are named, and the order completed once it is confirmed (0049)
+const complete = async (m, ctx) => {
+  try { return await move("complete")(m, ctx); } catch (e) {
+    if (e.code !== "materials_never_issued") throw e;
+    const yes = await confirmDialog({ title: t("prod.ord.complete"), text: t("prod.fl.neverIssued", { c: e.detail }), ok: t("prod.fl.completeAnyway"), danger: true });
+    if (!yes) throw e; // nothing was done: the message says why, the order stays as it is
+    return api(ctx.path + "/complete", { method: "POST", body: { lConfirm: true } });
+  }
+};
+
 // An action that moves the order (the draft on the screen is saved first)
 const move = (action, ask) => async (m, ctx) => {
   let comment = "";
@@ -1450,7 +1516,7 @@ const move = (action, ask) => async (m, ctx) => {
     comment = prompt(t(ask));
     if (comment === null) return null;
   }
-  if (m.cStatus === "draft") await api(ctx.path, { method: "PUT", body: m });
+  if (m.cStatus === "draft") await saveDraft(m, ctx);
   return api(ctx.path + "/" + action, { method: "POST", body: { cComment: comment } });
 };
 
@@ -1486,7 +1552,7 @@ Object.assign(RES, {
       { id: "cancel", l: "prod.ord.cancel", perm: "release", show: (m, isNew) => !isNew && ["draft", "released"].includes(m.cStatus), done: "prod.ord.cancelled",
         run: move("cancel", "prod.ord.cancelWhy") },
       { id: "complete", l: "prod.ord.complete", perm: "complete", primary: true, show: (m, isNew) => !isNew && m.cStatus === "in_progress", confirm: "prod.ord.complete.confirm", done: "prod.ord.completed",
-        run: move("complete") },
+        run: complete },
       { id: "reopen", l: "prod.ord.reopen", perm: "reopen", show: (m, isNew) => !isNew && m.cStatus === "completed", done: "prod.ord.reopened",
         run: move("reopen", "prod.ord.why") },
       { id: "close", l: "prod.ord.close", perm: "close", primary: true, show: (m, isNew) => !isNew && m.cStatus === "completed", confirm: "prod.ord.close.confirm", done: "prod.ord.closed",

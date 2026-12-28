@@ -5,7 +5,8 @@ An AppError is 422 by default (the request was read, a value or a rule refuses i
 request that cannot be read (BAD_REQUEST_CODES). Under /cgi-bin/ (the PowerWARE services, SkyAI contract) a 422 is
 still answered 400, as before.
 A database error raised by a statement is 409 {"error": "conflict"} when another transaction caused it (see
-is_conflict), else 500 {"error": "server_error"}; the request's session is then rolled back (status >= 400).
+is_conflict), 404 when the number in the path is larger than an INTEGER id (_id_too_large), else
+500 {"error": "server_error"}; the request's session is then rolled back (status >= 400).
 Any other HTTP error under /api is {"error": <its name in snake case>} ("method_not_allowed" for 405), and an
 unexpected exception is logged and answered 500 {"error": "server_error"}: never Flask's HTML page. The PowerWARE
 services (/cgi-bin/) answer these errors with their XML ttError (error_response).
@@ -33,10 +34,23 @@ CONFLICT_STATES = frozenset(
 )
 
 
+MAX_ID = 2**31 - 1  # INTEGER, the smallest type of the id columns (the others are BIGINT)
+
+
 def is_conflict(exc: BaseException) -> bool:
     """A database error caused by another transaction (see CONFLICT_STATES)."""
     orig = exc.orig if isinstance(exc, DBAPIError) else exc
     return getattr(orig, "sqlstate", None) in CONFLICT_STATES
+
+
+def _id_too_large(exc: DBAPIError) -> bool:
+    """PostgreSQL refused a value as out of range (22003) and the path has a number over MAX_ID (/api/invoices/2147483648,
+    /api/users/99999999999999999999): no record of the column compared can have it, so 404, not a server error. Read
+    only after the error: a BIGINT id over MAX_ID is compared without one and is found as usual. With a normal id in
+    the path a 22003 is a real overflow: 500."""
+    if getattr(exc.orig, "sqlstate", None) != "22003":
+        return False
+    return any(isinstance(v, int) and v > MAX_ID for v in (request.view_args or {}).values())
 
 
 # The codes that stay 400 Bad Request (decision 0042): the request cannot be read (not a JSON object, a part of the
@@ -147,5 +161,7 @@ def register_error_handlers(app: Flask) -> None:
         if is_conflict(err):
             logger.warning("%s %s: conflict: %s", request.method, request.path, err.orig)
             return error_response("conflict", 409)
+        if _id_too_large(err):
+            return error_response("not_found", 404)
         logger.exception("%s %s: database error", request.method, request.path)
         return error_response("server_error", 500)

@@ -52,14 +52,14 @@ def test_credit_note_from_an_invoice_brings_the_goods_back(client):
     m = client.get(f"/api/stock-movements/{a['iMovement']}").get_json()
     assert (m["cType"], m["cDocType"], m["cDocNo"], m["dQty"]) == ("ADJ", "SO", "NC-1", "3")
 
-    # the next one: only what is left; the invoice stays posted and numbered
+    # the next one: only what is left (the price adjustment of a laptop left both of them to return, decision 0050)
     cn2 = client.post(f"/api/sales-invoices/{inv['iNo']}/credit").get_json()
-    assert [(ln["iOrigLine"], ln["dQty"]) for ln in cn2["lines"]] == [(1, "7"), (2, "1")]
+    assert [(ln["iOrigLine"], ln["dQty"]) for ln in cn2["lines"]] == [(1, "7"), (2, "2")]
     assert client.post(f"/api/sales-invoices/{cn2['iNo']}/post").get_json()["cInvoiceNo"] == "NC-2"
     assert client.post(f"/api/sales-invoices/{inv['iNo']}/credit").get_json()["error"] == "fully_credited"
     assert client.get(f"/api/sales-invoices/{inv['iNo']}").get_json()["cInvoiceNo"] == "1"
-    # one laptop credited as a price only (NC-1), the other one came back: its serial number is in stock again
-    assert set(on_hand(client, "LAP-14I7")) == {"PF4K2A01", "PF4K2A03"}
+    # one laptop's price was lowered (NC-1), then both came back: their serial numbers are in stock again
+    assert set(on_hand(client, "LAP-14I7")) == set(laptops) | {a["cSerial"] for a in inv["allocations"] if a["cSerial"]}
 
 
 def test_lots_come_back_into_their_lot(client):

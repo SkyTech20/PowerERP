@@ -355,7 +355,8 @@ class KpiService:
 
     def _used(self, p: Row) -> tuple[dict[str, float], dict[str, str]]:
         """The value used per product in the period (out for a sale or a production order, less what the credit
-        notes brought back: ADJ of document SO coming in) and the last day each product went out."""
+        notes and the production orders brought back: ADJ of document SO or PROD coming in) and the last day each product went out.
+        """
         between = self.deps.get("movements_between")
         if between is not None:
             moves = between(p["from"], p["to"])
@@ -372,8 +373,9 @@ class KpiService:
                 continue
             if m.get("cType") == "OUT" and m.get("cDocType") in USED_DOCS:
                 used[code] = used.get(code, 0.0) + abs(number(m.get("dValue")))
-            elif m.get("cType") == "ADJ" and m.get("cDocType") == "SO" and number(m.get("dQty")) > 0:
-                used[code] = used.get(code, 0.0) - abs(number(m.get("dValue")))  # a credit note: back in the stock
+            elif m.get("cType") == "ADJ" and m.get("cDocType") in ("SO", "PROD") and number(m.get("dQty")) > 0:
+                # back in the stock: a credit note, a material given back by a production order
+                used[code] = used.get(code, 0.0) - abs(number(m.get("dValue")))
         return {code: max(v, 0.0) for code, v in used.items()}, last_out
 
     # ---------------------------------------------------------- nonconformances

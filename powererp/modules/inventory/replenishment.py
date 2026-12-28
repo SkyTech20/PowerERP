@@ -5,6 +5,9 @@ The taxes of a PO it creates follow the rule of every purchase (purchasing/taxes
 "purchase_taxes"): the lines grouped by the purchase tax group of their product, each group taxed on its total (not
 line by line), the lines without a group by the supplier's TPS / TVQ numbers, and a supplier without a number charges
 no such tax.
+
+A supplier's price is in the currency of its line on the product (cCurrency), the last and average costs in the company's:
+a PO has one currency, so one supplier gets one PO per currency (decision 0047).
 """
 
 from __future__ import annotations
@@ -44,6 +47,10 @@ class ReplenishmentService:
         self.username = username
         self.unit_factor = unit_factor  # the unit converter: stock units in one purchase unit (1 CS = 25 UN)
 
+    def _company_currency(self) -> str:
+        currency = getattr(self.pos, "company_currency", None)
+        return (text(currency()).upper() if currency else "") or "CAD"
+
     def rows(self) -> list[Row]:
         """Available + on order at or below the trigger (reorder point, else minimum) -> suggested quantity up to the
         maximum (or the order quantity), rounded to the supplier minimum and to purchase units."""
@@ -52,6 +59,7 @@ class ReplenishmentService:
         params = self.params_repo.all()
         products = {p["cCode"].upper(): p for p in self.stock.products_repo.all()}
         on_order = self.pos.quantities_on_order()  # every product at once
+        company = self._company_currency()
         params_per_product: dict[str, list[Row]] = {}
         for x in params:
             params_per_product.setdefault(text(x["cProduct"]).upper(), []).append(x)
@@ -116,11 +124,19 @@ class ReplenishmentService:
                     "cSupplierName": supplier_names.get((sup or {}).get("cSupplierCode"), ""),
                     "cSupplierItem": (sup or {}).get("cSupplierItem", ""),
                     "dUnitCost": unit_cost(price),
+                    "cCurrency": self.price_currency(sup, company),
                     "iLeadTimeDays": (sup or {}).get("iLeadTimeDays") or par.get("iLeadTimeDays") or 0,
                 }
             )
         rows.sort(key=lambda r: (r["cSupplierCode"] or "~", r["cProduct"]))
         return rows
+
+    @staticmethod
+    def price_currency(line: Row | None, company: str) -> str:
+        """The currency of the price proposed: the supplier line's when it has a price, else the company's (the last /
+        average cost)."""
+        priced = bool(number((line or {}).get("dPurchasePrice")))
+        return (text((line or {}).get("cCurrency")).upper() if priced else "") or company
 
     def purchase_factor(self, prod: Row, strict: bool = False) -> float:
         """Stock units in one purchase unit of the product, from the unit conversions (1 without a purchase unit).
@@ -138,12 +154,14 @@ class ReplenishmentService:
         return 1.0
 
     def create_pos(self, p: Row) -> list[Row]:
-        """One PO per supplier: {"lines": [{"cProduct", "dPurchaseQty", "cSupplierCode"?, "dUnitCost"?}]}.
+        """One PO per supplier and currency: {"lines": [{"cProduct", "dPurchaseQty", "cSupplierCode"?, "dUnitCost"?}]}.
+        A price sent is in the currency the list shows for the product (the supplier line's).
         Quantities and prices come in purchase units; the PO lines are in stock units (like the receptions)."""
         lines = [ln for ln in (p.get("lines") or []) if isinstance(ln, dict) and number(ln.get("dPurchaseQty")) > 0]
         if not lines:
             raise AppError("required", "lines")
-        groups: dict[str, tuple[Row, list]] = {}
+        company = self._company_currency()
+        groups: dict[tuple[str, str], tuple[Row, list]] = {}
         for i, ln in enumerate(lines, 1):
             prod = self.stock.products_repo.get(text(ln.get("cProduct"))) if text(ln.get("cProduct")) else None
             if prod is None:
@@ -163,12 +181,13 @@ class ReplenishmentService:
                     or (number(prod.get("dLastCost")) or number(prod.get("dAvgCost"))) * factor
                 )
             )
-            groups.setdefault(supplier["cCode"], (supplier, []))[1].append(
+            key = (supplier["cCode"], self.price_currency(item, company))
+            groups.setdefault(key, (supplier, []))[1].append(
                 (prod, number(ln["dPurchaseQty"]) * factor, price / factor, number(ln["dPurchaseQty"]))
             )
         on = today()
         created = []
-        for code, (supplier, items) in groups.items():
+        for (code, currency), (supplier, items) in groups.items():
             po_lines: list[Row] = []
             taxed: list[tuple[str, Any]] = []  # (purchase tax group of the product, "" = none; amount of the line)
             for n, (prod, qty, price, pqty) in enumerate(items, 1):
@@ -196,6 +215,7 @@ class ReplenishmentService:
                     "cBuyerCode": supplier.get("cCodeAch", ""),
                     "cBuyerName": supplier.get("cDescAch", ""),
                     "cApplicantCode": self.username(),
+                    "cDevise": currency,
                     "dOrderDate": on,
                     "dCreationDate": on,
                     "dFreight": 0,
@@ -212,6 +232,7 @@ class ReplenishmentService:
                     "cSupplierCode": code,
                     "cSupplierName": supplier.get("cName", ""),
                     "lineCount": len(po_lines),
+                    "cDevise": currency,
                     "dTotalAmount": view["dTotalAmount"],
                 }
             )

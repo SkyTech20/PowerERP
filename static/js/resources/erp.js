@@ -3,6 +3,7 @@ import { CURRENCIES, api, esc, fmtDateTime, lang, localDate, money, num, roleNam
 import { icon } from "../icons.js";
 import { RES } from "../registry.js";
 import { canOpen } from "../routes.js";
+import { receptionLinesFromPo } from "../screens/form.js";
 import { setPrefill } from "../state.js";
 
 // General ledger: the type of an account, the descriptions in the language of the screen (English: else French)
@@ -32,6 +33,21 @@ const recSaveThen = async (m, ctx, step) => {
   return step === "check" ? { ...saved, _check: res } : res;
 };
 
+// Picking the PO of a reception: its supplier, its currency (the prices are the PO's: docs/decisions/0047) and, while no
+// line is typed, its lines received in full. An unknown PO leaves the form as typed.
+export const recFill = async (code, m) => {
+  if (!code) return null;
+  let p;
+  try { p = await api("purchase-orders/" + encodeURIComponent(code)); } catch (e) { return null; }
+  const values = {};
+  if (!m.CodeFournisseur) Object.assign(values, { CodeFournisseur: p.cSupplierCode, Fournisseur: p.cSupplierName });
+  if (p.cDevise) values.Devise = p.cDevise;
+  const typed = (m.lines || []).some((l) => l.CodeArticle || l.Description);
+  return { values, lines: typed ? null : receptionLinesFromPo(p.lines) };
+};
+
+const poClose = (m, ctx, closed) => api(ctx.path, { method: "PUT", body: { lClosed: closed, iVersion: m.iVersion } });
+
 const recStock = {
   html: (m) => {
     const check = m._check;
@@ -41,8 +57,9 @@ const recStock = {
         `<li>${p.iLine ? `${esc(t("rec.stock.line"))} ${esc(p.iLine)}${p.cProduct ? " (" + esc(p.cProduct) + ")" : ""}: ` : ""}${esc(t("err." + p.code))}`
         + `${p.field && p.field !== "lines" ? " — " + esc(t(REC_FIELD_LABEL[p.field] || p.field)) : ""}${p.detail ? " — " + esc(p.detail) : ""}</li>`).join("")}</ul></div>`
       : check ? `<div class="alert success">${esc(t("rec.stock.ready"))}</div>` : "";
-    const warnings = check && check.warnings.length
-      ? `<div class="alert">${check.warnings.map((w) => esc((w.iLine ? `${t("rec.stock.line")} ${w.iLine}${w.cProduct ? " (" + w.cProduct + ")" : ""}: ` : "")
+    const told = (check || m).warnings || []; // of the check, or of the entry into the stock just made
+    const warnings = told.length
+      ? `<div class="alert">${told.map((w) => esc((w.iLine ? `${t("rec.stock.line")} ${w.iLine}${w.cProduct ? " (" + w.cProduct + ")" : ""}: ` : "")
         + t("rec.warn." + w.code, { d: w.detail || "" }))).join("<br>")}</div>` : "";
     const head = (cols) => `<thead><tr>${cols.map(([l, n]) => `<th${n ? ' class="num"' : ""}>${esc(t(l))}</th>`).join("")}</tr></thead>`;
     let body;
@@ -97,6 +114,16 @@ const matchCell = (v) => (!v ? "" : v.ok
   ? `<span class="ok" role="img" title="${esc(t("inv.match.okLabel"))}" aria-label="${esc(t("inv.match.okLabel"))}">${icon("check", 16)}</span>`
   : `<span class="warn">${icon("alert", 13)} ${esc(matchText(v))}</span>`);
 
+// The amount of a line: the server's (dMontantCalc of the last calculation, else the one saved) while the quantity and
+// the unit cost still give it, to the rounding of the unit cost shown (a supplier's price may have more decimals than
+// the form keeps: docs/decisions/0047); else quantity x unit cost.
+export function invoiceLineAmount(l) {
+  const qty = num(l.dQuantite);
+  const calc = qty * num(l.dCoutUnitaire);
+  const kept = l.dMontantCalc || l.dMontant;
+  return kept && Math.abs(num(kept) - calc) <= Math.abs(qty) * 0.005 + 0.005 ? num(kept) : calc;
+}
+
 // The summary under the title ("" for an invoice without a PO, or without a line to match)
 export function matchSummaryText(m) {
   const s = m && m.matchSummary;
@@ -105,10 +132,12 @@ export function matchSummaryText(m) {
   return t(s.iOk === s.iChecked ? "inv.match.allOk" : "inv.match.summary", p);
 }
 
-// Under the totals: a tax typed that differs from the calculated one by more than 0.02, a tax without a rate
+// Under the totals: a tax typed that differs from the calculated one by more than 0.02, a tax without a rate, an invoice
+// in another currency than its receptions or its PO (it is saved, not posted: decision 0047)
 export function invoiceTaxWarnings(m) {
   const out = (m.taxDiff || []).map((d) => t("inv.taxDiff", { f: t("f." + d.f), c: money(d.dCalc, m.cDevise) }));
   if ((m.taxWarnings || []).length) out.push(t("common.taxWarnings", { list: m.taxWarnings.join(", ") }));
+  if (m.currencyGap && !m.lPosted) out.push(t("inv.currencyGap", { d: m.currencyGap.cDevise, e: m.currencyGap.cExpected }));
   return out;
 }
 
@@ -288,9 +317,9 @@ Object.assign(RES, {
         { f: "dQuantite", l: "f.dQuantite", w: "w-sm", n: true, recalc: true }, { f: "dCoutUnitaire", l: "f.dCoutUnitaire", w: "w-sm", n: true, recalc: true },
         ...ACCOUNT_COLS,
         { f: "iNoReception", l: "f.iNoReception", w: "w-sm", lookup: "billable_receptions", lookupParams: (m) => billableReceptions(m), recalc: true },
-        { f: "match", l: "f.inv.match", w: "w-md", fmt: matchCell, show: (m) => !!m.cNoCommAch },
+        { f: "match", l: "f.inv.match", w: "w-md", fmt: matchCell, show: (m) => !!m.cNoCommAch || !!(m.matchSummary && m.matchSummary.iChecked) },
       ],
-      amountLabel: "f.dMontant", amount: (l) => num(l.dQuantite) * num(l.dCoutUnitaire),
+      amountLabel: "f.dMontant", amount: invoiceLineAmount,
       newLine: () => ({ dQuantite: "1" }),
       typed: ["cCodeProduit", "cDescription", "dCoutUnitaire", "iNoReception"], // a fill asks before replacing these lines
       product: "cCodeProduit", // a line with a product and no GL account shows ⚠ (as the totals list it)
@@ -309,15 +338,28 @@ Object.assign(RES, {
     // the card of a phone: its title, then these fields (docs/decisions/0032)
     cardFields: ["cSupplierName", "dCreationDate", "dTotalAmount", "lUnbilled"],
     id: (r) => r.cPO, label: (r) => `${r.cPO} — ${r.cSupplierName}`, sort: "dCreationDate", dir: "desc",
-    filters: [{ f: "lUnbilled", l: "f.lUnbilled", options: [["true", "common.yes"], ["false", "common.no"]] }],
+    filters: [
+      { f: "lUnbilled", l: "f.lUnbilled", options: [["true", "common.yes"], ["false", "common.no"]] },
+      { f: "lClosed", l: "f.lClosed", options: [["true", "common.yes"], ["false", "common.no"]] },
+    ],
     columns: [
       { f: "cPO", l: "f.cPO" }, { f: "dCreationDate", l: "f.dCreationDate" }, { f: "cSupplierCode", l: "f.cSupplierCode" },
       { f: "cSupplierName", l: "f.cSupplierName", wrap: true }, { f: "cBuyerName", l: "f.cBuyerName" },
       { f: "lineCount", l: "common.lineCount", num: true },
-      { f: "dTotalAmount", l: "f.dTotalAmount", num: true, fmt: (v) => esc(money(v)) },
+      { f: "dTotalAmount", l: "f.dTotalAmount", num: true, fmt: (v, r) => esc(money(v, r.cDevise)) },
       { f: "lBlanketOrder", l: "f.lBlanketOrder", fmt: yesNo }, { f: "lUnbilled", l: "f.lUnbilled", fmt: yesNo },
+      { f: "lClosed", l: "f.lClosed", fmt: yesNo },
     ],
     defaults: () => ({ COMPANY: "MA2", dCreationDate: localDate(), lUnbilled: true, lBlanketOrder: false, dFreight: "0.00", dGST: "0.00", dPST: "0.00", lines: [{ cUnique: "1", dQuantity: "1" }] }),
+    currency: (m) => m.cDevise,
+    badge: (m, isNew) => (isNew ? "" : (m.cSource ? sourceBadge(m.cSource) : "") + (m.lClosed ? `<span class="badge">${esc(t(["migration", "import"].includes(m.cClosedReason) ? "po.closed.auto" : "po.closed"))}</span>` : "")),
+    // the rest that will not come (docs/decisions/0047): no longer on order. Only the flag is sent, nothing else is saved
+    actions: [
+      { id: "close", l: "po.close", perm: "edit", show: (m, isNew) => !isNew && !m.lClosed && !!m.lToReceive,
+        confirm: "po.close.confirm", done: "po.close.done", run: (m, ctx) => poClose(m, ctx, true) },
+      { id: "reopen", l: "po.reopen", perm: "edit", show: (m, isNew) => !isNew && !!m.lClosed,
+        confirm: "po.reopen.confirm", done: "po.reopen.done", run: (m, ctx) => poClose(m, ctx, false) },
+    ],
     sections: [{ t: "common.general", fields: [
       { f: "cPO", l: "f.cPO", req: true, key: true },
       { f: "dCreationDate", l: "f.dCreationDate", type: "date", recalc: true },
@@ -326,6 +368,8 @@ Object.assign(RES, {
       { f: "cBuyerCode", l: "f.cBuyerCode", lookup: "buyers", free: true, fill: "cBuyerName" },
       { f: "cBuyerName", l: "f.cBuyerName" },
       { f: "cApplicantCode", l: "f.cApplicantCode" },
+      // empty: the company's on a new PO; not known on a PO older than the field
+      { f: "cDevise", l: "f.cDevise", type: "select", options: [["", "—"], ...CURRENCIES.map((c) => [c, c])], raw: true, help: "f.po.cDevise.help" },
       { f: "COMPANY", l: "f.COMPANY", readonly: true },
       { f: "lBlanketOrder", l: "f.lBlanketOrder", type: "check" },
       // set by the supplier invoices (decision 0024): read only, the server keeps it as it is on a save
@@ -373,7 +417,7 @@ Object.assign(RES, {
     sections: [{ t: "common.general", fields: [
       { f: "NoReception", l: "f.NoReception", req: true, key: true, inputmode: "numeric" },
       { f: "DateReception", l: "f.DateReception", req: true, type: "date", recalc: true },
-      { f: "NoBonCommande", l: "f.NoBonCommande", req: true, lookup: "po", lookupParams: (m) => ({ supplier: m.CodeFournisseur || "" }), onPick: "fillFromPo" },
+      { f: "NoBonCommande", l: "f.NoBonCommande", req: true, lookup: "po", lookupParams: (m) => ({ supplier: m.CodeFournisseur || "" }), onPick: recFill },
       { f: "Statut", l: "f.Statut", suggestions: ["Reçu", "En cours", "Partiellement reçu"] },
       { f: "CodeFournisseur", l: "f.CodeFournisseur", lookup: "suppliers", fill: "Fournisseur", recalc: true },
       { f: "Fournisseur", l: "f.Fournisseur" },

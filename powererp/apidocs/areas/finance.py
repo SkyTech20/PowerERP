@@ -3,7 +3,7 @@ taxes."""
 
 from __future__ import annotations
 
-from ..model import Area, Op, P, crud, load_examples, obj
+from ..model import IF_MATCH, VERSION_ERRORS, Area, Op, P, crud, load_examples, obj
 
 LINES = {"type": "array", "items": {"type": "object"}}
 
@@ -15,6 +15,12 @@ PO_BODY = obj(
         "dDueDate": "date",
         "cBuyerCode": "string",
         "cReference": "string",
+        "cDevise": "string Currency of the prices (CAD...); empty: the company's on a new PO, else the one saved.",
+        "lClosed": "boolean The rest will not be received: it is no longer on order. Sent alone (with `iVersion`), only "
+        "this flag changes.",
+        "cClosedReason": "string Read only: who closed the rest: `user`, or the ERP (`migration`, `import`: nothing was put "
+        "in the stock; it opens again when a reception of the PO changes).",
+        "iVersion": "integer The version read (see `If-Match`).",
         "dFreight": "decimal",
         "lBlanketOrder": "boolean",
         "lines": {
@@ -42,7 +48,8 @@ REC_BODY = obj(
         "NoBonCommande": "string The PO received.",
         "CodeFournisseur": "string The supplier of the PO.",
         "DateReception": "date",
-        "Devise": "string Currency (CAD...).",
+        "Devise": "string Currency (CAD...); empty on a new reception: the PO's.",
+        "iVersion": "integer The version read (see `If-Match`).",
         "dTauxChange": "decimal Exchange rate of a foreign currency.",
         "Entrepot": "string The warehouse that receives.",
         "Transport": "decimal",
@@ -73,11 +80,12 @@ INV_BODY = obj(
         "cNoFacture": "string The supplier's invoice number.",
         "dDateFacture": "date",
         "cNoCommAch": "string The PO billed (empty: an invoice without PO, coded to GL accounts).",
-        "cDevise": "string",
+        "cDevise": "string Currency: the one of its receptions (else of its PO) to be posted.",
+        "iVersion": "integer The version read (see `If-Match`).",
         "dTransport": "decimal",
         "dTotalTPS": "decimal GST of the invoice (the calculated one is dTotalTPSCalc).",
         "dTotalTVP": "decimal PST / QST of the invoice.",
-        "cStatut": ("Draft", "Posted"),
+        "cStatut": ("Draft", "Approved", "Posted", "Paid"),
         "lines": {
             "type": "array",
             "items": obj(
@@ -188,9 +196,11 @@ def areas() -> list[Area]:
                 "cNoTPS": "string GST number.",
                 "cNoTVQ": "string QST number.",
                 "iStatutAch": "integer 1 active, 0 inactive.",
+                "iVersion": "integer The version read (see `If-Match`).",
             },
             ("cCode", "cName"),
         ),
+        update_errors=VERSION_ERRORS,
     )
     return [
         Area(
@@ -234,6 +244,7 @@ def areas() -> list[Area]:
                         "422 required/cSupplierCode",
                         "422 unknown_ref/cSupplierCode",
                         "422 invalid_value/cPO",
+                        "422 invalid_value/cDevise",
                         "422 negative/lines",
                         *ACCOUNTING_ERRORS,
                         "409 duplicate/cPO",
@@ -248,15 +259,19 @@ def areas() -> list[Area]:
                 Op(
                     "PUT /api/purchase-orders/<cpo>",
                     "Update a purchase order",
-                    "Changes the PO. The lines sent replace its lines.",
+                    "Changes the PO. The lines sent replace its lines. With `If-Match` (or `iVersion` in the body) the change is refused when the document changed since it was read.",
                     path_params={"cpo": "The PO number."},
+                    params=(IF_MATCH,),
                     body=PO_BODY,
                     errors=(
                         "422 unknown_ref/cSupplierCode",
                         "422 negative/lines",
                         *ACCOUNTING_ERRORS,
+                        "422 invalid_value/cDevise",
                         "409 po_in_use/lines",
                         "409 po_in_use/cSupplierCode",
+                        "409 po_in_use/cDevise",
+                        *VERSION_ERRORS,
                     ),
                 ),
                 Op(
@@ -298,6 +313,7 @@ def areas() -> list[Area]:
                         "422 supplier_mismatch/CodeFournisseur",
                         "422 numeric/NoReception",
                         "422 positive/dTauxChange",
+                        "422 negative/lines",
                         "409 duplicate/NoReception",
                     ),
                 ),
@@ -310,17 +326,26 @@ def areas() -> list[Area]:
                 Op(
                     "PUT /api/receptions/<no>",
                     "Update a reception",
-                    "Changes a reception that is not posted.",
+                    "Changes a reception that is not posted. With `If-Match` (or `iVersion` in the body) the change is refused when the document changed since it was read.",
                     path_params={"no": "The reception number."},
+                    params=(IF_MATCH,),
                     body=REC_BODY,
-                    errors=("422 unknown_ref/NoBonCommande", "422 supplier_mismatch/CodeFournisseur", "409 posted"),
+                    errors=(
+                        "422 unknown_ref/NoBonCommande",
+                        "422 supplier_mismatch/CodeFournisseur",
+                        "422 negative/lines",
+                        "409 posted",
+                        "409 in_use",
+                        "409 conflict/NoBonCommande",
+                        *VERSION_ERRORS,
+                    ),
                 ),
                 Op(
                     "DELETE /api/receptions/<no>",
                     "Delete a reception",
                     "Deletes a reception that is neither posted nor invoiced.",
                     path_params={"no": "The reception number."},
-                    errors=("409 posted", "409 conflict/NoBonCommande"),
+                    errors=("409 posted", "409 in_use", "409 conflict/NoBonCommande"),
                 ),
                 Op(
                     "POST /api/receptions/<no>/check",
@@ -386,7 +411,8 @@ def areas() -> list[Area]:
                 Op(
                     "POST /api/invoices",
                     "Create a supplier invoice",
-                    "Creates an invoice (status `Draft`, or `Posted` when sent so).",
+                    "Creates an invoice (status `Draft`, or `Posted` when sent so). It bills the quantities of its lines; "
+                    "without a PO, an invoice whose lines name the receptions of one PO takes that PO.",
                     status=201,
                     body=INV_BODY,
                     errors=(
@@ -400,6 +426,7 @@ def areas() -> list[Area]:
                         *ACCOUNTING_ERRORS,
                         "409 reception_invoiced/lines",
                         "409 match_failed/lines",
+                        "409 currency_mismatch/cDevise",
                         "409 duplicate/cNoFacture",
                     ),
                 ),
@@ -412,15 +439,19 @@ def areas() -> list[Area]:
                     "PUT /api/invoices/<int:inv_id>",
                     "Update or post a supplier invoice",
                     "Changes a draft invoice; `cStatut` `Posted` posts it (the cost of the stock received is "
-                    "adjusted). A posted invoice cannot change.",
+                    "adjusted). A posted invoice cannot change. With `If-Match` (or `iVersion` in the body) the change is "
+                    "refused when the document changed since it was read.",
+                    params=(IF_MATCH,),
                     body=INV_BODY,
                     errors=(
                         "422 invalid_choice/cStatut",
                         *ACCOUNTING_ERRORS,
                         "409 invalid_transition/cStatut",
                         "409 match_failed/lines",
+                        "409 currency_mismatch/cDevise",
                         "409 posted/cStatut",
                         "409 duplicate/cNoFacture",
+                        *VERSION_ERRORS,
                     ),
                 ),
                 Op(

@@ -80,6 +80,8 @@ class Account(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     purge_after: Mapped[date | None] = mapped_column(Date)
+    # the status before "closing", given back when the closing is cancelled (0051; "" = not closing, or not known)
+    closing_from: Mapped[str] = mapped_column(String(10), default="", server_default="")
     # 0040 §4: companies the account may have (1 for the self-service plans; the operator raises it, -1 = unlimited)
     max_companies: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     # 0040 §16 (wave 6): the owner of the account (the user who signed up, then whoever the owner hands it to). No
@@ -137,6 +139,7 @@ class Company(Base):
     lang: Mapped[str] = mapped_column(String(5), default="fr", server_default="fr")
     needs: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     first_session: Mapped[str] = mapped_column(String(5), default="", server_default="")
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # iVersion: the stale check (0051)
 
 
 class Branch(Base):
@@ -168,6 +171,7 @@ class Branch(Base):
     is_main: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # iVersion: the stale check (0051)
 
 
 class Role(Base):
@@ -466,6 +470,7 @@ class CompanyMailSettings(Base):
     imap_security: Mapped[str] = mapped_column(String(10), default="ssl", server_default="ssl")
     imap_username: Mapped[str] = mapped_column(String(255), default="", server_default="")
     imap_password_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # iVersion: the stale check (0051)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_by: Mapped[str] = mapped_column(String(80), default="", server_default="")
 
